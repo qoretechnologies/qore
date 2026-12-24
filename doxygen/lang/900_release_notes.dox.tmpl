@@ -171,7 +171,8 @@
     numbers (10,000), and raise \c YAML-LIMIT-ERROR if a document exceeds one; see @ref yamlreleasehistory.
 
     Modules that receive YAML from another process or host, and those that load API documents, use the limits that
-    @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()" returns for the size of the document.
+    @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()" returns for the size of the document; an API
+    document can have at least 100,000 values from aliases.
     @endparblock
 
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names

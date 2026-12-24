@@ -37,20 +37,40 @@ class SchemaDocumentLimitsTest inherits QUnit::Test {
         addTestCase("every reader of a schema document has the limits", \readerTest());
         addTestCase("a document that a reference names has the limits", \referenceTest());
         addTestCase("the limit grows with the document", \sizeTest());
+        addTestCase("a document whose paths share their responses is accepted", \sharedResponsesTest());
         addTestCase("a document in JSON is read as before", \jsonTest());
         set_return_value(main());
     }
 
-    #! Returns a document whose schema T has \a levels levels of four aliases each, 4 ** levels strings
-    static string getDocument(string kind, int levels, string place = "properties") {
+    #! Returns a document whose schema T has \a levels levels of \a width aliases each
+    static string getDocument(string kind, int levels, string place = "properties", int width = 4) {
         string rv = Documents{kind}[0] + "x-a0: &a0 {type: string}\n";
         for (int i = 1; i <= levels; ++i) {
-            string r = sprintf("*a%d", i - 1);
+            string r = foldl $1 + ", " + $2, (map sprintf("%s*a%d", place == "allOf" ? "" : sprintf("k%d: ", $1),
+                i - 1), xrange(width));
             rv += sprintf("x-a%d: &a%d ", i, i) + (place == "allOf"
-                ? sprintf("{type: object, allOf: [%s, %s, %s, %s]}\n", r, r, r, r)
-                : sprintf("{type: object, properties: {a: %s, b: %s, c: %s, d: %s}}\n", r, r, r, r));
+                ? sprintf("{type: object, allOf: [%s]}\n", r)
+                : sprintf("{type: object, properties: {%s}}\n", r));
         }
         return rv + sprintf(Documents{kind}[1], sprintf("*a%d", levels));
+    }
+
+    #! Returns a document as it is written by hand: each path has a response of its own and ten that all paths share
+    static string getSharedResponses(string kind, int paths) {
+        string rv = Documents{kind}[0].substr(0, -10) + "x-errors: &errors\n";
+        foreach int code in ((400, 401, 403, 404, 409, 422, 429, 500, 502, 503)) {
+            string schema = "{type: object, properties: {code: {type: integer}, message: {type: string}, details: "
+                "{type: array, items: {type: object, properties: {f: {type: string}, r: {type: string}}}}}}";
+            rv += sprintf("  '%d': {description: e%d, ", code, code) + (kind == "swagger"
+                ? sprintf("schema: %s}\n", schema)
+                : sprintf("content: {application/json: {schema: %s}}}\n", schema));
+        }
+        rv += "paths:\n";
+        for (int i = 0; i < paths; ++i) {
+            rv += sprintf("  /things%d:\n    get:\n      responses:\n        <<: *errors\n"
+                "        '200': {description: ok}\n", i);
+        }
+        return rv;
     }
 
     #! Returns the error of the code, or "loaded"
@@ -117,8 +137,16 @@ class SchemaDocumentLimitsTest inherits QUnit::Test {
         };
         foreach string kind in (keys readers) {
             foreach string place in (("properties", "allOf")) {
-                string small = SchemaDocumentLimitsTest::getDocument(kind, 3, place);
-                string large = SchemaDocumentLimitsTest::getDocument(kind, 7, place);
+                # with "properties" more values than yaml_peer_parse_options() alone allows for a text of this size
+                string small = SchemaDocumentLimitsTest::getDocument(kind, place == "allOf" ? 3 : 6, place);
+                assertEq(place == "allOf" ? "loaded" : "YAML-LIMIT-ERROR", SchemaDocumentLimitsTest::getError(sub () {
+                    auto x = parse_yaml(small, yaml_peer_parse_options(small.size()));
+                    remove x;
+                }), kind);
+                # about 230,000 or 410,000 values
+                string large = place == "allOf"
+                    ? SchemaDocumentLimitsTest::getDocument(kind, 6, place, 6)
+                    : SchemaDocumentLimitsTest::getDocument(kind, 7, place);
                 # the default limits of parse_yaml() accept it
                 assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () { auto x = parse_yaml(large); remove x; }),
                     kind);
@@ -126,10 +154,10 @@ class SchemaDocumentLimitsTest inherits QUnit::Test {
                 string large_path = writeDocument(kind + "-large.yaml", large);
                 foreach hash<auto> i in (readers{kind}.pairIterator()) {
                     assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () { i.value(small, small_path); }),
-                        i.key + ", few aliases: " + kind + " " + place);
+                        i.key + ", accepted: " + kind + " " + place);
                     assertEq("YAML-LIMIT-ERROR",
                         SchemaDocumentLimitsTest::getError(sub () { i.value(large, large_path); }),
-                        i.key + ", many aliases: " + kind + " " + place);
+                        i.key + ", refused: " + kind + " " + place);
                 }
             }
         }
@@ -139,8 +167,8 @@ class SchemaDocumentLimitsTest inherits QUnit::Test {
         foreach string kind in (("swagger", "openapi")) {
             foreach hash<auto> i in ({"small": 3, "large": 7}.pairIterator()) {
                 writeDocument(kind + "-" + i.key + "-ref.yaml", SchemaDocumentLimitsTest::getDocument(kind, i.value));
-                string text = Documents{kind}[0] + sprintf(Documents{kind}[1], sprintf("{$ref: '%s-%s-ref.yaml#/x-a%d'}",
-                    kind, i.key, i.value));
+                string text = Documents{kind}[0] + sprintf(Documents{kind}[1], sprintf(
+                    "{$ref: '%s-%s-ref.yaml#/x-a%d'}", kind, i.key, i.value));
                 code load = sub () {
                     if (kind == "swagger") {
                         SwaggerLoader::fromString(text, NOTHING, {"def_path": dir.path});
@@ -155,11 +183,34 @@ class SchemaDocumentLimitsTest inherits QUnit::Test {
     }
 
     sizeTest() {
-        # a document may use two alias values for each of its bytes, and 10,000 in any case
+        # a document may use two alias values for each of its bytes, and 100,000 in any case
         string large = SchemaDocumentLimitsTest::getDocument("openapi", 7);
         string long = large + "x-text: " + strmul("x", 200000) + "\n";
         assertEq("YAML-LIMIT-ERROR", SchemaDocumentLimitsTest::getError(sub () { OpenApi3Loader::fromString(large); }));
         assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () { OpenApi3Loader::fromString(long); }));
+    }
+
+    sharedResponsesTest() {
+        foreach string kind in (("swagger", "openapi")) {
+            foreach int paths in ((25, 100, 400)) {
+                string text = SchemaDocumentLimitsTest::getSharedResponses(kind, paths);
+                *AbstractRestSchemaValidator schema;
+                string err = SchemaDocumentLimitsTest::getError(sub () {
+                    schema = kind == "swagger" ? SwaggerLoader::fromString(text) : OpenApi3Loader::fromString(text);
+                });
+                assertEq(paths == 400 ? "YAML-LIMIT-ERROR" : "loaded", err, sprintf("%s, %d paths", kind, paths));
+                if (schema) {
+                    assertEq(paths, schema.getPathOperationHash().size(), sprintf("%s, %d paths: all are there",
+                        kind, paths));
+                }
+            }
+        }
+        # an explicit check of the limits, which grow with the text up to those of parse_yaml()
+        assertEq(100000, RestSchemaLoader::getYamlDocumentLimits("a").max_alias_nodes);
+        assertEq(200000, RestSchemaLoader::getYamlDocumentLimits(strmul("a", 100000)).max_alias_nodes);
+        assertEq(DefaultMaxAliasNodes, RestSchemaLoader::getYamlDocumentLimits(strmul("a", 1000000)).max_alias_nodes);
+        assertEq(yaml_peer_parse_options(1) - "max_alias_nodes", RestSchemaLoader::getYamlDocumentLimits("a")
+            - "max_alias_nodes", "the other limits");
     }
 
     jsonTest() {

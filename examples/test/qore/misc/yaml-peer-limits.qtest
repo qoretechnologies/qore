@@ -440,7 +440,8 @@ class YamlPeerLimitsTest inherits QUnit::Test {
             while (*list<*string> match = (rest =~ x/^(.*?\b(?:(?:parse_yaml|parse_yaml_documents|parseYAML)\s*(?:\(|$)|(?:YamlDocumentIterator|YamlSaxParser)(?:\s+\w+)?\s*(?:\(|$)|inherits\s.*?\b(?:YamlDocumentIterator|YamlSaxParser)\b))/)) {
                 rest = rest.substr(match[0].size());
                 string arguments = getArguments(rest + "\n" + (foldl $1 + "\n" + $2, lines[i + 1..i + 50]));
-                if (arguments !~ /\byaml_peer_parse_options\(/) {
+                # the second function gives the limits of the first one for the text of an API document
+                if (arguments !~ /\b(?:yaml_peer_parse_options|RestSchemaLoader::getYamlDocumentLimits)\(/) {
                     push rv, {"line": i + 1, "text": trim(line)};
                 }
             }
@@ -551,6 +552,7 @@ class YamlPeerLimitsTest inherits QUnit::Test {
             ("qlib/YamlRpcHandler.qm", "parse_yaml(BODY, yaml_peer_parse_options(BODY.size()))", "parse_yaml(BODY)"),
             # options removed in a file that has listed readers
             ("qlib/AsyncApi.qm", "parse_yaml(BODY, yaml_peer_parse_options(BODY.size()))", "parse_yaml(BODY)"),
+            ("qlib/Swagger.qm", "parse_yaml(str, RestSchemaLoader::getYamlDocumentLimits(str))", "parse_yaml(str)"),
             # a second reader with the same text as a listed one
             ("qlib/DebugCmdLine.qm", "d = parse_yaml(text);", "d = parse_yaml(text);\n        d = parse_yaml(text);"),
             # a reader without options just above one with options

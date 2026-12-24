@@ -513,12 +513,13 @@ public class RestSchemaImporter {
 
         @throw YAML-PARSER-ERROR the document is not valid YAML
         @throw YAML-LIMIT-ERROR the document exceeds the limits for aliases in YAML documents that
-        \c yaml_peer_parse_options() of the yaml module returns
+        @ref RestSchemaValidator::RestSchemaLoader::getYamlDocumentLimits() "RestSchemaLoader::getYamlDocumentLimits()"
+        returns
 
         @since RestSchemaActions 1.0
     */
     static auto parseYamlDocument(string text) {
-        return parse_yaml(text, YamlParseCoreSchema, yaml_peer_parse_options(text.size()));
+        return parse_yaml(text, YamlParseCoreSchema, RestSchemaLoader::getYamlDocumentLimits(text));
     }
 
     #! Returns the location and value of the first value a JSON-compatible document cannot contain, if any

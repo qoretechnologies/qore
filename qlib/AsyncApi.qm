@@ -93,8 +93,9 @@ module AsyncApi {
 
     @section asyncapi_1_3 AsyncApi v1.3
     - the YAML text of a schema document is read with the limits for aliases in YAML documents that
-      \c yaml_peer_parse_options() of the yaml module returns, wherever the text comes from; a document that exceeds
-      them raises \c YAML-LIMIT-ERROR
+      \c yaml_peer_parse_options() of the yaml module returns, but with at least 100,000 values, wherever the text comes
+      from; a document that exceeds them raises \c YAML-LIMIT-ERROR, which can happen if hundreds of paths share large
+      blocks by alias
 
     @section asyncapi_1_2 AsyncApi v1.2
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -679,7 +680,7 @@ public class AsyncApi3Loader {
             }
             case "yaml": {
                 # the document can come from anybody
-                rv = parse_yaml(str, yaml_peer_parse_options(str.size()));
+                rv = parse_yaml(str, RestSchemaLoader::getYamlDocumentLimits(str));
                 break;
             }
         }

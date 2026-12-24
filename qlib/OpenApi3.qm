@@ -386,8 +386,9 @@ or a date, and a \c date-time string property of an object alternative a date
       \c yaml_peer_parse_options() of the yaml module returns; a message body that exceeds them raises
       \c DESERIALIZATION-ERROR with \c YAML-LIMIT-ERROR in the description
     - the YAML text of a schema document is read with the limits for aliases in YAML documents that
-      \c yaml_peer_parse_options() of the yaml module returns, wherever the text comes from; a document that exceeds
-      them raises \c YAML-LIMIT-ERROR
+      \c yaml_peer_parse_options() of the yaml module returns, but with at least 100,000 values, wherever the text comes
+      from; a document that exceeds them raises \c YAML-LIMIT-ERROR, which can happen if hundreds of paths share large
+      blocks by alias
 
     @section openapi3_1_9 OpenApi3 v1.9
     - the locations in the references of a document are taken as written, also in a reference that is given to a method
@@ -893,7 +894,7 @@ public class OpenApi3Loader {
             }
             case "yaml": {
                 # the document can come from anybody
-                rv = parse_yaml(str, yaml_peer_parse_options(str.size()));
+                rv = parse_yaml(str, RestSchemaLoader::getYamlDocumentLimits(str));
                 break;
             }
             case "xml": {

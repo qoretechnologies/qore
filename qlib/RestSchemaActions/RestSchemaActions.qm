@@ -443,8 +443,9 @@ module RestSchemaActions {
       @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()"); requires RestClient 2.32
       and RestClientIo 1.19 (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
     - the YAML text of a vendor document is read with the limits for aliases in YAML documents that
-      \c yaml_peer_parse_options() of the yaml module returns, wherever the text comes from; a document that exceeds
-      them raises \c YAML-LIMIT-ERROR
+      \c yaml_peer_parse_options() of the yaml module returns, but with at least 100,000 values, wherever the text comes
+      from; a document that exceeds them raises \c YAML-LIMIT-ERROR, which can happen if hundreds of paths share large
+      blocks by alias
 
     @section restschemaactionsv1_2 RestSchemaActions v1.2
     - the host of a resolved address is checked as it is used: a host source must give a plain host name or an IP
