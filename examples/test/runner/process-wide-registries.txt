@@ -408,6 +408,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initDiscoveryLazyActions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initMatchingApps
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initPending
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initPendingForRegistration
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isGoverned
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::mayPublishBuiltValue
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
