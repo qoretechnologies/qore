@@ -8663,7 +8663,7 @@ private:
     }
 
     //! adds the lists and hashes that the members of \a o that the change does not replace hold through strong
-    //! references of lists and hashes to \a held, but not those of its private:internal members,
+    //! references of lists and hashes to \a held, also those of its private:internal members,
     //! and those of the members that it replaces to \a dropped, with those of a member of another class context that
     //! has the same name (refused, fail-closed); \a designated, if not nullptr, gets the targets of the weak
     //! references of the members replaced.  The thread holds the object's lock: its members are read in place, and no
@@ -8673,28 +8673,24 @@ private:
             std::unordered_set<const void*>& dropped, std::unordered_set<const void*>* designated = nullptr) {
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo_dropped;
-        auto add = [this, &todo, &todo_dropped, designated] (const QoreHashNode* h, bool holders) {
+        auto add = [this, &todo, &todo_dropped, designated] (const QoreHashNode* h) {
             ConstHashIterator i(h);
             while (i.next()) {
                 const QoreValue v = i.get();
                 bool replaced = replacesMember(i.getKey());
                 if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
-                    if (replaced) {
-                        todo_dropped.emplace_back(v.getInternalNode(), 0);
-                    } else if (holders) {
-                        todo.emplace_back(v.getInternalNode(), 0);
-                    }
+                    (replaced ? todo_dropped : todo).emplace_back(v.getInternalNode(), 0);
                 } else if (replaced && designated) {
                     addWeakTarget(v, *designated);
                 }
             }
         };
         if (o->data) {
-            add(o->data, true);
+            add(o->data);
         }
         if (o->internal_data) {
             o->internal_data->forEach([&add] (qore_classid_t, const QoreHashNode* h) {
-                add(h, false);
+                add(h);
                 return false;
             });
         }

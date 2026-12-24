@@ -56,6 +56,48 @@ class HostInternal {
     keep() {
         w := x;
     }
+
+    #! merges a weak reference to the internal member's list, and a new list for the member
+    replace() {
+        self += {"w": weak(), "x": (2, "s")};
+    }
+
+    #! returns a hash with only a weak reference to the internal member's list
+    hash<auto> weak() {
+        hash<auto> h = {"n": 1, "x": "y"};
+        h.w := x;
+        return h;
+    }
+}
+
+#! a host object that replaces the hash of a member that only its own class can access
+class HostReplace {
+    private:internal {
+        auto x = {"l": (1, "s"), "o": 1};
+    }
+
+    #! returns a hash with only a weak reference to the list of the member
+    hash<auto> weak() {
+        hash<auto> h = {"n": 1, "x": "y"};
+        h.w := x.l;
+        return h;
+    }
+
+    set(auto v) {
+        x = v;
+    }
+
+    auto get() {
+        return x;
+    }
+}
+
+#! the object that the sandboxed code reads
+our HostReplace g_replace;
+
+#! returns the member of the object to the sandboxed code
+auto sub host_read() {
+    return g_replace.get();
 }
 
 #! a list that no registered value holds
@@ -91,6 +133,20 @@ list<code> sub new_cell() {
     );
 }
 
+#! a hash in a variable: the reader, the writer, and a hash with only a weak reference to the list of the variable
+list<code> sub new_replace_cell() {
+    auto x = {"l": (1, "s"), "o": 1};
+    return (
+        auto sub () { return x; },
+        sub (auto v) { x = v; },
+        hash<auto> sub () {
+            hash<auto> h = {"n": 1, "x": "y"};
+            h.w := x.l;
+            return h;
+        },
+    );
+}
+
 class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
     constructor() : QUnit::Test("SandboxRegisteredWeakTargets", "1.0") {
         addTestCase("a list that another registered value holds", \foreignHolderTest());
@@ -99,8 +155,13 @@ class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
         addTestCase("a write of a member", \memberWriteTest());
         addTestCase("a write through a weak reference", \aliasWriteTest());
         addTestCase("a write of a captured variable", \cellWriteTest());
+        addTestCase("a change that replaces the holder in a member", \replacedMemberTest());
         addTestCase("a change that replaces the holder of a weak reference that the member had", \replacedOwnTest());
+        addTestCase("a change that replaces the holder in a captured variable", \replacedCellTest());
+        addTestCase("a change that replaces the holder through a weak reference", \replacedAliasTest());
+        addTestCase("a change that replaces the holder that sandboxed code read", \sandboxedHolderTest());
         addTestCase("a merge into a registered object", \objectMergeTest());
+        addTestCase("a merge into an object with a private:internal member", \internalMergeTest());
         addTestCase("a merge of a value with a weak reference to its own list", \ownListMergeTest());
         addTestCase("a store of builtin code in a registered object", \memberStoreTest());
         set_return_value(main());
@@ -258,6 +319,12 @@ class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
             changeRefused("a new value with a weak reference to its own list", sub () { o.v = h; });
             assertEq(("n", "e", "l", "w"), keys o.v, "the member is unchanged");
         }
+        {
+            HostInternal o();
+            reg(o);
+            o.keep();
+            assertEq((1, "s"), o.w, "a list of a private:internal member of the same object");
+        }
         # a new weak reference to a list that another registered object holds
         {
             HostRec other();
@@ -346,6 +413,17 @@ class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
         assertEq(3, c[0]().n);
     }
 
+    #! the new value holds only a weak reference to the list of the value that it replaces, which other code read
+    replacedMemberTest() {
+        HostReplace o();
+        reg(o);
+        hash<auto> h = o.weak();
+        hash<auto> kept = o.get();
+        changeRefused("a private:internal member", \o.set(), h);
+        push kept.l, 99;
+        assertEq({"l": (1, "s"), "o": 1}, o.get(), "the member is unchanged");
+    }
+
     #! the new value holds only a weak reference to the list of the value that it replaces, as the member did before
     replacedOwnTest() {
         HostRec o();
@@ -359,6 +437,46 @@ class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
         push kept.l, 99;
         assertEq({"l": (1, "s"), "o": 1}, o.v - "w", "the member is unchanged");
         assertEq((1, "s", 1), (o.v.w[0], o.v.w[1], o.v.o), "the weak reference is unchanged");
+    }
+
+    replacedCellTest() {
+        list<code> c = new_replace_cell();
+        reg(c[0]);
+        hash<auto> h = c[2]();
+        hash<auto> kept = c[0]();
+        changeRefused("a captured variable", c[1], h);
+        push kept.l, 99;
+        assertEq({"l": (1, "s"), "o": 1}, c[0](), "the variable is unchanged");
+    }
+
+    replacedAliasTest() {
+        HostRec o();
+        o.v = {"m": {"l": (1, "s"), "o": 1}, "z": "s"};
+        reg(o);
+        hash<auto> outer := o.v;
+        hash<auto> h = {"n": 1, "x": "y"};
+        h.w := o.v.m.l;
+        hash<auto> kept = o.v.m;
+        changeRefused("a change through a weak reference", sub () { outer.m = h; });
+        push kept.l, 99;
+        assertEq({"m": {"l": (1, "s"), "o": 1}, "z": "s"}, o.v, "the member is unchanged");
+    }
+
+    sandboxedHolderTest() {
+        g_replace = new HostReplace();
+        reg(g_replace);
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS);
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-1");
+        p.setSandboxManager(sm);
+        p.importFunction("host_read");
+        p.parse("our hash<auto> kept;
+            sub take() { kept = host_read(); }
+            hash<auto> sub change() { push kept.l, 99; return kept; }", "tenant");
+        p.callFunction("take");
+        changeRefused("the member that sandboxed code read", \g_replace.set(), g_replace.weak());
+        assertEq((1, "s", 99), p.callFunction("change").l, "the sandboxed code changes its own copy");
+        assertEq({"l": (1, "s"), "o": 1}, g_replace.get(), "the registered object does not change");
     }
 
     #! host code merges members into a registered object: the members that the merge does not replace hold the target
@@ -458,6 +576,20 @@ class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
         o += {"u": k};
         k[0] = 6;
         assertEq((5, 6), (o.u[0], outside.w[0]), "the object holds a copy");
+    }
+
+    #! a merge finds the list of a private:internal member, which it cannot replace
+    internalMergeTest() {
+        HostInternal o();
+        reg(o);
+        o += {"w": o.weak()};
+        assertEq((1, 1), (o.w.n, o.w.w[0]));
+        HostInternal other();
+        changeRefused("a merge with a weak reference to the list of another object", sub () {
+            o += {"w": other.weak()};
+        });
+        changeRefused("a merge that replaces the private:internal member", \o.replace());
+        assertEq((1, 1), (o.w.n, o.w.w[0]), "the members are unchanged");
     }
 
     #! builtin code stores a member of a registered object: as an assignment
