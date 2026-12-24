@@ -12511,6 +12511,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     // the options of the remaining timers, released after the lock with their references (qore#6208)
     std::vector<AsyncIoRuntimeOptions> exit_timer_pos;
     decltype(t.generation_holds) exit_generation_holds;
+    decltype(t.open_socket_holds) exit_open_socket_holds;
     std::unordered_map<std::string, std::shared_ptr<void>> exit_holds;
     // sockets that waited for a barrier and the completions waiting for them: closed and signaled after the lock is
     // released, as closing a socket can run its destructor and other code that must not run under the controller lock
@@ -12585,6 +12586,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         // no descriptor is registered any more: the holds are released after the lock below (the last reference to a
         // socket can go with its hold), which closes the descriptors that other threads closed meanwhile
         exit_generation_holds.swap(t.generation_holds);
+        exit_open_socket_holds.swap(t.open_socket_holds);
         exit_holds.swap(t.fd_holds);
         exit_extra_holds.swap(t.extra_fd_holds);
         t.key_events.clear();
@@ -12953,6 +12955,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         }
     }
     exit_generation_holds.clear();
+    exit_open_socket_holds.clear();
     exit_holds.clear();
     exit_extra_holds.clear();
 
@@ -15324,6 +15327,44 @@ void AsyncIoControllerPriv::deliverBackstopCompletionIfUndelivered(PollInfo& pin
         pinfo.owner, pinfo.sandbox_ctx, pinfo.sync_release.get(), pinfo.app_pgm_id);
 }
 
+qore_socket_private* AsyncIoControllerPriv::getNativePollSocket(AbstractPollableIoObjectBase* pollable) {
+    if (auto* so = dynamic_cast<QoreSocketObject*>(pollable)) {
+        return qore_socket_private::get(*so->priv->socket);
+    }
+    if (auto* wrapper = dynamic_cast<AsyncIoRoutedPollable*>(pollable)) {
+        return wrapper->getPollSocket();
+    }
+    return nullptr;
+}
+
+int AsyncIoControllerPriv::holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
+        const std::string& sock_hash, ExceptionSink* xsink) {
+    // a wake runs once, and the one of the last registration can have run already
+    t.open_socket_holds.erase(op_id);
+    if (ev_flags) {
+        // the hold of the registered descriptor has the wake (see addSocketFd())
+        return 0;
+    }
+    ReferenceHolder<AbstractPollableIoObjectBase> pollable(static_cast<AbstractPollableIoObjectBase*>(
+        socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
+    qore_socket_private* priv = getNativePollSocket(*pollable);
+    if (!priv || (priv->sock == QORE_INVALID_SOCKET && t.generation_holds.count(op_id))) {
+        return 0;
+    }
+    try {
+        // also if the descriptor is registered for another operation, whose registration can end before this wait
+        if (std::shared_ptr<void> hold = priv->holdGenerationWake(makeCloseWake(t, sock_hash), true)) {
+            t.open_socket_holds.emplace(op_id, std::move(hold));
+        } else {
+            // the socket was closed after the step: the operation runs again and sees the close
+            t.wake_socket_hashes.insert(sock_hash);
+        }
+    } catch (const std::bad_alloc&) {
+        return -1;
+    }
+    return 0;
+}
+
 AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
         ExceptionSink* xsink) {
@@ -15347,12 +15388,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         if (!t.generation_holds.count(op_id)) {
             ReferenceHolder<AbstractPollableIoObjectBase> pollable(static_cast<AbstractPollableIoObjectBase*>(
                 socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
-            qore_socket_private* priv = nullptr;
-            if (auto* so = dynamic_cast<QoreSocketObject*>(*pollable)) {
-                priv = qore_socket_private::get(*so->priv->socket);
-            } else if (auto* wrapper = dynamic_cast<AsyncIoRoutedPollable*>(*pollable)) {
-                priv = wrapper->getPollSocket();
-            }
+            qore_socket_private* priv = getNativePollSocket(*pollable);
             if (priv && priv->sock == QORE_INVALID_SOCKET) {
                 try {
 #ifdef DEBUG
@@ -15378,6 +15414,10 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         }
     } else {
         t.generation_holds.erase(op_id);
+    }
+
+    if (holdOpenSocketWake(t, op_id, ev_flags, socket, sock_hash, xsink)) {
+        return WaitRegistration::NoMemory;
     }
 
     // the descriptor of an object whose operations wait for its events is registered, unless the object has none
@@ -15542,6 +15582,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
     // Different socket (or new registration)
     if (prev_sock) {
         t.generation_holds.erase(op_id);
+        t.open_socket_holds.erase(op_id);
         // Remove key from previous socket's reverse index
         auto sit = t.sock_hash_to_ops.find(prev_sock_hash);
         if (sit != t.sock_hash_to_ops.end()) {
@@ -15630,6 +15671,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
 
 void AsyncIoControllerPriv::unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink) {
     t.generation_holds.erase(op_id);
+    t.open_socket_holds.erase(op_id);
     t.key_events.erase(op_id);
 
     auto prev_it = t.registered_sockets.find(op_id);
