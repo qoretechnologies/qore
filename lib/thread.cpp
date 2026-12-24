@@ -26766,19 +26766,22 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
         ExceptionSink* xsink;
     } value_releaser(helper, xsink);
     for (size_t i = 0; i < num; ++i) {
+        // the thread gets what a weak reference designates, such as an element of a list that map gives as $1: the list
+        // or hash can be gone when the thread runs (qore#9925)
+        ValueHolder value(qore_ref_call_arg(values[i], xsink), xsink);
         // the callee of a call of a closure or call reference is checked, as the AST interpreter checks it
         // (qore#7087); a value that is only an argument is module code's to give to the code that it calls, as for a
         // closure of the module that calls it; when the starting code does not say which value is the callee (a
         // compiled module), every closure and call reference is checked, which refuses more than the AST
         // interpreter (ex: "background f(c, x + 1)" with a closure c of code that may not control threads) (qore#7056)
         // the object of a call of a method is the callee as well (its class's code runs)
-        qore_type_t t = values[i].getType();
+        qore_type_t t = value->getType();
         if ((t == NT_RUNTIME_CLOSURE || t == NT_FUNCREF || t == NT_OBJECT)
                 && (callee == QBH_CALLEE_UNKNOWN || callee == static_cast<int>(i))
-                && qore_check_thread_callable(values[i], QDOM_THREAD_CONTROL, "background operator", xsink)) {
+                && qore_check_thread_callable(*value, QDOM_THREAD_CONTROL, "background operator", xsink)) {
             return QoreValue();
         }
-        helper->values.push_back(background_check_value_capture(values[i].refSelf(), xsink));
+        helper->values.push_back(background_check_value_capture(value.release(), xsink));
         if (*xsink) {
             return QoreValue();
         }

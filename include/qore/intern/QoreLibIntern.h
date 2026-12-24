@@ -5190,4 +5190,33 @@ DLLLOCAL int qore_eval_check_stack(const AbstractQoreNode& node, ExceptionSink* 
 //! reference, the value itself otherwise (\a needs_deref: whether \a rv is a reference of the caller's own)
 DLLLOCAL QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, ExceptionSink* xsink);
 
+//! Returns the value that a parameter gets for the argument \a val, a node that can be evaluated, as a new reference
+/** The argument of a compiled call is a value already: only a weak reference is left to evaluate, such as an element of
+    a list that map gives as $1.  It gives the object, list or hash that it designates, as in the AST interpreter: an
+    object also if it has been deleted, so that it exists and a call of a method of it raises OBJECT-ALREADY-DELETED
+    (WeakReferenceNode::evalImpl() gives no value for it), and an empty list or hash, a change of which raises
+    LIST-ERROR or HASH-ERROR, for one that was freed (qore#9925)
+*/
+DLLLOCAL QoreValue qore_eval_call_arg(QoreValue val, ExceptionSink* xsink);
+
+//! Returns a new reference to the argument \a val of a compiled call for the list of the call's arguments
+/** An argument that is a weak reference is evaluated (see qore_eval_call_arg()): the variant of the call is looked up
+    with the list, and the list of a background call is read in the new thread, when the list or hash that the weak
+    reference designates can be gone (qore#9925); a reference (<tt>\\x</tt>) is given as it is
+*/
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_ref_call_arg(QoreValue val, ExceptionSink* xsink) {
+    if (!val.needsRef()) {
+        return val;
+    }
+    // one test of the tag: an opaque reference or an enum value is never evaluated, and hasNode() and getInternalNode()
+    // are calls
+    if (val.isPlainPointer()) {
+        const AbstractQoreNode* n = val.getPtr();
+        if (n && n->needs_eval() && n->getType() != NT_REFERENCE) [[unlikely]] {
+            return qore_eval_call_arg(val, xsink);
+        }
+    }
+    return val.refSelf();
+}
+
 #endif

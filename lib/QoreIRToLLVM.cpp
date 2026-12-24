@@ -3779,6 +3779,12 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
         // a deleted object: qore_object_private::isValidInline()
         builder->SetInsertPoint(not_cont_bb);
         llvm::Value* is_obj = builder->CreateICmpEQ(type, llvm::ConstantInt::get(i32_type, NT_OBJECT));
+        // a weak reference: qore_rt_is_weak_reference_type() (qore#9925)
+        static_assert(NT_WEAKREF_LIST == NT_WEAKREF_HASH + 1, "NT_WEAKREF_HASH and NT_WEAKREF_LIST are adjacent");
+        llvm::Value* not_weak = builder->CreateAnd(
+            builder->CreateICmpNE(type, llvm::ConstantInt::get(i32_type, NT_WEAKREF)),
+            builder->CreateICmpUGT(builder->CreateSub(type, llvm::ConstantInt::get(i32_type, NT_WEAKREF_HASH)),
+                llvm::ConstantInt::get(i32_type, 1)));
         builder->CreateCondBr(is_obj, obj_bb, done_bb);
         builder->SetInsertPoint(obj_bb);
         llvm::Value* obj_priv = builder->CreateLoad(ptr_type, builder->CreateGEP(i8, ptr,
@@ -3798,7 +3804,7 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
         phi->addIncoming(llvm::ConstantInt::getTrue(ctx), opaque_bb);
         phi->addIncoming(llvm::ConstantInt::getTrue(ctx), node_bb);
         phi->addIncoming(cont_live, cont_bb);
-        phi->addIncoming(llvm::ConstantInt::getTrue(ctx), not_cont_bb);
+        phi->addIncoming(not_weak, not_cont_bb);
         phi->addIncoming(obj_live, obj_bb);
         return phi;
     }, helper);
@@ -16461,9 +16467,71 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& cal
     return !fastEntryArgumentKnownNotNothing(value_id);
 }
 
+//! Returns true if a value can be a weak reference itself, not what the weak reference designates (qore#9925)
+/** The read of a variable, a member or an element gives the object, list or hash that a weak reference designates, but
+    the element that an iterator gives to an expression as $1 is the element of the list as it is, and a selection of it
+    or a cast that changes nothing gives it on.  A value whose type has no lists, hashes and objects is no weak
+    reference
+    @param definitions the instructions that define the values
+    @param visited the values looked at, as a Phi can use its own result
+*/
+static bool qore_ir_value_can_be_weak_reference(const QoreIRFunction* func,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions, uint32_t value_id,
+        std::unordered_set<uint32_t>& visited) {
+    if (!visited.insert(value_id).second) {
+        return false;
+    }
+    auto it = definitions.find(value_id);
+    if (it == definitions.end() || !it->second) {
+        return false;
+    }
+    const QoreIRInstruction* def = it->second;
+    bool can_be = false;
+    switch (def->opcode) {
+        case QoreIROpcode::IteratorNext:
+        case QoreIROpcode::IteratorNextSelectors:
+        case QoreIROpcode::LoadImplicitArg:
+            can_be = true;
+            break;
+        case QoreIROpcode::CastAny:
+        case QoreIROpcode::CastList:
+        case QoreIROpcode::CastHash:
+        case QoreIROpcode::CastObject:
+        case QoreIROpcode::CastComplexHash:
+            can_be = !def->operands.empty()
+                && qore_ir_value_can_be_weak_reference(func, definitions, def->operands[0].id, visited);
+            break;
+        case QoreIROpcode::Phi:
+            for (const QoreIRPhiIncoming& incoming : static_cast<const QoreIRPhiInstruction*>(def)->incoming) {
+                if (qore_ir_value_can_be_weak_reference(func, definitions, incoming.value.id, visited)) {
+                    can_be = true;
+                    break;
+                }
+            }
+            break;
+        default:
+            break;
+    }
+    if (!can_be) {
+        return false;
+    }
+    const QoreIRValueFacts* facts = func ? func->getValueFacts(QoreIRValue(value_id)) : nullptr;
+    const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
+    return !ti || !QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL;
+}
+
 // documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard(const BatchCalleeInfo& callee_info, unsigned index,
         uint32_t value_id) const {
+    // a weak reference is bound by the runtime path, which gives the parameter the object, list or hash (qore#9925)
+    if (getFastEntryParamKind(callee_info, index) == BatchCalleeParamKind::Boxed) {
+        std::unordered_set<uint32_t> visited;
+        if (qore_ir_value_can_be_weak_reference(current_ir_func, value_definitions, value_id, visited)) {
+            return true;
+        }
+    }
     const QoreIRValueFacts* facts = current_ir_func ? current_ir_func->getValueFacts(QoreIRValue(value_id)) : nullptr;
     const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
     const bool typed = ti && QoreTypeInfo::hasType(ti);

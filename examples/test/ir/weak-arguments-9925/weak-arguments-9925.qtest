@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakArgumentsTest
+
+#! an argument that is a weak reference is bound to its parameter as the object, list or hash (qore#9925)
+/** An element of a list that is a weak reference is given to a function as it is by map, select and the folds ($1).  In
+    the compiled modes the parameter held the weak reference: it had no value from its second read on in the ir, jit and
+    tiered modes, a change of the parameter changed the container that the weak reference designates, and an object did
+    not match a parameter with a type.  A background call read the argument in the new thread, when the container could
+    be gone.  A parameter that holds a weak reference (an argument in a list that call_function_args() is given) had no
+    value from its second read on either.  The whole output of the programs must be that of the AST interpreter in every
+    execution mode.
+*/
+class WeakArgumentsTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! the programs, with lines of their output
+        const Programs = {
+            "weak-arguments-9925.q": (
+                "three {a: 0}{a: 0}{a: 0};222",
+                "object item itemitem itemitem",
+                "changed {a: 0}{a: 0, added: 1}",
+            ),
+            "weak-argument-lists-9925.q": (
+                "hash function reference {a: 1} {a: 1} {a: 1};2 2 2",
+                "hash value change {a: 1, added: 1} {a: 1, added: 1}",
+                "list value closure [1, 2] [1, 2] [1, 2]",
+                "list kept [[[1, 2], 2], [[1, 2], 2], [[1, 2], 2], [[1, 2], 2], [[1, 2], 2], [[1, 2], 2]]",
+                "object gone OBJECT-ALREADY-DELETED [True] RUNTIME-OVERLOAD-ERROR [False] [\"string\"] "
+                    "OBJECT-ALREADY-DELETED OBJECT-ALREADY-DELETED [\"null null null\"] OBJECT-ALREADY-DELETED "
+                    "OBJECT-ALREADY-DELETED [\"null null null\"] OBJECT-ALREADY-DELETED [\"object\"] "
+                    "OBJECT-ALREADY-DELETED",
+            ),
+            "weak-argument-calls-9925.q": (
+                "hash background function {{a: 1}: 10}",
+                "object background receiver_member {\"\\\"item\\\"\": 10}",
+                "list string RUNTIME-OVERLOAD-ERROR no variant matching 'string(list<int>)' can be found; the "
+                    "following variants were tested:",
+                "object gone length [0]",
+                "given function_temporary {a: 1, c: 1}",
+                "given typed_temporary RUNTIME-OVERLOAD-ERROR",
+                "value 1 {a: 1} ({a: 1}, \"x\", {a: 1}) {a: 1} {a: 1} {a: 1}",
+                "enum background 3",
+            ),
+        };
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 10;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("arguments that are weak references", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        map addTestCase($1, \programTest(), $1), keys Programs;
+        set_return_value(main());
+    }
+
+    programTest(string program) {
+        string script = get_script_dir() + "/" + program;
+        expected = run(script, "ast", DefaultEnv);
+        list<string> lines = expected.split("\n");
+        foreach string line in (Programs{program}) {
+            assertTrue(inlist(line, lines), "the AST interpreter prints: " + line);
+        }
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+        aotTest(script);
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-arguments-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, run_env).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}
