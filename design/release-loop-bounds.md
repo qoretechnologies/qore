@@ -11,8 +11,11 @@ Every loop that releases such values therefore works in passes. A pass releases 
 values stored during it are left for the next pass. A bound refuses new stores once a counted owner has stored in too
 many passes. The values that exist are always released.
 
-The stores of one Program are refused after 100 passes of a release. The Programs of one manager share one count, and
-all Programs that have a manager share a second one of 256 passes.
+The stores of one Program are refused after 100 passes of a release. The Programs of one manager share a common count
+of 256 passes, and the Programs that no manager governs share another common count of 256 passes; a safety ceiling of
+1024 passes ends the release of a thread, a pool worker's clear or a Program's deletion that runs far past these (a
+bounding bug). A save of thread-local data that a bound refuses is dropped silently (no exception); a refused thread
+resource or a refused first entry into a Program raises an exception.
 
 ## The bound
 
@@ -24,13 +27,20 @@ all Programs that have a manager share a second one of 256 passes.
   bound below it (`prev`, the stack of the thread's bounds), and refuses it if one of them refuses it:
   - a store in the same pass of a bound as the owner's last store there is free in that bound;
   - an owner that stored in `OWNER_PASSES` (100) passes of a bound is refused;
-  - the governed owners together are refused after `GOVERNED_PASSES` (256) passes of a bound, counted for each governed
-    owner.
+  - the governed owners together are refused after `GOVERNED_PASSES` (256) passes of a bound, and the ungoverned owners
+    together after `UNGOVERNED_PASSES` (256), each counted once per pass and only while the owner is under its per-owner
+    cap, so that one owner cannot exhaust a common cap alone while a release in which a new owner appears in each pass is
+    still bounded. The common caps apply only to a loop owner (`kind != RB_LOOP`), not to a cleanup that a Program calls,
+    whose code runs as long as the Program's and cannot make another Program's release fail.
+  - a release of a loop owner that runs past `RELEASE_PASS_CEILING` (1024) passes is refused as a backstop, far above the
+    caps, so that a release that is not otherwise bounded (a bug) ends instead of looping for ever.
   - Every bound counts, so that a loop whose passes store their values in a nested loop (a destructor that deletes a
     Program, whose deletion has a bound of its own) counts them once in each of its own passes and ends as well.
-  - The first entry into a Program that no sandbox governs (`first_entry`) is never refused because of the count of a
-    governed owner, and it is counted only while that owner has not reached a limit: the destructor of an object
-    of such a Program runs also when governed code releases it.
+  - The first entry into a Program that no sandbox governs (`first_entry`) is counted as ungoverned, so a governed count
+    never refuses it, and it is counted for the owner only while the owner has not reached its per-owner cap: the
+    destructor of an object of such a Program runs also when governed code releases it. A first entry runs on past the
+    per-owner cap (its Program's data is given once and released), so a chain of first entries of one owner is bounded
+    not by the per-owner cap but by the common cap number (256) of the owner's own passes.
     The other stores of its code made in a call of governed code are counted for the governed owner and can be refused.
   - A count that cannot be allocated refuses the store (not such a first entry). It never throws.
   - The cleanup of a thread resource can make one first entry into each Program of the resource that is not refused
@@ -136,10 +146,11 @@ another one has a bound of its own above it on the stack; both count the stores 
 | Store | Check | Refusal |
 |---|---|---|
 | a first entry into a Program (`ProgramThreadCountContextHelper::setOtherProgram()`, run-time entries) | `qore_release_first_entry_refused()`: only if the thread has no data in the Program (`qore_program_private::hasThreadVarData()`) | `PROGRAM-ERROR`; the code does not run; a destructor's object is freed without it (qore#7012) |
-| `save_thread_data()` | `qore_check_save_thread_data()` | `DESTRUCTOR-ERROR`; silent between the tasks of a pool worker |
+| `save_thread_data()` | `qore_check_save_thread_data()` | silent: the value is dropped, no exception (as on develop); a separate guard raises `DESTRUCTOR-ERROR` for a save made while a pool worker's cleared data is freed (qore#7265) |
 | Qore `set_thread_resource()`, `mark_thread_resources()`, `ConnectionPool::acquire()`, `DatasourcePool`, `ManagedDatasource` transaction start | `qore_check_set_thread_resource()` | `THREAD-RESOURCE-ERROR` |
 
-The exceptions name the limit that was reached (100 or 256 passes). The C++ function `set_thread_resource()` is never
+A refused first entry and a refused thread resource raise an exception that names the limit reached (100, 256 or 1024
+passes); a refused save of thread-local data is silent. The C++ function `set_thread_resource()` is never
 refused and never counted: a builtin lock that a handler takes after the limit is tracked, released in the next pass and
 reported (`LOCK-ERROR`), and its cleanup cannot store anything.
 

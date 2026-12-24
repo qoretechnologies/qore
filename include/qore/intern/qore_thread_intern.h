@@ -498,19 +498,29 @@ DLLLOCAL unsigned q_active_exception_count();
     that all Programs that a sandbox's code creates share one count), for any other Program the Program itself; code
     that governed code calls, or whose objects it releases, is counted for the innermost governed Program of the
     thread's calls (see qore_release_store_owner()).  The values of an owner that stored values in \c OWNER_PASSES
-    passes of the release are refused from then on, and the values of the governed owners together after \c
-    GOVERNED_PASSES passes.  The values of other owners are not: the code of one Program cannot make the release of the
-    values of another one fail.  The first entry of the thread into a Program that no sandbox governs is never refused
-    because of a governed count: the destructor of an object of that Program runs; the values that its code stores in a
-    call of governed code are counted for the governed owner and can be refused.
+    passes of the release are refused from then on; the values of the governed owners together, and those of the
+    owners that no sandbox governs together, are each refused after \c GOVERNED_PASSES and \c UNGOVERNED_PASSES passes
+    of the release, counting a pass once however many owners store in it.  An owner that has reached its own \c
+    OWNER_PASSES passes no longer adds to the common count of its kind, so that one owner cannot exhaust it alone; the
+    common count then bounds a release in which a new owner appears in each pass (a fresh unsandboxed %Program, for
+    example), while the owner itself is bounded by its own count.  The first entry of the thread into a %Program that
+    no sandbox governs is counted for that %Program (not for a sandbox whose code is on the stack) and refused at the
+    ungoverned common cap; a governed count never refuses such a first entry: the destructor of the object of that
+    %Program runs, and what its code then stores in a call of governed code is counted for the governed owner.  A
+    finite chain of more than \c UNGOVERNED_PASSES first entries of one owner in one release cannot be told from an
+    endless one and is refused as well (with \c PROGRAM-ERROR).
 
     Release loops nest (a Program deleted by a destructor that a release runs, for example): a value is counted by
     every bound of the thread's stack of bounds, once in each pass of each of them, and refused if one of them refuses
     it, so that a loop whose passes store their values in nested loops ends as well.
 
     What is guaranteed: the stores of the code that sandboxes govern are refused after at most \c GOVERNED_PASSES
-    passes of a release, and those of one Program that no sandbox governs after \c OWNER_PASSES passes; a release that
-    runs code of Programs that no sandbox governs takes as long as that code does.
+    passes of a release, and those of the code that no sandbox governs after at most \c UNGOVERNED_PASSES passes (one
+    %Program after \c OWNER_PASSES passes of its own, or, for its own first entries into Programs, \c UNGOVERNED_PASSES
+    of its own); a cleanup that a %Program calls (one that is not a loop owner, such as a direct call of
+    @ref Qore::throw_thread_resource_exceptions() "throw_thread_resource_exceptions()") is bounded per owner at \c
+    OWNER_PASSES passes but not by the common count of a kind of owner nor the ceiling.  \c RELEASE_PASS_CEILING
+    passes of the release of a loop owner is a safety ceiling against a bounding bug.
 
     The loop owners are the end of a thread (ThreadData), the release of a pool worker's data between two tasks and the
     deletion of a Program; a loop that runs outside of them (ex: throw_thread_resource_exceptions()) has a bound of its
@@ -538,6 +548,15 @@ public:
     static constexpr unsigned OWNER_PASSES = 100;
     //! the passes in which the code of the owners that a sandbox governs can store values together
     static constexpr unsigned GOVERNED_PASSES = 256;
+    //! the passes in which the code of the owners that no sandbox governs can store values together, in the release
+    //! of a loop owner; also the cap on the first entries of one owner into Programs (see refuses()): a fresh
+    //! unsandboxed Program made in each pass is a new owner each time that the per-owner cap never reaches, so this
+    //! common cap bounds them together (qore#9789)
+    static constexpr unsigned UNGOVERNED_PASSES = 256;
+    //! a safety ceiling on the passes of the release of a loop owner: far above the caps, so a release that is not
+    //! bounded (a bug) ends instead of looping for ever; it does not apply to a cleanup that a Program calls (which
+    //! is not bounded); the tests of qore#9751 use it to show that a release without the common bound would hang
+    static constexpr unsigned RELEASE_PASS_CEILING = 1024;
 
     DLLLOCAL explicit QoreReleaseBound(Kind kind = RB_LOOP) : kind(kind) {
     }
@@ -574,15 +593,6 @@ public:
         return rv;
     }
 
-    //! Returns true if thread-local data refused by the bound is dropped without an exception
-    DLLLOCAL bool silentSaveRefusal() const {
-        return kind == RB_TASK_CLEAR;
-    }
-
-    //! Returns the loop owner
-    DLLLOCAL Kind getKind() const {
-        return kind;
-    }
 
 private:
     friend class QoreReleaseBoundScope;
@@ -596,7 +606,11 @@ private:
     };
 
     //! Returns the limit by which this bound refuses a value of the owner \a key in its current pass, or 0
-    DLLLOCAL unsigned refuses(uint64_t key, bool governed) const;
+    /** @param first_entry true for the first entry of the thread into a Program: refused only by the common cap of
+        the owner's kind, after OWNER_PASSES passes it still runs (its Program's data is given once and released), but
+        the owner's own first entries are refused after the common cap number of its own passes
+    */
+    DLLLOCAL unsigned refuses(uint64_t key, bool governed, bool first_entry) const;
 
     //! Counts a value of the owner \a key in the current pass; may throw std::bad_alloc
     DLLLOCAL void count(uint64_t key, bool governed);
@@ -605,8 +619,15 @@ private:
     std::unordered_map<uint64_t, OwnerCount> counts;
     //! the current pass
     uint64_t pass = 1;
-    //! the passes in which governed owners stored values, counted for each owner
+    //! the passes in which governed owners that are under their per-owner cap stored values, counted once per pass
     unsigned governed_passes = 0;
+    //! the last pass counted in governed_passes (its own "counted in this pass already" mark)
+    uint64_t last_governed_pass = 0;
+    //! the passes in which owners that no sandbox governs and that are under their per-owner cap stored values,
+    //! counted once per pass (a loop owner only)
+    unsigned ungoverned_passes = 0;
+    //! the last pass counted in ungoverned_passes (its own "counted in this pass already" mark)
+    uint64_t last_ungoverned_pass = 0;
     //! true if an owner has used up its passes since the last call of takeLimitReached()
     bool limit_reached = false;
     //! the loop owner

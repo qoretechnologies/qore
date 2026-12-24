@@ -130,11 +130,10 @@ bool save_refused;
 class Renewer {
     destructor() {
         RenewingThrower value();
-        try {
-            save_thread_data("renewed", value);
-        } catch (hash<ExceptionInfo> ex) {
+        save_thread_data("renewed", value);
+        if (!get_thread_data("renewed")) {
             save_refused = True;
-            stderr.printf("+refused %s\n", ex.err);
+            stderr.printf("+refused\n");
         }
     }
 }
@@ -145,11 +144,9 @@ class DataRenewer {
         if (save_refused) {
             return;
         }
-        # held until the save is known to be refused: its destructor does nothing then
         DataRenewer value();
-        try {
-            save_thread_data("renewed", value);
-        } catch (hash<ExceptionInfo> ex) {
+        save_thread_data("renewed", value);
+        if (!get_thread_data("renewed")) {
             save_refused = True;
             stderr.printf("+refused\n");
         }

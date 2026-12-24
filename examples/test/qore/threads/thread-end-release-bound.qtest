@@ -16,11 +16,14 @@
 
 #! The values that code stores again each time that the values of an ending thread are released (qore#9751)
 /** Destructors can save new thread-local data and give top-level local variables new values, and thread resource
-    handlers can set new resources and marks, while the thread's values are released.  The release runs in passes, and
-    the code of a Program that stored new values in 100 passes is refused more: the release ends, with an exception for
-    each refusal.  A chain of values that
-    each store one value is released completely.  A builtin lock that a handler takes is not refused, also after the
-    limit: it is released and reported when the values are released, and no lock stays held.
+    handlers can set new resources, while the thread's values are released.  The release runs in passes; the code of a
+    Program that stored new values in too many passes of the release is refused more, so that the release ends.  A
+    refused save of thread-local data is dropped without an exception (as on develop); a refused thread resource or
+    first entry into a Program raises an exception.  The code of the Programs that no sandbox governs is refused
+    together after a common number of passes, so that a release in which a fresh Program stores in each pass ends as
+    well; a mark is never refused.  A chain of values that each store one value is released completely.  A builtin lock
+    that a handler takes is not refused, also after the limit: it is released and reported when the values are
+    released, and no lock stays held.
 
     Each case of thread-end-release-bound/cases.q runs in a process of its own, in each execution mode and as a
     qcc-compiled executable; the process ends normally, which waits for its threads, so no case waits for a time.
@@ -31,66 +34,82 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
         const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource while the thread's values are "
             "released: the limit of 100 passes of a release in which the code can store new values has been reached";
 
-        #! the exception of a refused mark
-        const MarkRefused = "THREAD-RESOURCE-ERROR: cannot mark thread resources while the thread's values are "
-            "released: the limit of 100 passes of a release in which the code can store new values has been reached";
-
         #! the exception of a refused first entry into a Program
         const EntryRefused = "PROGRAM-ERROR: the code of the Program cannot run while the thread's values are "
-            "released: the limit of 100 passes of a release in which the code can store new values has been reached";
+            "released: the limit of 256 passes of a release in which the code can store new values has been reached";
 
-        #! for each case: the events other than "+pass", in order, and the range of the number of "+pass" lines
+        #! for each case: the events other than "+pass", in order, and the exact number of "+pass" lines
         const Expected = {
-            "data-renews": {"events": ("+refused DESTRUCTOR-ERROR",), "passes": (2, 101)},
-            "chain": {"events": ("~A", "~B", "~C"), "passes": (0, 0)},
-            # each store is made in the deletion of a Program that the release runs: the outer release counts it too
-            "nested-delete": {"events": ("+refused DESTRUCTOR-ERROR",), "passes": (2, 101)},
+            # one owner saves a new value each pass: its save is refused silently after OWNER_PASSES (100) passes of
+            # its own, so the release ends without an exception (qore#9751, as on develop)
+            "data-renews": {"events": (), "passes": 101},
+            "chain": {"events": ("~A", "~B", "~C"), "passes": 0},
+            # each store is made in the deletion of a Program that the release runs: the outer release counts it too;
+            # the save is refused silently after the owner's 100 passes
+            "nested-delete": {"events": (), "passes": 101},
             # each pass releases the variable twice: its value, while the thread has its data in the Program (the new
-            # value needs no first entry), then with that data (the destructor makes a first entry, which is counted)
-            "local-renews": {"events": (EntryRefused,), "passes": (2, 201)},
-            "own-local-renews": {"events": (EntryRefused,), "passes": (2, 201)},
-            # the same in a Program that is deleted with the argument of a resource, or by the handler of a resource
-            "argument-renews": {"events": ("+handler called", EntryRefused), "passes": (2, 101)},
+            # value needs no first entry), then with that data (the destructor makes a first entry, which is counted);
+            # the first entries of the one owner are refused after UNGOVERNED_PASSES (256) of its own, so ~2*256 passes
+            "local-renews": {"events": (EntryRefused,), "passes": 513},
+            "own-local-renews": {"events": (EntryRefused,), "passes": 513},
+            # the same in a Program that is deleted with the argument of a resource, or by the handler of a resource:
+            # one first entry each pass, refused at 256
+            "argument-renews": {"events": ("+handler called", EntryRefused), "passes": 257},
             "argument-renews-function": {"events": ("+handler called", "+caught " + EntryRefused),
-                "passes": (2, 101)},
+                "passes": 257},
             # the resource is one of the deleted Program, which its cleanup can enter once more
-            "own-argument-renews": {"events": ("+handler called", EntryRefused), "passes": (2, 102)},
+            "own-argument-renews": {"events": ("+handler called", EntryRefused), "passes": 258},
             # the cleanup of an object runs in the Program of the class that it inherits the method from, an imported
             # class or a class of a module; the last one runs too, after the thread's data in this Program has been
-            # released
-            "inherited-cleanup": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": (2, 101)},
-            "inherited-module-cleanup": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": (2, 101)},
+            # released; the renewing resource is refused after the owner's 100 passes
+            "inherited-cleanup": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": 101},
+            "inherited-module-cleanup": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": 101},
             # the thread is one of a third Program: the last cleanup enters only the Program of the class (see
             # "inherited-cleanup-two-entries" for both Programs)
-            "inherited-cleanup-third-program": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": (2, 101)},
+            "inherited-cleanup-third-program": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": 101},
             # both Programs of the resource are entered again by its last cleanup
             "inherited-cleanup-two-entries": {"events": ("+entry object", "+entry class", "+cleaned by a destructor",
-                "+entry object", "+entry class", "+refused THREAD-RESOURCE-ERROR"), "passes": (101, 101)},
+                "+entry object", "+entry class", "+refused THREAD-RESOURCE-ERROR"), "passes": 101},
             "data-in-last-pass": {"events": ("+saved in the last pass", "+refused THREAD-RESOURCE-ERROR"),
-                "passes": (101, 101)},
-            "handler-renews": {"events": ("+handler called", EntryRefused), "passes": (2, 101)},
+                "passes": 101},
+            "handler-renews": {"events": ("+handler called", EntryRefused), "passes": 257},
             "handler-renews-function": {"events": ("+handler called", "+caught " + EntryRefused),
-                "passes": (2, 101)},
-            # the data and then the resources of a signal handler are released after each run of it, with one count: the
-            # routine of the resource runs once, and is refused
-            "signal-handler": {"events": ("+refused DESTRUCTOR-ERROR", ResourceRefused, "+next signal: none"),
-                "passes": (2, 102), "signals": True},
-            "two-resources": {"events": (ResourceRefused, ResourceRefused), "passes": (4, 202)},
+                "passes": 257},
+            # the data and then the resources of a signal handler are released after each run of it: the save is
+            # refused silently (no DESTRUCTOR-ERROR), the renewing resource is refused after 100 passes
+            "signal-handler": {"events": (ResourceRefused, "+next signal: none"),
+                "passes": 102, "signals": True},
+            "two-resources": {"events": (ResourceRefused, ResourceRefused), "passes": 202},
             # the lock errors are counted (see checkCases()): one for each lock that a handler left locked
-            "locks": {"events": (ResourceRefused, "+last free", "+pass lock free"), "passes": (2, 101), "locks": True},
+            "locks": {"events": (ResourceRefused, "+last free", "+pass lock free"), "passes": 101,
+                "locks": True},
             "locks-function": {"events": ("+refused THREAD-RESOURCE-ERROR", "+last free", "+pass lock free"),
-                "passes": (2, 101), "locks": True},
-            # each mark takes one pass: the resource set by the routine of the 101st one is refused
-            "marks-at-limit": {"events": (map "+other resource", xrange(100)), "passes": (100, 100)},
+                "passes": 101, "locks": True},
+            # each mark takes one pass: the resource set by the routine of the 101st one is refused (a mark itself is
+            # never refused, qore#9751)
+            "marks-at-limit": {"events": (map "+other resource", xrange(100)), "passes": 100},
             "marks-over-limit": {"events": (map "+other resource", xrange(100)) + ("+caught " + ResourceRefused,),
-                "passes": (101, 101)},
-            "mark-renews": {"events": (MarkRefused,), "passes": (2, 101)},
-            "call-async": {"events": ("+refused DESTRUCTOR-ERROR",), "passes": (2, 101)},
+                "passes": 101},
+            # a mark is never refused: the chain ends at the resource it also sets, refused after 100 passes
+            "mark-renews": {"events": (ResourceRefused,), "passes": 101},
+            "call-async": {"events": (), "passes": 101},
             # between two tasks of a pool worker, the data is cleared: a value saved while the values saved during the
             # clearing are freed is refused at once, before the limit of the passes is reached (qore#7265)
-            "thread-pool": {"events": ("+refused DESTRUCTOR-ERROR", "+next task: none"), "passes": (2, 2)},
-            # at the end of the process, the data of the main thread is released when the main Program is deleted
-            "main-thread": {"events": ("+refused DESTRUCTOR-ERROR",), "passes": (2, 101)},
+            "thread-pool": {"events": ("+refused DESTRUCTOR-ERROR", "+next task: none"), "passes": 2},
+            # at the end of the process, the data of the main thread is released when the main Program is deleted; the
+            # save is refused silently after the owner's 100 passes
+            "main-thread": {"events": (), "passes": 101},
+            # a fresh unsandboxed Program stores in each pass, so each store is a new owner that the per-owner cap (100)
+            # never reaches: without the common bound of the code that no sandbox governs the release would not end;
+            # it is refused together after UNGOVERNED_PASSES (256) passes (qore#9751, restores qore#9789).  The count
+            # is above the per-owner cap to show the common bound, not the per-owner one, ends it
+            "fresh-owner-thread-end": {"events": (), "passes": 257},
+            # the same at the end of the process, when the main Program is deleted
+            "fresh-owner-process-end": {"events": (), "passes": 257},
+            # between two tasks of a pool worker (and at stopWait()) the fresh-owner save is refused at once by the
+            # clearing-save guard (qore#7265), before the common bound is reached: the release ends after 2 passes
+            "fresh-owner-pool-task": {"events": ("+refused DESTRUCTOR-ERROR", "+next task: none"), "passes": 2},
+            "fresh-owner-stopwait": {"events": ("+refused DESTRUCTOR-ERROR",), "passes": 2},
         };
     }
 
@@ -154,8 +173,7 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             } else {
                 assertEq(i.value.events, events, name);
             }
-            assertTrue(passes >= i.value.passes[0] && passes <= i.value.passes[1],
-                sprintf("%s: %d passes, expected %d - %d", name, passes, i.value.passes[0], i.value.passes[1]));
+            assertEq(i.value.passes, passes, name + ": passes");
         }
     }
 }

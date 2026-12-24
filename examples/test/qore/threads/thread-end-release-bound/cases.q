@@ -19,6 +19,10 @@ class RenewState {
         #! the output of the destructors: a destructor that runs for the first time while the main Program is deleted
         #! cannot look the constant up
         File out = stderr;
+        #! the number of passes the fresh-owner chain has run, for its defensive bound (see FreshOwnerDefensiveBound):
+        #! so that the chain fails cleanly instead of running without end in a build whose common (ungoverned) release
+        #! bound was removed (qore#9751)
+        int chain_passes = 0;
     }
 }
 
@@ -53,6 +57,66 @@ class DataRenewer {
     }
 }
 
+#! a defensive bound on the fresh-owner chain: no correct run reaches it -- the common (ungoverned) release bound ends
+#! the chain at 257 passes (UNGOVERNED_PASSES + 1), far below this -- so reaching it means that bound did not fire
+#! (e.g. a build that removed it); the chain then stops and reports instead of running without end (qore#9751)
+const FreshOwnerDefensiveBound = 1000;
+
+#! saves a new object of its own class in the thread-local data through a fresh unsandboxed Program each pass, so that
+#! each store belongs to a new owner that the per-owner limit never reaches: without a common bound for the stores of
+#! code that no sandbox governs, the release of the thread's values would never end (qore#9751, restores qore#9789)
+class FreshOwnerRenewer {
+    private {
+        RenewState state;
+    }
+
+    constructor(RenewState state) {
+        self.state = state;
+    }
+
+    destructor() {
+        if (state.refused) {
+            return;
+        }
+        # a defensive bound so that this chain fails cleanly rather than running without end in a build whose common
+        # (ungoverned) release bound was removed: no correct run reaches it (the common bound ends the chain at 257
+        # passes), so reaching it means that bound did not fire -- stop and report loudly
+        if (++state.chain_passes > FreshOwnerDefensiveBound) {
+            state.out.printf("+defensive bound: the fresh-owner chain ran %d passes with no refused store "
+                "(the common release bound did not fire)\n", FreshOwnerDefensiveBound);
+            state.refused = True;
+            return;
+        }
+        state.out.printf("+pass\n");
+        # held here until the save is known to be refused, as in DataRenewer
+        FreshOwnerRenewer next(state);
+        # a fresh unsandboxed Program each pass: its code makes the store, so the store belongs to a new owner that the
+        # per-owner limit never reaches
+        Program q(PO_NEW_STYLE);
+        q.parse("sub store(auto v) { save_thread_data(\"fresh\", v); }", "fresh-owner");
+        bool threw = False;
+        try {
+            q.callFunction("store", next);
+        } catch (hash<ExceptionInfo> ex) {
+            # between two tasks of a pool worker the save throws instead of being dropped (the clearing-save guard,
+            # qore#7265): the fresh-owner-pool-task and fresh-owner-stopwait cases end here with a DESTRUCTOR-ERROR
+            threw = True;
+            state.refused = True;
+            state.out.printf("+refused %s\n", ex.err);
+        }
+        if (!threw && get_thread_data("fresh") != next) {
+            # the save call returned normally and threw nothing, yet the value just saved is not in the thread-local
+            # data: the fresh owner's store was refused SILENTLY once the common (ungoverned) bound was reached.  A
+            # refused save of thread-local data is dropped without an exception -- the P3 design, which matches
+            # develop -- because a save is not an entry that the running code asked the runtime to make, so its
+            # refusal raises nothing, unlike a first entry into a Program or the setting of a thread resource, which
+            # raise.  Assert the silent drop: the call did not throw, and it left no "fresh" value at all.
+            @assert(!exists get_thread_data("fresh"));
+            state.refused = True;
+        }
+    }
+}
+
 #! saves a new NestedOuter in the thread-local data when it is destroyed, in the deletion of a Program
 class NestedSaver {
     private {
@@ -71,6 +135,10 @@ class NestedSaver {
         NestedOuter next(state);
         try {
             save_thread_data("nested", next);
+            # the save is refused silently (qore#9751): detect it so the chain ends, as in DataRenewer
+            if (get_thread_data("nested") != next) {
+                state.refused = True;
+            }
         } catch (hash<ExceptionInfo> ex) {
             state.refused = True;
             stderr.printf("+refused %s\n", ex.err);
@@ -615,6 +683,26 @@ sub set() {
     },
     "main-thread": sub () {
         save_thread_data("renewed", new DataRenewer(new RenewState()));
+    },
+    "fresh-owner-thread-end": sub () {
+        background sub () {
+            save_thread_data("fresh", new FreshOwnerRenewer(new RenewState()));
+        }();
+    },
+    "fresh-owner-pool-task": sub () {
+        # one worker: the second task runs on the thread of the first, after the release of its data (qore#7398)
+        ThreadPool pool(1, 1, 1, 60s);
+        pool.submit(sub () { save_thread_data("fresh", new FreshOwnerRenewer(new RenewState())); });
+        pool.submit(sub () { stderr.printf("+next task: %s\n", exists get_thread_data("fresh") ? "data" : "none"); });
+        pool.stopWait();
+    },
+    "fresh-owner-stopwait": sub () {
+        ThreadPool pool(1, 1, 1, 60s);
+        pool.submit(sub () { save_thread_data("fresh", new FreshOwnerRenewer(new RenewState())); });
+        pool.stopWait();
+    },
+    "fresh-owner-process-end": sub () {
+        save_thread_data("fresh", new FreshOwnerRenewer(new RenewState()));
     },
 };
 

@@ -47,8 +47,8 @@ class ThreadEndReleaseOwnerTest inherits QUnit::Test {
                 "+next task: none"),
             # the destructor of an object of a Program without a manager runs, and its stores are counted for the
             # Program with a manager whose code releases the object
-            "governed-release": ("+governed refused: DESTRUCTOR-ERROR", "+host destructor runs",
-                "+host resource refused: THREAD-RESOURCE-ERROR", "+host data refused: DESTRUCTOR-ERROR"),
+            "governed-release": ("+governed refused silently", "+host destructor runs",
+                "+host resource refused: THREAD-RESOURCE-ERROR", "+host data saved"),
             # an object of a Program with a manager is the argument of a resource of the main Program: what its
             # destructor has the main Program store is counted for that Program, also when it runs the cleanup, and the
             # main Program still takes resources

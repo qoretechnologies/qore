@@ -41,6 +41,10 @@ class DataRenewer {
         DataRenewer next(state);
         try {
             save_thread_data(\"renewed\", next);
+            # the save is refused silently (qore#9751): detect it so the chain ends
+            if (get_thread_data(\"renewed\") != next) {
+                state.refused = True;
+            }
         } catch (hash<ExceptionInfo> ex) {
             state.refused = True;
             stderr.printf(\"+refused %s\\n\", ex.err);
@@ -61,6 +65,10 @@ class NestedSaver {
         NestedOuter next(state);
         try {
             save_thread_data(\"nested\", next);
+            # the save is refused silently (qore#9751): detect it so the chain ends
+            if (get_thread_data(\"nested\") != next) {
+                state.refused = True;
+            }
         } catch (hash<ExceptionInfo> ex) {
             state.refused = True;
             stderr.printf(\"+refused %s\\n\", ex.err);

@@ -528,12 +528,12 @@ save_thread_data(h);
     @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
     @ref thread_resources "thread resource" handlers that the release runs is released too, in passes, until no data
     is left; the code of a %Program that saved data, set thread resources or entered a %Program for the first time
-    in the thread in @ref thread_release_passes "100 passes" of the release cannot save more (this function raises
-    \c DESTRUCTOR-ERROR; since %Qore 3.0)
+    in the thread in @ref thread_release_passes "100 passes" of the release cannot save more (without an exception;
+    since %Qore 3.0)
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
-    are freed, or while the thread releases its values and the code of the calling %Program has used up its
-    passes of the release (see @ref thread_release_passes; without an exception at the end of a task of a thread pool)
+    are freed, so that the release ends (see @ref thread_release_passes); a save that the code of a %Program makes
+    after it has used up its passes of the release is refused silently, without an exception
 
     @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
         process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
@@ -582,13 +582,13 @@ save_thread_data("key1", value);
     @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
     @ref thread_resources "thread resource" handlers that the release runs is released too, in passes, until no data
     is left; the code of a %Program that saved data, set thread resources or entered a %Program for the first time
-    in the thread in @ref thread_release_passes "100 passes" of the release cannot save more (this function raises
-    \c DESTRUCTOR-ERROR; since %Qore 3.0)
+    in the thread in @ref thread_release_passes "100 passes" of the release cannot save more (without an exception;
+    since %Qore 3.0)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
-    are freed, or while the thread releases its values and the code of the calling %Program has used up its
-    passes of the release (see @ref thread_release_passes; without an exception at the end of a task of a thread pool)
+    are freed, so that the release ends (see @ref thread_release_passes); a save that the code of a %Program makes
+    after it has used up its passes of the release is refused silently, without an exception
 
     @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
         process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
@@ -1157,15 +1157,11 @@ try {
     - throw_thread_resource_exceptions_to_mark()
     - @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource"
 
-    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program has used
-    up its passes of the release (see @ref thread_release_passes)
-
     @since %Qore 0.8.4
  */
 nothing mark_thread_resources() [dom=THREAD_CONTROL] {
-    if (qore_check_set_thread_resource(xsink, "mark thread resources")) {
-        return QoreValue();
-    }
+    // a mark stores no value and releases nothing, so it is never refused while the thread's values are released
+    // (qore#9751): a chain that renews a mark is bounded by the resource that it also sets
     mark_thread_resources();
 }
 

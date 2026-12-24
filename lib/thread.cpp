@@ -5730,18 +5730,47 @@ static uint64_t qore_release_store_owner(const ThreadData* td, const QoreProgram
     return qore_release_owner_key(pgm, governed);
 }
 
-unsigned QoreReleaseBound::refuses(uint64_t key, bool governed) const {
+unsigned QoreReleaseBound::refuses(uint64_t key, bool governed, bool first_entry) const {
     std::unordered_map<uint64_t, OwnerCount>::const_iterator i = counts.find(key);
-    if (i != counts.end()) {
-        // counted in this pass already
-        if (i->second.last_pass == pass) {
-            return 0;
-        }
-        if (i->second.passes >= OWNER_PASSES) {
-            return OWNER_PASSES;
+    // the cap on the passes in which this owner can store a value of this kind: a first entry has the common cap (its
+    // Program's data is given once and released, so an owner that enters many Programs is bounded by the common cap
+    // below, and a chain of first entries of one owner ends after that many of its own passes, qore#9751 gap 2b); a
+    // regular store (a saved value or a thread resource) has the per-owner cap
+    const unsigned own_cap = first_entry ? (governed ? GOVERNED_PASSES : UNGOVERNED_PASSES) : OWNER_PASSES;
+    // an owner stores at most one counted value per pass: a store counted in this pass already is free, but only while
+    // the owner is within this store's cap.  A first entry has a higher cap than a regular store, so it can be counted
+    // in a pass past OWNER_PASSES; a regular store of that same pass must still be refused, or a first entry that
+    // re-enters a Program (the release of the thread's data in its last pass) would let the owner store once too often
+    // past its per-owner cap (qore#9751)
+    if (i != counts.end() && i->second.last_pass == pass) {
+        return i->second.passes <= own_cap ? 0 : own_cap;
+    }
+    // the common cap of the owner's kind and the safety ceiling bound a loop owner (the end of a thread, a pool
+    // worker's release between tasks, a Program's deletion); a cleanup that a Program calls (RB_LOOP) is bounded only
+    // per owner: its code runs as long as the Program's does, and the code of one Program in it cannot make the
+    // release of another Program's values fail (qore#9751)
+    if (kind != RB_LOOP) {
+        // the common cap refuses any store of a new pass, a first entry included (a store counted for a Program that
+        // no sandbox governs is counted as ungoverned, so a governed count never refuses it; see storeRefused(),
+        // qore#9751 gap 1)
+        if (governed) {
+            if (governed_passes >= GOVERNED_PASSES) {
+                return GOVERNED_PASSES;
+            }
+        } else if (ungoverned_passes >= UNGOVERNED_PASSES) {
+            return UNGOVERNED_PASSES;
         }
     }
-    return governed && governed_passes >= GOVERNED_PASSES ? GOVERNED_PASSES : 0;
+    // the per-owner cap: a store in a new pass is refused after own_cap passes of the owner (a first entry runs on past
+    // OWNER_PASSES, bounded by its own cap above, as its Program's data is given once and released)
+    if (i != counts.end() && i->second.passes >= own_cap) {
+        return own_cap;
+    }
+    // backstop: a release of a loop owner that runs far past the common cap is a bounding bug; refuse so that it ends
+    if (kind != RB_LOOP && pass > RELEASE_PASS_CEILING) {
+        return RELEASE_PASS_CEILING;
+    }
+    return 0;
 }
 
 void QoreReleaseBound::count(uint64_t key, bool governed) {
@@ -5749,41 +5778,59 @@ void QoreReleaseBound::count(uint64_t key, bool governed) {
     if (c.last_pass == pass) {
         return;
     }
-    // each of these limits is reached once
-    if (governed && ++governed_passes == GOVERNED_PASSES) {
-        limit_reached = true;
-    }
+    c.last_pass = pass;
+    // each limit is reached once (reported by takeLimitReached())
     if (++c.passes == OWNER_PASSES) {
         limit_reached = true;
     }
-    c.last_pass = pass;
+    // an owner adds to the common count of its kind, once per pass, only while it is under its per-owner cap: so one
+    // owner cannot exhaust the common cap alone (an owner past the cap is bounded by its own first-entry cap), while a
+    // release in which a new owner appears in each pass is bounded by the common cap (qore#9751 gap 2a, 2b); a cleanup
+    // that a Program calls (RB_LOOP) has no common count
+    if (kind != RB_LOOP && c.passes <= OWNER_PASSES) {
+        if (governed) {
+            if (last_governed_pass != pass) {
+                last_governed_pass = pass;
+                if (++governed_passes == GOVERNED_PASSES) {
+                    limit_reached = true;
+                }
+            }
+        } else if (last_ungoverned_pass != pass) {
+            last_ungoverned_pass = pass;
+            if (++ungoverned_passes == UNGOVERNED_PASSES) {
+                limit_reached = true;
+            }
+        }
+    }
 }
 
 unsigned QoreReleaseBound::storeRefused(const QoreProgram* pgm, bool first_entry) noexcept {
     bool governed;
-    uint64_t key = qore_release_store_owner(thread_data.get(), pgm, governed);
-    // the first entry into a Program that no sandbox governs is never refused because of a governed count: the
-    // destructor of an object of that Program runs; what its code stores is counted for the governed owner then
-    bool may_refuse = !(first_entry && governed && !qore_program_private::isSandboxed(pgm));
-    // every bound of the thread counts the value: a loop whose passes store their values in a nested loop (a Program
-    // deleted by a destructor) counts them, once in each of its own passes
-    if (may_refuse) {
-        for (const QoreReleaseBound* b = this; b; b = b->prev) {
-            if (unsigned limit = b->refuses(key, governed)) {
-                return limit;
-            }
+    uint64_t key;
+    if (first_entry && !qore_program_private::isSandboxed(pgm)) {
+        // a first entry into a Program that no sandbox governs is counted for that Program and refused at the
+        // ungoverned common cap, also while a sandbox's code is on the stack: a governed count never refuses it, so
+        // the destructor of its object runs; what its code then stores in a call of governed code is counted for the
+        // governed owner (qore#9751 gap 1)
+        key = qore_release_owner_key(pgm, governed);
+    } else {
+        key = qore_release_store_owner(thread_data.get(), pgm, governed);
+    }
+    // every bound of the thread refuses the value if its own count is used up: a loop whose passes store their values
+    // in a nested loop (a Program deleted by a destructor) is bounded by each of them (qore#9751)
+    for (const QoreReleaseBound* b = this; b; b = b->prev) {
+        if (unsigned limit = b->refuses(key, governed, first_entry)) {
+            return limit;
         }
     }
+    // not refused by any bound: counted in each of them, once in each of their current passes
     try {
         for (QoreReleaseBound* b = this; b; b = b->prev) {
-            // a first entry is counted only while its owner can still store values
-            if (may_refuse || !b->refuses(key, governed)) {
-                b->count(key, governed);
-            }
+            b->count(key, governed);
         }
     } catch (std::bad_alloc&) {
-        // the value cannot be counted
-        return may_refuse ? OWNER_PASSES : 0;
+        // the value cannot be counted: it is refused, so that the release ends (qore#9751)
+        return governed ? GOVERNED_PASSES : UNGOVERNED_PASSES;
     }
     return 0;
 }
@@ -6097,21 +6144,13 @@ void QoreProgramDeletionBudgetScope::attachFor(ThreadData* td, const QoreSandbox
     qore_sandbox_budgets_deref(l);
 }
 
-int qore_check_save_thread_data(ExceptionSink* xsink) {
+int qore_check_save_thread_data(ExceptionSink*) {
     ThreadData* td = thread_data.get();
     QoreReleaseBound* b = td ? td->release_bound : nullptr;
-    unsigned limit = b ? b->storeRefused(td->current_pgm) : 0;
-    if (!limit) {
-        return 0;
-    }
-    // no data of a task reaches the next task of a pool worker (qore#7398); a caller without an exception sink gets
-    // the refusal without an exception
-    if (b->silentSaveRefusal() || !xsink) {
-        return 1;
-    }
-    xsink->raiseException("DESTRUCTOR-ERROR", "cannot save thread-local data while the thread's values are released: "
-        "the limit of %u passes of a release in which the code can store new values has been reached", limit);
-    return -1;
+    // a save of thread-local data that the bound refuses is silent, as on develop: the data is not saved (the caller
+    // gets a null hash) and the rest of the destructor runs; the release ends because the value is not stored, and no
+    // data of a task reaches the next task of a pool worker either (qore#7398, qore#9751)
+    return b && b->storeRefused(td->current_pgm) ? 1 : 0;
 }
 
 int qore_check_set_thread_resource(ExceptionSink* xsink, const char* what) {

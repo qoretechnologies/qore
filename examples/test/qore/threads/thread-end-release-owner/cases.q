@@ -104,11 +104,11 @@ class Renewer {
             return;
         }
         Renewer next(remove host);
-        try {
-            save_thread_data(\"r\", next);
-        } catch (hash<ExceptionInfo> ex) {
+        save_thread_data(\"r\", next);
+        # the save is refused silently (qore#9751): detect it to release the host object and stop
+        if (get_thread_data(\"r\") != next) {
             stop = True;
-            stderr.printf(\"+governed refused: %s\\n\", ex.err);
+            stderr.printf(\"+governed refused silently\\n\");
             next.releaseHost();
         }
     }

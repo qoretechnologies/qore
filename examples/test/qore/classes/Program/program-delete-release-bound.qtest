@@ -16,9 +16,11 @@
 
 #! The deletion of a Program whose code stores new values each time that its values are released ends (qore#9751)
 /** The code that the deletion runs can give a top-level local variable a new value, set a thread resource again and
-    save new thread-local data in the Program's family.  The deletion releases the values in passes, and
-    the code of the Program cannot store new values after 100 of them: the deletion ends with the exception of the
-    refusal, and the host goes on.
+    save new thread-local data in the Program's family.  The deletion releases the values in passes; a first entry
+    into the code is refused after the common limit of 256 passes (with a \c PROGRAM-ERROR exception), a renewing
+    thread resource after the owner's limit of 100 passes (with a \c THREAD-RESOURCE-ERROR exception), and a save of
+    new thread-local data silently (the chain detects the refused save and ends).  The deletion then ends and the
+    host goes on.
 
     Each case of program-delete-release-bound/cases.q runs in a process of its own, in each execution mode and as a
     qcc-compiled executable.
@@ -27,7 +29,7 @@ class ProgramDeleteReleaseBoundTest inherits QUnit::Test {
     public {
         #! the exception of a refused first entry into a Program
         const EntryRefused = "+delete: PROGRAM-ERROR: the code of the Program cannot run while the thread's values are "
-            "released: the limit of 100 passes of a release in which the code can store new values has been reached";
+            "released: the limit of 256 passes of a release in which the code can store new values has been reached";
 
         #! the exception of a refused thread resource
         const ResourceRefused = "+delete: THREAD-RESOURCE-ERROR: cannot set a thread resource while the thread's "
@@ -37,20 +39,24 @@ class ProgramDeleteReleaseBoundTest inherits QUnit::Test {
         #! the events of the host after each case
         const HostGoesOn = ("+other ok", "+host goes on");
 
-        #! for each case: the events other than "+pass", in order, and the range of the number of "+pass" lines
+        #! for each case: the events other than "+pass", in order, and the exact number of "+pass" lines
         const Expected = {
-            # the first value is released while the thread has its data in the Program: its destructor makes no first
-            # entry; those of the values that follow do, and are counted
-            "local-renews": {"events": (EntryRefused,) + HostGoesOn, "passes": (2, 101)},
-            # the deletion of the inner Program runs in the deletion of the outer one, with a bound of its own
-            "nested": {"events": (EntryRefused,) + HostGoesOn, "passes": (2, 101)},
-            "resource-renews": {"events": (ResourceRefused,) + HostGoesOn, "passes": (2, 101)},
-            "data-renews": {"events": ("+refused DESTRUCTOR-ERROR", "+deleted") + HostGoesOn, "passes": (2, 101)},
+            # each pass makes a first entry into the (unsandboxed) Program to run a destructor that renews a top-level
+            # local; the first entries are refused after the common limit of 256 passes
+            "local-renews": {"events": (EntryRefused,) + HostGoesOn, "passes": 257},
+            # the deletion of the inner Program runs in the deletion of the outer one; its first entries are counted
+            # against the same common limit
+            "nested": {"events": (EntryRefused,) + HostGoesOn, "passes": 257},
+            # a renewing thread resource is refused after the owner's limit of 100 passes
+            "resource-renews": {"events": (ResourceRefused,) + HostGoesOn, "passes": 101},
+            # the save that renews the data is refused silently after the owner's 100 passes (qore#9751): the chain
+            # detects the refused save and the deletion finishes
+            "data-renews": {"events": ("+deleted",) + HostGoesOn, "passes": 101},
             # the same with the data of a Program that shares the data of the Program deleted
-            "family-data-renews": {"events": ("+refused DESTRUCTOR-ERROR", "+deleted", "+deleted") + HostGoesOn,
-                "passes": (2, 101)},
-            # each store is made in the deletion of another Program that the deletion runs: both count it
-            "nested-delete": {"events": ("+refused DESTRUCTOR-ERROR", "+deleted") + HostGoesOn, "passes": (2, 101)},
+            "family-data-renews": {"events": ("+deleted", "+deleted") + HostGoesOn, "passes": 101},
+            # each store is made in the deletion of another Program that the deletion runs, saved silently and refused
+            # after the owner's 100 passes
+            "nested-delete": {"events": ("+deleted",) + HostGoesOn, "passes": 101},
         };
     }
 
@@ -98,8 +104,7 @@ class ProgramDeleteReleaseBoundTest inherits QUnit::Test {
             int passes = (select lines, $1 == "+pass").size();
             list<string> events = (select lines, $1 != "+pass") ?? ();
             assertEq(i.value.events, events, name);
-            assertTrue(passes >= i.value.passes[0] && passes <= i.value.passes[1],
-                sprintf("%s: %d passes, expected %d - %d", name, passes, i.value.passes[0], i.value.passes[1]));
+            assertEq(i.value.passes, passes, name + ": passes");
         }
     }
 }

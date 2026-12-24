@@ -367,10 +367,14 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     transaction, acquire a pooled connection, or enter a %Program for the first time in the thread (which gives the
     thread new data in that %Program).  The release therefore runs in passes: each pass releases what was stored
     before it started, and the next pass what was stored meanwhile.  The code of one %Program can store new values in
-    100 passes of one release; after that, its stores are refused, with an exception that names the number of passes.
+    100 passes of one release; after that, its stores are refused: a thread resource or a first entry with an
+    exception that names the number of passes, a save of thread-local data silently.
     The %Program objects with the same @ref Qore::SandboxManager "SandboxManager" are counted together, with the code
     that they call and the %Program objects that they create, also with one of their own; all %Program objects with a
-    @ref Qore::SandboxManager "SandboxManager" can store new values in 256 passes of one release together.  When a
+    @ref Qore::SandboxManager "SandboxManager" can store new values in 256 passes of one release together; a first
+    entry into a %Program that no sandbox governs is bounded the same way, all such first entries sharing a limit
+    of 256 passes of one release, and no release of a thread, a signal handler or a %Program deletion stores new
+    values in more than 1024 passes in all.  When a
     release runs another release (a destructor that deletes a %Program, for example), each of them counts the stores.
     The passes are counted over all marks of thread resources that a release cleans up and over the cleanup functions
     that its code calls.  The stores that are refused are:
@@ -381,9 +385,9 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       @ref Qore::SQL::SQLStatement "SQLStatement" objects that use a database connection, unless the thread holds the
       resource or the connection already; statements and connections can still be closed, and a lock (such as a
       @ref Qore::Thread::Mutex "Mutex") can still be acquired: it is released with the other resources
-    - @ref Qore::save_thread_data() "save_thread_data()" raises a \c DESTRUCTOR-ERROR exception; between two tasks of
-      a thread pool, it saves nothing, without an exception, but while the values saved during the clearing of the data
-      are freed, it raises a \c DESTRUCTOR-ERROR exception as well
+    - @ref Qore::save_thread_data() "save_thread_data()" saves nothing, without an exception; while the values saved
+      during the clearing of the data are freed (between two tasks of a thread pool, for example), it raises a
+      \c DESTRUCTOR-ERROR exception, so that the clearing ends
     - a call into the %Program that would enter it for the first time in the thread raises a \c PROGRAM-ERROR
       exception, and its code does not run; the object of a destructor that is not run is freed without it, as for a
       deleted %Program; the cleanup routine of a resource that is set still runs, unless its %Program has

@@ -34,10 +34,6 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
         const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource while the thread's values are "
             "released: the limit of 100 passes of a release in which the code can store new values has been reached";
 
-        #! the exception for a destructor whose code would enter its Program again for the first time in the thread
-        const EntryRefused = "PROGRAM-ERROR: the code of the Program cannot run while the thread's values are "
-            "released: the limit of 100 passes of a release in which the code can store new values has been reached";
-
         #! the exception for a lock that the thread held at its end
         const LockReleased = "LOCK-ERROR: TID <n> terminated while holding a Mutex lock; the lock will be "
             "automatically released";
@@ -166,10 +162,8 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
             # the handler takes the lock, which is released, until it is refused; the last lock is released too
             "lock-renews": (map LockReleased, xrange(Rounds)) + (ResourceRefused, LockReleased),
             "data-renews": (
-                # the value of the last exception is destroyed after the thread's data in the Program has been released:
-                # its destructor, which would save data again, is refused the entry and does not run
                 "CODE: data-renews",
-                EntryRefused,
+                "+refused",
             ),
             "nested-resources": (
                 "RESOURCE: outer resource",
