@@ -160,6 +160,16 @@ applies there (`qore_get_kept_build_policy_ref()`) and applies it in each of its
 owner, and are made only to addresses that the calling code may connect to.  The candidates that a race of protocols
 starts later, on a callback worker, are made in such a capability of the race (`raceStep()`).
 
+A build of module code has no caller (`getCallerProgramId()` gives nothing), so a client that library code makes in it
+would have no owner, and `HttpClientConnectionManager` would refuse code that it is lent to.  The library therefore
+says who the owner is: `HttpClientOwnerIdentity` takes the ID of the Program that creates an object, and
+`HttpClientOwnerScope`, which only library code in a build can create, gives it to the clients that are made while the
+scope exists (qore#9899).  Without a scope, the owner is `HttpClientOwnerIdentity::TrustedOwnerId`, which no caller is.
+Classes that make a client (or a model) for the first request and keep it inherit `RestClientIo::AbstractOwnedObjects`,
+which does both: `makeOwned()` runs in a build for the creator of the object, with the policy of the caller.  Without
+it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not
+created per object: one that is created in a build with a kept policy would keep the policy of the first caller.
+
 The memory that the build's own code allocates is shared state, charged to no caller (`QoreTrustedBuildChargeHelper`,
 `QoreSandboxBudgetStack::suspendCharge()`): storage keeps the charge it was created with, so a charged build would bill
 the first caller for as long as the state lives, and for its later growth by any caller. It is charged to the sandbox of

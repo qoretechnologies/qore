@@ -38,7 +38,7 @@ public namespace QoreRagUtils {
       underlying ONNX session; set its \c content_identity key to make
       @ref getContentIdentity() report the content actually loaded
 */
-public class LocalOnnxReranker inherits AbstractReranker {
+public class LocalOnnxReranker inherits AbstractReranker, RestClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<RerankerConfig> config;
@@ -128,23 +128,29 @@ public class LocalOnnxReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!reranker) {
-                hash<QoreTokenizerUtils::RerankerConfig> cfg = <QoreTokenizerUtils::RerankerConfig>{
-                    "mode": "onnx",
-                    "model_path": config.model_path,
-                    "tokenizer_config": config.options.tokenizer_config,
-                };
-                if (config.options.max_length) {
-                    cfg.max_length = config.options.max_length;
-                }
-                if (config.options.activation.val()) {
-                    cfg.activation = config.options.activation;
-                }
-                if (config.options.session_config) {
-                    cfg.session_config = config.options.session_config;
-                }
-                reranker = new QoreTokenizerUtils::CrossEncoderReranker(cfg);
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("reranker");
             }
         }
+    }
+
+    #! Makes the reranker; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        hash<QoreTokenizerUtils::RerankerConfig> cfg = <QoreTokenizerUtils::RerankerConfig>{
+            "mode": "onnx",
+            "model_path": config.model_path,
+            "tokenizer_config": config.options.tokenizer_config,
+        };
+        if (config.options.max_length) {
+            cfg.max_length = config.options.max_length;
+        }
+        if (config.options.activation.val()) {
+            cfg.activation = config.options.activation;
+        }
+        if (config.options.session_config) {
+            cfg.session_config = config.options.session_config;
+        }
+        reranker = new QoreTokenizerUtils::CrossEncoderReranker(cfg);
     }
 }
 }

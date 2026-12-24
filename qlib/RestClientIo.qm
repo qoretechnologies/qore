@@ -268,6 +268,12 @@ resp = rc.restGet("/api/data");
       logger, also when the client is used in the view of another client of the same validator, and not those of the
       other client (requires RestSchemaValidator 2.12;
       <a href="https://github.com/qoretechnologies/qore/issues/9730">issue 9730</a>)
+    - added @ref RestClientIo::AbstractOwnedObjects "AbstractOwnedObjects", the base class of classes that make an
+      object for the first request and keep it, for the owner instead of the first caller
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - code that was lent a client with CA certificate locations (\c ssl_ca_file, \c ssl_ca_path) can open its
+      connections
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection restclientio_v1_13 Version 1.13
     - @ref RestClientIo::RestClientIo::setLogger() "RestClientIo::setLogger()" accepts the logger that trusted code
@@ -490,6 +496,130 @@ thread_local *hash<auto> rest_io_copy_mgr;
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
+#! Base class of classes that make an object for the first request and keep it, such as a REST client
+/** An object belongs to the code that makes it: if that code is sandboxed and is stopped by force, the object is
+    unusable from then on, for everybody.  An object that its owner lends to sandboxed code must therefore not make
+    what it keeps for the caller that needs it first (qore#9899).
+
+    A class that inherits this class makes what it keeps in @ref makeOwned() and calls @ref makeForOwner() where it is
+    needed: @ref makeOwned() then runs as code of the owner, the code that created the object, whoever makes the
+    request.
+    - The caller gains no rights by it: a client has the configuration of its owner, the network and filesystem policy
+      of the caller applies in @ref makeOwned(), and each connection of the client is made only if the code that sends
+      the request may connect to the server.  If @ref makeOwned() fails, the next request calls it again
+    - An object that is made in a trusted build
+      (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), as a shared
+      object is, belongs to trusted code as well
+    - If the owner is sandboxed itself (also in a trusted sandbox), or acts for sandboxed code when it creates the
+      object, @ref makeOwned() runs as code of the caller
+    - A copy that sandboxed code makes of the object is the object of that code
+    - Only a sandbox (@ref Qore::SandboxManager "SandboxManager") is a security boundary here: parse options alone, such
+      as \c PO_NO_FILESYSTEM, do not limit what is read in @ref makeOwned()
+
+    @par Example:
+    @code{.py}
+class MyService inherits RestClientIo::AbstractOwnedObjects {
+    private {
+        *RestClientIo::RestClientIo rest;
+        Mutex rest_mutex();
+        hash<auto> opts;
+    }
+
+    constructor(hash<auto> opts) {
+        self.opts = opts;
+    }
+
+    auto get(string path) {
+        {
+            AutoLock al(rest_mutex);
+            if (!rest) {
+                makeForOwner("rest");
+            }
+        }
+        return rest.restGet(path).body;
+    }
+
+    private nothing makeOwned(string what) {
+        rest = new RestClientIo::RestClientIo(opts);
+    }
+}
+    @endcode
+
+    @since RestClientIo 1.14
+*/
+public class AbstractOwnedObjects {
+    private:internal {
+        #! Runs makeOwned() of an object as library code, with the network and filesystem policy of the caller
+        /** Created when the module is initialized: a call that is created in such a call keeps the policy of its
+            caller.  Nothing if the module was initialized by code that cannot create it
+        */
+        static *code owner_call = AbstractOwnedObjects::initOwnerCall();
+
+        #! The code that created this object, or nothing if what this object makes belongs to its caller
+        /** Set only by this class; an object that is deserialized has none
+        */
+        transient *HttpClientIo::HttpClientOwnerIdentity owner = AbstractOwnedObjects::getOwner();
+    }
+
+    #! Creates the object; the calling code is its owner
+    constructor() {
+    }
+
+    #! The code that makes the copy is its owner
+    copy(AbstractOwnedObjects other) {
+        owner = AbstractOwnedObjects::getOwner();
+    }
+
+    #! Makes an object that this object keeps, as code of the owner of this object
+    /** The caller must hold the lock that protects the member
+
+        @param what the name of the object to make, for @ref makeOwned()
+
+        Exceptions of @ref makeOwned() are given to the caller
+    */
+    private nothing makeForOwner(string what) {
+        if (owner && owner_call) {
+            AbstractOwnedObjects::owner_call(self, what);
+        } else {
+            makeOwned(what);
+        }
+    }
+
+    #! Makes an object that this object keeps, and stores it in this object
+    /** Called by @ref makeForOwner()
+
+        @param what the name given to @ref makeForOwner()
+    */
+    private abstract nothing makeOwned(string what);
+
+    #! Returns the identity of the calling code, or nothing if it is sandboxed, serves sandboxed code or is not known
+    private:internal static *HttpClientIo::HttpClientOwnerIdentity getOwner() {
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        HttpClientIo::HttpClientOwnerIdentity rv();
+        return exists rv.getProgramId() ? rv : NOTHING;
+    }
+
+    #! Creates the call; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initOwnerCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \AbstractOwnedObjects::makeOwnedIntern(), True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs as library code, for the owner of the object
+    private:internal static nothing makeOwnedIntern(AbstractOwnedObjects obj, string what) {
+        HttpClientIo::HttpClientOwnerScope scope(obj.owner);
+        obj.makeOwned(what);
+    }
+}
+
     #! Shared lifetime owner for an internally created connection manager
     /** The manager can retain internal event resources that defer its own destructor, so a
         separate owner closes it deterministically when the last related
@@ -2186,7 +2316,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             } else {
                 # the manager is the creator's, also for restricted code that was lent the client or its connection
                 # (qore#7262)
-                creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url, {"proxy": opts.proxy});
+                creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url,
+                    opts{"proxy", "ssl_ca_file", "ssl_ca_path"});
                 # created directly by the client, which owns the manager: the owner of the client owns it too
                 hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = getConnectionManagerOptions(opts,
                     credentials);
@@ -2212,7 +2343,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             # the options and the tokens are the creator's: of the host for a client that the connection of the host
             # created for code that was lent it (qore#7861)
-            owner_pgm_id = creator_proof ? creator_proof.getOwnerProgramId() : SandboxManager::getCallerProgramId();
+            owner_pgm_id = creator_proof
+                ? creator_proof.getOwnerProgramId()
+                : HttpClientIo::HttpClientOwnerIdentity::getCurrentProgramId();
 
             # the mask of the client that the client is derived from, before the first request (qore#8810): with the
             # manager that the client created, it is registered when the manager is created (see below)

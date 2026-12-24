@@ -366,6 +366,12 @@ if (state == HttpClientConnectionState::Draining) {
       @ref HttpClientIo::HttpClientConnection::getConnectionInfo() "HttpClientConnection::getConnectionInfo()" and
       in the debug log of the manager; the errors that the callers get are unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a client that trusted code makes in a trusted build has an owner, so that code that it is lent to can use it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - added @ref HttpClientIo::HttpClientOwnerIdentity "HttpClientOwnerIdentity" and @ref
+      HttpClientIo::HttpClientOwnerScope "HttpClientOwnerScope", with which library code makes a client for the owner
+      of an object
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection httpclientio_v1_15 Version 1.15
     - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in

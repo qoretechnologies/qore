@@ -50,7 +50,7 @@ public namespace QoreRagUtils {
 }
     @endcode
 */
-public class HttpGatewayReranker inherits AbstractReranker {
+public class HttpGatewayReranker inherits AbstractReranker, RestClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<RerankerConfig> config;
@@ -220,18 +220,24 @@ public class HttpGatewayReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                # the TLS client options of the options, with the client certificate (qore#9124); the server's TLS
-                # certificate and host name are verified unless they opt out
-                # the URL is read in at least the mode of the code that created the reranker, also when other code
-                # sends the first request
-                rest_client = call_with_url_parse_mode_floor(creator_url_mode, RestClientIo::RestClientIo sub () {
-                    return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
-                        "url": config.url,
-                        "data": "json",
-                    } + HttpClientIo::http_client_tls_client_options(config.options)));
-                });
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("rest_client");
             }
         }
+    }
+
+    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        # the TLS client options of the options, with the client certificate (qore#9124); the server's TLS
+        # certificate and host name are verified unless they opt out
+        # the URL is read in at least the mode of the code that created the reranker, also when other code
+        # sends the first request
+        rest_client = call_with_url_parse_mode_floor(creator_url_mode, RestClientIo::RestClientIo sub () {
+            return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
+                "url": config.url,
+                "data": "json",
+            } + HttpClientIo::http_client_tls_client_options(config.options)));
+        });
     }
 }
 }

@@ -27,7 +27,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.14
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.14
 %requires HttpClientIo >= 1.10
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
@@ -37,7 +37,7 @@
 %requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -197,6 +197,11 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_6 UnstructuredRestClient v1.6
+    - what \c UnstructuredChunker makes for the first request belongs to the code that created the object, so that an
+      object that was lent to sandboxed code keeps working after that code was stopped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection UnstructuredRestClientv1_5 UnstructuredRestClient v1.5
     - the origin of the Transform API URL is the origin of the reading of @ref Qore::parse_url() "parse_url()", which
@@ -2212,7 +2217,7 @@ public namespace QoreRagUtils {
     metadata carries the Title text (if any) under \c section and the
     list of constituent element types under \c element_types.
 */
-public class UnstructuredChunker inherits AbstractChunker {
+public class UnstructuredChunker inherits AbstractChunker, RestClientIo::AbstractOwnedObjects {
     public {
         #! Default Unstructured URL
         const DefaultUrl = UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl;
@@ -2328,6 +2333,12 @@ public class UnstructuredChunker inherits AbstractChunker {
         if (rest_client) {
             return;
         }
+        # made for the owner of this object, not for the caller that needs it first (qore#9899)
+        makeForOwner("rest_client");
+    }
+
+    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
         hash<auto!> opts = {
             "url": config.options.url ?? DefaultUrl,
             "apikey": config.options.api_key,

@@ -622,6 +622,7 @@ gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwn
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkLeaseCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkPinCaller
+gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::constructor  # the owner of the manager (qore#9899)
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::host_owned  # whether a sandbox governs the creator of a manager (qore#9806)
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::isStateCaller
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAsyncRaceStepHook
@@ -632,6 +633,10 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry data-only qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleSlotWaitMs http-client-single-slot-wait
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::needsOwnerCall  # what a manager keeps is made as the code of its owner (qore#9806)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProof::owner_pgm_id  # the owner of the client (qore#9899)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getCurrentProgramId  # the owner of a client that has no calling Program (qore#9899)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::program_id  # the creator of an object (qore#9899)
+gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)
 gate - qlib/HttpClientIo/HttpClientResponseStream.qc HttpClientResponseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
@@ -817,6 +822,10 @@ entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::register
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
+gate - qlib/RestClientIo.qm AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
+gate - qlib/RestClientIo.qm AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
+gate - qlib/RestClientIo.qm AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
+gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client with a shared connection manager (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestClientSyncSseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestPersistentSession::copy  # refuses a copy by code that a sandbox restricts (qore#9608)

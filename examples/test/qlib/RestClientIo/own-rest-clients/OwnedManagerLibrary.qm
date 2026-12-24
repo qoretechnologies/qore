@@ -1,0 +1,43 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file OwnedManagerLibrary.qm library code for OwnRestClients.qtest
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    A class of a module that makes a connection manager itself, without a proof: only the code of a module has no caller in
+    a trusted build, so that the manager gets its owner from the scope of the object (qore#9899).
+*/
+
+%modern
+%requires HttpClientIo
+%requires RestClientIo
+
+module OwnedManagerLibrary {
+    version = "1.0";
+    desc = "test module: an object that makes a connection manager for the first request";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace OwnedManagerLibrary {
+#! Makes a connection manager without a proof for the first caller
+public class ManagerKeeper inherits RestClientIo::AbstractOwnedObjects {
+    private {
+        *HttpClientIo::HttpClientConnectionManager mgr;
+        Mutex m();
+    }
+
+    #! Returns the manager; the first call makes it
+    HttpClientIo::HttpClientConnectionManager get() {
+        AutoLock al(m);
+        if (!mgr) {
+            makeForOwner("mgr");
+        }
+        return mgr;
+    }
+
+    private nothing makeOwned(string what) {
+        mgr = new HttpClientIo::HttpClientConnectionManager();
+    }
+}
+}

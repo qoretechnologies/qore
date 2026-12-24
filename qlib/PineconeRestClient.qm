@@ -27,12 +27,12 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.14
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
 
 module PineconeRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Pinecone vector DB REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -130,6 +130,11 @@ module PineconeRestClient {
     variables.
 
     @section PineconeRestClientRelnotes Release Notes
+
+    @subsection PineconeRestClientv1_4 PineconeRestClient v1.4
+    - what \c PineconeVectorStore makes for the first request belongs to the code that created the object, so that an
+      object that was lent to sandboxed code keeps working after that code was stopped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection PineconeRestClientv1_3 PineconeRestClient v1.3
     - the host of a resolved address is checked as it is used:
@@ -606,7 +611,7 @@ public namespace QoreRagUtils {
       verification opt-outs only if it is the control plane's origin (see
       @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()")
 */
-public class PineconeVectorStore inherits AbstractVectorStore {
+public class PineconeVectorStore inherits AbstractVectorStore, RestClientIo::AbstractOwnedObjects {
     public {
         const Backend = "pinecone";
 
@@ -907,15 +912,44 @@ public class PineconeVectorStore inherits AbstractVectorStore {
 
     private ensureControlClient() {
         if (!control_client) {
-            hash<auto!> opts = {
-                "url": controlUrl(),
-                "apikey": config.options.api_key,
-            };
-            # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
-            # verified unless they opt out (qore#9124)
-            opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
-            control_client = new PineconeRestClient::PineconeRestClientIo(opts);
+            # made for the owner of this object, not for the caller that needs it first (qore#9899)
+            makeForOwner("control");
         }
+    }
+
+    #! Makes the client of the control plane or of the data plane
+    private nothing makeOwned(string what) {
+        if (what == "control") {
+            makeControlClient();
+        } else {
+            makeDataClient();
+        }
+    }
+
+    private:internal makeControlClient() {
+        hash<auto!> opts = {
+            "url": controlUrl(),
+            "apikey": config.options.api_key,
+        };
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
+        control_client = new PineconeRestClient::PineconeRestClientIo(opts);
+    }
+
+    private:internal makeDataClient() {
+        # build a data-plane client at https://<host>
+        string data_url = "https://" + PineconeVectorStore::checkIndexHost(index_host);
+        hash<auto!> opts = {
+            "url": data_url,
+            "apikey": config.options.api_key,
+        };
+        # the TLS client options of options.restclient_options, which are given for the control plane: the pin and
+        # the verification opt-outs only for the control plane's origin (qore#9124)
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
+        opts += (tls - RestClient::ServiceTlsOptions)
+            + RestClient::rest_tls_options_for_url(tls, controlUrl(), data_url);
+        data_client = new PineconeRestClient::PineconeRestClientIo(opts);
     }
 
     #! Returns the URL of the control plane
@@ -950,18 +984,8 @@ public class PineconeVectorStore inherits AbstractVectorStore {
                 cached_dimension = resp.body.dimension.toInt();
             }
         }
-        # build a data-plane client at https://<host>
-        string data_url = "https://" + PineconeVectorStore::checkIndexHost(index_host);
-        hash<auto!> opts = {
-            "url": data_url,
-            "apikey": config.options.api_key,
-        };
-        # the TLS client options of options.restclient_options, which are given for the control plane: the pin and
-        # the verification opt-outs only for the control plane's origin (qore#9124)
-        hash<auto> tls = HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
-        opts += (tls - RestClient::ServiceTlsOptions)
-            + RestClient::rest_tls_options_for_url(tls, controlUrl(), data_url);
-        data_client = new PineconeRestClient::PineconeRestClientIo(opts);
+        # made for the owner of this object, not for the caller that needs it first (qore#9899)
+        makeForOwner("data");
     }
 
     #! Returns the bare host of a resolved data-plane host, refusing one outside Pinecone

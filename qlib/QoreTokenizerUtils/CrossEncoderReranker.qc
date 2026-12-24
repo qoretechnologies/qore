@@ -116,7 +116,7 @@ list<int> top_indices = reranker.rerank(query, passages, 2);
 
     @since QoreTokenizerUtils 1.0.0
 */
-public class CrossEncoderReranker {
+public class CrossEncoderReranker inherits RestClientIo::AbstractOwnedObjects {
     private {
         #! Backend mode
         string mode;
@@ -615,20 +615,26 @@ public class CrossEncoderReranker {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
-                # certificate and host name are verified unless they opt out
-                # the URL is read in at least the mode of the code that created the reranker, also when other code
-                # sends the first request
-                rest_client = call_with_url_parse_mode_floor(creator_url_mode, RestClientIo::RestClientIo sub () {
-                    return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
-                        "url": url,
-                        "connect_timeout": connect_timeout_ms,
-                        "timeout": timeout_ms,
-                        "data": "json",
-                    } + HttpClientIo::http_client_tls_client_options(tls_options)));
-                });
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("rest_client");
             }
         }
+    }
+
+    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
+        # certificate and host name are verified unless they opt out
+        # the URL is read in at least the mode of the code that created the reranker, also when other code
+        # sends the first request
+        rest_client = call_with_url_parse_mode_floor(creator_url_mode, RestClientIo::RestClientIo sub () {
+            return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
+                "url": url,
+                "connect_timeout": connect_timeout_ms,
+                "timeout": timeout_ms,
+                "data": "json",
+            } + HttpClientIo::http_client_tls_client_options(tls_options)));
+        });
     }
 }
 

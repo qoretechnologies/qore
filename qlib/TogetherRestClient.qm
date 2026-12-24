@@ -27,14 +27,14 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.14
 %requires(reexport) ConnectionProvider >= 3.1
 %requires OpenAiRestClient
 %requires QoreLlmTypes
 %requires QoreRagTypes
 
 module TogetherRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Together AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -115,6 +115,11 @@ printf("%Y\n", ans.body);
     variables.
 
     @section TogetherRestClientRelnotes Release Notes
+
+    @subsection togetherrestclientv1_4 TogetherRestClient v1.4
+    - what \c TogetherEmbedder makes for the first request belongs to the code that created the object, so that an
+      object that was lent to sandboxed code keeps working after that code was stopped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection togetherrestclientv1_3 TogetherRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -470,7 +475,7 @@ public namespace QoreRagUtils {
     - \c timeout (optional): default request timeout
     - \c connect_timeout (optional): default connection timeout
 */
-public class TogetherEmbedder inherits AbstractEmbedder {
+public class TogetherEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
     public {
         const DefaultModel = "BAAI/bge-base-en-v1.5";
         const Backend = "together";
@@ -611,10 +616,16 @@ public class TogetherEmbedder inherits AbstractEmbedder {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                rest_client = new TogetherRestClient::TogetherRestClientIo(
-                    buildRestOptions());
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("rest_client");
             }
         }
+    }
+
+    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        rest_client = new TogetherRestClient::TogetherRestClientIo(
+            buildRestOptions());
     }
 }
 

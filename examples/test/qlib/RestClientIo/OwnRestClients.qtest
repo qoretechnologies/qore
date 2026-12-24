@@ -1,0 +1,996 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  An object belongs to the code that makes it, and is unusable when that code is sandboxed and is stopped by force.
+    The AI classes make their REST client for the first request, so an object that was lent to other code failed for its
+    owner and for everybody else after the first caller was stopped (qore#9899).  They make it for their owner now; see
+    RestClientIo::AbstractOwnedObjects.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires HttpServer
+%requires RestClientIo
+%requires QoreLlmUtils
+%requires QoreRagUtils
+%requires QoreOcrUtils
+%requires QoreTokenizerUtils
+%requires AnthropicRestClient
+%requires BedrockRestClient
+%requires BgeM3RestClient
+%requires ChromaRestClient
+%requires CohereRestClient
+%requires FireworksRestClient
+%requires GeminiRestClient
+%requires JinaRestClient
+%requires LlamaParseRestClient
+%requires MilvusRestClient
+%requires MistralRestClient
+%requires OllamaRestClient
+%requires OpenAiRestClient
+%requires PineconeRestClient
+%requires SGLangRestClient
+%requires TogetherRestClient
+%requires UnstructuredRestClient
+%requires VertexAiRestClient
+%requires VoyageRestClient
+%requires WeaviateRestClient
+%requires json
+%requires ml
+
+# library code of this test
+%append-module-path "${SCRIPT_DIR}/own-rest-clients"
+%requires OwnedManagerLibrary
+
+%exec-class OwnRestClientsTest
+
+list<auto> sub extract_args(list<auto> use) {
+    # without the method; a list in the arguments stays a list
+    splice use, 0, 1;
+    return use;
+}
+
+class CountingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests, without those for tokens
+        int n = 0;
+        #! all requests
+        int all = 0;
+        #! the data-plane host in the answer of Pinecone's control plane
+        *string index_host;
+        #! another origin that requests are redirected to
+        *string redirect;
+        #! token requests fail
+        bool no_tokens = False;
+    }
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        {
+            AutoLock al(m);
+            ++all;
+        }
+        if (no_tokens && hdr.path =~ /sts/) {
+            return makeResponse(503, "no", {"Content-Type": MimeTypeText});
+        }
+        if (hdr.path =~ /sts/) {
+            return makeResponse(200, "<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>a</AccessKeyId>"
+                "<SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken>"
+                "<Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>",
+                {"Content-Type": "text/xml"});
+        }
+        if (hdr.path =~ /token$/) {
+            return makeResponse(200, make_json({"access_token": "t", "token_type": "Bearer", "expires_in": 3600}),
+                {"Content-Type": MimeTypeJson});
+        }
+        {
+            AutoLock al(m);
+            ++n;
+        }
+        if (redirect && hdr.path !~ /moved/) {
+            return makeResponse(307, "", {"Location": redirect + "/moved"});
+        }
+        if (index_host && hdr.path =~ /indexes/) {
+            return makeResponse(200, make_json({"host": index_host}), {"Content-Type": MimeTypeJson});
+        }
+        # the classes need not understand the answer: the test asks if the request arrives
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson, "Set-Cookie": "c=1; Path=/"});
+    }
+
+    int get() {
+        AutoLock al(m);
+        return n;
+    }
+}
+
+class PineconeProbe inherits PineconeVectorStore {
+    constructor(hash<VectorStoreConfig> config) : PineconeVectorStore(config) {}
+
+    #! makes the client of the data plane as the first request does, without a request to it
+    prepare() { ensureDataClient(); }
+
+    PineconeRestClient::PineconeRestClientIo control() { return control_client; }
+
+    PineconeRestClient::PineconeRestClientIo data() { return data_client; }
+}
+
+#! a provider with a client of its own, set after the constructor of the base class
+class GeminiOverride inherits GeminiLlmProvider {
+    public { int calls = 0; }
+    private { RestClientIo::RestClientIo own; }
+
+    constructor(hash<LlmBackendConfig> config, RestClientIo::RestClientIo own) : GeminiLlmProvider(config) {
+        self.own = own;
+    }
+
+    RestClientIo::RestClientIo createRestClient() {
+        ++calls;
+        return own;
+    }
+
+    RestClientIo::RestClientIo used() {
+        ensureRestClient();
+        return getRestClient();
+    }
+}
+
+#! TLS options that are set after the constructor of the base class
+class TlsOverride inherits OpenAiLlmProvider {
+    private { *hash<auto> tls; }
+
+    constructor(hash<LlmBackendConfig> config, hash<auto> tls) : OpenAiLlmProvider(config) {
+        self.tls = tls;
+    }
+
+    *hash<auto> getClientTlsOptions(*hash<auto> legacy) { return tls; }
+
+    auto used() {
+        ensureRestClient();
+        return rest_client.getConstructorOptions().ssl_verify_cert;
+    }
+}
+
+class EnsureOverride inherits OpenAiEmbedder {
+    public { int calls = 0; }
+    private { OpenAiRestClient::OpenAiRestClientIo own; }
+
+    constructor(hash<EmbedderConfig> config, OpenAiRestClient::OpenAiRestClientIo own) : OpenAiEmbedder(config) {
+        self.own = own;
+    }
+
+    private ensureRestClient() {
+        ++calls;
+        rest_client = own;
+    }
+
+    RestClientIo::RestClientIo used() { return pickRestClient(); }
+}
+
+#! a class of another module or program that makes a client with a connection manager
+class OwnedManager inherits RestClientIo::AbstractOwnedObjects {
+    public {
+        string url;
+        #! the owner that a client made by the code of another Program would have
+        auto other_owner;
+    }
+    private {
+        *code other;
+        *RestClientIo::RestClientIo rest;
+        HttpClientIo::HttpClientConnectionManager mgr;
+        Mutex m();
+    }
+
+    constructor(string url, *code other) {
+        self.url = url;
+        self.other = other;
+    }
+
+    int get() {
+        {
+            AutoLock al(m);
+            if (!rest) {
+                makeForOwner("rest");
+            }
+        }
+        return rest.restGet("/x").status_code;
+    }
+
+    string closeAll() {
+        get();
+        mgr.closeAll();
+        return "closed";
+    }
+
+    private nothing makeOwned(string what) {
+        mgr = new HttpClientIo::HttpClientConnectionManager();
+        rest = new RestClientIo::RestClientIo({"url": url, "data": "json"}, mgr);
+        if (other) {
+            other_owner = other();
+        }
+    }
+}
+
+#! a class of the owner that uses the client of its object itself
+class OwnedClient inherits RestClientIo::AbstractOwnedObjects {
+    private {
+        string url;
+        *RestClientIo::RestClientIo rest;
+        Mutex m();
+    }
+
+    constructor(string url) {
+        self.url = url;
+    }
+
+    private RestClientIo::RestClientIo client() {
+        AutoLock al(m);
+        if (!rest) {
+            makeForOwner("rest");
+        }
+        return rest;
+    }
+
+    int get() { return client().restGet("/x").status_code; }
+
+    int copyTo(string other) {
+        return cast<RestClientIo::RestClientIo>(client().copyWithUrl(other)).restGet("/x").status_code;
+    }
+
+    string jar() { return client().getCookieJar() === client().getCookieJar() ? "the jar" : "a copy"; }
+
+    string closeAll() {
+        client().getConnectionManager().closeAll();
+        return "closed";
+    }
+
+    private nothing makeOwned(string what) {
+        rest = new RestClientIo::RestClientIo({"url": url, "data": "json"});
+    }
+}
+
+#! makes shared objects as documented for createTrustedBuildCall()
+class SharedBuild {
+    private:internal {
+        static code build = SandboxManager::createTrustedBuildCall(\SharedBuild::buildIntern());
+    }
+
+    static auto get(code make) { return SharedBuild::build(make); }
+
+    private:internal static auto buildIntern(code make) { return make(); }
+}
+
+public class OwnRestClientsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CountingHandler handler;
+        string url;
+        string qlib;
+        TmpDir tmp;
+        string sa_path;
+
+        #! class name -> {make, use}
+        hash<string, hash<auto>> classes;
+    }
+
+    constructor() : Test("OwnRestClientsTest", "1.0", \ARGV) {
+        addTestCase("an object outlives the first caller that uses it", \firstCaller());
+        addTestCase("an object that a caller creates for itself ends with it", \ownObject());
+        addTestCase("the data plane of Pinecone", \pinecone());
+        addTestCase("what Voyage shares between objects", \voyageShared());
+        addTestCase("a first caller that may not connect", \firstCallerDenied());
+        addTestCase("the policy of the caller applies while a client is made", \callersPolicy());
+        addTestCase("local models", \localModels());
+        addTestCase("copies", \copies());
+        addTestCase("CA certificate locations", \caLocations());
+        addTestCase("the owner of clients", \owners());
+        addTestCase("the first request", \firstRequest());
+        addTestCase("the owner's code that serves a tenant is the owner's", \ownersCode());
+        addTestCase("a manager that is made without a proof", \managerWithoutProof());
+        addTestCase("a restricted owner", \restrictedOwner());
+        addTestCase("the first caller is stopped at each check", \atEachCheck());
+        addTestCase("objects that are made in a trusted build", \trustedBuild());
+        addTestCase("subclasses", \overrides());
+        addTestCase("an error is reported by the request, and the next one tries again", \clientErrors());
+        addTestCase("a constructor makes no client", \constructors());
+        addTestCase("the limiters that a tenant makes are charged to it", \limiterMemory());
+        addTestCase("every class that keeps a client is tested", \allClasses());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        qlib = realpath(get_script_dir() + "/../../../../qlib");
+        tmp = new TmpDir();
+        handler = new CountingHandler();
+        server = new HttpServer(sub (string msg) {}, sub (string msg) {});
+        server.setDefaultHandler("h", handler);
+        url = "http://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        sa_path = tmp.path + "/sa.json";
+        File f();
+        f.open2(sa_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(make_json({
+            "type": "service_account",
+            "project_id": "p",
+            "private_key_id": "k",
+            "private_key": SSLPrivateKey::generate("RSA").getPEM(),
+            "client_email": "t@p.iam.gserviceaccount.com",
+            "token_uri": url + "/token",
+        }));
+        f.close();
+        setClasses();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        delete tmp;
+    }
+
+    private setClasses() {
+        # a method and its arguments
+        list<auto> chat = ("chat", (<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+            <LlmRequestOptions>{"max_retries": 0});
+        list<auto> encode = ("encode", "x");
+        list<auto> rerank = ("rerank", "q", ("a", "b"), 1);
+        list<auto> search = ("search", (1.0, 2.0), 1);
+        list<auto> chunk = ("chunk", "https://example.com/x.pdf");
+        hash<LlmBackendConfig> llm = <LlmBackendConfig>{"mode": "http", "url": url, "api_key": "k", "model": "m",
+            "connect_timeout_ms": 5000, "timeout_ms": 10000};
+        hash<EmbedderConfig> emb = <EmbedderConfig>{"url": url, "api_key": "k", "model": "m", "max_retries": 0};
+        hash<QoreRagUtils::RerankerConfig> rr = <QoreRagUtils::RerankerConfig>{"url": url, "api_key": "k",
+            "model": "m"};
+        hash<VectorStoreConfig> vs = <VectorStoreConfig>{"collection": "c", "url": url, "options": {"api_key": "k"}};
+        hash<ChunkerConfig> ch = <ChunkerConfig>{"options": {"api_key": "k", "url": url}};
+        hash<auto> aws = {"aws_region": "us-east-1", "aws_keyid": "k", "aws_secret": "s", "aws_imds_disabled": True};
+        hash<auto> gcp = {"gcp_project_id": "p", "gcp_sa_json_path": sa_path};
+
+        classes = {
+            "AnthropicLlmProvider": {"make": object sub () { return new AnthropicLlmProvider(llm); }, "use": chat},
+            "OpenAiLlmProvider": {"make": object sub () { return new OpenAiLlmProvider(llm); }, "use": chat},
+            "CohereLlmProvider": {"make": object sub () { return new CohereLlmProvider(llm); }, "use": chat},
+            "GeminiLlmProvider": {"make": object sub () { return new GeminiLlmProvider(llm); }, "use": chat},
+            "VertexAiLlmProvider": {"make": object sub () {
+                return new VertexAiLlmProvider(cast<hash<LlmBackendConfig>>(llm + {"provider_options": gcp}));
+            }, "use": chat},
+            "BedrockLlmProvider": {"make": object sub () {
+                return new BedrockLlmProvider(cast<hash<LlmBackendConfig>>(llm + {"provider_options": aws}));
+            }, "use": chat},
+            "OpenAiEmbedder": {"make": object sub () { return new OpenAiEmbedder(emb); }, "use": encode},
+            "CohereEmbedder": {"make": object sub () { return new CohereEmbedder(emb); }, "use": encode},
+            "BgeM3FastApiEmbedder": {"make": object sub () { return new BgeM3FastApiEmbedder(emb); }, "use": encode},
+            "FireworksEmbedder": {"make": object sub () { return new FireworksEmbedder(emb); }, "use": encode},
+            "GeminiEmbedder": {"make": object sub () { return new GeminiEmbedder(emb); }, "use": encode},
+            "JinaEmbedder": {"make": object sub () { return new JinaEmbedder(emb); }, "use": encode},
+            "MistralEmbedder": {"make": object sub () { return new MistralEmbedder(emb); }, "use": encode},
+            "OllamaEmbedder": {"make": object sub () { return new OllamaEmbedder(emb); }, "use": encode},
+            "SGLangEmbedder": {"make": object sub () { return new SGLangEmbedder(emb); }, "use": encode},
+            "TogetherEmbedder": {"make": object sub () { return new TogetherEmbedder(emb); }, "use": encode},
+            "VoyageEmbedder": {"make": object sub () { return new VoyageEmbedder(emb); }, "use": encode},
+            "VertexAiEmbedder": {"make": object sub () {
+                return new VertexAiEmbedder(cast<hash<EmbedderConfig>>(emb + {"model": "text-embedding-005",
+                    "options": gcp})); }, "use": encode},
+            "BedrockEmbedder": {"make": object sub () {
+                return new BedrockEmbedder(cast<hash<EmbedderConfig>>(emb + {"model": "amazon.titan-embed-text-v2:0",
+                    "options": aws}));
+            }, "use": encode},
+            "CohereReranker": {"make": object sub () { return new CohereReranker(rr); }, "use": rerank},
+            "JinaReranker": {"make": object sub () { return new JinaReranker(rr); }, "use": rerank},
+            "VoyageReranker": {"make": object sub () { return new VoyageReranker(rr); }, "use": rerank},
+            "HttpGatewayReranker": {"make": object sub () { return new HttpGatewayReranker(rr); }, "use": rerank},
+            "ChromaVectorStore": {"make": object sub () { return new ChromaVectorStore(vs); }, "use": search},
+            "MilvusVectorStore": {"make": object sub () { return new MilvusVectorStore(vs); }, "use": search},
+            "WeaviateVectorStore": {"make": object sub () { return new WeaviateVectorStore(vs); }, "use": search},
+            # the control plane; see also pinecone()
+            "PineconeVectorStore": {"make": object sub () {
+                return new PineconeVectorStore(cast<hash<VectorStoreConfig>>(vs + {"options": {"api_key": "k",
+                    "url": url}})); }, "use": search},
+            "LlamaParseChunker": {"make": object sub () { return new LlamaParseChunker(ch); }, "use": chunk},
+            "UnstructuredChunker": {"make": object sub () { return new UnstructuredChunker(ch); },
+                "use": ("chunk", "text")},
+            "SGLangReranker": {"make": object sub () { return new SGLangReranker(rr); }, "use": rerank},
+            "OcrEngine": {"make": object sub () { return new OcrEngine(<OcrConfig>{"mode": "http", "url": url}); },
+                "use": ("extractText", binary("x"))},
+            "EmbeddingModel": {"make": object sub () {
+                return new EmbeddingModel(<EmbeddingConfig>{"mode": "http", "url": url, "model": "m"}); },
+                "use": ("embed", "x")},
+            "CrossEncoderReranker": {"make": object sub () {
+                return new CrossEncoderReranker(<QoreTokenizerUtils::RerankerConfig>{"mode": "http", "url": url}); },
+                "use": ("score", "q", ("a",))},
+        };
+    }
+
+    #! a tenant that may connect to the server
+    private hash<auto> tenant(string name, bool network = True, bool files = True) {
+        Program p(PO_NEW_STYLE | PO_NO_USER_API);
+        p.parse("auto sub go(code c) { return c(); }
+            auto sub direct(object o, string method, softlist<auto> args) {
+                return call_object_method_args(o, method, args);
+            }", name);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(name);
+        sm.setNetworkDefaultPolicy(network);
+        sm.setFilesystemDefaultPolicy(files);
+        p.setSandboxManager(sm);
+        return {"pgm": p, "sm": sm};
+    }
+
+    #! returns what the call gives and if it sends a request
+    private hash<auto> request(code call) {
+        int before = handler.get();
+        hash<auto> rv;
+        try {
+            rv.result = call();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.error = ex.err + ": " + ex.desc;
+        }
+        rv.arrived = handler.get() > before;
+        return rv;
+    }
+
+    #! returns a call of the owner's code
+    private static code hostCall(object o, list<auto> use) {
+        return auto sub () { return call_object_method_args(o, use[0], extract_args(use)); };
+    }
+
+    #! the owner's code that serves the tenant, or the tenant's own code uses the object
+    private hash<auto> tenantRequest(hash<auto> t, object o, list<auto> use, bool own_code) {
+        return request(own_code
+            ? auto sub () { return t.pgm.callFunction("direct", o, use[0], extract_args(use)); }
+            : auto sub () { return t.pgm.callFunction("go", OwnRestClientsTest::hostCall(o, use)); });
+    }
+
+    firstCaller() {
+        # all get what the owner gets from an object that nobody else uses, also when the answer is one that the class
+        # cannot use
+        foreach bool own_code in ((False, True)) {
+            hash<auto> failed;
+            foreach hash<auto> i in (classes.pairIterator()) {
+                hash<auto> expected = request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use));
+                assertTrue(expected.arrived, i.key);
+                object o = i.value.make();
+                hash<auto> a = tenant("a");
+                hash<auto> b = tenant("b");
+                hash<auto> rv = {"first": tenantRequest(a, o, i.value.use, own_code),
+                    "first again": tenantRequest(a, o, i.value.use, own_code)};
+                a.sm.requestInterrupt();
+                rv.owner = request(OwnRestClientsTest::hostCall(o, i.value.use));
+                rv.other = tenantRequest(b, o, i.value.use, own_code);
+                foreach hash<auto> r in (rv.pairIterator()) {
+                    if (r.value != expected) {
+                        failed{i.key}{r.key} = r.value + {"expected": expected};
+                    }
+                }
+            }
+            assertEq(NOTHING, failed, sprintf("the tenant's own code: %y", own_code));
+        }
+    }
+
+    ownObject() {
+        foreach hash<auto> i in (classes.pairIterator()) {
+            hash<auto> a = tenant("a");
+            object o = a.pgm.callFunction("go", i.value.make);
+            code call = OwnRestClientsTest::hostCall(o, i.value.use);
+            assertTrue(tenantRequest(a, o, i.value.use, False).arrived, i.key);
+            a.sm.requestInterrupt();
+            assertFalse(request(call).arrived, i.key + ": the client was the caller's");
+        }
+    }
+
+    pinecone() {
+        # the control plane gives the host for the first request, which another caller makes; no request is sent to it
+        hash<auto> opts = {"api_key": "k", "url": url};
+        handler.index_host = "idx-9899.svc.pinecone.io";
+        on_exit remove handler.index_host;
+        foreach *hash<auto> tls in ((NOTHING, {"ssl_verify_cert": True})) {
+            PineconeProbe store(<VectorStoreConfig>{"collection": "c", "options": opts + {"restclient_options": tls}});
+            hash<auto> a = tenant("a");
+            a.pgm.callFunction("go", sub () { store.prepare(); });
+            a.sm.requestInterrupt();
+            hash<auto> b = tenant("b");
+            foreach code call in ((sub (code c) { c(); }, sub (code c) { b.pgm.callFunction("go", c); })) {
+                string rv;
+                call(sub () {
+                    # both clients are usable: each method takes the locks of the client
+                    store.control().getToken();
+                    store.data().getToken();
+                    rv = store.data().getUrl();
+                });
+                assertEq("https://idx-9899.svc.pinecone.io", rv, sprintf("%y", tls));
+            }
+        }
+    }
+
+    firstCallerDenied() {
+        # a caller that may not connect makes the first request: it is refused, and nobody else is
+        hash<auto> failed;
+        foreach hash<auto> i in (classes.pairIterator()) {
+            hash<auto> expected = request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use));
+            object o = i.value.make();
+            hash<auto> a = tenant("a", False);
+            hash<auto> b = tenant("b");
+            hash<auto> rv = {
+                "a": tenantRequest(a, o, i.value.use, False).arrived,
+                "owner": request(OwnRestClientsTest::hostCall(o, i.value.use)),
+                # also over the connection that the owner opened
+                "a again": tenantRequest(a, o, i.value.use, False).arrived,
+                "b": tenantRequest(b, o, i.value.use, False),
+            };
+            if (rv != {"a": False, "owner": expected, "a again": False, "b": expected}) {
+                failed{i.key} = rv;
+            }
+        }
+        assertEq(NOTHING, failed);
+    }
+
+    callersPolicy() {
+        # the credentials come from a server that the first caller may not connect to: it does not make the owner's
+        # object send requests there, and the next caller gets the client
+        int sts_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        BedrockLlmProvider bedrock(<LlmBackendConfig>{"mode": "bedrock", "url": url, "model": "m", "provider_options": {
+            "aws_region": "us-east-1", "aws_imds_disabled": True, "aws_keyid": "k", "aws_secret": "s",
+            "aws_role_arn": "arn:aws:iam::123456789012:role/r",
+            "aws_sts_endpoint": sprintf("http://127.0.0.1:%d/sts", sts_port),
+        }});
+        hash<auto> a = tenant("a", False);
+        a.sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        a.sm.addNetworkAllowedPort(parse_url(url).port);
+        list<auto> use = classes.BedrockLlmProvider.use;
+        int n = handler.all;
+        assertRegex("denied by security policy", tenantRequest(a, bedrock, use, False).error);
+        assertEq(n, handler.all);
+        hash<auto> b = tenant("b");
+        assertTrue(tenantRequest(b, bedrock, use, False).arrived);
+        # now the first one can use it as well
+        assertTrue(tenantRequest(a, bedrock, use, False).arrived);
+    }
+
+    copies() {
+        # the copy that a tenant makes is the tenant's, and is charged to it
+        Program p(PO_NEW_STYLE | PO_NO_USER_API);
+        p.parse("string sub run(object o, int n) {
+            list<auto> l = ();
+            try {
+                for (int i = 0; i < n; ++i) {
+                    object c = o.copy();
+                    try {
+                        c.encode('x');
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err =~ /SANDBOX/) {
+                            rethrow;
+                        }
+                    }
+                    push l, c;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return 'no error';
+        }", "tenant");
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain("c");
+        sm.setMemoryLimit(5 * 1024 * 1024);
+        p.setSandboxManager(sm);
+        OpenAiEmbedder o(<EmbedderConfig>{"url": url, "api_key": "k", "model": "m", "max_retries": 0});
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("run", o, 5000));
+        # that of the owner is the owner's
+        o = o.copy();
+        hash<auto> a = tenant("a");
+        tenantRequest(a, o, ("encode", "x"), False);
+        a.sm.requestInterrupt();
+        assertTrue(request(OwnRestClientsTest::hostCall(o, ("encode", "x"))).arrived);
+    }
+
+    caLocations() {
+        # a borrower opens the first connection of a client with CA certificate locations
+        string pem = realpath(get_script_dir() + "/../RestClient/sealed-oauth2-localhost.pem");
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0,
+            "cert": new SSLCertificate(ReadOnlyFile::readTextFile(pem)),
+            "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(pem))}).port;
+        string tls_url = "https://localhost:" + port;
+        foreach bool own_code in ((False, True)) {
+            RestClientIo::RestClientIo rest({"url": tls_url, "ssl_ca_file": pem, "data": "json"});
+            assertEq(200, tenantRequest(tenant("a"), rest, ("restGet", "/x"), own_code).result.status_code,
+                sprintf("%y", own_code));
+            OpenAiLlmProvider llm(<LlmBackendConfig>{"mode": "http", "url": tls_url, "api_key": "k", "model": "m",
+                "tls_options": {"ssl_ca_file": pem}});
+            assertTrue(tenantRequest(tenant("a"), llm, classes.OpenAiLlmProvider.use, own_code).arrived,
+                sprintf("%y", own_code));
+        }
+    }
+
+    owners() {
+        # nobody else can say who owns the clients that are made
+        HttpClientOwnerIdentity id();
+        assertEq(SandboxManager::getCallerProgramId(), id.getProgramId());
+        assertThrows("PERMISSION-DENIED", sub () { new HttpClientOwnerScope(id); });
+        hash<auto> a = tenant("a");
+        assertThrows("PERMISSION-DENIED", sub () {
+            a.pgm.callFunction("go", sub () { new HttpClientOwnerScope(id); });
+        });
+        assertThrows("PERMISSION-DENIED", sub () { id.copy(); });
+
+        # a client with a connection manager of its own; the code of another Program is not the owner
+        Program other(PO_NEW_STYLE);
+        other.loadModule("HttpClientIo");
+        other.parse("*int sub id() { return HttpClientIo::HttpClientOwnerIdentity::getCurrentProgramId(); }", "other");
+        OwnedManager o(url, *int sub () { return other.callFunction("id"); });
+        assertEq(200, a.pgm.callFunction("go", int sub () { return o.get(); }));
+        assertEq(other.getProgramId(), o.other_owner);
+        a.sm.requestInterrupt();
+        assertEq(200, o.get());
+        assertEq(200, tenant("b").pgm.callFunction("go", int sub () { return o.get(); }));
+        # nobody is known in a build, and the scope of the object has ended
+        assertEq(HttpClientOwnerIdentity::TrustedOwnerId, SharedBuild::get(*int sub () {
+            return HttpClientOwnerIdentity::getCurrentProgramId();
+        }));
+    }
+
+    firstRequest() {
+        # it makes no difference to any caller if the owner or a tenant made the first request
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string other_url = "http://127.0.0.1:" + port;
+        hash<string, hash<auto>> cases = classes;
+        code make = object sub () { return new OwnedClient(url); };
+        map cases{"client: " + $1[0]} = {"make": make, "use": $1},
+            (("get",), ("copyTo", other_url), ("jar",), ("closeAll",));
+        assertEq(classes.size() + 4, cases.size());
+        foreach *string redirect in ((NOTHING, other_url)) {
+            handler.redirect = redirect;
+            hash<auto> failed;
+            foreach hash<auto> i in (cases.pairIterator()) {
+                foreach bool own_code in ((False, True)) {
+                    hash<auto> a = tenant("a");
+                    object by_owner = i.value.make();
+                    request(OwnRestClientsTest::hostCall(by_owner, i.value.use));
+                    object by_tenant = i.value.make();
+                    tenantRequest(tenant("t"), by_tenant, i.value.use, own_code);
+                    hash<auto> expected = tenantRequest(a, by_owner, i.value.use, own_code);
+                    hash<auto> rv = tenantRequest(a, by_tenant, i.value.use, own_code);
+                    if (rv != expected) {
+                        failed{i.key + (own_code ? ", own code" : "")} = {"expected": expected, "actual": rv};
+                    }
+                }
+            }
+            assertEq(NOTHING, failed, sprintf("redirect: %y", redirect));
+        }
+        remove handler.redirect;
+    }
+
+    ownersCode() {
+        # what the owner may do with its client, its code may do as well when a tenant calls it, also if the tenant made
+        # the first request
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string other_url = "http://127.0.0.1:" + port;
+        hash<string, hash<auto>> cases = classes{"HttpGatewayReranker", "CohereReranker", "ChromaVectorStore"};
+        code client = object sub () { return new OwnedClient(url); };
+        map cases{"client: " + $1[0]} = {"make": client, "use": $1},
+            (("get",), ("copyTo", other_url), ("jar",), ("closeAll",));
+        code manager = object sub () { return new OwnedManager(url); };
+        map cases{"manager: " + $1[0]} = {"make": manager, "use": $1}, (("get",), ("closeAll",));
+        on_exit remove handler.redirect;
+        assertEq(9, cases.size());
+        foreach *string redirect in ((NOTHING, other_url)) {
+            handler.redirect = redirect;
+            hash<auto> failed;
+            foreach hash<auto> i in (cases.pairIterator()) {
+                hash<auto> expected = request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use));
+                hash<auto> rv = tenantRequest(tenant("a"), i.value.make(), i.value.use, False);
+                if (rv != expected || exists rv.error && rv.error =~ /PERMISSION-DENIED/) {
+                    failed{i.key} = {"expected": expected, "actual": rv};
+                }
+            }
+            assertEq(NOTHING, failed, sprintf("redirect: %y", redirect));
+        }
+    }
+
+    #! The first caller is stopped at each point where its request can end, one after the other
+    /** Wherever that is, the object must not keep a lock, nor a client that ended with the caller
+    */
+    atEachCheck() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        # a role, for which the client gets its credentials when it is made
+        code role = object sub () {
+            return new BedrockLlmProvider(<LlmBackendConfig>{"mode": "bedrock", "url": url, "model": "m",
+                "provider_options": {"aws_region": "us-east-1", "aws_imds_disabled": True, "aws_keyid": "k",
+                    "aws_secret": "s", "aws_role_arn": "arn:aws:iam::123456789012:role/r",
+                    "aws_sts_endpoint": url + "/sts"},
+            });
+        };
+        hash<string, hash<auto>> cases = classes{"OpenAiEmbedder", "PineconeVectorStore", "SGLangReranker"}
+            + {"role": {"make": role, "use": classes.BedrockLlmProvider.use}};
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<auto> expected = request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use));
+            assertTrue(expected.arrived, i.key);
+            list<string> failures = ();
+            int interrupted = 0;
+            # the number of checks differs between two requests, as it depends on what they find ready
+            int finished = 0;
+            for (int check = 1; finished < 3; ++check) {
+                object o = i.value.make();
+                hash<auto> a = tenant("a");
+                call_function("dbg_sandbox_interrupt_at_check", a.sm, check);
+                tenantRequest(a, o, i.value.use, False);
+                call_function("dbg_sandbox_interrupt_at_check", a.sm, 0);
+                if (a.sm.isInterruptRequested()) {
+                    ++interrupted;
+                } else {
+                    ++finished;
+                }
+                hash<auto> owner = request(OwnRestClientsTest::hostCall(o, i.value.use));
+                if (owner != expected) {
+                    failures += sprintf("check %d: owner: %y", check, owner);
+                }
+                hash<auto> other = tenantRequest(tenant("b"), o, i.value.use, True);
+                if (other != expected) {
+                    failures += sprintf("check %d: other: %y", check, other);
+                }
+            }
+            assertEq((), failures, i.key);
+            assertGt(10, interrupted, i.key);
+        }
+    }
+
+    managerWithoutProof() {
+        # a manager that library code makes for the first caller belongs to the creator of the object
+        ManagerKeeper o();
+        hash<auto> a = tenant("a");
+        code made = object sub () { return o.get(); };
+        HttpClientConnectionManager mgr = a.pgm.callFunction("go", made);
+        HttpClientCreatorProof own = HttpClientCreatorProof::get(url);
+        assertEq(SandboxManager::getCallerProgramId(), own.getOwnerProgramId());
+        # the owner's proof gives the tenant's own code the jar of the manager; without it, or with another proof, it is
+        # not the owner's code
+        auto jar = mgr.getCookieJar();
+        code<bool(auto)> isJar = bool sub (auto proof) {
+            try {
+                return a.pgm.callFunction("direct", mgr, "getCookieJar", (proof,)) === jar;
+            } catch (hash<ExceptionInfo> ex) {
+                # the copy of an empty jar (qore#9884)
+                return False;
+            }
+        };
+        assertTrue(isJar(own), "the proof of the owner");
+        assertFalse(isJar(NOTHING), "no proof");
+        HttpClientCreatorProof other = SharedBuild::get(object sub () { return HttpClientCreatorProof::get(url); });
+        assertEq(HttpClientOwnerIdentity::TrustedOwnerId, other.getOwnerProgramId());
+        assertFalse(isJar(other), "a proof of trusted code that is not known");
+        # and it outlives the first caller
+        a.sm.requestInterrupt();
+        assertEq(200, new RestClientIo::RestClientIo({"url": url, "data": "json"}, mgr).restGet("/x").status_code);
+    }
+
+    restrictedOwner() {
+        # a Program that may not use the network gets no client through an object of its own
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        map p.loadModule($1), ("QoreRagTypes", "OpenAiRestClient");
+        p.parse("auto sub run(string url) {
+            QoreRagUtils::OpenAiEmbedder o(cast<hash<QoreRagUtils::EmbedderConfig>>({'url': url, 'api_key': 'k',
+                'max_retries': 0}));
+            return o.encode('x');
+        }", "restricted");
+        int n = handler.all;
+        assertThrows("PERMISSION-DENIED", sub () { p.callFunction("run", url); });
+        assertEq(n, handler.all);
+    }
+
+    trustedBuild() {
+        hash<auto> failed;
+        foreach hash<auto> i in (classes.pairIterator()) {
+            hash<auto> expected = request(OwnRestClientsTest::hostCall(i.value.make(), i.value.use));
+            hash<auto> a = tenant("a");
+            # made for the first caller that needs it
+            object o = a.pgm.callFunction("go", object sub () { return SharedBuild::get(i.value.make); });
+            hash<auto> rv = {"first": tenantRequest(a, o, i.value.use, True)};
+            a.sm.requestInterrupt();
+            rv.owner = request(OwnRestClientsTest::hostCall(o, i.value.use));
+            rv.other = tenantRequest(tenant("b"), o, i.value.use, True);
+            if (rv != {"first": expected, "owner": expected, "other": expected}) {
+                failed{i.key} = rv;
+            }
+        }
+        assertEq(NOTHING, failed);
+        # also a client itself
+        RestClientIo::RestClientIo rest = SharedBuild::get(object sub () {
+            return new RestClientIo::RestClientIo({"url": url, "data": "json"});
+        });
+        hash<auto> a = tenant("a");
+        foreach list<auto> use in ((("restGet", "/x"), ("restPostWithRetry", "/x", {"a": 1}))) {
+            hash<auto> rv = tenantRequest(a, rest, use, True);
+            assertEq((True, 200), (rv.arrived, rv.result.status_code), use[0]);
+        }
+    }
+
+    localModels() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ml module was not built with ONNX Runtime support");
+        }
+        string dir = get_script_dir() + "/../../../../modules/ml/test/data/";
+        if (!is_file(dir + "test_token_embedding.onnx")) {
+            testSkip("the models of modules/ml/test/data are not there");
+        }
+        hash<auto> opts = {
+            "tokenizer_config": {
+                "model": {
+                    "type": "WordPiece",
+                    "vocab": {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "hello": 4, "world": 5},
+                    "unk_token": "[UNK]",
+                    "max_input_chars_per_word": 100,
+                },
+                "normalizer": {"type": "Lowercase"},
+                "pre_tokenizer": {"type": "Whitespace"},
+            },
+            "max_tokens": 16,
+            "max_length": 16,
+            "session_config": <ML::OnnxSessionConfig>{"providers": ()},
+        };
+        LocalOnnxEmbedder embedder(<EmbedderConfig>{"model_path": dir + "test_token_embedding.onnx", "options": opts});
+        LocalOnnxReranker reranker(<QoreRagUtils::RerankerConfig>{"model_path": dir + "test_token_reranker.onnx",
+            "options": opts});
+        foreach code call in ((auto sub () { return embedder.encode("hello"); },
+                auto sub () { return reranker.rerank("hello", ("hello", "world"), 1); })) {
+            # the owner's files: a caller that cannot read them cannot make the object read them
+            hash<auto> c = tenant("c", False, False);
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { c.pgm.callFunction("go", call); });
+            hash<auto> a = tenant("a", False);
+            hash<auto> b = tenant("b");
+            auto first = a.pgm.callFunction("go", call);
+            assertGt(0, first.size());
+            a.sm.requestInterrupt();
+            assertEq(first, call());
+            assertEq(first, b.pgm.callFunction("go", call));
+        }
+    }
+
+    voyageShared() {
+        # trusted code acts for one tenant and then for another
+        code client = object sub () {
+            return VoyageRestClientBase::getSharedClient(url, "shared-key");
+        };
+        code limiter = object sub () {
+            return VoyageRestClientBase::getRateLimiter(VoyageRestClientBase::RateLimitEmbed, url, "shared-key", "m",
+                100);
+        };
+        code admit = int sub (object l) { return l.admit(1, l.getClockUs() + 5000000); };
+        hash<auto> a = tenant("a");
+        hash<auto> b = tenant("b");
+        object client_a = a.pgm.callFunction("go", client);
+        object limiter_a = a.pgm.callFunction("go", limiter);
+        assertGt(0, a.pgm.callFunction("go", int sub () { return admit(limiter_a); }));
+        a.sm.requestInterrupt();
+        object client_b = b.pgm.callFunction("go", client);
+        assertFalse(client_a === client_b, "a client is not passed on to another tenant");
+        assertFalse(client() === client_b, "and is not the host's");
+        # the limiter of the account counts for all requests that the trusted code makes, and outlives the first tenant
+        object limiter_b = b.pgm.callFunction("go", limiter);
+        assertTrue(limiter_a === limiter_b);
+        assertGt(0, b.pgm.callFunction("go", int sub () { return admit(limiter_b); }));
+        assertEq(100, limiter_b.getLimits().requests);
+        assertFalse(limiter() === limiter_b, "the host has its own");
+        # the host shares both between its objects
+        assertTrue(client() === client());
+        assertTrue(limiter() === limiter());
+    }
+
+    overrides() {
+        RestClientIo::RestClientIo own({"url": url});
+        hash<LlmBackendConfig> config = <LlmBackendConfig>{"mode": "gemini", "url": url, "api_key": "k", "model": "m"};
+        GeminiOverride o(config, own);
+        assertEq(0, o.calls, "not called before the constructor of the class has run");
+        assertTrue(o.used() === own);
+        o.used();
+        assertEq(1, o.calls);
+
+        assertEq(True, new TlsOverride(config, {"ssl_verify_cert": True}).used());
+
+        OpenAiRestClient::OpenAiRestClientIo client({"url": url, "apikey": "k"});
+        EnsureOverride e(<EmbedderConfig>{"url": url, "api_key": "k", "model": "m"}, client);
+        assertEq(0, e.calls);
+        assertTrue(e.used() === client);
+    }
+
+    clientErrors() {
+        # a provider without credentials answers what needs no request
+        hash<auto> config = {"mode": "bedrock", "url": url, "model": "m"};
+        hash<auto> aws = {"aws_region": "us-east-1", "aws_imds_disabled": True, "aws_keyid": "k", "aws_secret": "s",
+            "aws_role_arn": "arn:aws:iam::123456789012:role/r", "aws_sts_endpoint": url + "/sts"};
+        BedrockLlmProvider bedrock(cast<hash<LlmBackendConfig>>(config + {"provider_options": aws}));
+        assertEq("m", bedrock.getRequestModel());
+        code call = sub () {
+            bedrock.chat((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+                <LlmRequestOptions>{"max_retries": 0});
+        };
+        # the request reports the error; the next one, of another caller, makes the client for the owner
+        handler.no_tokens = True;
+        assertRegex("AWS|STS|503", request(call).error);
+        handler.no_tokens = False;
+        hash<auto> a = tenant("a");
+        assertTrue(request(sub () { a.pgm.callFunction("go", call); }).arrived);
+        a.sm.requestInterrupt();
+        assertTrue(request(call).arrived);
+    }
+
+    constructors() {
+        # no request, also not for credentials
+        int n = handler.all;
+        map $1.make(), classes.iterator();
+        assertEq(n, handler.all);
+    }
+
+    limiterMemory() {
+        Program p(PO_NEW_STYLE | PO_NO_USER_API);
+        p.importClass("QoreRagUtils::EmbedderRateLimiter");
+        p.parse("string sub run(int n) {
+            list<auto> l = ();
+            try {
+                for (int i = 0; i < n; ++i) {
+                    push l, EmbedderRateLimiter::getShared('k' + i, 10, 10, False);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return 'no error';
+        }", "tenant");
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain("m");
+        sm.setMemoryLimit(5 * 1024 * 1024);
+        p.setSandboxManager(sm);
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("run", 50000));
+    }
+
+    allClasses() {
+        # the classes with a method that makes something that they keep for the first request
+        hash<string, bool> found;
+        hash<string, bool> owned;
+        foreach string file in (glob(qlib + "/*.qm") + glob(qlib + "/*/*.q[cm]")) {
+            string src = ReadOnlyFile::readTextFile(file);
+            # the module of the base class is a client itself, and has an example in its documentation
+            if (basename(file) == "RestClientIo.qm" || src !~ /ensure[A-Z][A-Za-z]*\(\) \{/) {
+                continue;
+            }
+            *string cls;
+            foreach string line in (src.split("\n")) {
+                *list<*string> m = (line =~ x/^\s*(?:public |final |synchronized )*class (?:\w*::)*(\w+)(?: inherits .*|\s*\{)$/);
+                if (*string name = m[0]) {
+                    cls = name;
+                } else if (line =~ /^\s*private(:internal)? (nothing )?ensure[A-Z]\w*\(\) \{/) {
+                    found{cls} = True;
+                } else if (line =~ /^    private nothing makeOwned\(/) {
+                    owned{cls} = True;
+                }
+            }
+        }
+        hash<string, string> other = {
+            "MongoAtlasVectorStore": "the driver of the mongodb module does its I/O in the thread of the caller",
+            "QoreChunkTextProcessor": "belongs to one pipeline",
+            "QoreEmbedTextProcessor": "belongs to one pipeline",
+            "QoreTokenizeProcessor": "belongs to one pipeline",
+            "McpClient": "a client",
+            "MemcachedClient": "a client",
+            "TableauRestClientBase": "a client",
+            "TableauRestClient": "a client",
+            "TableauRestClientIo": "a client",
+            "AbstractTable": "keeps descriptions, no connection",
+        };
+        assertEq(sort(keys (found - keys other)), sort(keys owned),
+            "a class makes what it keeps for the first request with RestClientIo::AbstractOwnedObjects");
+        # the providers that inherit AbstractGeminiModelProvider; for the models, see localModels()
+        owned -= ("AbstractGeminiModelProvider", "LocalOnnxEmbedder", "LocalOnnxReranker");
+        owned += {"GeminiLlmProvider": True, "VertexAiLlmProvider": True};
+        assertEq(sort(keys owned), sort(keys classes), "and has an entry in setClasses()");
+    }
+}

@@ -1364,7 +1364,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     constructor(*hash<HttpClientConnectionManagerOptions> opts) {
         HttpClientConnectionManager::checkCreator(opts);
-        owner_pgm_id = SandboxManager::getCallerProgramId();
+        owner_pgm_id = HttpClientOwnerIdentity::getCurrentProgramId();
         initManager(opts);
     }
 
