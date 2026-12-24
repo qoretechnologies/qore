@@ -93,6 +93,8 @@ public class LoggerMaskingTest inherits QUnit::Test {
             \wrapperTest());
         addTestCase("large base64 payload masking performance and key edge cases (qore#9637)",
             \largePayloadPerfTest());
+        addTestCase("FTP PASS command vs ordinary prose after pass/password (qore#9755)",
+            \ftpPassAndProseMaskingTest());
         set_return_value(main());
     }
 
@@ -385,5 +387,140 @@ public class LoggerMaskingTest inherits QUnit::Test {
         string b64 = strmul("AbCd+Ef/", (2 * 1024 * 1024) / 8) + "==";
         string json_b64 = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64);
         assertEq(json_b64, log_mask_data(json_b64), "2 MiB base64 (+/) payload unchanged");
+    }
+
+    ftpPassAndProseMaskingTest() {
+        # Ordinary prose after "password" and "pass" must not be masked (qore#9755)
+        string oidc = "a password is not accepted here: this address signs in through OpenID Connect only";
+        assertEq(oidc, log_mask_data(oidc), "issue #9755 example sentence");
+        assertEq("password is required", log_mask_data("password is required"), "password is");
+        assertEq("pass through", log_mask_data("pass through"), "pass through at start");
+        assertEq("we pass through the gateway", log_mask_data("we pass through the gateway"), "pass through mid-line");
+        assertEq("bypass check ok", log_mask_data("bypass check ok"), "word ending in pass");
+        assertEq("compass point north", log_mask_data("compass point north"), "compass not matched");
+        assertEq("surpass expectation", log_mask_data("surpass expectation"), "surpass not matched");
+        assertEq("passphrase is not set", log_mask_data("passphrase is not set"), "passphrase prose not matched");
+
+        # Bare PASS without an argument must not eat the next line or add <masked>
+        assertEq("PASS", log_mask_data("PASS"), "bare PASS");
+        assertEq("PASS   ", log_mask_data("PASS   "), "PASS with trailing spaces");
+        assertEq("PASS\n230 ok", log_mask_data("PASS\n230 ok"), "PASS newline next line");
+        assertEq("PASS   \r\n230 ok", log_mask_data("PASS   \r\n230 ok"), "PASS spaces CRLF next line");
+
+        # Rule 1: uppercase PASS with argument masked wherever it stands (up to EOL, closing quote/bracket, or \r/\n)
+        assertEq("PASS <masked>...", log_mask_data("PASS secret"), "bare PASS secret");
+        assertEq("PASS <masked>...", log_mask_data("PASS my secret with spaces"), "PASS secret with spaces");
+        assertEq("PASS <masked>...\r\n230 User logged in",
+            log_mask_data("PASS my secret\r\n230 User logged in"), "PASS CRLF preserves line ending and next line");
+        assertEq("  PASS <masked>...", log_mask_data("  PASS secret"), "indented PASS");
+        assertEq("> PASS <masked>...", log_mask_data("> PASS secret"), "> PASS");
+        assertEq(">> PASS <masked>...", log_mask_data(">> PASS secret"), ">> PASS");
+        assertEq("-> PASS <masked>...", log_mask_data("-> PASS secret"), "-> PASS");
+        assertEq("--> PASS <masked>...", log_mask_data("--> PASS secret"), "--> PASS");
+        assertEq("C: PASS <masked>...", log_mask_data("C: PASS secret"), "C: PASS");
+        assertEq("FTP: PASS <masked>...", log_mask_data("FTP: PASS secret"), "FTP: PASS");
+        assertEq("[2026-12-24 16:00:00] > PASS <masked>...",
+            log_mask_data("[2026-12-24 16:00:00] > PASS secret"), "timestamped > PASS");
+        assertEq("USER alice\nPASS <masked>...\n230 ok",
+            log_mask_data("USER alice\nPASS topsecret\n230 ok"), "multi-line FTP transcript");
+        # Embedded in prose, quotes, brackets, log prefixes, and escaped line ends
+        assertEq("sent PASS <masked>...", log_mask_data("sent PASS secret"), "sent PASS");
+        assertEq("sent \"PASS <masked>...\" to ftp.example",
+            log_mask_data("sent \"PASS secret\" to ftp.example"), "double-quoted PASS");
+        assertEq("cmd='PASS <masked>...' failed",
+            log_mask_data("cmd='PASS secret' failed"), "single-quoted PASS");
+        assertEq("send([PASS <masked>...])",
+            log_mask_data("send([PASS secret])"), "bracketed PASS");
+        assertEq("{\"cmd\":\"PASS <masked>...\",\"ok\":false}",
+            log_mask_data("{\"cmd\":\"PASS secret\",\"ok\":false}"), "JSON-quoted PASS");
+        assertEq("INFO ftp-client sent PASS <masked>...",
+            log_mask_data("INFO ftp-client sent PASS secret"), "log-prefixed PASS");
+        assertEq("FTP error: \"PASS <masked>...\\r\\n\"",
+            log_mask_data("FTP error: \"PASS secret\\r\\n\""), "escaped CRLF PASS");
+        assertEq("The test did PASS <masked>...",
+            log_mask_data("The test did PASS easily"), "uppercase PASS mid-sentence is masked");
+        # Word ending in PASS is not a PASS command (unless Rule 3 setting)
+        assertEq("BYPASS check ok", log_mask_data("BYPASS check ok"), "BYPASS not matched");
+
+        # Rule 2: case-insensitive pass after a wire prefix or immediately following a USER line
+        assertEq("> pass <masked>...", log_mask_data("> pass secret"), "> pass");
+        assertEq("-> pass <masked>...", log_mask_data("-> pass secret"), "-> pass");
+        assertEq("C: pass <masked>...", log_mask_data("C: pass secret"), "C: pass");
+        assertEq("ftp: pass <masked>...", log_mask_data("ftp: pass secret"), "ftp: pass");
+        assertEq("ftp[123]: pass <masked>...", log_mask_data("ftp[123]: pass secret"), "ftp[123]: pass");
+        assertEq("127.0.0.1:21: pass <masked>...", log_mask_data("127.0.0.1:21: pass secret"), "host:port: pass");
+        assertEq("USER alice\npass <masked>...\n230 ok",
+            log_mask_data("USER alice\npass secret\n230 ok"), "lowercase pass after USER");
+        assertEq("user alice\r\nPass <masked>...\r\n230 ok",
+            log_mask_data("user alice\r\nPass secret\r\n230 ok"), "mixed-case Pass after lowercase user");
+        assertEq("> USER alice\n> pass <masked>...",
+            log_mask_data("> USER alice\n> pass secret"), "prefixed USER then pass");
+
+        # Rule 3: CLI options and configuration settings
+        assertEq("curl --password <masked>...",
+            log_mask_data("curl --password secret https://example.com"), "--password");
+        assertEq("tool -password <masked>...",
+            log_mask_data("tool -password secret host"), "-password");
+        assertEq("tool --pass <masked>...",
+            log_mask_data("tool --pass secret"), "--pass");
+        assertEq("tool --db-password <masked>...",
+            log_mask_data("tool --db-password secret"), "--db-password");
+        assertEq("db_password <masked>...",
+            log_mask_data("db_password secret"), "db_password");
+        assertEq("DB_PASS <masked>...",
+            log_mask_data("DB_PASS secret"), "DB_PASS");
+        assertEq("PGPASSWORD <masked>...",
+            log_mask_data("PGPASSWORD secret psql"), "PGPASSWORD");
+        assertEq("requirepass <masked>...",
+            log_mask_data("requirepass secret"), "requirepass");
+        assertEq("masterauth_pass <masked>...",
+            log_mask_data("masterauth_pass secret"), "masterauth_pass");
+        # Quoted option values
+        assertEq("curl --password <masked>... https://example.com",
+            log_mask_data("curl --password 'my secret' https://example.com"), "--password single-quoted");
+        assertEq("db_password <masked>...",
+            log_mask_data("db_password \"my secret\""), "db_password double-quoted");
+        # Non-sensitive look-alikes must not be masked by Rule 3
+        assertEq("bypass_check ok", log_mask_data("bypass_check ok"), "bypass_check not matched");
+        assertEq("compass_dir north", log_mask_data("compass_dir north"), "compass_dir not matched");
+        assertEq("pass_count 5", log_mask_data("pass_count 5"), "pass_count not matched");
+
+        # Rule 4: pass/password with digit-containing value (>=4 chars), quoted, or backtick-quoted
+        assertEq("password <masked>", log_mask_data("password hunter2"), "password hunter2");
+        assertEq("password is <masked>", log_mask_data("password is hunter2"), "password is hunter2");
+        assertEq("password <masked>", log_mask_data("password abc1234"), "password abc1234");
+        assertEq("password <masked>", log_mask_data("password 12345678"), "password 12345678");
+        assertEq("pass <masked>", log_mask_data("pass 1234"), "pass 1234");
+        assertEq("password <masked>", log_mask_data("password `secret`"), "password backtick-quoted");
+        assertEq("pass <masked>", log_mask_data("pass `my secret`"), "pass backtick-quoted");
+        assertEq("password is <masked>", log_mask_data("password is Fake9755Secret"), "password is <cred>");
+        assertEq("password <masked>", log_mask_data("password 'my secret'"), "password single-quoted");
+        assertEq("pass is <masked>", log_mask_data("pass is Fake9755Secret"), "pass is <cred>");
+        assertEq("pass <masked>", log_mask_data("pass 'my secret'"), "pass single-quoted");
+        # Short numbers (<4 chars) after pass/password remain unmasked prose
+        assertEq("pass 1 of 3", log_mask_data("pass 1 of 3"), "pass 1 of 3 prose");
+        assertEq("pass 200 ok", log_mask_data("pass 200 ok"), "pass 200 ok prose");
+
+        # Form-encoded PASS+/PASS%20 and pass+cred
+        assertEq("note=<masked>", log_mask_data("note=PASS+secret"), "form-encoded PASS+");
+        assertEq("note=<masked>", log_mask_data("note=PASS%20secret"), "form-encoded PASS%20");
+        assertEq("note=<masked>", log_mask_data("note=pass+Fake9755Secret"), "form-encoded pass+cred");
+
+        # Idempotence and fail-closed on value starting with <masked>
+        assertEq("PASS <masked>...", log_mask_data("PASS <masked>..."), "PASS already masked");
+        assertEq("PASS <masked>...", log_mask_data("PASS <masked>extra"), "PASS secret starting with <masked>");
+        assertEq("db_password <masked>...", log_mask_data("db_password <masked>..."), "db_password already masked");
+
+        # Forms with =, :, > remain masked as before
+        assertEq("pass=<masked>...", log_mask_data("pass=secret"), "pass=");
+        assertEq("PASS=<masked>...", log_mask_data("PASS=secret"), "PASS=");
+        assertEq("pass: <masked>...", log_mask_data("pass: secret"), "pass:");
+        assertEq("password=<masked>...", log_mask_data("password=secret"), "password=");
+        assertEq("password: <masked>...", log_mask_data("password: secret"), "password:");
+        assertEq("<password><masked>...", log_mask_data("<password>secret</password>"), "<password>");
+
+        # Other commands (USER, ACCT) are not over-masked
+        assertEq("USER alice", log_mask_data("USER alice"), "FTP USER");
+        assertEq("ACCT billing", log_mask_data("ACCT billing"), "FTP ACCT");
     }
 }
