@@ -72,6 +72,11 @@ public class AbstractStreamContext {
         *WebSocketCloseRecord ws_close_record;
     }
 
+    private:internal {
+        #! True once @ref refuseWebSocketData() was called; never cleared
+        bool ws_data_refused = False;
+    }
+
     public {
         #! The opcode of a WebSocket close frame; frames with a lower opcode are data frames (RFC 6455 section 5.2)
         const WsOpcodeClose = 8;
@@ -381,12 +386,26 @@ public class AbstractStreamContext {
         return ws_close_record ? ws_close_record.isCloseSent() : ws_close_sent;
     }
 
+    #! Refuses every further WebSocket data frame on the stream with \c WEBSOCKET-CLOSING-ERROR
+    /** Control frames, such as a close frame, are still sent.  The call cannot be undone.
+
+        @since AsyncSocketIo 3.3
+    */
+    final refuseWebSocketData() {
+        ws_data_refused = True;
+    }
+
     #! Raises @c WEBSOCKET-CLOSING-ERROR if \a data is a WebSocket data frame and a close frame was sent on the stream
+    #! or @ref refuseWebSocketData() was called
     /** Called by the transports before they hand data to the socket, so that the connection's record decides before
         any state of the stream or of its session.
     */
     final private checkWebSocketDataFrame(binary data) {
         # the same test as isWebSocketCloseSent(), inline: this runs for every data frame sent
+        if (ws_data_refused && data && (data[0] & 0x0f) < WsOpcodeClose) {
+            throw "WEBSOCKET-CLOSING-ERROR", sprintf("cannot send data on %s stream %d: no more messages are exchanged "
+                "on its WebSocket connection", getProtocol(), getStreamId());
+        }
         if (data && (data[0] & 0x0f) < WsOpcodeClose
                 && (ws_close_record ? ws_close_record.isCloseSent() : ws_close_sent)) {
             throw "WEBSOCKET-CLOSING-ERROR", sprintf("cannot send data on %s stream %d: its WebSocket connection sent "

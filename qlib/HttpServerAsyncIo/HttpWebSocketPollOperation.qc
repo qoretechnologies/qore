@@ -210,7 +210,14 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         AutoLock al(dispatch_mutex);
         self.wsc = wsc;
         self.handler = handler;
-        frame_target = {"wsc": wsc, "handler": handler, "server": server_caller, "frame": frame};
+        frame_target = {
+            "wsc": wsc,
+            "handler": handler,
+            "server": server_caller,
+            "frame": frame,
+            # not the pseudo-method, which the connection's class could replace with a method of its own
+            "can_refuse": wsc.typeCode() == NT_OBJECT && has_callable_method(wsc, "refusesMessages"),
+        };
 
         # Process any frames that arrived before the connection was set.
         # The I/O thread may dispatch onPollComplete before setConnection
@@ -1033,6 +1040,10 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
 
         # Data frames (text/binary) — apply extensions and dispatch
         if (frame_type == "text" || frame_type == "binary") {
+            # no more messages are exchanged on the connection (qore#9874); objects of other classes have no such state
+            if (frame_target.can_refuse && wsc.refusesMessages()) {
+                return;
+            }
             int op = frame_type == "text" ? WSOP_Text : WSOP_Binary;
 
             # Build WsMsgInfo for gotRawMessage / extension processing

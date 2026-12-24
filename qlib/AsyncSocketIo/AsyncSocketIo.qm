@@ -97,6 +97,9 @@ module AsyncSocketIo {
       with a fixed end of its wait, and
       @ref AsyncSocketIo::AbstractStreamContext::isStreamEndError() "AbstractStreamContext::isStreamEndError()", which
       tells if the error of a send means that the stream has ended
+    - added @ref AsyncSocketIo::AbstractStreamContext::refuseWebSocketData()
+      "AbstractStreamContext::refuseWebSocketData()", which refuses further WebSocket messages on an HTTP/2 or HTTP/3
+      stream (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
 
     @subsection asyncsocketio_3_2 AsyncSocketIo 3.2
     - the minimum rate of the sends of an HTTP/2 or HTTP/3 stream context

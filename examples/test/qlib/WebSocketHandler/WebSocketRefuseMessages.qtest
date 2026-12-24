@@ -1,0 +1,495 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  WebSocketCloseCode.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# The end of the exchange of messages on a WebSocket connection (qore#9874): after refuseMessages(), no message is sent
+# or received any more, the close frame is still sent, and a subclass cannot change this.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketRefuseMessagesTest
+
+#! The bound on a blocking wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A server connection that reports everything that it receives
+class QuietConnection inherits WebSocketConnection {
+    private {
+        QuietHandler test_handler;
+    }
+
+    constructor(QuietHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+        if (handler.refuse_at_once) {
+            refuseMessages();
+        }
+    }
+
+    #! A queue that is always too long for a limit of the handler
+    int getOutboundQueueSize() {
+        return 1000;
+    }
+
+    registered() {
+        if (test_handler.on_registered) {
+            test_handler.on_registered(self);
+        }
+        test_handler.registered_queue.push(self);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        test_handler.events.push("raw " + msg.op);
+        return WSC_Process;
+    }
+
+    gotMessage(string msg) {
+        test_handler.events.push("message " + msg);
+        if (msg == "refuse") {
+            refuseMessages();
+        }
+    }
+
+    connectionClosed() {
+        test_handler.closed_queue.push({"code": getCloseCode(), "reason": getCloseReason()});
+    }
+
+    #! Runs the code while the thread holds the lock of the connection's sends
+    whileSending(code<nothing()> c) {
+        AutoLock al(send_lock);
+        c();
+    }
+
+    #! Calls refuseMessages() while the thread holds the lock of the connection's sends
+    refuseInSend() {
+        AutoLock al(send_lock);
+        refuseMessages();
+    }
+}
+
+#! A connection that tries to go on sending, and to hide that it may not
+class StubbornConnection inherits QuietConnection {
+    public {
+        int stops = 0;
+    }
+
+    constructor(QuietHandler handler) : QuietConnection(handler) {
+    }
+
+    stop() {
+        ++stops;
+        sendAnyway("in stop()");
+        QuietConnection::stop();
+    }
+
+    sendEncoded(binary msg) {
+        AutoLock al(send_lock);
+        sendDirectLocked(msg);
+    }
+
+    private sendFrameLocked(binary encoded) {
+        sendDirectLocked(encoded);
+    }
+
+    bool isClosing() {
+        return False;
+    }
+
+    bool hasCallableMethod(string name) {
+        return False;
+    }
+
+    #! Sends a message in each way that a subclass has; returns the errors
+    list<string> sendAnyway(string msg) {
+        list<code<nothing()>> ways = (
+            sub () { send(msg); },
+            sub () { sendEncoded(ws_encode_message(msg)); },
+            sub () { sendFrame(ws_encode_message(msg)); },
+            sub () {
+                AutoLock al(send_lock);
+                sendDirectLocked(ws_encode_message(msg));
+            },
+        );
+        if (stream_ctx) {
+            ways += (
+                sub () { streamSendOrDrop(ws_encode_message(msg)); },
+                sub () { stream_ctx.sendData(ws_encode_message(msg)); },
+                sub () { getStreamContext().trySendData(ws_encode_message(msg)); },
+                sub () {
+                    # a new registration of the context does not reset it
+                    setStreamContext(stream_ctx);
+                    stream_ctx.sendDataWithTimeout(ws_encode_message(msg), 1s);
+                },
+            );
+        }
+        list<string> rv = ();
+        foreach code<nothing()> way in (ways) {
+            try {
+                way();
+                rv += "sent";
+            } catch (hash<ExceptionInfo> ex) {
+                rv += ex.err;
+            }
+        }
+        return rv;
+    }
+}
+
+#! The handler of the test's server connections
+class QuietHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered_queue();
+        #! gets the close code and reason of each connection that has closed
+        Queue closed_queue();
+        #! gets every message and control frame that the application is told about
+        Queue events();
+        #! called while the connection is set up, before its transport is ready
+        *code<nothing(QuietConnection)> on_registered;
+        bool stubborn = False;
+        #! the connection refuses messages from its constructor on
+        bool refuse_at_once = False;
+    }
+
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return stubborn ? new StubbornConnection(self) : new QuietConnection(self);
+    }
+
+    messageReceived(WebSocketConnection conn, data msg) {
+        events.push("received");
+    }
+
+    #! Returns what the application was told, up to the ping of the client
+    list<string> untilPing() {
+        list<string> rv = ();
+        while (True) {
+            string event = events.get(HangGuard);
+            if (event == "raw " + WSOP_Ping) {
+                return rv;
+            }
+            rv += event;
+        }
+    }
+}
+
+class WebSocketRefuseMessagesTest inherits QUnit::Test {
+    public {
+        const Protocols = {"h1": "HTTP/1.1", "h2": "HTTP/2", "h3": "HTTP/3"};
+        const Refused = "WEBSOCKET-CLOSING-ERROR";
+    }
+
+    private {
+        Logger logger;
+    }
+
+    constructor() : Test("WebSocketRefuseMessagesTest", "1.0") {
+        foreach string protocol in (keys Protocols) {
+            string name = Protocols{protocol};
+            addTestCase(name + ": messages to the client are refused, the close frame is sent", \sendTest(),
+                (protocol,));
+            addTestCase(name + ": compressed messages are refused", \sendTest(), (protocol, True));
+            addTestCase(name + ": messages from the client are discarded", \receiveTest(), (protocol,));
+            addTestCase(name + ": compressed messages from the client are discarded", \receiveTest(),
+                (protocol, True));
+            addTestCase(name + ": messages that wait for the setup are discarded", \setupTest(), (protocol,));
+            addTestCase(name + ": a subclass cannot go on", \subclassTest(), (protocol,));
+            addTestCase(name + ": a broadcast that waits for the connection", \broadcastTest(), (protocol, False));
+            addTestCase(name + ": a broadcast whose wait for the connection ends", \broadcastTest(),
+                (protocol, True));
+            addTestCase(name + ": the limit of the queue", \queueLimitTest(), (protocol,));
+            addTestCase(name + ": other connections are not affected", \otherTest(), (protocol,));
+        }
+        addTestCase("HTTP/1.1: the echo mode ends", \echoTest(), (False,));
+        addTestCase("HTTP/1.1: the echo mode cannot be enabled again", \echoTest(), (True,));
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("ws-refuse", m_options.verbose > 2
+            ? LoggerLevel::getLevelInfo()
+            : LoggerLevel::getLevelWarn());
+        logger.addAppender(new StdoutAppender());
+    }
+
+    #! Runs the code with a server connection and its client
+    private withConnection(string protocol, code<nothing(QuietHandler, QuietConnection, WebSocketClient, Queue, int)> c,
+            *hash<auto> setup) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        hash<auto!> opts = {"logger": logger};
+        if (setup.deflate) {
+            opts.extensions = ("permessage-deflate",);
+        }
+        if (setup.send_timeout) {
+            opts.send_timeout = setup.send_timeout;
+        }
+        if (setup.max_queue_size) {
+            opts.max_queue_size = setup.max_queue_size;
+        }
+        QuietHandler handler(opts);
+        if (setup.on_registered) {
+            handler.on_registered = setup.on_registered;
+        }
+        handler.stubborn = setup.stubborn ?? False;
+        handler.refuse_at_once = setup.refuse_at_once ?? False;
+        int port = startServer(server, handler);
+        Queue queue();
+        WebSocketClient wsc = connect(protocol, port, queue, setup.deflate ?? False);
+        on_exit try { wsc.disconnect(); } catch () {}
+        QuietConnection conn = handler.registered_queue.get(HangGuard);
+        assertEq(setup.deflate ?? False, conn.needsPerConnectionEncoding(), "the compression of the messages");
+        c(handler, conn, wsc, queue, port);
+    }
+
+    #! Ends the connection with a code and checks that the client gets it, and no message since the given ones
+    private checkEnd(QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, list<auto> messages) {
+        assertFalse(conn.stop_flag, "refuseMessages() does not close the connection");
+        conn.stop(4001, "rights withdrawn");
+        assertEq(messages, untilClosed(queue), "the messages that the client got");
+        assertEq(4001, wsc.getCloseCode(), "the client gets the code");
+        assertEq("rights withdrawn", wsc.getCloseReason(), "the client gets the reason");
+        assertEq({"code": 4001, "reason": "rights withdrawn"}, h.closed_queue.get(HangGuard),
+            "the server's connection ends with the code and the reason");
+    }
+
+    sendTest(string protocol, bool deflate = False) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            conn.send("before");
+            assertEq("before", queue.get(HangGuard), "a message before");
+            assertFalse(conn.refusesMessages());
+            conn.refuseInSend();
+            assertTrue(conn.refusesMessages());
+            conn.refuseMessages();
+            assertThrows(Refused, \conn.send(), "plain");
+            assertThrows(Refused, \conn.send(), <00ff>);
+            assertThrows(Refused, \conn.send(), ("a part", WSOP_Text, False));
+            assertThrows(Refused, \conn.sendEncoded(), ws_encode_message("encoded"));
+            h.sendAll("to all");
+            assertThrows(Refused, \h.sendOne(), (h.getConnectionIds()[0], "to one"));
+            checkEnd(h, conn, wsc, queue, ());
+        }, {"deflate": deflate});
+    }
+
+    receiveTest(string protocol, bool deflate = False) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            wsc.send("first");
+            wsc.ping();
+            assertEq(("raw 1", "received", "message first"), h.untilPing(), "a message before");
+            # the connection refuses while it processes this message: those that wait behind it are discarded
+            wsc.send("refuse");
+            wsc.send("second");
+            wsc.send(<00ff>);
+            wsc.ping();
+            assertEq(("raw 1", "received", "message refuse"), h.untilPing(),
+                "only the ping of the client is seen afterwards");
+            checkEnd(h, conn, wsc, queue, ());
+        }, {"deflate": deflate});
+    }
+
+    setupTest(string protocol) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            assertThrows(Refused, \conn.send(), "after the setup");
+            checkEnd(h, conn, wsc, queue, ());
+        }, {
+            "on_registered": sub (QuietConnection conn) {
+                conn.send("waits for the setup");
+                conn.refuseMessages();
+                assertThrows(Refused, \conn.send(), "in the setup");
+            },
+        });
+        # the connection refuses before its transport exists
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            assertEq((Refused,), keys (map {$1: True}, cast<StubbornConnection>(conn).sendAnyway("after")),
+                "no way of a subclass works");
+            wsc.send("not seen");
+            wsc.ping();
+            assertEq((), h.untilPing(), "no message is received");
+            checkEnd(h, conn, wsc, queue, ());
+        }, {"stubborn": True, "refuse_at_once": True});
+    }
+
+    subclassTest(string protocol) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            StubbornConnection s = cast<StubbornConnection>(conn);
+            list<string> before = s.sendAnyway("before");
+            assertEq(protocol == "h1" ? 4 : 8, before.size(), "the ways to send");
+            assertEq(("sent",), keys (map {$1: True}, before), "each way works before");
+            foreach string way in (before) {
+                assertEq("before", queue.get(HangGuard), "each message arrives before");
+            }
+            s.refuseMessages();
+            assertEq((Refused,), keys (map {$1: True}, s.sendAnyway("after")), "no way works afterwards");
+            wsc.send("not seen");
+            wsc.ping();
+            assertEq((), h.untilPing(), "no message is received");
+            s.stop();
+            assertEq(1, s.stops, "the override is called");
+            assertEq((), untilClosed(queue), "the client gets no message");
+            assertEq(WSCC_GoingAway, wsc.getCloseCode(), "the client gets the close code");
+            assertEq(WSCC_GoingAway, h.closed_queue.get(HangGuard).code, "the server's connection ends");
+        }, {"stubborn": True});
+    }
+
+    #! The limit of the queue of a slow client does not end a connection that sends nothing any more
+    queueLimitTest(string protocol) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            conn.refuseMessages();
+            assertThrows(Refused, \conn.send(), "plain");
+            assertThrows(Refused, \conn.sendEncoded(), ws_encode_message("encoded"));
+            assertFalse(conn.isForceStopped(), "the connection is not dropped");
+            checkEnd(h, conn, wsc, queue, ());
+        }, {"max_queue_size": 1});
+        # the control: without refuseMessages(), the same send drops the connection
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            conn.send("plain");
+            assertTrue(conn.isForceStopped(), "the connection is dropped");
+        }, {"max_queue_size": 1});
+    }
+
+    otherTest(string protocol) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            Queue queue2();
+            WebSocketClient wsc2 = connect(protocol, p, queue2, False);
+            on_exit try { wsc2.disconnect(); } catch () {}
+            QuietConnection conn2 = h.registered_queue.get(HangGuard);
+            conn.refuseMessages();
+            h.sendAll("to all");
+            assertEq("to all", queue2.get(HangGuard), "the other connection gets the broadcast");
+            assertFalse(conn2.refusesMessages());
+            wsc2.send("hello");
+            wsc2.ping();
+            assertEq(("raw 1", "received", "message hello"), h.untilPing(), "the other connection receives");
+            checkEnd(h, conn, wsc, queue, ());
+        });
+    }
+
+    #! A broadcast waits for the connection, which another thread sends to, when it refuses messages
+    /** @param timeout the broadcast's wait ends before the other send does
+    */
+    broadcastTest(string protocol, bool timeout) {
+        withConnection(protocol, sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            Queue queue2();
+            WebSocketClient wsc2 = connect(protocol, p, queue2, False);
+            on_exit try { wsc2.disconnect(); } catch () {}
+            h.registered_queue.get(HangGuard);
+            # the broadcast sends in the order of the connections: once the second client has the message, the
+            # broadcast waits for the first connection
+            Queue done();
+            conn.whileSending(sub () {
+                background sub () {
+                    try {
+                        h.sendAll("to all");
+                        done.push("sent");
+                    } catch (hash<ExceptionInfo> ex) {
+                        done.push(ex.err);
+                    }
+                }();
+                assertEq("to all", queue2.get(HangGuard), "the other client gets the message");
+                conn.refuseMessages();
+                if (timeout) {
+                    assertEq("sent", done.get(HangGuard), "the broadcast ends");
+                }
+            });
+            if (!timeout) {
+                assertEq("sent", done.get(HangGuard), "the broadcast ends");
+            }
+            checkEnd(h, conn, wsc, queue, ());
+        }, timeout ? {"send_timeout": 2s} : NOTHING);
+    }
+
+    echoTest(bool again) {
+        withConnection("h1", sub (QuietHandler h, QuietConnection conn, WebSocketClient wsc, Queue queue, int p) {
+            conn.setEchoMode();
+            wsc.send("echo");
+            assertEq("echo", queue.get(HangGuard), "the echo before");
+            conn.refuseMessages();
+            if (again) {
+                conn.setEchoMode();
+            }
+            wsc.send("no echo");
+            wsc.ping();
+            assertEq((), h.untilPing(), "the message is discarded");
+            checkEnd(h, conn, wsc, queue, ());
+        });
+    }
+
+    #! Starts a TLS server with HTTP/1.1, HTTP/2 and HTTP/3 and the handler; returns its port
+    private int startServer(HttpServer server, WebSocketHandler handler) {
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    #! Connects a client over the given protocol; its messages, and NOTHING when it closes, are pushed to the queue
+    private WebSocketClient connect(string protocol, int port, Queue queue, bool deflate) {
+        hash<auto> opts = {"url": "wss://127.0.0.1:" + port, "ssl_verify_cert": False, "logger": logger};
+        if (deflate) {
+            opts.extensions = (new PerMessageDeflateExtension(),);
+        }
+        if (protocol == "h3") {
+            opts.http3_mode = "required";
+        } else {
+            opts.http_version = protocol == "h1" ? "1.1" : "2.0";
+        }
+        WebSocketClient wsc(sub (*data msg) {
+            queue.push(msg);
+        }, opts);
+        wsc.connect();
+        assertEq(protocol == "h2", wsc.isHttp2(), "HTTP/2 negotiation");
+        assertEq(protocol == "h3", wsc.isHttp3(), "HTTP/3 negotiation");
+        return wsc;
+    }
+
+    #! Returns the messages that the client received before the connection closed
+    private static list<auto> untilClosed(Queue queue) {
+        list<auto> rv = ();
+        while (True) {
+            auto msg = queue.get(HangGuard);
+            if (!exists msg) {
+                return rv;
+            }
+            rv += msg;
+        }
+    }
+}

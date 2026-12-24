@@ -218,6 +218,8 @@ module HttpServerAsyncIo {
       WebSocket the code that removes the listener (\c deregister_stream_listener in the connection's \c header-info)
     - @ref HttpServerAsyncIo::Http2PollOperation::registerStreamListener() "registerStreamListener()" notifies the
       listener of an HTTP/2 stream once, also if nothing has arrived for the stream yet
+    - a message received on an HTTP/1.1 WebSocket connection that exchanges no more messages is discarded
+      (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
 
     @subsection httpserverasyncio_v1_3 Version 1.3
     - SSE streams are bounded by a minimum rate at which the client must take the data that waits for it, on

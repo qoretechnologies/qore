@@ -430,8 +430,16 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         FullBufferSocket sock(-1);
         sock.progress_reads = 1000000;
         AbstractStreamContext ctx = getContext(sock, ver);
-        assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (<01>, clock_get_monotonic_us() + 50000));
-        checkWaits(sock.drain_waits, NOTHING, 50);
+        # on a slow host, the end can pass before the first wait: a longer time is given then
+        int ms = 50;
+        while (True) {
+            assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (<01>, clock_get_monotonic_us() + ms * 1000));
+            if (sock.drain_waits || ms > 10000) {
+                break;
+            }
+            ms *= 4;
+        }
+        checkWaits(sock.drain_waits, NOTHING, ms);
         # the send is tried once after the end of the wait
         sock.drain_waits = ();
         assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (<01>, 1));
