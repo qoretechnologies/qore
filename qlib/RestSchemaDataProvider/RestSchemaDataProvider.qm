@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires Logger >= 1.7
-%requires(reexport) RestSchemaValidator >= 2.10
+%requires(reexport) RestSchemaValidator >= 2.11.1
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
 %requires(reexport) Swagger >= 2.14

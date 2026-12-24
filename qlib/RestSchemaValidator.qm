@@ -43,7 +43,7 @@
 %requires(reexport) DataProvider >= 3.33
 
 # supports loading files from URLs
-%requires(reexport) FileLocationHandler
+%requires(reexport) FileLocationHandler >= 3.6.1
 %requires Util
 
 # supports logging with the Logger module
@@ -6535,6 +6535,39 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         @since RestSchemaValidator 2.4
     */
     public class RestSchemaLoader {
+        #! Returns @ref True if a string is the text of a schema and not its location
+        /** For options that take the text of a schema or its location, as the \c schema option of the data providers
+            for REST schemas.  A string is a text if
+            - it cannot be a location (see
+              @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()"),
+              as with a line break in it, or a byte order mark at its start
+            - it begins as a schema with one line can, after any white space or invisible characters: with a YAML
+              directive, a document start (\c "---") or a JSON or YAML object, also with a tag or an anchor before the
+              object
+
+            Any other string is taken for a location.  A file whose name begins in this way is given with its directory
+            (ex: \c "./{x}.json").
+
+            @param str the string to check
+
+            @return @ref True if the string is the text of a schema, @ref False if it is a location; nothing is read
+
+            @throw INVALID-ENCODING a \c data:// location has bytes that are no characters in the encoding of the string
+            @throw REGEX-ERROR the string is too long to be checked (millions of braces after a tag)
+
+            @note this decides how a string is read, not if it can be trusted: whoever gives the string can give a
+            location
+
+            @since %RestSchemaValidator 2.11.1
+        */
+        static bool isSchemaText(string str) {
+            return !FileLocationHandler::canBeLocation(str)
+                || str =~ /^(?:[\s\p{Z}\p{Cf}]|\x{ef}\x{bb}\x{bf})*+(?:%YAML|---|\{)/
+                # an object with a key ends the string, or a comment after it: "&a {b}.json" is the name of a file, and
+                # "&a {b=1}" has the options of a location
+                || str =~ /^[\s\p{Z}\p{Cf}]*+(?:[!&]\S*+\s++)++\{[^{}=:]*+:.*\}(?:\s++#.*+)?[\s\p{Z}\p{Cf}]*+\z/;
+        }
+
         #! Load a REST schema definition from a string, auto-detecting the format
         /**
             @param schemaSource the REST API schema specification (JSON or YAML)

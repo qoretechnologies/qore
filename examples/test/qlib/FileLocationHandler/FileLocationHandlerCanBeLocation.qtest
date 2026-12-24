@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+%requires FsUtil
+
+%exec-class FileLocationHandlerCanBeLocationTest
+
+#! FileLocationHandler::canBeLocation() tells the texts that cannot be a location from the strings that can be one
+class FileLocationHandlerCanBeLocationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FileLocationHandler::canBeLocation()", "1.0", \ARGV) {
+        addTestCase("strings that can be a location", \locationTest());
+        addTestCase("texts with a line break", \lineBreakTest());
+        addTestCase("line breaks in a location with a scheme", \schemeTest());
+        addTestCase("the options of a data:// location can name another location", \optionTest());
+        addTestCase("texts with a byte order mark", \byteOrderMarkTest());
+        addTestCase("strings with bytes that are no characters", \invalidTest());
+        set_return_value(main());
+    }
+
+    locationTest() {
+        foreach string str in ("/a/b.json", "a.json", "file:///a/b.json", "http://localhost/a?b=c#d",
+            "conn://name/a b",
+            "a.json{encoding=UTF-8}", "$NAME/a.json", "# a.json", "!a", "&a", "info: a", " a ", "a\tb", "",
+            "{\"a\": 1}",
+            "caf\xC3\xA9.json", "a\xEF\xBB\xBFb", "\xE2\x80\xA6") {
+            assertTrue(FileLocationHandler::canBeLocation(str), sprintf("%y", str));
+        }
+        # characters of other encodings whose bytes are parts of the line breaks and of the mark in UTF-8
+        assertTrue(FileLocationHandler::canBeLocation(<e9efbb>.toString("ISO-8859-1")), "ISO-8859-1");
+        assertTrue(FileLocationHandler::canBeLocation(convert_encoding("/a/b.json", "UTF-16")), "UTF-16");
+    }
+
+    lineBreakTest() {
+        foreach hash<auto> i in ({
+            "line feed": "\n",
+            "carriage return": "\r",
+            "both": "\r\n",
+            "next line": "\xC2\x85",
+            "line separator": "\xE2\x80\xA8",
+            "paragraph separator": "\xE2\x80\xA9",
+        }.pairIterator()) {
+            foreach string str in ("# a" + i.value + "b: 1", i.value + "/a/b.json", "/a/b.json" + i.value, i.value) {
+                string label = sprintf("%s: %y", i.key, str);
+                assertFalse(FileLocationHandler::canBeLocation(str), label);
+                assertFalse(FileLocationHandler::canBeLocation(convert_encoding(str, "UTF-16")), label + ": UTF-16");
+            }
+        }
+        assertFalse(FileLocationHandler::canBeLocation(<618562>.toString("ISO-8859-1")), "next line in ISO-8859-1");
+    }
+
+    schemeTest() {
+        # the data of a data:// location can have line breaks
+        foreach string str in ("data://a: 1\nb: 2", "data://\n", "data://a\xE2\x80\xA8b", "data://\xEF\xBB\xBF{}",
+            "data://") {
+            assertTrue(FileLocationHandler::canBeLocation(str), sprintf("%y", str));
+            assertTrue(FileLocationHandler::canBeLocation(convert_encoding(str, "UTF-16")), sprintf("UTF-16: %y", str));
+        }
+        # another location with a scheme can have them at its end
+        foreach string url in ("http://localhost/a?b=c", "file:///a/b.json", "conn://name/a", "x-y.z+1://a") {
+            foreach string end in ("", "\n", "\r\n", "\r", "\n\n\r\n") {
+                assertTrue(FileLocationHandler::canBeLocation(url + end), sprintf("%y", url + end));
+            }
+            foreach string inside in ("\n", "\r\n", "\r", "\xC2\x85", "\xE2\x80\xA8", ": 1\na: 1\n") {
+                assertFalse(FileLocationHandler::canBeLocation(url + inside + "b"), sprintf("%y", url + inside + "b"));
+            }
+            assertFalse(FileLocationHandler::canBeLocation(url + "\n "), sprintf("%y", url + "\n "));
+        }
+        # not a scheme at the start
+        foreach string str in (" data://a\nb", "\ndata://a", "a b://c\n", "://a\n", "DATA://a\nb") {
+            assertFalse(FileLocationHandler::canBeLocation(str), sprintf("%y", str));
+        }
+        # the time is in proportion to the length
+        assertFalse(FileLocationHandler::canBeLocation("http://a" + strmul("\n", 2000000) + "b"));
+        assertFalse(FileLocationHandler::canBeLocation(strmul("a", 2000000) + "\nb"));
+    }
+
+    optionTest() {
+        TmpFile f();
+        f.file.write("keep");
+        f.file.close();
+        foreach string text in ("a", "a\nb") {
+            string str = sprintf("data://%s{encoding_errors=$<file://%s>}", text, f.path);
+            assertTrue(FileLocationHandler::canBeLocation(str), str);
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(str), str);
+            # the value of the option is what the other location has
+            str = sprintf("data://%s{encoding_errors=$<file://%s.none>}", text, f.path);
+            assertTrue(FileLocationHandler::canBeLocation(str), str);
+            assertThrows("FILE-OPEN2-ERROR", \FileLocationHandler::getTextFileFromLocation(), str);
+        }
+    }
+
+    byteOrderMarkTest() {
+        assertFalse(FileLocationHandler::canBeLocation("\xEF\xBB\xBF{\"a\": 1}"));
+        assertFalse(FileLocationHandler::canBeLocation("\xEF\xBB\xBF"));
+        # the bytes of the mark in UTF-8 in a string with another encoding
+        assertFalse(FileLocationHandler::canBeLocation(<efbbbf7b7d>.toString("ISO-8859-1")));
+        assertFalse(FileLocationHandler::canBeLocation(convert_encoding("\xEF\xBB\xBF{}", "UTF-16LE")));
+    }
+
+    #! no exception is raised for them
+    invalidTest() {
+        # such a string cannot be used as a location
+        assertThrows("INVALID-ENCODING", \FileLocationHandler::getTextFileFromLocation(), <2f61ff>.toString("UTF-8"));
+        assertFalse(FileLocationHandler::canBeLocation(<2f61ff>.toString("UTF-8")));
+        assertFalse(FileLocationHandler::canBeLocation(<85>.toString("UTF-8")), "a part of a character");
+        assertFalse(FileLocationHandler::canBeLocation(<2f61ff>.toString("US-ASCII")), "US-ASCII");
+        assertTrue(FileLocationHandler::canBeLocation(<646174613a2f2fff>.toString("UTF-8")), "data://");
+        assertFalse(FileLocationHandler::canBeLocation(<23ff0a61>.toString("UTF-8")));
+        assertFalse(FileLocationHandler::canBeLocation(<efbbbfff>.toString("UTF-8")));
+    }
+}

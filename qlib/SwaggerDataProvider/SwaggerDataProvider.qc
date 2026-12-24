@@ -99,7 +99,10 @@ public class SwaggerDataProvider inherits SwaggerDataProviderCommon {
                     }),
                     AbstractDataProviderType::get(new Type("SwaggerSchema")),
                 ),
-                "desc": "The Swagger schema file or object",
+                "desc": "The Swagger schema file or object; a string is the text or the location of a schema: it is a "
+                    "text if it is longer than 1024 bytes, has a line break (except in a `data://` location and at the "
+                    "end of a URL) or begins as a schema does (ex: with `{` or `swagger:`); use `schema_location` "
+                    "for a string that is always a location",
                 "required_groups": ("schema",),
             },
             "schema_location": <DataProviderOptionInfo>{
@@ -223,13 +226,10 @@ public class SwaggerDataProvider inherits SwaggerDataProviderCommon {
         return display_name;
     }
 
-    #! Returns True if a string option is inline schema source rather than a URL or file path
+    #! Returns True if a string option is the text of a schema rather than its location
     private static bool isSchemaSourceString(string schema_str) {
-        if (schema_str.size() > 1024) {
-            return True;
-        }
-        string source = trim(schema_str);
-        return source =~ /^(%YAML|---|[\{\[]|swagger\s*:|"swagger"\s*:)/i;
+        return schema_str.size() > 1024 || RestSchemaLoader::isSchemaText(schema_str)
+            || trim(schema_str) =~ /^(%YAML|\[|swagger\s*:|"swagger"\s*:)/i;
     }
 
     #! Returns the data provider description

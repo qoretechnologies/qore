@@ -763,6 +763,10 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
       URL (see @ref Util::get_http_url_reading() "get_http_url_reading()")
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
+    @section filelocationhandler_v3_6_1 FileLocationHandler v3.6.1
+    - added @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()" for
+      code that accepts the text of a document or its location in one string
+
     @section filelocationhandler_v3_6 FileLocationHandler v3.6
     - added @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream", with which write providers check and
       bind their destination when they are created, and open it with the first record (if a provider of sandboxed code is

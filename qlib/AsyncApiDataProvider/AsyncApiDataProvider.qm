@@ -34,6 +34,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires Logger >= 1.7
+%requires RestSchemaValidator >= 2.11.1
 %requires(reexport) AsyncApi
 %requires WebSocketClient >= 2.6
 
