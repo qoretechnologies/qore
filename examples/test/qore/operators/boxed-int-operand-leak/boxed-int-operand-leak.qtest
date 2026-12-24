@@ -41,6 +41,7 @@ class BoxedIntOperandLeakTest inherits QUnit::Test {
             "foreach_reference: 0",
             "assign_global: 0",
             "exception: 0",
+            "list_index: 0",
         );
     }
 

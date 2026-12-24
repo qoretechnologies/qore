@@ -18955,7 +18955,8 @@ llvm::Value* QoreIRToLLVM::emitAOTCollectionOp(const BatchCalleeInfo& info,
                     llvm::ConstantInt::get(i64_type, 0));
             }
             if (index_kind == BatchCalleeParamKind::NativeInt) {
-                index = boxIntInline(index);
+                // the helper borrows the index
+                index = boxIntTemp(index);
             } else if (index_kind != BatchCalleeParamKind::Boxed) {
                 return nullptr;
             }

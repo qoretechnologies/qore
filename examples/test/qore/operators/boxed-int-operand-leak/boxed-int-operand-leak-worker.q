@@ -107,6 +107,17 @@ auto sub op_exception(int b) {
     return 0;
 }
 
+# small enough to be compiled into its caller, where the index is a native integer
+auto sub element_at(list<auto> l, int i) {
+    return l[i];
+}
+
+auto sub op_list_index(int b) {
+    list<auto> l = (1, "two", 3);
+    auto x = element_at(l, b);
+    return exists x ? 1 : 0;
+}
+
 # makes the calls in a function of its own, whose last arguments are released when it returns
 sub make_calls(code c) {
     for (int i = 0; i < Calls; ++i) {
@@ -140,3 +151,4 @@ check("foreach_break", \op_foreach_break());
 check("foreach_reference", \op_foreach_reference());
 check("assign_global", \op_assign_global());
 check("exception", \op_exception());
+check("list_index", \op_list_index());
