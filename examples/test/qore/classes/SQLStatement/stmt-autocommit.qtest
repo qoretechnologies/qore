@@ -1,0 +1,265 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - transaction lock and connection ownership between threads
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class StatementAutocommitTest
+
+public class StatementAutocommitTest inherits QUnit::Test {
+    constructor() : Test("StatementAutocommitTest", "1.0", \ARGV) {
+%ifndef NoDbiTest
+        addTestCase("one observer outcome per server-committed execution", \outcomes());
+        addTestCase("the owning thread closes its results when it ends", \threadEnd());
+        foreach string driver in (("dbitesttx", "dbitest", "dbitestmanual")) {
+            addTestCase(driver + " statement and transaction lifetimes", \lifetime(), (driver,));
+            addTestCase(driver + " end after exec", \endTest(), (driver,));
+            addTestCase(driver + " describe", \describeTest(), (driver,));
+            addTestCase(driver + " execution failure", \failure(), (driver,));
+            addTestCase(driver + " pooled statement", \poolTest(), (driver,));
+        }
+%else
+        addTestCase("skipped", sub () { testSkip("the dbitest module is not available"); });
+%endif
+        addTestCase("SQLite statement and transaction lifetimes", \lifetime(), ("sqlite3",));
+        addTestCase("PostgreSQL statement and transaction lifetimes", \lifetime(), ("pgsql",));
+        addTestCase("SQLite end after exec", \endTest(), ("sqlite3",));
+        addTestCase("PostgreSQL end after exec", \endTest(), ("pgsql",));
+        set_return_value(main());
+    }
+
+    private AbstractDatasource getDs(string driver, string kind, string fault = "") {
+        hash<auto> opts = {"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
+        return kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 2}});
+    }
+
+    private string competingRead(AbstractDatasource ds) {
+        Queue done();
+        background sub () {
+            try {
+                ds.selectRow("select 1");
+                done.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        return done.get(10000);
+    }
+
+    private Datasource connection(string driver) {
+        if (driver == "sqlite3") {
+%ifdef NoSqlite
+            testSkip("the sqlite3 module is not available");
+%endif
+            return new Datasource("sqlite3", "", "", ":memory:");
+        }
+        if (driver == "pgsql") {
+%ifdef NoPgsql
+            testSkip("the pgsql module is not available");
+%endif
+            if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+                testSkip("no PostgreSQL database configured");
+            }
+            return new Datasource(ENV.QORE_DB_CONNSTR_PGSQL);
+        }
+        return cast<Datasource>(getDs(driver, "Datasource"));
+    }
+
+    lifetime(string driver) {
+        Datasource ds = connection(driver);
+        ds.setAutoCommit(True);
+        ds.setTransactionLockTimeout(100);
+        SQLStatement stmt(ds);
+        on_error stmt.rollback();
+        assertFalse(ds.inTransaction());
+        assertFalse(stmt.active());
+        stmt.prepare("select 1 as id union all select 2");
+        stmt.exec();
+        assertTrue(stmt.active());
+        assertEq(!(ds.getCapabilities() & DBI_CAP_SERVER_AUTOCOMMIT), ds.inTransaction());
+        assertTrue(stmt.next());
+        assertEq(1, stmt.fetchRow().id);
+        assertEq("TRANSACTION-LOCK-TIMEOUT", competingRead(ds));
+        assertTrue(stmt.next());
+        assertEq(2, stmt.fetchRow().id);
+        assertFalse(stmt.next());
+        assertEq(!(ds.getCapabilities() & DBI_CAP_SERVER_AUTOCOMMIT), ds.inTransaction());
+        stmt.close();
+        assertFalse(stmt.active());
+        assertEq(!(ds.getCapabilities() & DBI_CAP_SERVER_AUTOCOMMIT), ds.inTransaction());
+        assertTrue(ds.currentThreadInTransaction());
+        endCall(driver, True, True, ds, stmt);
+        assertFalse(ds.currentThreadInTransaction());
+        assertFalse(ds.inTransaction());
+        assertEq("ok", competingRead(ds));
+    }
+
+    # The statement releases the lock itself. A call through the datasource ends the results, but
+    # keeps the lock that the statement acquired until the statement releases it.
+    private endCall(string driver, bool statement, bool commit, Datasource ds, SQLStatement stmt) {
+        code action = statement ? (commit ? \stmt.commit() : \stmt.rollback())
+            : (commit ? \ds.commit() : \ds.rollback());
+        if (driver == "sqlite3" && commit) {
+            # SQLite refuses COMMIT if there is no transaction. A driver that handles this as a no-op is fine too.
+            try {
+                action();
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SQLITE3-COMMIT-ERROR", ex.err);
+            }
+        } else {
+            action();
+        }
+        assertFalse(stmt.active());
+        assertFalse(ds.inTransaction());
+        assertEq(!statement, ds.currentThreadInTransaction());
+    }
+
+    endTest(string driver) {
+        foreach bool statement in ((True, False)) {
+            foreach bool commit in ((True, False)) {
+                Datasource ds = connection(driver);
+                ds.setAutoCommit(True);
+                SQLStatement stmt(ds);
+                on_exit {
+                    if (ds.currentThreadInTransaction()) {
+                        stmt.rollback();
+                    }
+                }
+                stmt.prepare("select 1 as id");
+                stmt.exec();
+                endCall(driver, statement, commit, ds, stmt);
+            }
+        }
+    }
+
+%ifndef NoDbiTest
+    outcomes() {
+        foreach string finish in ("commit", "rollback", "close", "error", "describe") {
+            Datasource ds = cast<Datasource>(getDs("dbitesttx", "Datasource", finish == "error" ? "stmt-exec" : ""));
+            ds.setAutoCommit(True);
+            list<int> events = ();
+            ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+                push events, ev.event;
+                if (ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                    push events, ev.outcome;
+                }
+            }, SQL_MUTATION_MASK_ALL);
+            SQLStatement stmt(ds);
+            on_exit ds.clearMutationObserver();
+            on_error stmt.rollback();
+            stmt.prepare("select id from t");
+            list<int> expected = ();
+            for (int i = 0; i < (finish == "describe" ? 1 : 2); ++i) {
+                if (finish == "error") {
+                    assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.exec());
+                } else if (finish == "describe") {
+                    stmt.describe();
+                } else {
+                    stmt.exec();
+                }
+                expected += (SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC, SQL_MUTATION_EVENT_OUTCOME,
+                    finish == "error" ? SQL_MUTATION_OUTCOME_ROLLBACK : SQL_MUTATION_OUTCOME_COMMIT);
+                assertEq(expected, events, finish);
+            }
+            if (finish == "close") {
+                ds.close();
+            } else if (finish == "commit") {
+                stmt.commit();
+            } else {
+                stmt.rollback();
+            }
+            assertEq(expected, events, finish);
+        }
+    }
+
+    threadEnd() {
+        Datasource ds = connection("dbitesttx");
+        ds.setAutoCommit(True);
+        ds.setTransactionLockTimeout(10000);
+        SQLStatement stmt(ds);
+        list<int> events = ();
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+            push events, ev.event;
+        }, SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        Queue ready();
+        background sub () {
+            stmt.prepare("select id from t");
+            stmt.exec();
+            ready.push(stmt.active());
+        }();
+        assertTrue(ready.get(10000));
+        # The query waits for the thread's cleanup to release the lock.
+        ds.selectRow("select 1");
+        assertEq((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC, SQL_MUTATION_EVENT_OUTCOME,
+            SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC), events);
+        assertFalse(stmt.active());
+        assertFalse(ds.inTransaction());
+        assertFalse(ds.currentThreadInTransaction());
+    }
+
+    describeTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        ds.setAutoCommit(True);
+        SQLStatement stmt(ds);
+        on_exit stmt.rollback();
+        stmt.prepare("select id from t");
+        stmt.describe();
+        assertEq(!(ds.getCapabilities() & DBI_CAP_SERVER_AUTOCOMMIT), ds.inTransaction());
+    }
+
+    failure(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource", "stmt-exec"));
+        ds.setAutoCommit(True);
+        SQLStatement stmt(ds);
+        SQLStatement owner(ds);
+        on_error owner.rollback();
+        stmt.prepare("select id from t");
+        assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.exec());
+        delete stmt;
+        assertEq(!(ds.getCapabilities() & DBI_CAP_SERVER_AUTOCOMMIT), ds.inTransaction());
+        assertTrue(ds.currentThreadInTransaction());
+        owner.rollback();
+        assertFalse(ds.currentThreadInTransaction());
+        assertEq("ok", competingRead(ds));
+    }
+
+    poolTest(string driver) {
+        DatasourcePool pool = cast<DatasourcePool>(getDs(driver, "DatasourcePool"));
+        SQLStatement stmt(pool);
+        on_error stmt.rollback();
+        stmt.prepare("select id from t");
+        stmt.exec();
+        assertTrue(stmt.next());
+        assertEq(1, stmt.fetchRow().id);
+        int id = pool.currentThreadTransactionId();
+        assertEq("ok", competingRead(pool));
+        assertEq(id, pool.currentThreadTransactionId());
+        assertTrue(stmt.next());
+        assertEq(2, stmt.fetchRow().id);
+        assertFalse(stmt.next());
+        stmt.close();
+        assertTrue(pool.inTransaction());
+        stmt.rollback();
+        assertFalse(pool.inTransaction());
+    }
+%endif
+}

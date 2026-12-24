@@ -145,6 +145,9 @@ void ManagedDatasource::cleanup(ExceptionSink *xsink) {
             "transaction; transaction will be automatically rolled back and the lock released", desc.c_str(),
             q_gettid());
         Datasource::rollback(xsink);
+    } else if (priv->autocommit_statement) {
+        // Close the thread's statements before releasing the connection, including a transaction opened with SQL.
+        Datasource::rollback(xsink);
     }
 
     priv->endObservedAction(false, xsink);

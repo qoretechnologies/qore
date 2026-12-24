@@ -644,7 +644,7 @@ static int stmt_mutation_pre(qore_ds_private* dsp, int stmt_class, B begin, Exce
             return -1;
         }
     }
-    if (!dsp->inTransaction()) {
+    if (!dsp->inTransaction() && !dsp->serverAutoCommit()) {
         if (!dsp->getAutoCommit() && begin(xsink)) {
             return -1;
         }
@@ -662,6 +662,7 @@ static void stmt_mutation_post(qore_ds_private* dsp, int stmt_class, int rc, Exc
     if (!dsp->getMutationCtx()) {
         return;
     }
+    const bool failed = rc || *xsink;
     if (dsp->observes(stmt_class == SQL_STMT_CLASS_READ ? SQL_MUTATION_MASK_READ : SQL_MUTATION_MASK_EXEC)) {
         SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, stmt_class);
         if (dsp->connection_aborted) {
@@ -673,7 +674,15 @@ static void stmt_mutation_post(qore_ds_private* dsp, int stmt_class, int rc, Exc
         ev.driver_xsink = xsink;
         dsp->dispatchMutationEvent(ev, xsink);
     }
-    dsp->flushMutationConnectionLost(xsink);
+    if (dsp->mutation_conn_lost) {
+        dsp->flushMutationConnectionLost(xsink);
+    } else if (dsp->serverAutoCommit() && !dsp->isInterrupted()) {
+        // Like Datasource::exec(), a failed statement can be replayed. An error after execution
+        // does not establish that the server discarded the work.
+        int outcome = failed ? SQL_MUTATION_OUTCOME_ROLLBACK
+            : (*xsink ? SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS : SQL_MUTATION_OUTCOME_COMMIT);
+        dsp->dispatchMutationOutcome(SQL_STMT_CLASS_COMMIT, outcome, failed, xsink, xsink);
+    }
 }
 
 int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {

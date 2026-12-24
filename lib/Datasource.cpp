@@ -467,6 +467,13 @@ void qore_ds_private::statementExecuted(int rc) {
         return;
     }
     if (!inTransaction()) {
+        // DBActionHelper holds the connection for the statement independently of these flags. A server that
+        // commits each statement itself has no pending work. An observer borrows its caller's connection, so
+        // keep tracking its statements for endObserverTransaction() to detach before the caller releases it.
+        if (serverAutoCommit() && !QoreDsObserverCall::isNested(this)) {
+            autocommit_statement = !connection_aborted;
+            return;
+        }
         if (!connection_aborted) {
             assert(!active_transaction);
             assert(isopen);
@@ -3055,7 +3062,8 @@ int Datasource::commit(ExceptionSink* xsink) {
     if (!priv->getAutoCommit() && priv->checkRepeatedCommit(xsink)) {
         return -1;
     }
-    if (!priv->inTransaction() && beginImplicitTransaction(xsink))
+    // An autocommit statement can still have open results. End it as before without issuing a new BEGIN.
+    if (!priv->inTransaction() && !priv->autocommit_statement && beginImplicitTransaction(xsink))
         return -1;
 
     return priv->commit(xsink);
@@ -3066,7 +3074,7 @@ int Datasource::rollback(ExceptionSink* xsink) {
     if (priv->forkCheck(xsink)) {
         return -1;
     }
-    if (!priv->inTransaction()) {
+    if (!priv->inTransaction() && !priv->autocommit_statement) {
         // a request to stop the thread does not refuse a rollback (qore#9799); no code of the application runs here
         QoreCancelDeferralHelper cdh;
         if (beginImplicitTransaction(xsink)) {
