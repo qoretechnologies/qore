@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%try-module oracle
+%define NO_ORACLE
+%endtry
+%exec-class OracleIndexTriggerOwnersTest
+
+#! APP.T is visible to READER. AUX owns its indexes and trigger, APP owns its primary key.
+class IndexCatalog inherits Datasource {
+    public {
+        bool collision = False;
+    }
+
+    constructor() : Datasource({"type": "oracle", "user": "reader", "db": "offline"}) {
+    }
+
+    auto getServerVersion() {
+        return "19.0";
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql =~ /from all_tables /) {
+            return {"tablespace_name": "USERS"};
+        }
+    }
+
+    auto select(string sql, ...) {
+        if (sql =~ /from all_objects/) {
+            return {};
+        }
+        if (argv[0] != "APP" || argv[1] != "T") {
+            throw "TEST-ERROR", "unexpected table";
+        }
+        if (sql =~ /from all_triggers /) {
+            if (sql !~ /where table_owner = %v and table_name = %v/) {
+                return {};
+            }
+            if (collision) {
+                return {"owner": ("AUX", "APP"), "trigger_name": ("TR_T", "TR_T"),
+                    "description": ("AUX.TR_T BEFORE INSERT ON APP.T", "APP.TR_T BEFORE DELETE ON APP.T"),
+                    "trigger_body": ("BEGIN NULL; END;", "BEGIN NULL; END;"), "status": ("ENABLED", "ENABLED")};
+            }
+            return {"owner": ("AUX",), "trigger_name": ("TR_T",), "description": ("AUX.TR_T BEFORE INSERT ON APP.T",),
+                "trigger_body": ("BEGIN NULL; END;",), "status": ("ENABLED",)};
+        }
+        if (sql =~ /cons\.constraint_type = 'P'/) {
+            return {"constraint_name": ("PK_T",), "column_name": ("ID",), "index_name": ("IX_ID",)};
+        }
+        if (sql =~ /from all_indexes i /) {
+            if (sql !~ /where i\.table_owner = %v and i\.table_name = %v/) {
+                return {};
+            }
+            if (collision) {
+                return {"index_name": ("IX_ID", "IX_ID"), "index_owner": ("APP", "AUX"),
+                    "index_type": ("NORMAL", "NORMAL"), "uniqueness": ("NONUNIQUE", "UNIQUE")};
+            }
+            bool linked = sql =~ /i\.owner = c\.index_owner/ && sql =~ /i\.table_owner = c\.owner/
+                && sql =~ /i\.index_name = c\.index_name/;
+            return {"index_name": ("IX_ID", "IX_MIX"), "index_owner": ("AUX", "AUX"),
+                "index_type": ("NORMAL", "FUNCTION-BASED NORMAL"), "uniqueness": ("UNIQUE", "NONUNIQUE"),
+                "constraint_name": (linked ? "PK_T" : NOTHING, NOTHING)};
+        }
+        if (sql =~ /from all_ind_columns c /) {
+            if (sql !~ /c\.table_owner = %v and c\.table_name = %v/ || sql !~ /order by .*c\.column_position/) {
+                throw "TEST-ERROR", "missing table filter or column ordering";
+            }
+            # With only the table owner, AUX's expressions are missing. Without position, both expressions
+            # join even the plain column in the middle.
+            bool matched = sql =~ /c\.index_owner = e\.index_owner/ && sql =~ /c\.index_name = e\.index_name/
+                && sql =~ /c\.column_position = e\.column_position/;
+            return {"index_name": ("IX_ID", "IX_MIX", "IX_MIX", "IX_MIX"),
+                "index_owner": ("AUX", "AUX", "AUX", "AUX"), "column_name": ("ID", "SYS_1", "ID", "SYS_2"),
+                "column_expression": matched ? (NOTHING, "UPPER(\"A\")", NOTHING, "LOWER(\"B\")")
+                    : (NOTHING, NOTHING, NOTHING, NOTHING)};
+        }
+        return {};
+    }
+}
+
+class IndexedTable inherits OracleTable {
+    constructor(IndexCatalog ds, bool native) : OracleTable(ds, "app.t", {"native_case": native}) {
+    }
+
+    private Columns describeImpl() {
+        Columns c();
+        foreach string col in (("ID", "A", "B")) {
+            string key = native_case ? col : col.lwr();
+            c.add(key, new OracleColumn(key, "number", "integer", 0, True));
+        }
+        return c;
+    }
+}
+
+class OracleIndexTriggerOwnersTest inherits QUnit::Test {
+    constructor() : Test("OracleIndexTriggerOwnersTest", "1.0", \ARGV) {
+        addTestCase("cross-schema indexes", sub () { checkIndexes(False); });
+        addTestCase("cross-schema indexes in native case", sub () { checkIndexes(True); });
+        addTestCase("cross-schema trigger", \checkTrigger());
+        addTestCase("same names on one table in different schemas", \checkCollisions());
+        set_return_value(main());
+    }
+
+    checkIndexes(bool native) {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        IndexedTable t(new IndexCatalog(), native);
+        Indexes ix = t.getIndexes();
+        assertEq(2, ix.keys().size());
+        AbstractIndex pk = ix{native ? "IX_ID" : "ix_id"};
+        assertEq(native ? ("ID",) : ("id",), pk.columns.keys());
+        assertEq(native ? "PK_T" : "pk_t", pk.getSupportingConstraint().getName());
+        AbstractIndex mix = ix{native ? "IX_MIX" : "ix_mix"};
+        assertNothing(mix.getSupportingConstraint());
+        assertEq(native ? ("UPPER(A)", "ID", "LOWER(B)") : ("upper(a)", "id", "lower(b)"), mix.columns.keys());
+    }
+
+    checkCollisions() {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        IndexCatalog ds();
+        ds.collision = True;
+        IndexedTable t(ds, True);
+        assertThrows("TABLE-ERROR", sub () { t.getIndexes(); });
+        assertThrows("TABLE-ERROR", sub () { t.getTriggers(); });
+    }
+
+    checkTrigger() {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        IndexedTable t(new IndexCatalog(), False);
+        assertEq(("tr_t",), t.getTriggers().keys());
+    }
+}
