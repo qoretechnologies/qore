@@ -156,6 +156,14 @@ class BodyHandler inherits AbstractHttpRequestHandler {
             case "part": {
                 s.submitQuicResponseStreaming(session_id, stream_id, 200, {"content-type": "text/plain"});
                 s.submitQuicStreamData(session_id, stream_id, strmul("r", UploadSize / 2));
+                # the client must have all the data before it reads: a read that waits is not told of data that arrives.
+                # When the session of the server is idle, the client has acknowledged all that was sent, and it stores
+                # the data of a packet before it acknowledges it.  The data fits into the client's window
+                # debug-builtin-guard: only clientReadTest() requests this path, and it skips without library debugging
+                if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                    done.push(0);
+                    throw "TEST-ERROR", "the client did not acknowledge the data in time";
+                }
                 done.push(session_id);
                 go.get(HangGuard);
                 s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
@@ -637,6 +645,7 @@ class Http3UnreadBodyCreditTest inherits QUnit::Test {
             hash<auto> req = s.submitAsync("GET", "/body/part");
             Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
             server_id = handler.done.get(HangGuard);
+            assertGt(0, server_id, sprintf("the client has the data of response %d", i + 1));
             int size = 0;
             while (size < UploadSize / 2) {
                 *binary chunk = conn.getSocket().readQuicStreamDataBlock(conn.getSessionId(), req.stream_id, HangGuard);
