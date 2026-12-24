@@ -46,7 +46,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC,DATABASE";
-    version = "1.17.0";
+    version = "1.18.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1149,6 +1149,11 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+
+    @section schema_v1_18_0 Schema Module v1.18.0
+    - code in a schema that is evaluated in a governed call is also checked against the restrictions of the governed
+      @ref Qore::Program "Program"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9727">issue 9727</a>)
 
     @section schema_v1_17_0 Schema Module v1.17.0
     - @ref Schema::DataSchemaTableMigration::execute_with_report() repeats a batch of rows also when the database may

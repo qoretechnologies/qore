@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.10";
+    version = "3.11";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -115,6 +115,11 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_11 Util 3.11
+    - input with <tt>%EVAL=</tt> that is parsed in a governed call is also checked against the restrictions of the
+      governed @ref Qore::Program "Program"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9727">issue 9727</a>)
 
     @section util_3_10 Util 3.10
     - @ref Util::parse_to_qore_value() and @ref Util::parse_to_qore_literal_value() now tokenize and parse nested
