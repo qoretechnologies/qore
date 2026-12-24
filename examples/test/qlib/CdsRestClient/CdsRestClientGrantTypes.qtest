@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires CdsRestClient
+%requires json
+
+%exec-class CdsRestClientGrantTypesTest
+
+class MockOAuth2ServerHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> token_requests = ();
+        list<hash<auto>> api_requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        if (path =~ /token/) {
+            hash<auto> form = body.val() ? mime_parse_form_urlencoded_string(body.toString()) : {};
+            string gt = form.grant_type ?? "unknown";
+            {
+                AutoLock al(m);
+                token_requests += {
+                    "path": path,
+                    "grant_type": gt,
+                    "form": form,
+                };
+            }
+            string tok = sprintf("tok-%s-%d", gt, token_requests.size());
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "access_token": tok,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            }));
+        }
+
+        {
+            AutoLock al(m);
+            api_requests += {
+                "path": path,
+                "authorization": hdr.authorization,
+            };
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "ok": True,
+            "auth": hdr.authorization,
+        }));
+    }
+
+    reset() {
+        AutoLock al(m);
+        token_requests = ();
+        api_requests = ();
+    }
+}
+
+public class CdsRestClientGrantTypesTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        MockOAuth2ServerHandler handler;
+        string base_url;
+    }
+
+    constructor() : Test("CdsRestClientGrantTypesTest", "1.0") {
+        addTestCase("CdsRestClient and CdsRestClientIo construction with client_credentials and password",
+            \testConstruction());
+        addTestCase("CdsRestClient and CdsRestClientIo login with client_credentials and password",
+            \testLoginBothClients());
+        addTestCase("CdsRestClient authorization_code still resolves both OAuth2 URLs",
+            \testAuthorizationCodeUnchanged());
+
+        Logger logger("test", LoggerLevel::getLevelError());
+        srv = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        handler = new MockOAuth2ServerHandler();
+        srv.setHandler("cds-oauth2-mock", "/", NOTHING, handler);
+        srv.setDefaultHandler("cds-oauth2-mock", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+
+        set_return_value(main());
+
+        srv.stop();
+        AsyncSocketIo::getGlobalAsyncIoController().stopClear();
+    }
+
+    testConstruction() {
+        foreach string gt in ("client_credentials", "password") {
+            hash<auto> opts = {
+                "url": "https://127.0.0.1:1",
+                "tenant": "contoso-tenant",
+                "oauth2_client_id": "cid",
+                "oauth2_client_secret": "csec",
+                "oauth2_grant_type": gt,
+            } + (gt == "password" ? {"username": "alice", "password": "secret"} : {});
+
+            # Sync client with do_not_connect = True and default "auto" OAuth2 URLs
+            CdsRestClient sync_client(opts, True);
+            assertEq("contoso-tenant", sync_client.getTenant(),
+                sprintf("sync %s: tenant preserved", gt));
+            hash<auto> oauth2_opts = sync_client.getOAuth2Options();
+            assertEq(CdsRestClientBase::OAuth2BaseUrl + "contoso-tenant" + CdsRestClientBase::OAuth2TokenUriPathSuffix,
+                oauth2_opts.oauth2_token_url,
+                sprintf("sync %s: token URL resolved for tenant", gt));
+            assertNothing(oauth2_opts.oauth2_auth_url,
+                sprintf("sync %s: auth URL remains unset when grant type does not use it", gt));
+
+            # Async client with skip_login = True and identical options
+            CdsRestClientIo async_client(opts + {"skip_login": True});
+            on_exit async_client.close();
+            assertEq("contoso-tenant", async_client.getTenant(),
+                sprintf("async %s: tenant preserved", gt));
+        }
+    }
+
+    testLoginBothClients() {
+        foreach string gt in ("client_credentials", "password") {
+            handler.reset();
+            hash<auto> opts = {
+                "url": base_url,
+                "tenant": "test-tenant",
+                "oauth2_client_id": "cid",
+                "oauth2_client_secret": "csec",
+                "oauth2_grant_type": gt,
+                "oauth2_token_url": base_url + "/oauth2/token",
+            } + (gt == "password" ? {"username": "alice", "password": "secret"} : {});
+
+            # Synchronous CdsRestClient: constructor logs in automatically (do_not_connect = False)
+            CdsRestClient sync_client(opts);
+            assertEq(1, handler.token_requests.size(),
+                sprintf("sync %s: performed token request", gt));
+            assertEq(gt, handler.token_requests[0].grant_type,
+                sprintf("sync %s: sent expected grant_type", gt));
+            if (gt == "password") {
+                assertEq("alice", handler.token_requests[0].form.username,
+                    "sync password: sent username");
+                assertEq("secret", handler.token_requests[0].form.password,
+                    "sync password: sent password");
+            }
+            string expected_sync_tok = sprintf("tok-%s-1", gt);
+            assertEq(expected_sync_tok, sync_client.getToken(),
+                sprintf("sync %s: stored access token", gt));
+            hash<auto> sync_resp = sync_client.get("WhoAmI");
+            assertEq(True, sync_resp.body.ok, sprintf("sync %s: API request succeeded", gt));
+            assertEq("Bearer " + expected_sync_tok, sync_resp.body.auth,
+                sprintf("sync %s: API request sent acquired token", gt));
+
+            # Asynchronous CdsRestClientIo: constructor logs in automatically
+            CdsRestClientIo async_client(opts);
+            on_exit async_client.close();
+            assertEq(2, handler.token_requests.size(),
+                sprintf("async %s: performed token request", gt));
+            assertEq(gt, handler.token_requests[1].grant_type,
+                sprintf("async %s: sent expected grant_type", gt));
+            if (gt == "password") {
+                assertEq("alice", handler.token_requests[1].form.username,
+                    "async password: sent username");
+                assertEq("secret", handler.token_requests[1].form.password,
+                    "async password: sent password");
+            }
+            string expected_async_tok = sprintf("tok-%s-2", gt);
+            assertEq(expected_async_tok, async_client.getToken(),
+                sprintf("async %s: stored access token", gt));
+            hash<RestClient::RestResponseInfo> async_resp = async_client.restGet("WhoAmI");
+            assertEq(True, async_resp.body.ok, sprintf("async %s: API request succeeded", gt));
+            assertEq("Bearer " + expected_async_tok, async_resp.body.auth,
+                sprintf("async %s: API request sent acquired token", gt));
+        }
+    }
+
+    testAuthorizationCodeUnchanged() {
+        # authorization_code uses both oauth2_auth_url and oauth2_token_url; both must still
+        # resolve from "auto" using the configured tenant.
+        hash<auto> opts = {
+            "url": "https://127.0.0.1:1",
+            "tenant": "authcode-tenant",
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_redirect_url": "https://127.0.0.1/callback",
+        };
+        CdsRestClient sync_client(opts, True);
+        hash<auto> oauth2_opts = sync_client.getOAuth2Options();
+        assertEq(CdsRestClientBase::OAuth2BaseUrl + "authcode-tenant" + CdsRestClientBase::OAuth2TokenUriPathSuffix,
+            oauth2_opts.oauth2_token_url, "authorization_code: token URL resolved for tenant");
+        assertEq(CdsRestClientBase::OAuth2BaseUrl + "authcode-tenant" + CdsRestClientBase::OAuth2AuthUriPathSuffix,
+            oauth2_opts.oauth2_auth_url, "authorization_code: auth URL resolved for tenant");
+
+        CdsRestClientIo async_client(opts + {"skip_login": True});
+        on_exit async_client.close();
+        assertEq("authcode-tenant", async_client.getTenant());
+    }
+}
