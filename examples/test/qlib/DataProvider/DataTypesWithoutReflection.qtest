@@ -17,6 +17,23 @@
 
 %exec-class DataTypesWithoutReflectionTest
 
+enum Color { Red = 1 }
+
+#! A type of the user's own that raises an error with the code that a refused call has
+class RefusingType inherits Reflection::Type {
+    public {
+        int calls = 0;
+    }
+
+    constructor() : Type("int") {
+    }
+
+    auto acceptsValue(auto value) {
+        ++calls;
+        throw "INVALID-FUNCTION-ACCESS", "from the type";
+    }
+}
+
 #! Tests that a sandboxed Program that cannot use reflection can use data types (qore#9939)
 /** The module describes its types with the Type class of the reflection module.  Its own calls of this class must not
     be refused to it for the restriction of the Program that it works for.  Each result is compared with the one that
@@ -220,6 +237,10 @@ auto sub x_enum_date() { return AbstractDataProviderType::get(DateType).acceptsV
 auto sub x_enum_list() { return AbstractDataProviderType::get(AutoListType).acceptsValue(Letter::A); }
 auto sub x_code_int() { return num().acceptsValue(int sub () { return 1; }); }
 
+# types and code of the program that made this one
+auto sub convert(object t, auto v) { return t.acceptsValue(v); }
+auto sub convertWith(code c, object t, auto v) { return c(t, v); }
+
 # a trusted call that library code makes for this one: no sandbox governs it, but the restrictions stay in force
 auto sub trusted() {
     return map plain(TrustedTypeCalls::convert($1[0], $1[1])), ((num(), 1), (str(), "a"), (AbstractDataProviderType::get(AutoType), Color::Red),
@@ -288,6 +309,8 @@ hash<auto> sub own_types() {
             compare("x_", 3, "TYPE-VALUE-ERROR", False);
         });
         addTestCase("a trusted call for a restricted Program", \trustedCallTest());
+        addTestCase("a type that code with and without restrictions uses", \sharedTypeTest());
+        addTestCase("types that restricted code cannot change", \unchangeableTypeTest());
         addTestCase("the types of a REST schema", sub () { compare("s_", 3); });
         addTestCase("the Program's own reflection stays refused", \ownReflectionTest());
         addTestCase("a type of the user's own converts the value", \ownTypeTest());
@@ -297,13 +320,19 @@ hash<auto> sub own_types() {
 
     #! Returns a Program with the code
     /** @param po the restrictions of the Program, which then also has a sandbox; if not given, it has none of both
+        @param code_str the code of the Program
+        @param domain the isolation domain of the sandbox of a Program with the options of a tenant
     */
-    private Program makeProgram(*int po, string code_str = Code) {
+    private Program makeProgram(*int po, string code_str = Code, string domain = "one") {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po);
         if (exists po) {
             SandboxManager sm();
             sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
             sm.setFilesystemDefaultPolicy(False);
+            # code under an isolation domain cannot change shared objects and those of process-wide registrations
+            if (po == Restrictions.tenant) {
+                sm.setIsolationDomain(domain);
+            }
             p.setSandboxManager(sm);
         }
         map p.loadModule($1), ("DataProvider", "RestSchemaValidator", "OpenApi3",
@@ -387,6 +416,127 @@ hash<auto> sub own_types() {
             assertEq((1, 12, "a", ("enum<Color>", 1), {"a": 1}, (1, "a")), p.callFunction("trusted_library_types"),
                 i.key);
         }
+    }
+
+    # what restricted code does with a type changes nothing for other code
+    private sharedTypeTest() {
+        code own = auto sub (AbstractDataProviderType t, auto v) { return t.acceptsValue(v); };
+        hash<string, list<auto>> values = {"softint": ("12", 3), "string": ("a",), "auto": (Color::Red, 1),
+            "code": (own,), "softlist": (1, (1, 2))};
+        foreach hash<auto> i in (values.pairIterator()) {
+            AbstractDataProviderType type = AbstractDataProviderType::get(i.key);
+            list<auto> expected = map type.acceptsValue($1), i.value;
+            for (int n = 0; n < 2; ++n) {
+                foreach hash<auto> r in (Restrictions.pairIterator()) {
+                    Program p = makeProgram(r.value);
+                    # in the Program, in a closure that is lent to it, and in this code again
+                    assertEq(expected, (map p.callFunction("convert", type, $1), i.value), i.key + ": " + r.key);
+                    assertEq(expected, (map p.callFunction("convertWith", own, type, $1), i.value),
+                        i.key + ": " + r.key);
+                    assertEq(expected, (map type.acceptsValue($1), i.value), i.key + ": " + r.key);
+                }
+                # a copy made from the serialized form starts as a new type does
+                if (i.key != "code") {
+                    type = Serializable::deserialize(type.serialize());
+                }
+            }
+        }
+        # a refused value has the same error for both, also after the other one used the type
+        AbstractDataProviderType type = AbstractDataProviderType::get("int");
+        Program p = makeProgram(Restrictions."no reflection");
+        for (int n = 0; n < 2; ++n) {
+            assertThrows("TYPE-VALUE-ERROR", "'int'", \type.acceptsValue(), "a");
+            assertThrows("TYPE-VALUE-ERROR", "'int'", \p.callFunction(), ("convert", type, "a"));
+        }
+        # an error that user code raises with the same code is no refusal: the code is not run once more
+        RefusingType own_type();
+        type = new QoreDataType(own_type);
+        assertThrows("INVALID-FUNCTION-ACCESS", "from the type", \type.acceptsValue(), 1);
+        assertEq(1, own_type.calls);
+    }
+
+    # the types that the module and providers publish are shared, frozen or registered: code that a sandbox governs
+    # cannot change them
+    private unchangeableTypeTest() {
+        hash<string, code> states = {
+            "as made": sub (AbstractDataProviderType t) {},
+            "frozen": sub (AbstractDataProviderType t) { t.freeze(); },
+            "shared": sub (AbstractDataProviderType t) { SandboxManager::shareObject(t, False); },
+            # in the cache of types that the whole process uses
+            "registered": sub (AbstractDataProviderType t) {
+                DataProvider::registerType(sprintf("/without-reflection-%s/type", get_random_string(20)), t);
+                assertTrue(SandboxManager::isRegisteredObject(t));
+            },
+        };
+        code record = HashDataType sub () {
+            HashDataType h();
+            h.addField(new QoreDataField("a", "a number", AbstractDataProviderType::get("softint")));
+            return h;
+        };
+        hash<string, hash<auto>> types = {
+            "int": {"make": AbstractDataProviderType sub () { return new QoreIntDataType(); }, "value": 5,
+                "refused": "a"},
+            "softint": {"make": AbstractDataProviderType sub () { return new QoreDataType(new Type("softint")); },
+                "value": "7", "refused": {"a": 1}},
+            "list": {"make": AbstractDataProviderType sub () {
+                    return new ListDataType("list<softint>", AbstractDataProviderType::get("softint"));
+                }, "value": ("1", 2), "refused": ({"a": 1},)},
+            "hash": {"make": record, "value": {"a": "3"}, "refused": {"a": {"b": 1}}},
+        };
+        foreach hash<auto> s in (states.pairIterator()) {
+            foreach hash<auto> i in (types.pairIterator()) {
+                foreach hash<auto> r in (Restrictions.pairIterator()) {
+                    string label = s.key + " " + i.key + ": " + r.key;
+                    # what the type does without restricted code
+                    auto expected = i.value.make().acceptsValue(i.value.value);
+                    AbstractDataProviderType type = i.value.make();
+                    states{s.key}(type);
+                    Program p = makeProgram(r.value);
+                    Program other = makeProgram(r.value, Code, "two");
+                    # the type is asked for the first time, and again, by two Programs and by this code
+                    for (int n = 0; n < 2; ++n) {
+                        assertEq(expected, p.callFunction("convert", type, i.value.value), label);
+                        assertEq(expected, other.callFunction("convert", type, i.value.value), label);
+                        assertEq(expected, type.acceptsValue(i.value.value), label);
+                    }
+                    hash<auto> host = refusal(sub () { type.acceptsValue(i.value.refused); });
+                    assertEq("TYPE-VALUE-ERROR", host.err, label);
+                    assertEq(host, refusal(sub () { p.callFunction("convert", type, i.value.refused); }), label);
+                }
+            }
+        }
+
+        # the types of the module's own map
+        list<auto> values = (1, "a", 1.5, True, {"a": 1}, (1,), 2020-01-01);
+        code convert = hash<auto> sub (code c) {
+            try {
+                auto v = c();
+                return {"type": v.fullType(), "value": v};
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.("err", "desc");
+            }
+        };
+        foreach hash<auto> r in (Restrictions.pairIterator()) {
+            Program p = makeProgram(r.value);
+            foreach string name in (keys AbstractDataProviderTypeMap) {
+                AbstractDataProviderType type = AbstractDataProviderTypeMap{name};
+                foreach auto v in (values) {
+                    hash<auto> expected = convert(auto sub () { return type.acceptsValue(v); });
+                    assertEq(expected, convert(auto sub () { return p.callFunction("convert", type, v); }),
+                        sprintf("%s: %s %y", r.key, name, v));
+                }
+            }
+        }
+    }
+
+    #! Returns the error that the code raises
+    private static hash<auto> refusal(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.("err", "desc");
+        }
+        return {"err": "no error"};
     }
 
     private ownTypeTest() {

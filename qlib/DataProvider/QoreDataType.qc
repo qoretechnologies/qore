@@ -361,7 +361,11 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
         }
         try {
-            value = Priv::assign_type_value(type, value);
+            # a call resolved at run time is refused for a sandboxed Program that cannot use reflection (qore#9939); the
+            # restrictions are read here and not in a function, as every conversion comes here
+            value = get_parse_options() & PO_NO_REFLECTION
+                ? Priv::assign_type_value(type, value)
+                : type.acceptsValue(value);
         } catch (hash<ExceptionInfo> ex) {
             # the only thing checked here is the value given by the caller, so this is a refused value and not a type
             # error in the code; see AbstractDataProviderType::getValueErrorCode()
@@ -595,8 +599,8 @@ public class QoreDataType inherits AbstractDataProviderType {
 # Private namespace
 namespace Priv {
 #! Returns the value as the Qore type converts it
-/** For code that cannot use reflection, the value is given to the type in a variable with a type of its own, so that
-    the call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type
+/** Only for code that cannot use reflection: the value is given to the type in a variable with a type of its own, so
+    that the call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type
     or for a type that may be missing, is checked with the restrictions of the calling code as well, so it is refused
     if that code is governed by a sandbox and cannot use reflection (qore#9939).
 
@@ -608,11 +612,6 @@ namespace Priv {
     @throw RUNTIME-TYPE-ERROR value cannot be assigned to type
 */
 auto sub assign_type_value(Type type, auto value) {
-    # the restrictions that a call resolved at run time is checked with; whether a sandbox governs the code does not
-    # tell: they also apply to a trusted call made for a restricted Program, which no sandbox governs
-    if (!(get_parse_options() & PO_NO_REFLECTION)) {
-        return type.acceptsValue(value);
-    }
     # first, and with a function: the class of an object can have methods with the names of those used below
     if (Qore::type(value) == Type::Object) {
         object v = value;
