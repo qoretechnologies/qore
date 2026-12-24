@@ -121,6 +121,12 @@ class BodyHandler inherits AbstractHttpRequestHandler {
                 throw "TEST-ERROR", "the handler fails";
             }
             case "wait": {
+                # over HTTP/2, the server stops reading the whole connection until the handler of a request with a
+                # body that is streamed registers a queue for the body, resumes the reading as here, or returns; over
+                # HTTP/3, it goes on reading, and there is nothing to call
+                if (*code resume = cx."header-info".resume_body_streaming) {
+                    resume();
+                }
                 entered.push("/body/" + path);
                 go.get(HangGuard);
                 return makeResponse(200, "waited");
