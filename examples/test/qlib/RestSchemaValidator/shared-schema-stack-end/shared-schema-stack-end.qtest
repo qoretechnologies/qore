@@ -1,0 +1,50 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class SharedSchemaStackEndTest
+
+#! A schema can be used after a call that ended because the stack of its caller was used up
+/** A call that reads the types of a schema or builds them, made at each of the last depths of the stack, leaves neither
+    the type build lock of the schema nor the thread's record of it behind.
+
+    SharedSchemaStackEnd.q makes the calls.  It runs in ast and ir mode: native code has no fixed frame size for each
+    call, so the depth at which a call ends there is not one that a test can choose.
+*/
+class SharedSchemaStackEndTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/SharedSchemaStackEnd.q";
+        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/SharedSchemaStackEnd.expected");
+    }
+
+    constructor() : QUnit::Test("calls at the end of the stack", "1.0", \ARGV) {
+        foreach string mode in (("ast", "ir")) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected,
+                    ExecModeHarness::run_stdout(command(execution_mode), ExecModeHarness::NativeCheck::None));
+            });
+        }
+        set_return_value(main());
+    }
+
+    private string command(string mode) {
+        # the modules of the environment, which report on stderr, are not loaded; closures run in IR at once
+        return sprintf("env -u QORE_DATA_PROVIDERS -u QORE_FILE_LOCATION_HANDLERS QORE_IR_THRESHOLD=1 %s "
+            "--exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

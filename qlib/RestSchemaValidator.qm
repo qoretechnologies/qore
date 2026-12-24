@@ -4479,8 +4479,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         private:internal auto runTypeBuildIntern(code build, bool tenant) {
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             # a catalog resolution in the build collects no publication batch, which would take the lock of another
             # schema with this one held (see runPublication()); recorded in this frame, not in a call of the
             # DataProvider module, whose frame between the schema modules' frames would end the walk that gives what a
@@ -4744,8 +4746,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             }
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             return runWithSchemaLock(publish);
         }
 
@@ -4776,14 +4780,13 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         *AbstractDataProviderType getBuiltDataType(AbstractRestSchemaObject so, bool required) {
-            # in a type build of the calling thread, the cache is the build's
-            if (type_build_lock.lockOwner()) {
-                return so.getCachedDataType(required);
-            }
+            # in a type build of the calling thread, which has the lock already, the cache is the build's
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             return so.getCachedDataType(required);
         }
 
@@ -4823,13 +4826,12 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @return the value that \a read returns
         */
         private auto readTypeCaches(code read) {
-            if (type_build_lock.lockOwner()) {
-                return read();
-            }
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             return read();
         }
 
@@ -4837,12 +4839,31 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         /** The caller must not hold the lock already (see isTypeBuildActive()).  It keeps the lock in a variable of
             type @ref Qore::Thread::Mutex "Mutex", never of an optional type, as a call for an optional type is
             checked with the restrictions of the code that uses the schema too, and unlocks it through this variable,
-            as a schema destroyed by another thread meanwhile no longer gives it.
+            as a schema destroyed by another thread meanwhile no longer gives it.  It calls this method for each
+            lookup, directly before it takes the lock: this call needs more of the stack than the call that unlocks
+            the lock, so the lock is never taken where the stack is too short to unlock it.
 
             @return the type build lock, not locked by this method
         */
         private Mutex getTypeBuildLock() {
             return type_build_lock;
+        }
+
+        #! Takes the type build lock, unless the calling thread holds it already
+        /** The code of this class takes the lock with this method and never with a call of
+            @ref Qore::Thread::Mutex::lock() "Mutex::lock()" where it unlocks it: this method needs more of the stack
+            than the call that unlocks the lock, so the lock is never taken where the stack is too short to unlock it.
+
+            @param build_lock the type build lock
+
+            @return @ref True if the caller must unlock the lock, @ref False if the calling thread is building types
+        */
+        private:internal bool lockTypeCaches(Mutex build_lock) {
+            if (build_lock.lockOwner()) {
+                return False;
+            }
+            build_lock.lock();
+            return True;
         }
 
         #! Returns @ref True if the calling thread is building types of this schema
@@ -4948,8 +4969,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             # a type build of another thread finishes first
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             if (opaque_type_caches) {
                 opaque_type_caches = False;
                 releaseOpaqueTypeCacheHolders();
@@ -4997,10 +5020,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         private releaseTypeCaches() {
             # a thread building types of the schema finishes first; one that starts after this makes no opaque entries
             Mutex build_lock = type_build_lock;
-            bool locked = !build_lock.lockOwner();
-            if (locked) {
-                build_lock.lock();
-            }
+            bool locked = lockTypeCaches(build_lock);
             on_exit if (locked) {
                 build_lock.unlock();
             }

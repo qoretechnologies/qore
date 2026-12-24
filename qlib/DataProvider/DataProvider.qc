@@ -252,6 +252,13 @@ public class PublishedSchemaObject inherits Qore::Serializable {
         @since DataProvider 3.31
     */
     private static enterSchemaLock() {
+        # counted in a call of its own, which needs more of the stack than leaveSchemaLock(): the lock is never recorded
+        # where the caller's stack is too short to end the record
+        countSchemaLock();
+    }
+
+    #! Counts a lock that the calling thread holds; only for enterSchemaLock()
+    private:internal static countSchemaLock() {
         _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
     }
 
