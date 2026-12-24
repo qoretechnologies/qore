@@ -6,8 +6,8 @@ Verifies:
 2. The early-checks job runs on build-perf's Release build, once, in the default execution mode,
    extends .not-nightly, uses the resolved Ubuntu amd64 digest image, and is
    gated into pipeline-passed.
-3. Every non-nightly Linux amd64 test job in the test stage depends on early-checks via
-   needs (with artifacts: false). ARM64 waits for its own build. The macOS shards build independently.
+3. Jobs in the test stage have explicit needs so they can start before early-checks finishes.
+   Only pipeline-passed waits for early-checks.
 4. examples/test/docker_test/whole-tree-checks.txt contains valid, unique repo
    paths including all initial required checks.
 5. examples/test/docker_test/test-early-checks.sh runs .qtest (default execution mode), .py,
@@ -28,7 +28,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS, WARNING_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, needs, NOT_JOBS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCKER = ROOT / "examples" / "test" / "docker_test"
@@ -117,33 +117,20 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
                 self.assertNotRegex(self.blocks[job], r"(?m)^    - job: test-macos\n(?:      .*\n)*?      parallel:")
                 self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks[job])["test-macos"])
 
-    def test_later_test_stage_jobs_depend_on_early_checks(self):
-        non_nightly_test_jobs = []
-        for name, body in self.blocks.items():
-            if name.startswith(".") or name in NOT_JOBS:
-                continue
-            if name in NIGHTLY_JOBS or name in WARNING_JOBS:
-                continue
-            match = re.search(r"(?m)^  stage:\s*(\S+)$", body)
-            if match and match.group(1) == "test":
-                non_nightly_test_jobs.append(name)
-        self.assertGreaterEqual(len(non_nightly_test_jobs), 13)
-        self.assertIn("test-macos", non_nightly_test_jobs)
-        non_nightly_test_jobs.remove("test-macos")
+    def test_test_stage_does_not_wait_for_early_checks(self):
+        jobs = [name for name, body in self.blocks.items() if not name.startswith(".") and name not in NOT_JOBS
+                and re.search(r"(?m)^  stage:\s*test$", body)]
+        self.assertGreaterEqual(len(jobs), 15)
+        for job in jobs:
+            with self.subTest(job=job):
+                # Without needs, GitLab waits for all earlier stages, including early-checks.
+                self.assertRegex(self.blocks[job], r"(?m)^  needs:")
+                self.assertNotIn("early-checks", needs(self.blocks[job]))
+
+    def test_pipeline_passed_waits_for_early_checks_and_arm64(self):
         for distro in ("ubuntu", "alpine"):
             job = f"test-{distro}-arm64"
-            non_nightly_test_jobs.remove(job)
-            self.assertEqual({"resolve-qore-test-base-images", f"build-{distro}-arm64", "tree-already-tested"},
-                             set(needs(self.blocks[job])))
             self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks["pipeline-passed"])[job])
-        for job in non_nightly_test_jobs:
-            with self.subTest(job=job):
-                job_needs = needs(self.blocks[job])
-                self.assertIn("early-checks", job_needs, f"{job} must depend on early-checks via needs")
-                self.assertFalse(job_needs["early-checks"]["artifacts"],
-                                 f"{job} should not download artifacts from early-checks")
-        # nightly-security runs when early-checks is excluded and must not depend on it
-        self.assertNotIn("early-checks", needs(self.blocks["nightly-security"]))
         # pipeline-passed must gate on early-checks
         passed_needs = needs(self.blocks["pipeline-passed"])
         self.assertIn("early-checks", passed_needs)
