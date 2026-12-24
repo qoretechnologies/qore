@@ -1616,6 +1616,9 @@ private:
     //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
     //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
     bool weak_source_resolution : 1 = false;
+    //! set when the source of the weak assignment is a weak reference that code that a sandbox governs made: the one
+    //! that is stored is made from it (see lockWeakAssignmentSource(), qore#9599); kept for the retries of the store
+    bool weak_source_sandbox_made : 1 = false;
     //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
     bool write_rejected : 1 = false;
     //! set when a member lvalue with a write-back was changed

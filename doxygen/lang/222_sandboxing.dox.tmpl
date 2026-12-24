@@ -2483,7 +2483,12 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       registration; a change made through a weak reference to a list or a hash (\c :=) can store only one to what that
       list or hash holds itself after the change: write the member instead;
     - a weak reference that the value held before a change stays accepted, but an assignment to a member cannot replace
-      the list or hash that a weak reference of the member designates.
+      the list or hash that a weak reference of the member designates;
+    - a weak reference to a list or a hash that code that a sandbox governs made, or that was made from such a weak
+      reference itself (not from an element of the list or hash that it designates), is refused also if the value holds
+      the list or hash; it counts for whom the assignment runs, so that one that a function of the host makes for its
+      sandboxed caller is refused as well.  Assign the list or hash itself (\c =) before the registration, or make the
+      weak reference in code that no sandbox governs.
 
     The rule is checked for the value that is registered or assigned.  A weak list or hash reference that
     code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can

@@ -4307,6 +4307,21 @@ bool qore_object_program_is_restricted(const QoreObject* obj) {
     return qore_program_is_restricted(obj->getProgram());
 }
 
+bool qore_weak_reference_by_sandbox_intern() {
+    return qore_caller_is_sandboxed() || qore_calling_class_is_restricted();
+}
+
+bool qore_weak_reference_is_sandbox_made(const QoreValue v) {
+    switch (v.getType()) {
+        case NT_WEAKREF_LIST:
+            return v.get<const WeakListReferenceNode>()->isSandboxMade();
+        case NT_WEAKREF_HASH:
+            return v.get<const WeakHashReferenceNode>()->isSandboxMade();
+        default:
+            return false;
+    }
+}
+
 bool qore_calling_class_is_restricted() {
     const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
         : runtime_get_class();
@@ -6753,6 +6768,10 @@ private:
             return true;
         }
         held.values.back() = QoreValue(n);
+        // the code of a sandbox that made it can hold the list or hash as well, wherever the value holds it (qore#9599)
+        if (qore_weak_reference_is_sandbox_made(v)) {
+            return fail("a weak reference to a hash or a list that code that a sandbox governs made");
+        }
         weak_targets.push_back(n);
         return true;
     }
@@ -8179,6 +8198,8 @@ private:
     //! the lists and hashes that weak references of the walk designate (kept referenced in keep; see
     //! checkWeakTargets())
     std::vector<const void*> weak_targets;
+    //! as weak_targets, for the weak references that code that a sandbox governs made (qore#9599)
+    std::vector<const void*> sandbox_weak_targets;
     //! the member of the locked object whose change the walk checks, whose other members may hold the targets of weak
     //! references strongly (acceptWeakTargetsOfLockedObject())
     std::string weak_holder_member;
@@ -8576,7 +8597,7 @@ private:
             return;
         }
         keep.back() = QoreValue(n);
-        weak_targets.push_back(n);
+        (qore_weak_reference_is_sandbox_made(v) ? sandbox_weak_targets : weak_targets).push_back(n);
     }
 
     //! returns true if the walk reached the list or hash that each weak reference that it found designates through a
@@ -8595,16 +8616,29 @@ private:
         // the lists and hashes that weak references of the value designated before the change
         std::unordered_set<const void*> designated;
         bool read = false;
+        // reads the three sets once, only if a weak reference needs them
+        auto read_sets = [&] () -> bool {
+            if (read) {
+                return true;
+            }
+            read = true;
+            return readHolderSets(held, dropped, designated);
+        };
+        // one that code that a sandbox governs made: that code can hold the list or hash as well, so that the value
+        // holds it is not enough; accepted only if the value had a weak reference to it already
+        for (const void* p : sandbox_weak_targets) {
+            if (!read_sets() || !designated.count(p) || dropped.count(p)) {
+                setFailure(QRMR_WEAK_SANDBOX_MADE, nullptr);
+                return false;
+            }
+        }
         for (const void* p : weak_targets) {
             if (visited.count(p)) {
                 continue;
             }
-            if (!read) {
-                read = true;
-                if (!readHolderSets(held, dropped, designated)) {
-                    setFailure(QRMR_WEAK_TARGET, nullptr);
-                    return false;
-                }
+            if (!read_sets()) {
+                setFailure(QRMR_WEAK_TARGET, nullptr);
+                return false;
             }
             if (held.count(p) || (designated.count(p) && !dropped.count(p))) {
                 continue;
@@ -10672,6 +10706,10 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "reference, so the hash or list cannot be marked as registered, and a change made to it through "
                 "another reference would not be checked; a weak reference is accepted only to a hash or a list of the "
                 "value itself or, for a write of a member of a registered object, of another member of the object";
+        case QRMR_WEAK_SANDBOX_MADE:
+            return "the value holds a weak reference to a hash or a list that code that a sandbox governs made: that "
+                "code can hold the hash or list as well, and a change made to it through the weak reference or another "
+                "reference would not be checked";
         case QRMR_REFERENCE:
             return std::string("the value holds a reference to ") + (fail.reference_storage
                 ? fail.reference_storage : "storage that cannot be determined") + " (as an element, a member, or "

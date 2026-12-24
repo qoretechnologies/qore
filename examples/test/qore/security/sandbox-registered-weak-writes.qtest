@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires reflection
 
 %exec-class SandboxRegisteredWeakWritesTest
 
@@ -47,11 +48,14 @@ our HostHolder6948w qh;
 our hash<auto> tw;
 our list<auto> lw;
 
-# A: a holder whose hash the value also designates weakly; the tenant keeps a weak reference of its own
-HostHolder6948w sub make_a() {
+# A: a holder whose hash the value also designates weakly, by a weak reference that the tenant (weak) or the host makes;
+# the tenant keeps a weak reference of its own
+HostHolder6948w sub make_a(bool weak) {
     qh = host_holder();
     qh.v = {'t': {'a': 1}};
-    qh.v.w := qh.v.t;
+    if (weak) {
+        qh.v.w := qh.v.t;
+    }
     tw := qh.v.t;
     return qh;
 }
@@ -119,6 +123,13 @@ string sub write_hash() {
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
+}
+
+# a value with a weak reference that the tenant makes
+hash<auto> sub make_value() {
+    hash<auto> v = {'l': (1, 's'), 'n': 2};
+    v.w := v.l;
+    return v;
 }
 
 # a value that the host made is stored in a registered holder of the host by an assignment or by a merge
@@ -230,6 +241,7 @@ string sub write_own() {
         addTestCase("a weak reference that the value also holds (A)", \shapeATest());
         addTestCase("a weak reference that only the tenant holds (B)", \shapeBTest());
         addTestCase("a value of the host that the tenant stores", \storeTest());
+        addTestCase("a value of the tenant that builtin code stores", \builtinStoreTest());
         addTestCase("a weak reference taken after the registration", \lateTest());
         addTestCase("a weak reference taken through a registered hash", \nestedTest());
         addTestCase("a weak list reference", \listTest());
@@ -254,8 +266,14 @@ string sub write_own() {
     }
 
     shapeATest() {
-        HostHolder6948w h = pgm.callFunction("make_a");
         string k = key("a");
+        # one that the tenant made is refused, though the value holds the hash as well (qore#9599)
+        HostHolder6948w h = pgm.callFunction("make_a", True);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "that a sandbox governs made", \set_app_registry(), (k, h));
+        assertFalse(SandboxManager::isRegisteredObject(h));
+        assertNothing(get_app_registry(k));
+        h = pgm.callFunction("make_a", False);
+        h.v.w := h.v.t;
         set_app_registry(k, h);
         assertTrue(SandboxManager::isRegisteredObject(h));
         assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
@@ -288,6 +306,21 @@ string sub write_own() {
             assertEq("written", pgm.callFunction("store_value", h, {"l": (1, "s"), "n": 3}, merge), k);
             assertEq(3, h.v.n, k);
         }
+    }
+
+    #! a value of the tenant that the builtin code of the host stores
+    builtinStoreTest() {
+        HostHolder6948w h();
+        h.v = {"n": 1};
+        string k = "store-builtin";
+        set_app_registry(k, h);
+        reg_keys{k} = True;
+        Reflection::NormalMember m = Reflection::Class::forName("HostHolder6948w").getNormalMember("v");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "that a sandbox governs made", \m.setValue(),
+            (h, pgm.callFunction("make_value")));
+        assertEq({"n": 1}, h.v, "unchanged");
+        m.setValue(h, {"n": 2});
+        assertEq(2, h.v.n);
     }
 
     lateTest() {

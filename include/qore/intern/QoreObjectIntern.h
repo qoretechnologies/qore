@@ -553,6 +553,8 @@ enum QoreRegisteredMarkReason : int {
     //! reference: the list or hash cannot be marked, so a change made to it through another reference would not be
     //! checked (qore#6948)
     QRMR_WEAK_TARGET,
+    //! the value holds a weak reference to a list or a hash that code that a sandbox governs made (qore#9599)
+    QRMR_WEAK_SANDBOX_MADE,
     //! the value is or holds an object of a class that sandboxed code declared, which no registration accepts, also
     //! one of host code: its methods run the code of a sandboxed Program (qore#6948)
     QRMR_SANDBOX_CLASS,

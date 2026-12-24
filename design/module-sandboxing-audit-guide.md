@@ -1347,7 +1347,11 @@ Further rules of the generic path:
   accepts the weak references that any of the members it replaces held, not only those of the member that gets the
   value.  The mark of a
   registered graph on the target is never an argument to accept it, as it stays when the target leaves the graph; the
-  walk does not look for other registered values that hold the target (qore#9599).  This includes a hash or a
+  walk does not look for other registered values that hold the target.  Each weak reference to a list or a
+  hash records whether it was made for code that a sandbox governs (`qore_weak_reference_by_sandbox()`), its copies keep
+  the record, and one that is made from it takes it over (`LValueHelper::lockWeakAssignmentSource()`,
+  `qore_rt_make_weak_value_from()`): the walk of host code refuses it, whatever holds the target.  C++ code that makes
+  such a weak reference from another one must pass the record on (qore#9599).  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
   variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a weak reference to
   that context in a registered graph exposes what the reference designates to changes that no registration check

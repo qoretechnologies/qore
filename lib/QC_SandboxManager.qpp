@@ -3928,7 +3928,8 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
       holds, and for a later write of host code to a registered object or captured variable: the value written, or
       another member of the object written, must hold, through a strong reference, the hash or list that a weak
       reference in it designates, unless the value replaced held that weak reference already.  It is not enough that
-      another registered value holds the hash or list (see @ref sandbox_registered_objects).
+      another registered value holds the hash or list, and a weak reference to a hash or a list that the code of a
+      sandbox made is refused also if the value holds it (see @ref sandbox_registered_objects).
       Data-only settings and removals (no value or @ref nothing), values carrying only non-sandbox parse-option
       origin restrictions, and host-created values with no sandbox provenance remain allowed for ungoverned callers.
       A closure or call reference of the host's code (a method of an object of a class of the host, for example)

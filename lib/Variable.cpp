@@ -7814,12 +7814,19 @@ void LValueHelper::lockWeakAssignmentSource(QoreValue& n) {
     // room for the save first, before the container is locked (qore#8081)
     reserveTemp();
     QoreValue target;
+    // the weak reference stored is made from this one, whose record it takes over (qore#9599)
     switch (n.getType()) {
         case NT_WEAKREF_HASH:
             target = n.get<const WeakHashReferenceNode>()->lock();
+            if (n.get<const WeakHashReferenceNode>()->isSandboxMade()) {
+                weak_source_sandbox_made = true;
+            }
             break;
         case NT_WEAKREF_LIST:
             target = n.get<const WeakListReferenceNode>()->lock();
+            if (n.get<const WeakListReferenceNode>()->isSandboxMade()) {
+                weak_source_sandbox_made = true;
+            }
             break;
         default:
             return;
@@ -8093,8 +8100,8 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                     QoreValue target = qore_weak_source_container(old);
                     saveTemp(target);
                     n = target.getType() == NT_HASH
-                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>()))
-                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>()));
+                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>(), weak_source_sandbox_made))
+                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>(), weak_source_sandbox_made));
                 }
             } else {
                 // an opaque reference keeps the strong reference the value already carries but stores it in
