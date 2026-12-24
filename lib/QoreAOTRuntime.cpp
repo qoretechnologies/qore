@@ -4263,7 +4263,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 // the operand values have been evaluated.
                 ref1 = reader.readStringRef(ptr);
                 ref2 = reader.readStringRef(ptr);
-                if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_NEW_OBJECT_TYPEINFO) != 0) {
+                if (reader.hasNewObjectTypeInfo()) {
                     ref3 = reader.readStringRef(ptr);
                 }
                 const QoreTypeInfo* object_type_info = nullptr;
@@ -4293,7 +4293,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                         continue;
                     }
                 }
-                if (ref2 && !strcmp(ref2, QORE_AOT_DEFERRED_CREATE_OBJECT_SLOT)) {
+                if (reader.hasConstructorArgs(true, ref2)) {
                     uint8_t num_args = QoreAOTBinaryReader::readU8(ptr);
                     QoreParseListNode* args = nullptr;
                     bool deferred_error = false;
@@ -4421,7 +4421,7 @@ static QoreAOTContext* buildContextFromSlotMap(
             case AOTExprKind::CONST_NUMBER:
                 // digits, then the precision they were computed at (v18+); see #5461
                 ref1 = reader.readStringRef(ptr);
-                if (reader.getHeader().version >= QORE_AOT_NUMBER_PRECISION_VERSION) {
+                if (reader.hasNumberPrecision()) {
                     ref2 = reader.readStringRef(ptr);
                 }
                 break;
@@ -4919,7 +4919,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 // reconstructed self-call node needs them so AST/IR-interpreter fallback
                 // evaluation dispatches the call with its arguments (native dispatch passes args
                 // as separate operands and is unaffected).
-                if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_SELF_CALL_SLOT_ARGS) != 0) {
+                if (reader.hasSelfCallArgs(true)) {
                     uint8_t num_args = QoreAOTBinaryReader::readU8(ptr);
                     ReferenceHolder<QoreListNode> self_args(
                         num_args ? qore_list_private::newList(true) : nullptr, nullptr);

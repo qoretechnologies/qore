@@ -604,7 +604,7 @@ static QoreValue read_expr_self_method_call_intern(AOTExprReadCtx& ctx, const ch
     ctx.reader.readStringRef(ctx.ptr);
     QoreAOTStaticMethodRef method_ref(method_ref_str);
     QoreParseListNode* pln = nullptr;
-    if ((ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_SELF_CALL_ARGS) != 0) {
+    if (ctx.reader.hasSelfCallArgs(false)) {
         uint8_t num_args = QoreAOTBinaryReader::readU8(ctx.ptr);
         if (num_args > 0) {
             pln = new QoreParseListNode(&loc_builtin);
@@ -1297,7 +1297,7 @@ static QoreValue make_deferred_object_call(AOTExprReadCtx& ctx, const char* clas
 static QoreValue read_inline_constructor(AOTExprReadCtx& ctx, const char* class_path, bool scoped,
         const char* signature = nullptr) {
     const QoreTypeInfo* object_type_info = nullptr;
-    if ((ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_NEW_OBJECT_TYPEINFO) != 0) {
+    if (ctx.reader.hasNewObjectTypeInfo()) {
         const char* object_type_path = ctx.reader.readStringRef(ctx.ptr);
         if (object_type_path && *object_type_path) {
             QoreAOTTypeResolver type_resolver(ctx.pgm);
@@ -1720,7 +1720,7 @@ static bool write_expr_const_number(AOTExprWriteCtx& ctx) {
 static QoreValue read_expr_const_number(AOTExprReadCtx& ctx) {
     const char* num_str = ctx.reader.readStringRef(ctx.ptr);
     // the precision is only present from v18; a file written before it is read exactly as it was
-    if (ctx.reader.getHeader().version < QORE_AOT_NUMBER_PRECISION_VERSION) {
+    if (!ctx.reader.hasNumberPrecision()) {
         if (!num_str || !*num_str) {
             return QoreValue();
         }

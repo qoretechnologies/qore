@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - qcc reads the slot maps in a child process
+# test-platform: macos - qcc reads embedded AOT metadata from Mach-O modules
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires ../TestBuildTools.qm
+%requires FsUtil
+
+%exec-class AOTDumpModuleSlotsTest
+
+class AOTDumpModuleSlotsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AOTDumpModuleSlotsTest", "1.0", \ARGV) {
+        addTestCase("slot maps of compiled user modules", \checkModules(), "qlib-qmod");
+        addTestCase("slot maps of bundled modules", \checkModules(), "modules");
+        set_return_value(main());
+    }
+
+    private checkModules(string dir) {
+        string build = dirname(TestInterpreter::qore_interpreter());
+        string root = build + "/" + dir;
+        list<string> modules = ();
+        if (is_dir(root)) {
+            FsUtil::walk(root, sub (string path, list<string> dirs, list<string> files) {
+                foreach string file in (files) {
+                    if (file =~ /\.qmod$/) {
+                        modules += path + "/" + file;
+                    }
+                }
+            });
+        }
+        if (!modules.size()) {
+            testSkip("no modules built under " + root);
+        }
+        string lib = TestBuildTools::shell_quote(ENV.QORE_LIBDIR ?? build);
+        string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --dump-info", lib, lib,
+            TestBuildTools::shell_quote(TestInterpreter::require_qcc_compiler()));
+        # Keep the output and command line bounded even for a complete build.
+        while (modules.size()) {
+            list<string> batch = extract modules, 0, 20;
+            hash<auto> r = ExecModeHarness::run_command(cmd + " " + (map TestBuildTools::shell_quote($1), batch).join(" "));
+            assertEq(0, r.rc, r.stderr);
+            string file;
+            int seen = 0;
+            foreach string line in (r.stdout.split("\n")) {
+                if (line =~ /\.qmod:$/) {
+                    file = line;
+                } else if (line =~ /^    slot maps:/) {
+                    assertRegex(" malformed=0$", line, file + line);
+                    ++seen;
+                } else if (dir == "modules" && line == "  AOT metadata: none found") {
+                    # A native module has no AOT slot maps.
+                    ++seen;
+                }
+            }
+            assertEq(batch.size(), seen, "missing dump for a module in " + batch.join(", "));
+        }
+    }
+}
