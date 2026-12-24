@@ -24,6 +24,13 @@
 
 #! Contains all public definitions in the EmpathicBuildingDataProvider module
 public namespace EmpathicBuildingDataProvider {
+#! The synchronous REST client for the Haltian Empathic Building API
+/** Without a token, the client logs in before its first request.  When a request is rejected with HTTP status code 401,
+    the client acquires a new token with the login API, or with the refresh token if no username and password are set,
+    and sends the request again once; a token that was acquired less than a minute ago is not replaced.
+
+    @see @ref EmpathicBuildingRestClientIo for the asynchronous client
+*/
 public class EmpathicBuildingRestClient inherits RestClient::RestClient {
     public {
         #! Login URI path
@@ -130,6 +137,10 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         if (h.token && h.token != h.access_token) {
             h.access_token = h.token;
         }
+        # the answer of the login API can have no token type
+        if (!exists h.token_type || h.token_type === "") {
+            h.token_type = "Bearer";
+        }
         return RestClient::gotOAuth2LoginInfo(h, refresh);
     }
 
@@ -185,18 +196,32 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
     private hash<auto> doHaltianTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info) {
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
-        return RestClient::doRequestIntern("POST", url, login, \info).body;
+        # an authorization error of this request is an error of the login: no new token is acquired for it
+        return RestClient::doRequestIntern("POST", url, login, \info, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, True)
+            .body;
     }
 
-    #! Returns True if the request error indicates that a refresh operation should be performed
-    private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, bool decode_errors, auto body) {
-        return refresh_token.val() || (username.val() && password.val());
+    #! Returns True if the request error indicates that a new token should be acquired
+    /** A new token is acquired with the login or token refresh API of the server for a response that is an
+        authorization error, but not again for a token that was acquired less than
+        @ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh" ago
+    */
+    private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, *bool body_deserialized, auto body) {
+        if (!refresh_token.val() && !(username.val() && password.val())) {
+            return False;
+        }
+        if ((now_us() - token_timestamp) < MinimumTokenRefresh) {
+            return False;
+        }
+        *int status_code = info."response-code" ?? info."response-header".status_code;
+        return exists status_code && isAuthTokenError(status_code, info."response-headers", body_deserialized,
+            info."body-content-type", body);
     }
 
     #! Returns options to update after a login operation
     /** @since %RestClient 2.0
     */
-    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh) {
         hash<auto> new_opts;
         if (h.token_type && h.token_type != token_type) {
             new_opts.token_type = h.token_type;
