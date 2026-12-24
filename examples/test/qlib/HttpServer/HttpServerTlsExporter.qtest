@@ -351,17 +351,30 @@ AbstractHttpRequestHandler sub get_handler(Queue results, string label, int leng
         binary client_value = a.getQuicTlsExporter(a_session, Label, Length);
         assertEq(Length, client_value.size(), "the length of the client's value");
 
-        # the client's operation ends with the first response it gets, so the session's requests are submitted
-        # together and sent in one pass of the operation; the third one's handler closes the socket of its stream
+        # the client's operation ends with the first response it gets, and the controller can run it at any time while
+        # it is submitted: a request that is submitted when the operation has ended is not sent (qore#9935).  Each
+        # request is therefore the only one of its pass: the next one is submitted when the operation has ended with
+        # the response, and is sent by the operation when it is submitted again, which continues with the same
+        # session.  The third one's handler closes the socket of its stream
+        hash<string, hash<string, string>> by_path;
         foreach string path in (("/exp/1", "/exp/2", "/exp/close")) {
             a.submitQuicRequest("GET", path, suppress_wake: True);
-        }
-        ctrl.wakeSocket(a);
-        # the handlers of the requests run concurrently
-        hash<string, hash<string, string>> by_path;
-        for (int i = 0; i < 3; ++i) {
+            if ($# == 0) {
+                ctrl.wakeSocket(a);
+            } else {
+                q = ctrl.submit(<SocketPollOperationInfo>{
+                    "sock": a,
+                    "spop": op,
+                    "owner": "client",
+                    "to": HangGuard,
+                });
+            }
             hash<string, string> r = handler.results.get(HangGuard);
             by_path{r.path} = r;
+            # the end of the stream, with the response or closed by the handler, ends the operation
+            hash<SocketPollResultInfo> ended = q.get(HangGuard);
+            assertNothing(ended.ex, "the client's operation ends with the end of the stream of " + path);
+            assertEq("response-ready", op.getState(), "the client got the end of the stream of " + path);
         }
         assertEq(("exp/1", "exp/2", "exp/close"), sort(keys by_path), "the handler got each request once");
         hash<string, string> r1 = by_path."exp/1";
