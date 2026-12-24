@@ -4833,6 +4833,18 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             return read();
         }
 
+        #! Returns the type build lock, for lookups that are made too often to read the caches with readTypeCaches()
+        /** The caller must not hold the lock already (see isTypeBuildActive()).  It keeps the lock in a variable of
+            type @ref Qore::Thread::Mutex "Mutex", never of an optional type, as a call for an optional type is
+            checked with the restrictions of the code that uses the schema too, and unlocks it through this variable,
+            as a schema destroyed by another thread meanwhile no longer gives it.
+
+            @return the type build lock, not locked by this method
+        */
+        private Mutex getTypeBuildLock() {
+            return type_build_lock;
+        }
+
         #! Returns @ref True if the calling thread is building types of this schema
         /** @see runTypeBuild()
 

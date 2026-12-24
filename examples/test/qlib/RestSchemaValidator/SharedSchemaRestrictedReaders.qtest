@@ -78,6 +78,9 @@ string sub schema_field(object so) {
         #! the time that a call that must end gets, also under valgrind
         const EndTimeout = 60s;
 
+        #! the time in which a call that must wait does not end
+        const WaitTime = 500ms;
+
         #! the calls of each reader thread in the concurrent case
         const Repeat = 20;
     }
@@ -89,6 +92,7 @@ string sub schema_field(object so) {
         addTestCase("a type of an OpenAPI 3 schema", \openApi3TypeTest());
         addTestCase("a field of a schema object", \schemaFieldTest());
         addTestCase("a call that raises an exception", \exceptionTest());
+        addTestCase("a reader waits for the type build of another thread", \waitTest());
         addTestCase("readers in several threads", \concurrentTest());
         set_return_value(main());
     }
@@ -244,6 +248,42 @@ string sub schema_field(object so) {
             assertFalse(r.reader =~ /INVALID-FUNCTION-ACCESS/, i.func + ": the error is the build's own");
             assertEq(expected, r.host, i.func + ": the trusted call after the error");
             assertEq(expected, p.callFunction(i.func, s, "integer"), i.func + ": the restricted call after the error");
+        }
+    }
+
+    #! a type that was read before is not given to another thread while a type build runs, as its caches change then
+    waitTest() {
+        SwaggerSchema s2("", SwaggerDoc);
+        OpenApi3Schema s3("", OpenApi3Doc);
+        foreach hash<auto> i in (({"s": s2, "func": "swagger_type"}, {"s": s3, "func": "openapi3_type"})) {
+            Program p = restricted();
+            object s = i.s;
+            string expected = typeName(s.getType("/own", "integer"));
+            assertEq(expected, p.callFunction(i.func, s, "integer"), i.func + ": before the build");
+            hash<string, code> readers = {
+                "restricted": auto sub () { return p.callFunction(i.func, s, "integer"); },
+                "trusted": auto sub () {
+                    return SharedSchemaRestrictedReadersTest::typeName(s.getType("/own", "integer"));
+                },
+            };
+            foreach hash<auto> r in (readers.pairIterator()) {
+                Queue result();
+                Counter reading(1);
+                Counter threads(1);
+                s.runTypeBuild(AbstractDataProviderType sub () {
+                    background sub () {
+                        on_exit threads.dec();
+                        reading.dec();
+                        result.push(SharedSchemaRestrictedReadersTest::resultOf(r.value));
+                    }();
+                    reading.waitForZero();
+                    assertThrows("QUEUE-TIMEOUT", \result.get(), WaitTime, i.func + ": waits: " + r.key);
+                    # the thread of the build reads the caches of its build
+                    return s.getType("/own", "integer");
+                });
+                assertEq(expected, result.get(EndTimeout), i.func + ": after the build: " + r.key);
+                threads.waitForZero();
+            }
         }
     }
 
