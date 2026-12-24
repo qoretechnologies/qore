@@ -1079,10 +1079,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @since A2aClient 1.4
     */
     copy() {
+        # first: the destructor also runs if the rest fails, and must not close the original's connections
+        shared_mgr = True;
         lck = new Mutex();
         closing = new Counter();
         sse_cnt = new Counter();
-        shared_mgr = True;
     }
 
     #! Closes the client and releases resources

@@ -248,6 +248,16 @@ class OwnedManagersTest inherits QUnit::Test {
         assertRegex("notify$", ok.posts.get(30s), "owner again");
         h.stopNotificationWorkers();
         assertEq(0, ok.posts.size(), "the notification of the refused caller did not arrive");
+
+        # the first caller may not use the network; the workers that its notification starts serve the owner
+        OneRecordServerHandler h2(logger, "http://127.0.0.1", storage, new PermissiveOneRecordAuthorizer());
+        on_exit h2.stopNotificationWorkers();
+        h = h2;
+        create(tenant("d", False).pgm);
+        create();
+        assertRegex("notify$", ok.posts.get(30s), "owner after a first caller without the network");
+        h2.stopNotificationWorkers();
+        assertEq(0, ok.posts.size(), "the notification of the first caller did not arrive");
     }
 
     firstOfClient() {
