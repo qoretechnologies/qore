@@ -1,0 +1,46 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+module HashAssignment {
+    version = "1.0";
+    desc = "Rejected hash assignments across execution modes";
+    author = "Qore Technologies, s.r.o.";
+}
+
+public namespace HashAssignment {
+    hashdecl Record {
+        int count = 1;
+    }
+
+    public sub check() {
+        hash<string, int> h = {"a": 1};
+        hash<auto> g = h;
+        list<int> l = (1, 2);
+        auto v = l;
+        hash<Record> record = new hash<Record>();
+        hash<string, hash<string, int>> nested;
+        string key = "<field>";
+        try {
+            g.z = v;
+            printf("accepted\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s: %s\n", ex.err, ex.desc);
+        }
+        try {
+            record.count = v;
+            printf("accepted\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s: %s\n", ex.err, ex.desc);
+        }
+        try {
+            nested.outer.inner = v;
+            printf("accepted\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s: %s\n", ex.err, ex.desc);
+        }
+        try {
+            g{key} = v;
+            printf("accepted\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s: %s\n", ex.err, ex.desc);
+        }
+    }
+}

@@ -47,6 +47,7 @@ class TypedConversionTiersTest inherits QUnit::Test {
             addTestCase(scenario + " in an AOT executable", \testAot(), scenario);
         }
         addTestCase("static initializers in an AOT module", \testAotModule());
+        addTestCase("rejected hash assignments in source and compiled modules (qore#9969)", \testHashAssignment());
         addTestCase("split module parse defaults", \testSplitModule());
         addTestCase("functions sharing a callee are compiled natively", \testSharedCallee());
         set_return_value(main());
@@ -73,6 +74,22 @@ class TypedConversionTiersTest inherits QUnit::Test {
         hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s %s -b", getLibEnv(), exe));
         assertEq(0, res.rc, sprintf("%s as AOT executable: exit status (output: %y)", scenario, res.out));
         assertEq(getExpected(scenario), res.out, scenario + " as AOT executable");
+    }
+
+    testHashAssignment() {
+        TmpDir tmp("qore-hash-assignment-");
+        string qmod = tmp.path + "/HashAssignment.qmod";
+        string source = dir + "/HashAssignment.qm";
+        string out = run(sprintf("%s %s -m -o %s %s 2>&1", getLibEnv(), TestInterpreter::require_qcc_compiler(),
+            qmod, source));
+        assertTrue(is_file(qmod), "module compiled: " + out);
+        string expected = getExpected("hash_assignment");
+        foreach string mod in (source, qmod) {
+            foreach string mode in ("ast", "ir", "jit", "tiered") {
+                assertEq(expected, run(sprintf("%s -b --exec-mode=%s -l %s %s/hash_assignment.qr", qore_bin, mode,
+                    mod, dir)), mod + " in " + mode);
+            }
+        }
     }
 
     testAotModule() {

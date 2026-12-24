@@ -257,7 +257,7 @@ public class RuntimeDiagnosticsTest inherits QUnit::Test {
 
     testDefaultHandler() {
         string out = runUnhandled("%new-style\nauto h = {\"a\": 1}; h.b = \"x\";");
-        assertRegex("RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead", out);
+        assertRegex("RUNTIME-TYPE-ERROR: key 'b' expects type 'int', but got type 'string' instead", out);
         assertRegex("\nhint \\(CONTAINER-VALUE-TYPE\\): the value type of the container", out);
         assertRegex("\n  - create a container that holds values of different types", out);
         assertFalse(out =~ /arg: /);

@@ -1,0 +1,4 @@
+RUNTIME-TYPE-ERROR: key 'z' expects type 'int', but got type 'list<int>' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned
+RUNTIME-TYPE-ERROR: key 'count' expects type 'int', but got type 'list<int>' instead (while assigning to hashdecl 'Record')
+RUNTIME-TYPE-ERROR: key 'inner' expects type 'int', but got type 'list<int>' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned
+RUNTIME-TYPE-ERROR: key '<field>' expects type 'int', but got type 'list<int>' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned

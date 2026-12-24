@@ -14883,6 +14883,11 @@ void QoreTypeInfo::describeTypeMismatch(QoreString& str, const QoreValue& n) con
 }
 
 void QoreTypeInfo::ptext(QoreString& str, const char* arg_type, int param_num, const char* param_name) {
+    // A key can itself start with '<', which otherwise marks a synthetic name.
+    if (!param_num && param_name && arg_type && !strcmp(arg_type, "key")) {
+        str.sprintf("key '%s' ", param_name);
+        return;
+    }
     if (!param_num && param_name && param_name[0] == '<') {
         str.concat(param_name);
         str.concat(' ');
@@ -14948,6 +14953,7 @@ int QoreTypeInfo::doTypeException(const char* arg_type, int param_num, const cha
             case QLVTS_List:
                 container = "list";
                 break;
+            case QLVTS_HashDecl:
             case QLVTS_None:
                 break;
         }
@@ -16613,6 +16619,10 @@ void QoreTypeInfo::acceptInputInternImpl(ExceptionSink* xsink, const char* arg_t
 #ifdef DEBUG
     qore_type_check_epoch_assert(this);
 #endif
+    // Pass the key designation through conversions too, including checks that report their own mismatch.
+    if (vts == QLVTS_Hash || vts == QLVTS_HashDecl) {
+        arg_type = "key";
+    }
     // CRITICAL FIX Phase 2: Prioritize complex hash/list handlers for optional types
     // For optional types (return_vec.size() > 1), we need to ensure complex hash/list
     // handlers are tried BEFORE hashdecl handlers to prevent incorrect routing.

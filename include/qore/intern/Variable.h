@@ -1687,6 +1687,8 @@ private:
         //! the helper holds the lock that serializes the changes of the list or hash that a weak reference designates
         //! (lockWeakWrite(), qore#9641); released before the lvalue's lock is
         ColdWeakWriteLocked = 1024,
+        //! the terminal slot is a buffer element to write back
+        ColdBufferElement = 2048,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakWriteLocked,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
@@ -2193,8 +2195,19 @@ private:
     RObject* robj = nullptr;
     //! only the last static variable on the path is written back; member_lvalue owns all the values
     MemberLValue* static_var_lvalue = nullptr;
-    QoreBufferNode* buffer_lvalue = nullptr;
-    size_t buffer_lvalue_index = 0;
+    // A terminal lvalue is either a buffer element or a hash key, never both. Keep the helper's size unchanged.
+    struct BufferTarget {
+        QoreBufferNode* buffer;
+        size_t index;
+    };
+    struct HashTarget {
+        const char* key;
+        const TypedHashDecl* decl;
+    };
+    union {
+        BufferTarget buffer_target;  // ColdBufferElement
+        HashTarget hash_target;      // QLVTS_Hash or QLVTS_HashDecl
+    };
     QoreValue buffer_lvalue_value;
 
 public:
@@ -3086,7 +3099,17 @@ public:
         value_type_source = src;
     }
 
-    DLLLOCAL q_lvalue_vts_e getValueTypeSource() const {
+    //! The key belongs to the same HashMember as qv and is used only while that member is the target.
+    DLLLOCAL void setHashKey(const char* key, const TypedHashDecl* decl) {
+        assert(!(cold_flags & ColdBufferElement));
+        hash_target = {key, decl};
+        value_type_source = decl ? QLVTS_HashDecl : QLVTS_Hash;
+    }
+
+    DLLLOCAL q_lvalue_vts_e getValueTypeSource(const char*& name) const {
+        if (value_type_source == QLVTS_Hash || value_type_source == QLVTS_HashDecl) {
+            name = hash_target.key;
+        }
         return value_type_source;
     }
 

@@ -1,0 +1,6 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+# Give the tiered driver a function to compile even when the module itself is already native.
+sub run() {
+    HashAssignment::check();
+}
+run();

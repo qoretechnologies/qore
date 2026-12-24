@@ -3947,9 +3947,11 @@ public:
         @throw std::bad_alloc a copy of the value could not be made; the value is released, \a old is empty and the
         value of the key is not changed (a key created for the assignment stays without a value)
     */
-    DLLLOCAL int assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink);
+    DLLLOCAL int assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink,
+        q_lvalue_vts_e source = QLVTS_None);
     template <bool Native>
-    DLLLOCAL int assignTakeOldImpl(QoreValue v, QoreValue& old, ExceptionSink* xsink);
+    DLLLOCAL int assignTakeOldImpl(QoreValue v, QoreValue& old, ExceptionSink* xsink,
+        q_lvalue_vts_e source = QLVTS_None);
 
     //! assigns the value to the key; returns 0 for OK, -1 if THIS assignment failed (see the overload above)
     DLLLOCAL int assign(QoreValue v, SafeDerefHelper& sdh, ExceptionSink* xsink);

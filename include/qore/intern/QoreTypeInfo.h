@@ -63,14 +63,14 @@ DLLLOCAL void qore_lexical_soft_bool_filter(QoreValue& value, ExceptionSink* xsi
 
 //! The kind of container whose value type produced an lvalue's declared type, if any
 /** Carried into the runtime type-error path so a rejected assignment can be explained in terms of
-    the container holding the target.  Only the complex hash and list element lvalue paths set a
-    value other than @ref QLVTS_None, so an error on a plain variable, an object member, a hashdecl
-    member, a return value or a cast never claims a container is involved.
+    the container holding the target.  A hashdecl member has a key but its type belongs to the
+    member, so it does not get the explanation for a homogeneous container.
 */
 enum q_lvalue_vts_e : unsigned char {
     QLVTS_None = 0,   //!< the type did not come from a container's value type
     QLVTS_Hash = 1,   //!< the type is the value type of a complex hash
     QLVTS_List = 2,   //!< the type is the value type of a complex list
+    QLVTS_HashDecl = 3, //!< the type is declared for this key alone
 };
 
 //! Returns true and sets @a result if either type is an AOT deferred type placeholder.
@@ -1068,9 +1068,9 @@ public:
 
     // static version of method, checking for null pointer
     DLLLOCAL static void acceptInputKey(const QoreTypeInfo* ti, const char* member_name, QoreValue& n,
-            ExceptionSink* xsink) {
+            ExceptionSink* xsink, q_lvalue_vts_e vts = QLVTS_None) {
         if (hasType(ti)) {
-            ti->acceptInputIntern(xsink, "key", false, -1, member_name, n);
+            ti->acceptInputIntern(xsink, "key", false, -1, member_name, n, nullptr, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink);
         }
@@ -1092,10 +1092,10 @@ public:
         if (hasType(ti)) {
             // the helper is deliberately not forwarded into the conversion chain: it changes
             // temporary lifetime there and a reference assignment would build a second
-            // LValueHelper under this one's write lock (issue #2889).  Only the container kind is
-            // carried, and only so the diagnostic can name it.
-            ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, nullptr,
-                lvalueValueTypeSource(lvhelper));
+            // LValueHelper under this one's write lock (issue #2889).  Only the diagnostic target
+            // (container kind and, for a hash, the key) is carried.
+            q_lvalue_vts_e vts = lvalueValueTypeSource(lvhelper, text);
+            ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, nullptr, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
         }
@@ -1106,8 +1106,8 @@ public:
             ExceptionSink* xsink, LValueHelper* lvhelper) {
         assert(text && text[0] == '<');
         if (hasType(ti)) {
-            ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, qore_get_native_semantic_policy(), nullptr,
-                lvalueValueTypeSource(lvhelper));
+            q_lvalue_vts_e vts = lvalueValueTypeSource(lvhelper, text);
+            ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, qore_get_native_semantic_policy(), nullptr, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
         }
@@ -1118,8 +1118,8 @@ public:
             ExceptionSink* xsink, LexicalSemanticPolicy policy, LValueHelper* lvhelper = nullptr) {
         assert(text && text[0] == '<');
         if (hasType(ti)) {
-            ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, policy, nullptr,
-                lvalueValueTypeSource(lvhelper));
+            q_lvalue_vts_e vts = lvalueValueTypeSource(lvhelper, text);
+            ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, policy, nullptr, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
         }
@@ -1138,7 +1138,8 @@ public:
             ExceptionSink* xsink, bool weak, LValueHelper* lvhelper = nullptr) {
         assert(text && text[0] == '<');
         if (hasType(ti)) {
-            ti->acceptInputInternWeak(xsink, text, n, weak, lvalueValueTypeSource(lvhelper));
+            q_lvalue_vts_e vts = lvalueValueTypeSource(lvhelper, text);
+            ti->acceptInputInternWeak(xsink, text, n, weak, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
         }
@@ -1149,7 +1150,8 @@ public:
             ExceptionSink* xsink, LexicalSemanticPolicy policy, bool weak, LValueHelper* lvhelper = nullptr) {
         assert(text && text[0] == '<');
         if (hasType(ti)) {
-            ti->acceptInputInternWeak(xsink, text, n, weak, policy, lvalueValueTypeSource(lvhelper));
+            q_lvalue_vts_e vts = lvalueValueTypeSource(lvhelper, text);
+            ti->acceptInputInternWeak(xsink, text, n, weak, policy, vts);
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
         }
@@ -1657,10 +1659,10 @@ public:
             const char* param_name, QoreValue& n, LValueHelper* lvhelper, q_lvalue_vts_e vts,
             FilterPolicy policy) const;
 
-    //! Returns the container kind an lvalue's type came from; QLVTS_None without a helper
+    //! Returns the source of the type and sets the diagnostic name for a hash key
     /** Defined in Variable.cpp, where LValueHelper is a complete type.
     */
-    DLLLOCAL static q_lvalue_vts_e lvalueValueTypeSource(LValueHelper* lvhelper);
+    DLLLOCAL static q_lvalue_vts_e lvalueValueTypeSource(LValueHelper* lvhelper, const char*& name);
 
     DLLLOCAL void doNonNumericWarning(const QoreProgramLocation* loc, const char* preface) const;
     DLLLOCAL void doNonBooleanWarning(const QoreProgramLocation* loc, const char* preface) const;
