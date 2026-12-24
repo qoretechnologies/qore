@@ -851,9 +851,7 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
             assertEq(expect, h.DbSelectRecordIterator, k.label + ": DbSelectRecordIterator");
             assertEq(expect, h.DbSelectBulkRecordInterface, k.label + ": DbSelectBulkRecordInterface");
             assertEq(expect, h."checkRawSqlAllowed(what, ds)", k.label + ": checkRawSqlAllowed(what, ds)");
-            if (!k.raw_sql || k.strict) {
-                assertEq(expect, h."sql record type", k.label + ": sql record type");
-            }
+            assertEq(expect, h."sql record type", k.label + ": sql record type");
             assertEq("ok", h.select, k.label + ": select");
             assertEq("ok", h."mapper insert", k.label + ": mapper insert");
         }

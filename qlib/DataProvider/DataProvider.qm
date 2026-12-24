@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.34";
+    version = "3.35";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2323,6 +2323,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_35 DataProvider v3.35
+    - added \c DbDataProvider to @ref DataProvider::DataProviderSandboxState::TenantBuildModules
+      "DataProviderSandboxState::TenantBuildModules" so record and request types built by \c DbDataProvider for a
+      sandbox tenant (directly or through @ref SqlUtil::AbstractTable::getRecordType()
+      "AbstractTable::getRecordType()") belong to the tenant instead of raising \c SANDBOX-REGISTRATION-ERROR; updated
+      @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" documentation to
+      reflect that raw-SQL actions follow connection ownership and
+      @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section dataprovider_v3_34 DataProvider v3.34
     - @ref DataProvider::DpqlActionSession::setLogger() "DpqlActionSession::setLogger()" accepts the logger that trusted

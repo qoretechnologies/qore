@@ -559,7 +559,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         if (exists search_options.recursive) {
             return getRecordTypeImpl(validateSearchOptions(search_options));
         }
-        return AbstractDataProvider::getRecordType(search_options);
+        return getRecordTypeImpl(NOTHING);
     }
 
     #! Returns the description of the record type in the context of the given options
@@ -577,7 +577,61 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         if (exists search_options.recursive) {
             return getRecordTypeWithOptionsImpl(options, validateSearchOptions(search_options));
         }
-        return AbstractDataProvider::getRecordTypeWithOptions(options, search_options);
+        return getRecordTypeWithOptionsImpl(options, NOTHING);
+    }
+
+    #! Returns the description of the record type in the context of the given options, if any
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getRecordTypeImpl(search_options);
+    }
+
+    #! Returns the description of the record type for creating records, if any
+    /** Overridden so that callers in a sandbox tenant reach getCreateRecordTypeImpl() without an intermediate
+        \c DataProvider frame blocking @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+        "runTenantTypeBuild()" (qore#9135).
+    */
+    *hash<string, AbstractDataField> getCreateRecordType(*hash<auto> create_options) {
+        return getCreateRecordTypeImpl(validateCreateOptions(create_options));
+    }
+
+    #! Returns the description of the record type for creating records, if any
+    private *hash<string, AbstractDataField> getCreateRecordTypeImpl(*hash<auto> create_options) {
+        return getRecordTypeImpl(NOTHING);
+    }
+
+    #! Returns the description of the record type for creating records in the context of the given options, if any
+    *hash<string, AbstractDataField> getCreateRecordTypeWithOptions(*hash<auto> options,
+            *hash<auto> create_options) {
+        return getCreateRecordTypeWithOptionsImpl(options, validateCreateOptions(create_options));
+    }
+
+    #! Returns the description of the record type for creating records in the context of the given options, if any
+    private *hash<string, AbstractDataField> getCreateRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> create_options) {
+        return getCreateRecordTypeImpl(create_options);
+    }
+
+    #! Returns the description of the record type for updating records, if any
+    *hash<string, AbstractDataField> getUpdateRecordType(*hash<auto> search_options) {
+        return getUpdateRecordTypeImpl(NOTHING);
+    }
+
+    #! Returns the description of the record type for updating records, if any
+    private *hash<string, AbstractDataField> getUpdateRecordTypeImpl(*hash<auto> search_options) {
+        return getRecordTypeImpl(search_options);
+    }
+
+    #! Returns the description of the record type for updating records in the context of the given options, if any
+    *hash<string, AbstractDataField> getUpdateRecordTypeWithOptions(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getUpdateRecordTypeWithOptionsImpl(options, NOTHING);
+    }
+
+    #! Returns the description of the record type for updating records in the context of the given options, if any
+    private *hash<string, AbstractDataField> getUpdateRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getUpdateRecordTypeImpl(search_options);
     }
 
     #! Writes the given record to the data provider

@@ -566,8 +566,10 @@ gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction:
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
+gate - qlib/DbDataProvider/DbDataProvider.qc DbDataProvider::getRecordTypeFromDescribeHash
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
+gate - qlib/DbDataProvider/DbViewDataProvider.qc DbMaterializedViewDataProvider::getRequestTypeImpl
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::registerChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::deregisterChild

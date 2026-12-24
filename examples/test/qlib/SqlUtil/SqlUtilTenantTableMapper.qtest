@@ -25,16 +25,70 @@
 %requires FsUtil
 %requires SqlUtil
 %requires TableMapper
+%requires DbDataProvider
 %requires reflection
 %requires ./PgsqlTestIsolation.qm
 
 %exec-class SqlUtilTenantTableMapperTest
+
+#! Subclass hook checks (qore#9135 F2): subclasses overriding *Impl() hooks must remain honored
+class HookDbDataProvider inherits DbDataProvider {
+    constructor(AbstractDatabase db) : DbDataProvider(db) {}
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return {"hook_db_w": new QoreDataField("hook_db_w", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+}
+
+class HookTableDataProvider inherits DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {}
+    private *hash<string, AbstractDataField> getCreateRecordTypeImpl(*hash<auto> create_options) {
+        return {"hook_c": new QoreDataField("hook_c", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+    private *hash<string, AbstractDataField> getUpdateRecordTypeImpl() {
+        return {"hook_u": new QoreDataField("hook_u", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return {"hook_w": new QoreDataField("hook_w", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+}
+
+class HookTableWithOptsDataProvider inherits DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {}
+    private *hash<string, AbstractDataField> getCreateRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> create_options) {
+        return {"hook_cw": new QoreDataField("hook_cw", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+    private *hash<string, AbstractDataField> getUpdateRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return {"hook_uw": new QoreDataField("hook_uw", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+}
+
+class HookViewDataProvider inherits DbViewDataProvider {
+    constructor(AbstractDatabase db, AbstractTable t) : DbViewDataProvider(db, t) {}
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return {"hook_vw": new QoreDataField("hook_vw", NOTHING, AbstractDataProviderType::get(IntType))};
+    }
+}
+
+class HookMViewDataProvider inherits DbMaterializedViewDataProvider {
+    constructor(AbstractDatabase db, AbstractTable t) : DbMaterializedViewDataProvider(db, t) {}
+    private *AbstractDataProviderType getRequestTypeWithOptionsImpl(*hash<auto> options) {
+        return new HashDataType("HookMV", {
+            "hook_mv": new QoreDataField("hook_mv", NOTHING, AbstractDataProviderType::get(IntType)),
+        });
+    }
+}
 
 class SqlUtilTenantTableMapperTest inherits QUnit::Test {
     public {
         #! the code of every Program
         const Source = "%requires SqlUtil
 %requires TableMapper
+%requires DbDataProvider
 
 string sub r(code c) {
     try {
@@ -44,11 +98,12 @@ string sub r(code c) {
     }
 }
 
-# opens a datasource of the code's own, with the table t_map
+# opens a datasource of the code's own, with the table t_map and view v_map
 Datasource sub open(string connstr, bool create) {
     Datasource ds(connstr);
     if (create) {
         ds.exec(\"create table t_map (id integer not null, name varchar(20), price numeric(10,2), ts timestamp)\");
+        ds.exec(\"create view v_map as select id, name from t_map\");
         ds.commit();
     }
     return ds;
@@ -78,6 +133,51 @@ string sub outbound_mapper(AbstractTable t) {
     });
 }
 
+# DbDataProvider record types over a lent or own datasource / table / view (qore#9135)
+hash<string, string> sub db_record_types(DbDataProvider dp, DbTableDataProvider tdp, AbstractDatasource ds) {
+    on_exit ds.rollback();
+    return {
+        'dp_sql_rectype': r(auto sub () {
+            return sort(keys dp.getRecordType({'sql': 'select id, name from t_map'}));
+        }),
+        'dp_sql_rectype_opts': r(auto sub () {
+            return sort(keys dp.getRecordTypeWithOptions(NOTHING, {'sql': 'select id, name from t_map'}));
+        }),
+        'bulk_sql_rectype': r(auto sub () {
+            DbSelectBulkRecordInterface bi(10, ds, NOTHING, {'sql': 'select id, name from t_map'});
+            return sort(keys bi.getRecordType());
+        }),
+        'table_dp_rectype': r(auto sub () { return sort(keys tdp.getRecordType()); }),
+        'table_dp_rectype_opts': r(auto sub () { return sort(keys tdp.getRecordTypeWithOptions(NOTHING)); }),
+        'table_dp_create_rectype': r(auto sub () { return sort(keys tdp.getCreateRecordType()); }),
+        'table_dp_update_rectype': r(auto sub () { return sort(keys tdp.getUpdateRecordType()); }),
+        'view_dp_rectype': r(auto sub () {
+            return sort(keys dp.getChildProviderEx('views').getChildProviderEx('v_map').getRecordType());
+        }),
+        'view_dp_rectype_opts': r(auto sub () {
+            return sort(keys dp.getChildProviderEx('views').getChildProviderEx('v_map').getRecordTypeWithOptions(NOTHING));
+        }),
+        'dp_child_table_rectype': r(auto sub () {
+            return sort(keys dp.getChildProviderEx('tables').getChildProviderEx('t_map').getRecordType());
+        }),
+    };
+}
+
+# materialized view refresh request type (PostgreSQL)
+hash<string, string> sub mview_request_type(DbDataProvider dp, string mv_name) {
+    AbstractDataProvider mv = dp.getChildProviderEx('materialized-views').getChildProviderEx(mv_name);
+    return {
+        'req': r(auto sub () {
+            *AbstractDataProviderType rt = mv.getRequestType();
+            return rt ? sort(keys rt.getFields()) : NOTHING;
+        }),
+        'req_opts': r(auto sub () {
+            *AbstractDataProviderType rt = mv.getRequestTypeWithOptions(NOTHING);
+            return rt ? sort(keys rt.getFields()) : NOTHING;
+        }),
+    };
+}
+
 # an inbound table mapper over a table of the code's own datasource
 string sub own_mapper(Datasource ds, int id) {
     return r(auto sub () {
@@ -88,6 +188,20 @@ string sub own_mapper(Datasource ds, int id) {
         m.commit();
         return keys m.getOutputRecord();
     });
+}
+
+# DbDataProvider record types created by the code on its own datasource
+hash<string, string> sub own_db_record_types(Datasource ds) {
+    AbstractDatabase adb = AbstractDatabase::getDatabase(ds);
+    DbDataProvider dp(adb);
+    AbstractTable t = adb.getTable('t_map');
+    return db_record_types(dp, new DbTableDataProvider(t), ds) + {
+        # direct child table lookup via new DbDataProvider(ds) (qore#9135)
+        'direct_ds_child_table_rectype': r(auto sub () {
+            on_exit ds.rollback();
+            return sort(keys (new DbDataProvider(ds)).getChildProviderEx('t_map').getRecordType());
+        }),
+    };
 }
 ";
 
@@ -113,6 +227,7 @@ string sub own_mapper(Datasource ds, int id) {
             string db_name = name == "sqlite" ? "SQLite" : "PostgreSQL";
             addTestCase(db_name + ": a table mapper over the tenant's own table", \ownTest(), name);
             addTestCase(db_name + ": a table mapper over a table that the host lent", \lentTest(), name);
+            addTestCase(db_name + ": DbDataProvider subclass *Impl() hooks remain honored", \subclassHooksTest(), name);
         }
         set_return_value(main());
     }
@@ -120,7 +235,7 @@ string sub own_mapper(Datasource ds, int id) {
     globalSetUp() {
         # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
         # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
-        foreach string m in ("SqlUtil", "TableMapper") {
+        foreach string m in ("SqlUtil", "TableMapper", "DbDataProvider") {
             if (!get_module_hash(){m}.library) {
                 throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
                     "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
@@ -173,6 +288,10 @@ string sub own_mapper(Datasource ds, int id) {
         Datasource ds(connstr);
         if (create) {
             ds.exec("create table t_map (id integer not null, name varchar(20), price numeric(10,2), ts timestamp)");
+            ds.exec("create view v_map as select id, name from t_map");
+            if (connstr =~ /^pgsql:/) {
+                ds.exec("create materialized view mv_map as select id, name from t_map");
+            }
             ds.commit();
         }
         return ds;
@@ -192,7 +311,8 @@ string sub own_mapper(Datasource ds, int id) {
         }
         sm.setIsolationDomain(domain);
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
-        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "TableMapper");
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "TableMapper",
+            "DbDataProvider");
         p.parse(Source, "code");
         p.setSandboxManager(sm);
         return p;
@@ -213,6 +333,25 @@ string sub own_mapper(Datasource ds, int id) {
             on_exit own.rollback();
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", p.callFunction("own_mapper", own, 1), kind);
             assertEq(1, own.selectRow("select count(*) c from t_map").c, kind);
+            hash<string, string> rt = p.callFunction("own_db_record_types", own);
+            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype, kind + ": own dp.getRecordType(sql)");
+            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype_opts, kind + ": own dp.getRecordTypeWithOptions(sql)");
+            assertEq("[\"id\", \"name\"]", rt.bulk_sql_rectype, kind + ": own DbSelectBulkRecordInterface.getRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype,
+                kind + ": own DbTableDataProvider.getRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype_opts,
+                kind + ": own DbTableDataProvider.getRecordTypeWithOptions()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_create_rectype,
+                kind + ": own DbTableDataProvider.getCreateRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_update_rectype,
+                kind + ": own DbTableDataProvider.getUpdateRecordType()");
+            assertEq("[\"id\", \"name\"]", rt.view_dp_rectype, kind + ": own DbViewDataProvider.getRecordType()");
+            assertEq("[\"id\", \"name\"]", rt.view_dp_rectype_opts,
+                kind + ": own DbViewDataProvider.getRecordTypeWithOptions()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.dp_child_table_rectype,
+                kind + ": own dp child table getRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.direct_ds_child_table_rectype,
+                kind + ": own (new DbDataProvider(ds)).getChildProviderEx('t_map').getRecordType()");
         }
     }
 
@@ -222,7 +361,8 @@ string sub own_mapper(Datasource ds, int id) {
         foreach bool strict in (False, True) {
             string kind = strict ? "strict tenant" : "tenant";
             Program p = tenant(name, "q9189-lent-" + kind + "-" + name, strict);
-            AbstractTable t = AbstractDatabase::getDatabase(ds).getTable("t_map");
+            AbstractDatabase adb = AbstractDatabase::getDatabase(ds);
+            AbstractTable t = adb.getTable("t_map");
             ds.exec("delete from t_map");
             ds.commit();
             # the column type that the SqlUtil module builds for the tenant belongs to it (a lent table's own types
@@ -235,6 +375,71 @@ string sub own_mapper(Datasource ds, int id) {
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", p.callFunction("lent_mapper", t, 7), kind);
             assertEq(1, ds.selectRow("select count(*) c from t_map").c, kind);
             assertEq("[\"id\", \"name\"]", p.callFunction("outbound_mapper", t), kind + ": outbound");
+            # DbDataProvider record types over host-lent objects work for both strict and non-strict tenants (qore#9135)
+            DbDataProvider dp(adb);
+            hash<string, string> rt = p.callFunction("db_record_types", dp, new DbTableDataProvider(t), ds);
+            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype, kind + ": lent dp.getRecordType(sql)");
+            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype_opts, kind + ": lent dp.getRecordTypeWithOptions(sql)");
+            assertEq("[\"id\", \"name\"]", rt.bulk_sql_rectype,
+                kind + ": lent DbSelectBulkRecordInterface.getRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype,
+                kind + ": lent DbTableDataProvider.getRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype_opts,
+                kind + ": lent DbTableDataProvider.getRecordTypeWithOptions()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_create_rectype,
+                kind + ": lent DbTableDataProvider.getCreateRecordType()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_update_rectype,
+                kind + ": lent DbTableDataProvider.getUpdateRecordType()");
+            assertEq("[\"id\", \"name\"]", rt.view_dp_rectype, kind + ": lent DbViewDataProvider.getRecordType()");
+            assertEq("[\"id\", \"name\"]", rt.view_dp_rectype_opts,
+                kind + ": lent DbViewDataProvider.getRecordTypeWithOptions()");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.dp_child_table_rectype,
+                kind + ": lent dp child table getRecordType()");
+            if (name == "pgsql") {
+                hash<string, string> mvr = p.callFunction("mview_request_type", dp, "mv_map");
+                assertEq("[\"concurrent\"]", mvr.req, kind + ": lent materialized view getRequestType()");
+                assertEq("[\"concurrent\"]", mvr.req_opts,
+                    kind + ": lent materialized view getRequestTypeWithOptions()");
+            }
+            assertFalse(AbstractDataProviderType::inTenantTypeBuild(), kind + ": host inTenantTypeBuild() False after");
+        }
+    }
+
+    #! subclasses overriding *Impl() record/request type hooks must remain honored (qore#9135 F2)
+    subclassHooksTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        AbstractDatabase adb = AbstractDatabase::getDatabase(ds);
+        AbstractTable t = adb.getTable("t_map");
+
+        HookDbDataProvider hdb(adb);
+        assertEq(("hook_db_w",), keys hdb.getRecordTypeWithOptions(NOTHING, {"sql": "select id from t_map"}),
+            "HookDbDataProvider::getRecordTypeWithOptionsImpl");
+
+        HookTableDataProvider ht(t);
+        assertEq(("hook_c",), keys ht.getCreateRecordType(), "HookTableDataProvider::getCreateRecordTypeImpl");
+        assertEq(("hook_c",), keys ht.getCreateRecordTypeWithOptions(NOTHING),
+            "HookTableDataProvider::getCreateRecordTypeWithOptions delegates to getCreateRecordTypeImpl");
+        assertEq(("hook_u",), keys ht.getUpdateRecordType(), "HookTableDataProvider::getUpdateRecordTypeImpl");
+        assertEq(("hook_u",), keys ht.getUpdateRecordTypeWithOptions(NOTHING),
+            "HookTableDataProvider::getUpdateRecordTypeWithOptions delegates to getUpdateRecordTypeImpl");
+        assertEq(("hook_w",), keys ht.getRecordTypeWithOptions(NOTHING),
+            "HookTableDataProvider::getRecordTypeWithOptionsImpl");
+
+        HookTableWithOptsDataProvider htw(t);
+        assertEq(("hook_cw",), keys htw.getCreateRecordTypeWithOptions(NOTHING),
+            "HookTableWithOptsDataProvider::getCreateRecordTypeWithOptionsImpl");
+        assertEq(("hook_uw",), keys htw.getUpdateRecordTypeWithOptions(NOTHING),
+            "HookTableWithOptsDataProvider::getUpdateRecordTypeWithOptionsImpl");
+
+        HookViewDataProvider hv(adb, t);
+        assertEq(("hook_vw",), keys hv.getRecordTypeWithOptions(NOTHING),
+            "HookViewDataProvider::getRecordTypeWithOptionsImpl");
+
+        if (name == "pgsql") {
+            HookMViewDataProvider hmv(adb, t);
+            assertEq(("hook_mv",), keys hmv.getRequestTypeWithOptions(NOTHING).getFields(),
+                "HookMViewDataProvider::getRequestTypeWithOptionsImpl");
         }
     }
 }

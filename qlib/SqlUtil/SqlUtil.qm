@@ -422,12 +422,6 @@ module SqlUtil {
     drop a key, a constraint, an index, a column or a trigger refuse code restricted from database access on a table
     that it did not create (\c PERMISSION-DENIED).
 
-    For a tenant whose sandbox allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
-    "SandboxManager::setUncontrolledApiPolicy()"), the mappers of \c TableMapper and the record types of
-    \c DbDataProvider over a lent table are not available: the registration of the types that they create for it
-    raises \c SANDBOX-REGISTRATION-ERROR (qore#8966), so for such a tenant only the reversed tables of
-    \c SchemaReverse and the description hash read the description of a lent table for it.
-
     @anchor sqlutil_sandbox_object_changes
     @par Changes of a Lent Object Without the Database
     A table object that is lent is shared with the code that lent it: a change that a borrower makes to the object is
