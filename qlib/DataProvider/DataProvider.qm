@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.43";
+    version = "3.44";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2340,6 +2340,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_44 DataProvider v3.44
+    - fixed the \c in, \c like and \c regex operators in
+      @ref DataProvider::DefaultGenericSearchOpMap "DefaultGenericSearchOpMap": \c in compares list elements using
+      equality (an empty list evaluates to @ref False, while hash arguments retain key lookup), \c regex accepts a
+      single pattern argument without options as well as a \c (pattern, options) list, and
+      @ref DataProvider::dp_op_like() "dp_op_like()" escapes regex metacharacters so only \c %% is a wildcard and
+      matches line endings
 
     @section dataprovider_v3_43 DataProvider v3.43
     - the argument of the \c parse_yaml() expression function is read with the limits for aliases in YAML documents

@@ -2787,7 +2787,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
                 opts = foldl $1 | $2, (map RegexOpts{$1}, options);
             }
-            return regex(str, pattern, opts);
+            return regex(str, dp_optimize_like_regex(pattern, opts), opts);
         },
     },
     DP_OP_REGEX_NMATCH: {
@@ -2812,7 +2812,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
                 opts = foldl $1 | $2, (map RegexOpts{$1}, options);
             }
-            return !regex(str, pattern, opts);
+            return !regex(str, dp_optimize_like_regex(pattern, opts), opts);
         },
     },
     DP_OP_REGEX_SUBST: {

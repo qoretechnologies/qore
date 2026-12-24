@@ -495,7 +495,11 @@ public class ConditionTable {
             }
             add("no value between", d.unset, hash<auto> sub () { return dp_op_between("!", "~"); }, 0);
             add("no value in", d.unset, hash<auto> sub () { return dp_op_in("", "a"); }, 0);
-            add("no value like %", d.unset, hash<auto> sub () { return dp_op_like("%"); }, 0);
+            # neither like/regex nor its negation fits a field that has no value
+            rv += <ConditionRow>{"label": d.unset + ": no value like %",
+                "cond": {d.unset: dp_op_like("%")}, "expect": 0};
+            rv += <ConditionRow>{"label": "not " + d.unset + ": no value like %",
+                "cond": {d.unset: dp_op_not(dp_op_like("%"))}, "expect": 0};
         }
         if (d.hash_name) {
             foreach hash<auto> v in (({"l": "hit", "v": d.hash_hit, "e": 1}, {"l": "miss", "v": d.hash_miss, "e": 0},
