@@ -176,13 +176,20 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     submit(code enqueue, auto _data) {
         *hash<auto> tld;
-        if (thread_local_data) {
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
             tld = get_all_thread_data();
-            save_thread_data(thread_local_data);
         }
-        on_exit if (thread_local_data) {
-            delete_thread_data(thread_local_data_keys);
-            save_thread_data(tld);
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
         }
         return submitImpl(enqueue, _data);
     }
@@ -256,13 +263,20 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     *auto processRecord(auto record) {
         *hash<auto> tld;
-        if (thread_local_data) {
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
             tld = get_all_thread_data();
-            save_thread_data(thread_local_data);
         }
-        on_exit if (thread_local_data) {
-            delete_thread_data(thread_local_data_keys);
-            save_thread_data(tld);
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
         }
         return processRecordImpl(record);
     }
@@ -280,13 +294,20 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     *list<auto> processRecords(list<auto> records) {
         *hash<auto> tld;
-        if (thread_local_data) {
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
             tld = get_all_thread_data();
-            save_thread_data(thread_local_data);
         }
-        on_exit if (thread_local_data) {
-            delete_thread_data(thread_local_data_keys);
-            save_thread_data(tld);
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
         }
         return processRecordsImpl(records);
     }
@@ -305,13 +326,20 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     *hash<auto> processRecordsBulk(hash<auto> records) {
         *hash<auto> tld;
-        if (thread_local_data) {
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
             tld = get_all_thread_data();
-            save_thread_data(thread_local_data);
         }
-        on_exit if (thread_local_data) {
-            delete_thread_data(thread_local_data_keys);
-            save_thread_data(tld);
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
         }
         return processRecordsBulkImpl(records);
     }
@@ -330,13 +358,20 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     *auto processRecordsShape(auto records, DataProviderShape shape) {
         *hash<auto> tld;
-        if (thread_local_data) {
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
             tld = get_all_thread_data();
-            save_thread_data(thread_local_data);
         }
-        on_exit if (thread_local_data) {
-            delete_thread_data(thread_local_data_keys);
-            save_thread_data(tld);
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
         }
         return processRecordsShapeImpl(records, shape);
     }
@@ -352,13 +387,20 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     *list<auto> flushRecords() {
         *hash<auto> tld;
-        if (thread_local_data) {
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
             tld = get_all_thread_data();
-            save_thread_data(thread_local_data);
         }
-        on_exit if (thread_local_data) {
-            delete_thread_data(thread_local_data_keys);
-            save_thread_data(tld);
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
         }
         return flushRecordsImpl();
     }
