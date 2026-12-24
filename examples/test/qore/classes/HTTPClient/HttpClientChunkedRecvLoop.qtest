@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientChunkedRecvLoop.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The HTTP/1 client poll operation reads a chunked (or streamed) response body by driving a chain of
+    receive sub-states.  When the next chunk, the data of a chunk, the next chunk-size line, or a
+    trailer line is already buffered, dispatchReqState() drives the sub-states with a loop, so that the
+    use of the stack does not depend on the number of buffered chunks.  The loop keeps the cancellation check
+    and, after a fixed number of buffered advances, yields a POLLIN poll so a peer that streams without
+    end cannot hold an I/O thread without giving the other connections on it a turn.
+
+    Every assertion is made over the loopback transport against a raw peer, so the whole receive path
+    runs; the cases with many tiny chunks do not complete if the handlers call each other instead.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientChunkedRecvLoopTest
+
+#! Returns @a s concatenated @a n times (Qore has no string-repeat operator), built by doubling
+string sub repeat_string(string s, int n) {
+    string ret = "";
+    string acc = s;
+    while (n > 0) {
+        if (n & 1) {
+            ret += acc;
+        }
+        n >>= 1;
+        if (n > 0) {
+            acc += acc;
+        }
+    }
+    return ret;
+}
+
+#! A raw HTTP/1.1 peer that serves one scripted chunked reply, optionally over TLS
+/** The reply is built once and sent either in a single write (so every chunk is in the client's
+    socket buffer at once - the path for buffered data) or in fixed
+    byte slices that fall on arbitrary chunk boundaries (so chunks are split across the client's reads
+    - the partial-read path).  The peer then reads until the client closes the connection, which needs
+    no sleep and no polling.
+*/
+class ChunkPeer {
+    public {
+        #! upper bound on any single blocking peer operation; reaching it fails the test
+        const PeerTimeout = 60s;
+    }
+
+    private {
+        Socket listener();
+        int port;
+        Counter done(1);
+        *hash<ExceptionInfo> peer_ex;
+
+        binary reply;
+        bool piecewise;
+        bool tls;
+        int slice_bytes;
+    }
+
+    #! Builds the reply and starts serving it in the background
+    /** @param chunk_count the number of body chunks
+        @param chunk_body the body of each chunk (its size is the chunk size)
+        @param trailer if set, a trailer section sent after the terminating zero-size chunk
+        @param piecewise if True, the reply is sent in @ref slice_bytes slices instead of one write
+        @param tls if True, the connection is TLS
+        @param slice_bytes the slice size for the piecewise send
+    */
+    constructor(int chunk_count, string chunk_body, *string trailer, bool piecewise = False, bool tls = False,
+            int slice_bytes = 509) {
+        self.piecewise = piecewise;
+        self.tls = tls;
+        self.slice_bytes = slice_bytes;
+
+        # build the whole reply once: header, chunk_count chunks, the terminating zero chunk, optional trailer
+        string chunk = sprintf("%x\r\n%s\r\n", chunk_body.size(), chunk_body);
+        string body = repeat_string(chunk, chunk_count);
+        string resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + body + "0\r\n" + (trailer ?? "") + "\r\n";
+        reply = binary(resp);
+
+        if (tls) {
+            listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        }
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "SOCKET-BIND-ERROR", strerror();
+        }
+        if (listener.listen()) {
+            throw "SOCKET-LISTEN-ERROR", strerror();
+        }
+        port = listener.getSocketInfo().port;
+        background serve();
+    }
+
+    #! Returns the URL the client must use
+    string getUrl() {
+        return sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port);
+    }
+
+    #! Waits for the peer thread to finish and rethrows anything it caught
+    stopAndCheck() {
+        if (done.waitForZero(PeerTimeout)) {
+            throw "PEER-ERROR", "the chunk peer did not finish";
+        }
+        if (peer_ex) {
+            throw "PEER-ERROR", sprintf("the chunk peer failed: %s: %s", peer_ex.err, peer_ex.desc);
+        }
+    }
+
+    private serve() {
+        on_exit done.dec();
+        *Socket conn;
+        on_exit {
+            if (conn) {
+                conn.close();
+            }
+            listener.close();
+        }
+        try {
+            conn = tls ? listener.acceptSSL(PeerTimeout) : listener.accept(PeerTimeout);
+            if (!conn) {
+                throw "PEER-ACCEPT", "no connection";
+            }
+            conn.readHTTPHeader(PeerTimeout);
+            if (piecewise) {
+                int pos = 0;
+                while (pos < reply.size()) {
+                    int n = min(slice_bytes, reply.size() - pos);
+                    conn.send(reply.substr(pos, n));
+                    pos += n;
+                }
+            } else {
+                conn.send(reply);
+            }
+            # read until the client closes its side; a blocking read, no sleep, no polling
+            while (conn.recvBinary(-1, PeerTimeout)) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a closed/reset connection at the end of the exchange is expected
+            if (ex.err != "SOCKET-CLOSED") {
+                peer_ex = ex;
+            }
+        }
+    }
+}
+
+public class HttpClientChunkedRecvLoopTest inherits QUnit::Test {
+    public {
+        #! upper bound on any blocking client-side operation; reaching it fails the test
+        const ClientTimeout = 60s;
+
+        #! so many chunks that a stack frame for each of them does not fit in the stack
+        const TinyCount = 200000;
+    }
+
+    constructor() : Test("HttpClientChunkedRecvLoopTest", "1.0", \ARGV) {
+        addTestCase("many tiny chunks in one write", \manyTinyChunksBufferedTest());
+        addTestCase("many tiny chunks in slices", \manyTinyChunksPiecewiseTest());
+        addTestCase("many large chunks in one write", \manyLargeChunksTest());
+        addTestCase("many tiny chunks with a trailer", \trailerTest());
+        addTestCase("mid-stream cancel of a chunked body", \midStreamCancelTest());
+        addTestCase("many tiny chunks over TLS", \tlsTest());
+        addTestCase("a long buffered reply yields to another connection", \fairnessTest());
+        set_return_value(main());
+    }
+
+    #! The whole reply is buffered in one write
+    manyTinyChunksBufferedTest() {
+        checkChunked(TinyCount, "X", NOTHING, False, False);
+    }
+
+    #! The same reply sent in byte slices that split chunks across the client's reads
+    manyTinyChunksPiecewiseTest() {
+        checkChunked(TinyCount, "X", NOTHING, True, False);
+    }
+
+    #! Large chunks (each far bigger than one socket read) drive the streaming-chunk sub-state
+    manyLargeChunksTest() {
+        checkChunked(2000, repeat_string("x", 4096), NOTHING, False, False);
+    }
+
+    #! A trailer section after very many buffered tiny chunks drives the trailer-line sub-state
+    trailerTest() {
+        checkChunked(TinyCount, "X", "X-Trailer-A: 1\r\nX-Trailer-B: 2\r\n", False, False);
+    }
+
+    #! Over TLS, the same buffered tiny-chunk reply
+    tlsTest() {
+        checkChunked(100000, "X", NOTHING, False, True);
+    }
+
+    #! Serves one chunked reply and checks the client receives the whole body
+    private checkChunked(int chunk_count, string chunk_body, *string trailer, bool piecewise, bool tls) {
+        ChunkPeer peer(chunk_count, chunk_body, trailer, piecewise, tls);
+        on_exit peer.stopAndCheck();
+
+        HTTPClient hc({"url": peer.getUrl(), "timeout": ClientTimeout});
+        on_exit hc.disconnect();
+        if (tls) {
+            # the test server presents a self-signed certificate, which the default verification refuses (see
+            # set_global_tls_verify_mode())
+            hc.setSslVerifyMode(SSL_VERIFY_NONE);
+        }
+
+        hash<auto> info;
+        auto body = hc.get("/", NOTHING, \info);
+        int expected = chunk_count * chunk_body.size();
+        assertEq(expected, body.size(), sprintf("the whole chunked body (%d bytes) is received", expected));
+    }
+
+    #! Cancels the thread waiting for a chunked body whose terminating chunk the peer never sends
+    /** The peer sends the response header and very many buffered body chunks but withholds the
+        zero-size terminator, so the client is draining/awaiting the body when the caller is cancelled
+        - the receive loop must stop at its cancellation check (or at the cancelled wait) and reach
+        the caller cleanly, never crash or hang.
+    */
+    midStreamCancelTest() {
+        HeldChunkPeer peer(TinyCount);
+        on_exit peer.stopAndCheck();
+
+        HTTPClient hc({"url": peer.getUrl(), "timeout": ClientTimeout});
+        on_exit hc.disconnect();
+
+        Queue events();
+        hc.setEventQueue(events);
+
+        Counter worker_done(1);
+        Queue result();
+        int tid = background sub () {
+            on_exit worker_done.dec();
+            try {
+                hc.get("/held");
+                result.push({"err": "UNEXPECTED-SUCCESS"});
+            } catch (hash<ExceptionInfo> ex) {
+                bool cancelled = thread_cancelled();
+                clear_thread_cancel();
+                result.push({"err": ex.err, "cancelled": cancelled});
+            }
+        }();
+
+        # cancel once the response header has arrived and the body is still outstanding
+        waitForEvent(events, EVENT_HTTP_MESSAGE_RECEIVED);
+        assertTrue(cancel_thread(tid, "held chunked response"),
+            "the worker draining the held chunked response is cancellable");
+        assertEq(0, worker_done.waitForZero(ClientTimeout), "the cancelled worker completes (no hang, no crash)");
+
+        hash<auto> row = result.get(ClientTimeout);
+        assertEq("THREAD-CANCELLED", row.err, "cancellation reaches the caller unconverted");
+        assertTrue(row.cancelled, "the caller observes its own sticky cancellation flag");
+    }
+
+    #! Two long buffered chunked replies are served at once through one poll I/O controller
+    /** A connection that drains its whole buffered reply without yielding would keep the I/O thread
+        from the other connection; the client yields a POLLIN poll after a fixed number of buffered
+        advances.  Both requests must receive their whole bodies.
+    */
+    fairnessTest() {
+        ChunkPeer peer1(TinyCount, "X", NOTHING, False, False);
+        on_exit peer1.stopAndCheck();
+        ChunkPeer peer2(TinyCount, "X", NOTHING, False, False);
+        on_exit peer2.stopAndCheck();
+
+        hash<auto> r1;
+        hash<auto> r2;
+        Counter c(2);
+        background runOne(peer1.getUrl(), \r1, c);
+        background runOne(peer2.getUrl(), \r2, c);
+        assertEq(0, c.waitForZero(ClientTimeout), "both concurrent requests complete");
+        assertEq(NOTHING, r1.err, sprintf("the first request succeeds (got %y)", r1.err));
+        assertEq(NOTHING, r2.err, sprintf("the second request succeeds (got %y)", r2.err));
+        assertEq(TinyCount, r1.size, "the first request receives its whole body");
+        assertEq(TinyCount, r2.size, "the second request receives its whole body");
+    }
+
+    private runOne(string url, reference<hash<auto>> out, Counter c) {
+        on_exit c.dec();
+        try {
+            HTTPClient hc({"url": url, "timeout": ClientTimeout});
+            on_exit hc.disconnect();
+            out = {"size": hc.get("/").size()};
+        } catch (hash<ExceptionInfo> ex) {
+            out = {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! Blocks until the given client event arrives
+    private waitForEvent(Queue events, int event) {
+        while (True) {
+            hash<auto> info = events.get(ClientTimeout);
+            if (info.event == event) {
+                return;
+            }
+        }
+    }
+}
+
+#! A raw peer that sends the header and many buffered chunks but never the terminating zero chunk
+class HeldChunkPeer {
+    public {
+        const PeerTimeout = 60s;
+    }
+
+    private {
+        Socket listener();
+        int port;
+        Counter done(1);
+        *hash<ExceptionInfo> peer_ex;
+        binary prefix;
+    }
+
+    constructor(int chunk_count) {
+        string chunk = "1\r\nX\r\n";
+        # header + chunks, but no "0\r\n\r\n" terminator: the body stays outstanding
+        prefix = binary("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + repeat_string(chunk, chunk_count));
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "SOCKET-BIND-ERROR", strerror();
+        }
+        if (listener.listen()) {
+            throw "SOCKET-LISTEN-ERROR", strerror();
+        }
+        port = listener.getSocketInfo().port;
+        background serve();
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    stopAndCheck() {
+        if (done.waitForZero(PeerTimeout)) {
+            throw "PEER-ERROR", "the held chunk peer did not finish";
+        }
+        if (peer_ex) {
+            throw "PEER-ERROR", sprintf("the held chunk peer failed: %s: %s", peer_ex.err, peer_ex.desc);
+        }
+    }
+
+    private serve() {
+        on_exit done.dec();
+        *Socket conn;
+        on_exit {
+            if (conn) {
+                conn.close();
+            }
+            listener.close();
+        }
+        try {
+            conn = listener.accept(PeerTimeout);
+            if (!conn) {
+                throw "PEER-ACCEPT", "no connection";
+            }
+            conn.readHTTPHeader(PeerTimeout);
+            conn.send(prefix);
+            # the client cancels; its close ends this blocking read with no sleep and no polling
+            while (conn.recvBinary(-1, PeerTimeout)) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client cancels mid-stream and closes, so a broken pipe on the outstanding send, or a
+            # reset/closed connection on the read, is the expected end of the exchange
+            if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-SEND-ERROR") {
+                peer_ex = ex;
+            }
+        }
+    }
+}
