@@ -10,6 +10,7 @@
 %requires qore >= 3.0
 %requires HttpServer
 %requires DebugMcpServer
+%requires DebugUtil
 %requires Logger
 %requires Util
 
@@ -64,6 +65,8 @@ class QdbgMcp {
             *string token = opt.token_file
                 ? trim(ReadOnlyFile::readTextFile(opt.token_file))
                 : ENV.QDBG_MCP_TOKEN;
+            # getenv() in the scripts that are debugged in this process and child processes do not get it
+            map unsetenv($1), DebugTokenVariables;
             if (exists token && !token.val()) {
                 throw "QDBG-MCP-ERROR", "the token of the server is empty";
             }

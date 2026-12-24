@@ -117,6 +117,9 @@ Maximum number of HTTP redirects (default: 5).
 .TP
 .BR \-H ", " \-\-header =\fIkey=value\fP
 Custom HTTP header for the connection (repeatable).
+Quote a value with a space, as in \fB\-H "X\-Name=a value"\fP; without the quotes,
+the text after the space is taken for another argument, such as the URL.
+Use \fB\-k\fP for a token.
 .TP
 .BR \-k ", " \-\-token\-file =\fIfile\fP
 Send the token in \fIfile\fP to the debug server as a bearer token;
@@ -207,6 +210,9 @@ Attach to a remote debug server.
 .TP
 .BR \-H ", " \-\-header =\fIkey=value\fP
 Custom HTTP header for the connection (repeatable).
+Quote a value with a space, as in \fB\-H "X\-Name=a value"\fP; without the quotes,
+the text after the space is taken for another argument, such as the URL.
+Use \fB\-k\fP for a token.
 .TP
 .BR \-k ", " \-\-token\-file =\fIfile\fP
 Send the token in \fIfile\fP to the debug server as a bearer token;

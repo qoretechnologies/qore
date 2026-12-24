@@ -178,6 +178,7 @@ public class DebugMcpServerTest inherits QUnit::Test {
         addTestCase("a token of the server", \tokenTest());
         addTestCase("attaching to a debug server", \attachTest());
         addTestCase("the usage of qdbg-mcp", \usageTest());
+        addTestCase("the environment of a launched script", \launchEnvironmentTest());
         addTestCase("data breakpoints", \dataBreakpointTest());
         addTestCase("data breakpoints of thread_local variables", \dataBreakpointThreadLocalTest());
         set_return_value(main());
@@ -432,6 +433,10 @@ auto sub t(DebugMcpLocalSession s) {
     }
 
 %ifdef NoProcess
+    launchEnvironmentTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
     toolListTest() {
         testSkip("no process module 2.2 or later");
     }
@@ -577,6 +582,29 @@ auto sub t(DebugMcpLocalSession s) {
         f.write(program);
         f.close();
         return path;
+    }
+
+    #! the token of the server is not in the environment of a script that is debugged in its process (qore#9973)
+    launchEnvironmentTest() {
+        TmpDir tmp("qore-dmcp-test-");
+        hash<auto> s = startServer(tmp.path, NOTHING, "fake9973token");
+        on_exit s.process.terminate();
+        # the script writes whether it sees the variable in ENV, with getenv(), in a child process, and in ENV of a
+        # program that it creates, which has the environment of the start of the process, as documented
+        string out = tmp.path + "/seen";
+        string path = writeProgram(tmp.path, sprintf("%%modern\n"
+            "Program p(PO_MODERN);\n"
+            "p.parse('bool sub has() { return exists ENV.QDBG_MCP_TOKEN; }', 'child');\n"
+            "string child = trim(backquote('printenv QDBG_MCP_TOKEN || echo none'));\n"
+            "File f();\n"
+            "f.open2('%s', O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "f.printf('%%y %%y %%y %%y', exists ENV.QDBG_MCP_TOKEN, exists getenv('QDBG_MCP_TOKEN'),\n"
+            "    child != 'none', p.callFunction('has'));\n"
+            "f.close();\n", out));
+        call(s.client, "qore_debug_launch", {"script": path});
+        call(s.client, "qore_debug_continue");
+        assertEq("False False False True", ReadOnlyFile::readTextFile(out));
+        call(s.client, "qore_debug_terminate");
     }
 
     toolListTest() {

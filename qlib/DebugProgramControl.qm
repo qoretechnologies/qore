@@ -211,8 +211,8 @@ module DebugProgramControl {
       @ref DebugUtil::AbstractDebugControl::formatRuntimeDiagnostic() "AbstractDebugControl::formatRuntimeDiagnostic()")
     - a program created with the \c program//create command is removed from debugging also when it ends with an
       exception
-    - programs created with @ref DebugProgramControl::DebugProgramControl::createProgram() "createProgram()" do not get
-      the environment variables with the tokens of the debugger tools (see @ref DebugUtil::DebugTokenVariables;
+    - \c ENV of a program created with @ref DebugProgramControl::DebugProgramControl::createProgram() "createProgram()"
+      does not have the variables with the tokens of the debugger tools (see @ref DebugUtil::DebugTokenVariables;
       <a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
     - @ref DebugProgramControl::DebugProgramControl::createProgram() "createProgram()" parses a script in the mode
       that the interpreter gives its file: in @ref modern "%modern" mode unless its name ends in <tt>.q</tt> (see
@@ -678,7 +678,8 @@ public namespace DebugProgramControl {
             }
             # update arguments without debug options
             pgm.setGlobalVarValue('ARGV', args);
-            # the tokens of the debugger tools are not for the programs that they debug (qore#9973)
+            # the tokens of the debugger tools are not for the programs that they debug; ENV of a program that this
+            # one creates still has them (qore#9973)
             *hash<auto> env = pgm.getGlobalVariable('ENV');
             if (env && (select DebugTokenVariables, env.hasKey($1))) {
                 pgm.setGlobalVarValue('ENV', env - DebugTokenVariables);

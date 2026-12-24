@@ -332,8 +332,12 @@ public namespace DebugUtil {
     */
     public const DebugClientTokenVariable = "QDBG_CLIENT_TOKEN";
 
-    #! the environment variables with the tokens of the debugger tools; debugged programs do not get them
-    /** @since %DebugUtil 0.2
+    #! the environment variables with the tokens of the debugger tools
+    /** The tools remove them from the environment of the process and from \c ENV of the program that they debug;
+        \c ENV of a program that the debugged program creates still has the ones that were set when the process
+        started
+
+        @since %DebugUtil 0.2
     */
     public const DebugTokenVariables = (DebugClientTokenVariable, "QDBG_SERVER_TOKEN", "QDBG_MCP_TOKEN");
 

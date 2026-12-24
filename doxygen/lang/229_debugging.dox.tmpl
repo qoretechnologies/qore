@@ -556,8 +556,14 @@ qdbg-remote -k token.txt myhost:8001
     @endcode
 
     White space before and after the token in the file is ignored.  An \c Authorization header given with \c -H is used
-    before the environment variable, and it cannot be used together with \c -k.  Debugged programs do not get the
-    environment variables with the tokens of the debugger tools.
+    before the environment variable, and it cannot be used together with \c -k.
+
+    The debugger tools remove the environment variables with their tokens from the environment of the process and from
+    \c ENV of the program that they debug, so that \c getenv() in the program and its child processes do not get them.
+    Programs that the debugged program creates have the environment of the start of the process in their \c ENV, and
+    can still read a token that was given in an environment variable; use \c --token-file (\c -k) when the debugged
+    program is not trusted.  This is not a security boundary: a debugged program runs with the permissions of the user
+    that runs the debugger tool, and can read the files that this user can read.
 
     \c qdbg-remote is the command-line client, with the commands of \c qdbg; it starts with the debugged program and
     its stopped thread as the current ones, and with input that is not a terminal it processes a file of commands at

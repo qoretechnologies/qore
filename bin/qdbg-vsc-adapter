@@ -276,7 +276,8 @@ class DebugWrapper {
             logger.setLevel("DEBUG");
         }
         logger.info("Adapter options: %y", get_display_options(opt));
-        # the token of the debug server; programs that are debugged in this process and child processes do not get it
+        # the token of the debug server; getenv() in the programs that are debugged in this process and child
+        # processes do not get it
         *string env_token = ENV{DebugClientTokenVariable};
         map unsetenv($1), DebugTokenVariables;
         try {

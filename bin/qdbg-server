@@ -140,7 +140,7 @@ class DebugWrapper {
             # the token of the clients, from a file or the environment, as the arguments of a process can be read by
             # other users
             *string token = get_debug_token(opt.token_file, ENV.QDBG_SERVER_TOKEN, "QDBG-SERVER-ERROR");
-            # the debugged program and its child processes do not get it
+            # getenv() in the debugged program and child processes do not get it
             map unsetenv($1), DebugTokenVariables;
             AbstractWebSocketDebugHandler wsHandler = new WebSocketDebugHandler(dpc,
                 token ? new TokenAuthenticator(token) : NOTHING, {"logger": logger});

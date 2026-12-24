@@ -45,6 +45,7 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         string adapter = bin_dir + "/qdbg-vsc-adapter";
         string qdbg_remote = bin_dir + "/qdbg-remote";
         string qdbg_server = bin_dir + "/qdbg-server";
+        string qdbg = bin_dir + "/qdbg";
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
 
         #! runs the debugger tools, and ends the ones that still run after a case or at the end of the test
@@ -81,6 +82,7 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         addTestCase("token: with an Authorization header", \tokenAndHeaderTest());
         addTestCase("token: a debug server that requires it", \serverTest());
         addTestCase("token: not in the environment of a debugged program", \debuggedProgramTest());
+        addTestCase("token: not in the environment of a program debugged with qdbg", \qdbgProgramTest());
         addTestCase("log file of the adapter without -v", \logFileTest());
         addTestCase("usage", \usageTest());
         set_return_value(main());
@@ -542,11 +544,21 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         }
     }
 
+    #! returns a program that writes what it sees of a variable
+    /** in its ENV, with getenv(), in a child process, and in ENV of a program that it creates; only whether the last
+        one has the variable is written, as the value is not written to the output of the test
+    */
+    private string getTokenProgram(string name) {
+        return sprintf("%%modern\n"
+            "Program p(PO_MODERN);\n"
+            "p.parse('bool sub has() { return exists ENV.%s; }', 'child');\n"
+            "printf(\"seen: %%y %%y %%y, created program: %%y\\n\", ENV.%s, getenv('%s'), "
+            "trim(backquote('printenv %s || echo none')), p.callFunction('has'));\n", name, name, name, name);
+    }
+
     debuggedProgramTest() {
         TmpDir tmp("qore-qdbg-opts-");
-        # what the program sees of the variable, in its ENV, with getenv() and in a child process
-        string program = sprintf("%%modern\nprintf(\"seen: %%y %%y %%y\\n\", ENV{\"%s\"}, getenv(\"%s\"), "
-            "trim(backquote(\"printenv %s || echo none\")));\n", TokenVar, TokenVar, TokenVar);
+        string program = getTokenProgram(TokenVar);
         writeFile(tmp.path + "/target.q", program);
         list<string> requests = (
             make_json({"seq": 1, "type": "request", "command": "initialize", "arguments": {"adapterID": "qore"}}),
@@ -570,17 +582,47 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
             }
             out += text;
         }
-        assertRegex("seen: null null ..?none", out);
+        # a program that the debugged program creates has the environment of the start of the process, as documented
+        assertRegex("seen: null null [^ ]*none[^ ]*, created program: True", out);
         assertShort(out, "output of the program");
 
         # the program of a debug server does not get the token of the server
         writeFile(tmp.path + "/in", "go\nquit\n");
-        int port = startServer(tmp.path, replace(program, TokenVar, "QDBG_SERVER_TOKEN"),
-            {"QDBG_SERVER_TOKEN": Token});
+        int port = startServer(tmp.path, getTokenProgram("QDBG_SERVER_TOKEN"), {"QDBG_SERVER_TOKEN": Token});
         hash<auto> res = runTool(tmp.path, clientArgs(qdbg_remote, sprintf("ws://127.0.0.1:%d", port)),
             {TokenVar: Token}, tmp.path + "/in");
-        assertRegex("seen: null null \"?none", res.out);
+        assertRegex("seen: null null \"?none\"?, created program: True", res.out);
         assertShort(res.out, "output of the program of the server");
+
+        # with a token file, a program that the debugged program creates does not have it either
+        string path = tmp.path + "/token";
+        writeFile(path, Token + "\n");
+        port = startServer(tmp.path, getTokenProgram("QDBG_SERVER_TOKEN"), {}, ("-k", path));
+        res = runTool(tmp.path, clientArgs(qdbg_remote, sprintf("ws://127.0.0.1:%d", port), ("-k", path)), NOTHING,
+            tmp.path + "/in");
+        assertRegex("seen: null null \"?none\"?, created program: False", res.out);
+        assertShort(res.out, "output of the program of the server with a token file");
+    }
+
+    qdbgProgramTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        writeFile(tmp.path + "/in", "go\n");
+        # the variables of all debugger tools, which can be set in the shell that runs qdbg
+        hash<string, string> env = map {$1: Token}, DebugTokenVariables;
+        assertEq(3, env.size());
+        foreach string name in (DebugTokenVariables) {
+            writeFile(tmp.path + "/target.q", getTokenProgram(name));
+            hash<auto> res = runTool(tmp.path, (qore_exe, qdbg, "-n", "-y", ".", "--no-color", "target.q"), env,
+                tmp.path + "/in");
+            assertEq(0, res.rc, res.out);
+            assertRegex("seen: null null \"?none\"?, created program: True", res.out, name);
+            assertShort(res.out, name);
+        }
+        # negative: another variable is not removed
+        writeFile(tmp.path + "/target.q", getTokenProgram("QDBG_OTHER"));
+        hash<auto> res = runTool(tmp.path, (qore_exe, qdbg, "-n", "-y", ".", "--no-color", "target.q"),
+            env + {"QDBG_OTHER": "other"}, tmp.path + "/in");
+        assertRegex("seen: \"?other\"? \"?other\"? \"?other\"?, created program: True", res.out);
     }
 
     logFileTest() {

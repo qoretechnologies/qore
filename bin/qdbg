@@ -8,6 +8,7 @@
 %requires DebugCmdLine
 %requires DebugLinenoiseCmdLine
 %requires DebugProgramControl
+%requires DebugUtil
 %requires Util
 %requires Logger
 
@@ -202,6 +203,9 @@ class DebugWrapper {
     }
 
     constructor() {
+        # qdbg needs no token; getenv() in the script and child processes do not get the ones of the other debugger
+        # tools
+        map unsetenv($1), DebugTokenVariables;
         WrapperGetOpt g(opts);
         # first we need split debug args and program args, 'qore-dbg debug-args program-name program-args'
         # it is not trivial, e.g.
