@@ -353,7 +353,10 @@ no-receiver lib/ql_debug.cpp AsyncIoStaleReadinessTest::run 2 # a debug-build te
 no-receiver lib/ql_debug.cpp AsyncIoStoppingThreadTest::prepareAccept 2 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp AsyncIoZeroPollHintTest::run 2 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp DbgCountingPollOperation::getOutput 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp End::adopt 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp Http3ServerPollStateTest::run 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp TlsDuplexPollTest::connectPlain 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp TlsDuplexPollTest::runHttp2Upload 2 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp dbg_detached_program_create 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_dbg_completion_reject_op 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_dbg_counting_poll_operation 1 # a debug-build test hook of a builtin function
