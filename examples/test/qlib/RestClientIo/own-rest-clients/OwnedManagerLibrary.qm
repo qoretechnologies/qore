@@ -21,7 +21,7 @@ module OwnedManagerLibrary {
 
 public namespace OwnedManagerLibrary {
 #! Makes a connection manager without a proof for the first caller
-public class ManagerKeeper inherits RestClientIo::AbstractOwnedObjects {
+public class ManagerKeeper inherits HttpClientIo::AbstractOwnedObjects {
     private {
         *HttpClientIo::HttpClientConnectionManager mgr;
         Mutex m();

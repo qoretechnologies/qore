@@ -27,7 +27,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
 
@@ -241,7 +241,7 @@ public namespace QoreRagUtils {
     reflect the earlier state, and so can the count that deleteByFilter() returns.  Create the collection with
     <tt>params.consistencyLevel = "Strong"</tt> when the management calls must see the preceding writes.
 */
-public class MilvusVectorStore inherits AbstractVectorStore, RestClientIo::AbstractOwnedObjects {
+public class MilvusVectorStore inherits AbstractVectorStore, HttpClientIo::AbstractOwnedObjects {
     public {
         const Backend = "milvus";
 
@@ -512,7 +512,7 @@ public class MilvusVectorStore inherits AbstractVectorStore, RestClientIo::Abstr
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
             "url": config.url

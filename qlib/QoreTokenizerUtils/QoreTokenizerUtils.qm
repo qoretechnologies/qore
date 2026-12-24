@@ -28,7 +28,7 @@
 
 %requires tokenizer
 
-%requires RestClientIo >= 1.14
+%requires RestClientIo >= 1.17
 %requires Util
 
 %requires json

@@ -29,7 +29,7 @@
 
 %requires Mime
 %requires(reexport) RestClient
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) QoreTokenizerUtils
 %requires(reexport) QoreRagTypes
 

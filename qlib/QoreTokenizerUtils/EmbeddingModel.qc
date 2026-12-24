@@ -90,7 +90,7 @@ printf("Embedding dimension: %d\n", vec.size());
 
     @since QoreTokenizerUtils 1.0.0
 */
-public class EmbeddingModel inherits RestClientIo::AbstractOwnedObjects {
+public class EmbeddingModel inherits HttpClientIo::AbstractOwnedObjects {
     private {
         #! The embedding mode
         string mode;
@@ -312,7 +312,7 @@ if (identity.complete) {
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
         # certificate and host name are verified unless they opt out

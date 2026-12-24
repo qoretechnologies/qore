@@ -6,7 +6,7 @@
 /*  An object belongs to the code that makes it, and is unusable when that code is sandboxed and is stopped by force.
     The AI classes make their REST client for the first request, so an object that was lent to other code failed for its
     owner and for everybody else after the first caller was stopped (qore#9899).  They make it for their owner now; see
-    RestClientIo::AbstractOwnedObjects.
+    HttpClientIo::AbstractOwnedObjects.
 */
 
 %modern
@@ -180,7 +180,7 @@ class EnsureOverride inherits OpenAiEmbedder {
 }
 
 #! a class of another module or program that makes a client with a connection manager
-class OwnedManager inherits RestClientIo::AbstractOwnedObjects {
+class OwnedManager inherits HttpClientIo::AbstractOwnedObjects {
     public {
         string url;
         #! the owner that a client made by the code of another Program would have
@@ -224,7 +224,7 @@ class OwnedManager inherits RestClientIo::AbstractOwnedObjects {
 }
 
 #! a class of the owner that uses the client of its object itself
-class OwnedClient inherits RestClientIo::AbstractOwnedObjects {
+class OwnedClient inherits HttpClientIo::AbstractOwnedObjects {
     private {
         string url;
         *RestClientIo::RestClientIo rest;
@@ -963,8 +963,9 @@ public class OwnRestClientsTest inherits QUnit::Test {
         hash<string, bool> owned;
         foreach string file in (glob(qlib + "/*.qm") + glob(qlib + "/*/*.q[cm]")) {
             string src = ReadOnlyFile::readTextFile(file);
-            # the module of the base class is a client itself, and has an example in its documentation
-            if (basename(file) == "RestClientIo.qm" || src !~ /ensure[A-Z][A-Za-z]*\(\) \{/) {
+            # RestClientIo is a client itself, and the base class has an example in its documentation
+            if (basename(file) == "RestClientIo.qm" || basename(file) == "AbstractOwnedObjects.qc"
+                || (src !~ /ensure[A-Z][A-Za-z]*\(\) \{/ && src !~ /private nothing makeOwned\(/)) {
                 continue;
             }
             *string cls;
@@ -991,8 +992,12 @@ public class OwnRestClientsTest inherits QUnit::Test {
             "TableauRestClientIo": "a client",
             "AbstractTable": "keeps descriptions, no connection",
         };
+        # classes that make a connection manager for the first request
+        list<string> managers = ("A2aServerHandler", "OneRecordServerHandler", "UrlDownloader");
+        assertEq(managers, sort(keys owned{managers}), "HttpClientIo/OwnedManagers.qtest tests each of them");
+        owned -= managers;
         assertEq(sort(keys (found - keys other)), sort(keys owned),
-            "a class makes what it keeps for the first request with RestClientIo::AbstractOwnedObjects");
+            "a class makes what it keeps for the first request with HttpClientIo::AbstractOwnedObjects");
         # the providers that inherit AbstractGeminiModelProvider; for the models, see localModels()
         owned -= ("AbstractGeminiModelProvider", "LocalOnnxEmbedder", "LocalOnnxReranker");
         owned += {"GeminiLlmProvider": True, "VertexAiLlmProvider": True};

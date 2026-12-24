@@ -41,7 +41,8 @@ public namespace OneRecordServerHandler {
 
     @since json 1.12
 */
-public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger::LoggerWrapper {
+public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger::LoggerWrapper,
+        HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default number of notification worker threads
         const DefaultNotificationWorkers = 4;
@@ -1377,7 +1378,8 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             return;
         }
         if (!notification_pool) {
-            notification_pool = new ThreadPool(notification_workers);
+            # as the connection manager: the tasks of a pool end with the sandbox of the code that made it (qore#9899)
+            makeForOwner("notification_pool");
         }
         return notification_pool;
     }
@@ -1419,15 +1421,32 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     }
 
     #! Returns the connection manager that delivers notifications, creating it if the host set none
-    /** @throw PERMISSION-DENIED the calling code may not create a connection manager and the host set none
+    /** @throw PERMISSION-DENIED the code that created the handler may not create a connection manager and the host set
+        none
     */
     private HttpClientIo::HttpClientConnectionManager getNotificationConnectionManager() {
         AutoLock al(notification_mgr_lock);
         if (!notification_mgr) {
-            # tls-options: none - notifications go to subscriber callback URLs; the handler has no TLS options
-            notification_mgr = new HttpClientIo::HttpClientConnectionManager(getNotificationConnectionManagerOptions());
+            # for the owner of the handler, or the manager ends with the sandbox of the first caller (qore#9899)
+            makeForOwner("notification_mgr");
         }
         return notification_mgr;
+    }
+
+    #! Makes the thread pool or the connection manager for notifications; see @ref HttpClientIo::AbstractOwnedObjects
+    /** @param what the name of the member to set
+    */
+    private nothing makeOwned(string what) {
+        switch (what) {
+            case "notification_pool":
+                notification_pool = new ThreadPool(notification_workers);
+                break;
+            case "notification_mgr":
+                # tls-options: none - notifications go to subscriber callback URLs; the handler has no TLS options
+                notification_mgr =
+                    new HttpClientIo::HttpClientConnectionManager(getNotificationConnectionManagerOptions());
+                break;
+        }
     }
 
     #! Delivers notifications to all matching subscribers for a single event

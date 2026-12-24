@@ -50,7 +50,7 @@ public namespace QoreRagUtils {
 }
     @endcode
 */
-public class HttpGatewayReranker inherits AbstractReranker, RestClientIo::AbstractOwnedObjects {
+public class HttpGatewayReranker inherits AbstractReranker, HttpClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<RerankerConfig> config;
@@ -226,7 +226,7 @@ public class HttpGatewayReranker inherits AbstractReranker, RestClientIo::Abstra
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         # the TLS client options of the options, with the client certificate (qore#9124); the server's TLS
         # certificate and host name are verified unless they opt out

@@ -825,9 +825,9 @@ entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::register
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
-gate - qlib/RestClientIo.qm AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
-gate - qlib/RestClientIo.qm AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
-gate - qlib/RestClientIo.qm AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
+gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
+gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
+gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client with a shared connection manager (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestClientSyncSseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)

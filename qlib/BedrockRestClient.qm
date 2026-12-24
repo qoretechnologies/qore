@@ -27,7 +27,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) AwsRestClient >= 1.5
 %requires AwsEventStream >= 1.1
@@ -1020,7 +1020,7 @@ class BedrockAsyncStreamObserver inherits DataProvider::Observer {
       of that tool call is returned as the JSON content of the answer, not as a tool call; a streamed answer
       (@ref chatStream()) delivers it as text deltas as they arrive (see @ref streamStructuredOutput()).
 */
-public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, RestClientIo::AbstractOwnedObjects {
+public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpClientIo::AbstractOwnedObjects {
     public {
         #! The description of the error of a stream that no data arrives on within the request timeout
         /** As @ref AwsRestClient::AwsSignedEventStream::readFrame() "AwsSignedEventStream::readFrame()" gives it
@@ -2483,7 +2483,7 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         string region = BedrockLlmProvider::resolveRegion(getConfig());
         hash<auto!> opts;
@@ -2610,7 +2610,7 @@ public class BedrockLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
     - \c options.aws_region (recommended)
     - \c options.aws_keyid / .aws_secret / .aws_token: optional static creds
 */
-public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
+public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClientIo::AbstractOwnedObjects {
     public {
         const TitanV2DefaultDimension = 1024;
     }
@@ -2706,7 +2706,7 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder, RestClient
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         *string region = config.options.aws_region ?? AwsRestClient::AwsRestClientBase::getEnvRegion();
         if (!region.val()) {

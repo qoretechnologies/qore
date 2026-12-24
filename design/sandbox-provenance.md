@@ -165,7 +165,7 @@ would have no owner, and `HttpClientConnectionManager` would refuse code that it
 says who the owner is: `HttpClientOwnerIdentity` takes the ID of the Program that creates an object, and
 `HttpClientOwnerScope`, which only library code in a build can create, gives it to the clients that are made while the
 scope exists (qore#9899).  Without a scope, the owner is `HttpClientOwnerIdentity::TrustedOwnerId`, which no caller is.
-Classes that make a client (or a model) for the first request and keep it inherit `RestClientIo::AbstractOwnedObjects`,
+Classes that make a client (or a model) for the first request and keep it inherit `HttpClientIo::AbstractOwnedObjects`,
 which does both: `makeOwned()` runs in a build for the creator of the object, with the policy of the caller.  Without
 it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not
 created per object: one that is created in a build with a kept policy would keep the policy of the first caller.

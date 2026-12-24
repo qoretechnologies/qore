@@ -38,7 +38,7 @@ foreach string url in (urls) {
 }
     @endcode
 */
-public class UrlDownloader {
+public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
     public {
         #! the \c Accept-Encoding value sent when the \c compressed option is set
         const AcceptEncoding = "gzip, deflate, br, zstd";
@@ -102,13 +102,14 @@ public class UrlDownloader {
         writes no files (only the \c "-" output to a stream), also for the code that it is lent to, and the
         downloader of a creator that may use the file system writes its files for any code that it is lent to
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" the first
-        time it downloads from a target (and for each proxy), so the code that downloads must be allowed to create
-        one: code restricted from the \c NETWORK functional domain is refused.  The client is caller-scoped: it has no
-        @ref HttpClientIo::HttpClientCreatorProof "creator proof" (qore#7262, qore#7295), so trusted code that lends
-        it to restricted code lends the connections of its manager to any target, as it created them.  To lend a
-        client of a fixed target to restricted code, lend a connection object of the ConnectionProvider module, or a
-        RestClientIo (that is not given a shared connection manager), WebSocketClient, JsonRpcClientIo, YamlRpcClientIo, McpClient or A2aClient client, whose managers
-        stay bound to the target of the client for the borrower
+        time it downloads from a target (and for each proxy), for the code that created the downloader (see
+        @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects"), so that it does not end with the code that
+        downloads first (qore#9899).  It has no @ref HttpClientIo::HttpClientCreatorProof "creator proof" (qore#7262,
+        qore#7295), so code that lends a downloader to restricted code lends the connections of its manager to any
+        target that the network policy of that code's sandbox allows.  To lend a client of a fixed target to
+        restricted code, lend a connection object of the ConnectionProvider module, or a RestClientIo (that is not
+        given a shared connection manager), WebSocketClient, JsonRpcClientIo, YamlRpcClientIo, McpClient or A2aClient
+        client, whose managers stay bound to the target of the client for the borrower
     */
     constructor(*hash<UrlDownloadOptions> opts) {
         self.opts = opts ?? <UrlDownloadOptions>{};
@@ -728,9 +729,18 @@ public class UrlDownloader {
     #! Returns the connection manager for a URL
     private:internal HttpClientConnectionManager getManager(string url) {
         string proxy = opts.proxy ?? (opts.env_proxy ? get_proxy_url_from_environment(url) : NOTHING) ?? "";
-        if (*HttpClientConnectionManager mgr = mgrs{proxy}) {
-            return mgr;
+        # for the owner of the downloader, or the manager ends with the sandbox of the first caller (qore#9899); only
+        # one thread downloads at a time
+        if (!mgrs{proxy}) {
+            makeForOwner(proxy);
         }
+        return mgrs{proxy};
+    }
+
+    #! Makes the connection manager for a proxy; see @ref HttpClientIo::AbstractOwnedObjects
+    /** @param proxy the URL of the proxy, empty for none
+    */
+    private nothing makeOwned(string proxy) {
         hash<HttpClientConnectionManagerOptions> mopts({
             "connect_timeout": opts.connect_timeout,
             "request_timeout": opts.read_timeout,
@@ -759,7 +769,7 @@ public class UrlDownloader {
         if (proxy.val()) {
             mopts.proxy_url = proxy;
         }
-        return mgrs{proxy} = new HttpClientConnectionManager(mopts);
+        mgrs{proxy} = new HttpClientConnectionManager(mopts);
     }
 
     #! Returns the URL for a connection name, optionally followed by a path
