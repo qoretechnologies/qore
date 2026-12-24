@@ -5698,11 +5698,11 @@ protected:
     QoreString pname;
     QoreDynamicPathCache dynamic_path;
 
-    DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
+    DLLLOCAL void getThisTypeImpl(QoreString& str) const override {
         concatName(str);
     }
 
-    DLLLOCAL const char* getPathImpl() const {
+    DLLLOCAL const char* getPathImpl() const override {
         assert(!pname.empty());
         return dynamic_path.get(pname.c_str(), [this]() {
             std::string out(pname[0] == '*' ? "*union<" : "union<");
@@ -5718,7 +5718,7 @@ protected:
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
-    DLLLOCAL virtual bool canConvertToScalarImpl() const {
+    DLLLOCAL bool canConvertToScalarImpl() const override {
         // a union can convert to scalar if any of its members can; at runtime, the operation
         // succeeds when the actual value is a scalar-convertible type (e.g. string in a
         // union<string, binary, InputStream>)
@@ -5731,17 +5731,17 @@ protected:
         return false;
     }
 
-    DLLLOCAL virtual bool hasDefaultValueImpl() const {
+    DLLLOCAL bool hasDefaultValueImpl() const override {
         return orNothing;  // *union<...> has a default value of NOTHING
     }
 
-    DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const {
+    DLLLOCAL QoreValue getDefaultQoreValueImpl() const override {
         // Only *union<...> has a default value (NOTHING); regular union<...> has no default
         return QoreValue();
     }
 
     // returns true if this type could contain an object or a closure
-    DLLLOCAL virtual bool needsScanImpl() const {
+    DLLLOCAL bool needsScanImpl() const override {
         return true;  // conservatively assume union could contain scannable types
     }
 };
