@@ -268,9 +268,7 @@ class DebugWrapper {
         }
         # the log is also shown in the debug console of the IDE unless it is written to a given file
         bool log_to_console = opt.verbose && !exists opt.logfile;
-        if (!opt.verbose) {
-            remove opt.logfile;
-        } else if (!exists opt.logfile) {
+        if (opt.verbose && !exists opt.logfile) {
             opt.logfile = get_full_log_file_path(".log");
         }
         logger = new VscDebugLogger(opt.logfile, opt.append_to_log === True);
@@ -397,8 +395,9 @@ class DebugWrapper {
             "  -h                           show this help\n"
             "  -v, --verbose                write a log of what the adapter does\n"
             "  -f, --full-exception         show exceptions with all their details, such as their call stacks\n"
-            "  -l, --logger-filename=<file> the file of the log of -v; the default is %s;\n"
-            "                               without this option, the log is also shown in the debug console of the IDE\n"
+            "  -l, --logger-filename=<file> write the log to the file; without -v, it has the main steps only; the\n"
+            "                               default with -v is %s,\n"
+            "                               and the log is then also shown in the debug console of the IDE\n"
             "  -A, --append-to-log          add to the log file instead of replacing it\n"
             "  -g, --program=<program>      the program of the debug server to debug, when the IDE does not give it\n"
             "\n"

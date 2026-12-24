@@ -5,7 +5,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # the options with which qdbg-vsc-adapter and qdbg-remote connect to a debug server: their short form in the log and in
-# messages, and the token of the debug server from a file or the environment (qore#9973)
+# messages, the token of the debug server from a file or the environment, and the log file of qdbg-vsc-adapter (qore#9973)
 
 %modern
 
@@ -81,6 +81,7 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         addTestCase("token: with an Authorization header", \tokenAndHeaderTest());
         addTestCase("token: a debug server that requires it", \serverTest());
         addTestCase("token: not in the environment of a debugged program", \debuggedProgramTest());
+        addTestCase("log file of the adapter without -v", \logFileTest());
         addTestCase("usage", \usageTest());
         set_return_value(main());
     }
@@ -580,6 +581,29 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
             {TokenVar: Token}, tmp.path + "/in");
         assertRegex("seen: null null \"?none", res.out);
         assertShort(res.out, "output of the program of the server");
+    }
+
+    logFileTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        string log = tmp.path + "/adapter.log";
+        hash<auto> res = runClient(tmp.path, adapter, ("-l", log) + headerArgs());
+        assertEq(0, res.rc, res.out);
+        string text = readFile(log);
+        assertRegex("Adapter options: ", text);
+        assertShort(text, "log");
+        # the log is not shown, and it has no details without -v
+        assertEq(-1, res.out.find("Adapter options"));
+        assertFalse(text =~ /Connect remote adapter/);
+        int size = text.size();
+        # it is added to with -A and replaced without it
+        runClient(tmp.path, adapter, ("-A", "-l", log));
+        assertGt(size, readFile(log).size());
+        assertEq(2, (readFile(log) =~ x/(Adapter options: )/g).size());
+        runClient(tmp.path, adapter, ("-l", log));
+        assertEq(1, (readFile(log) =~ x/(Adapter options: )/g).size());
+        # negative: no log without -l and -v
+        runClient(tmp.path, adapter);
+        assertFalse(is_file(tmp.path + "/.qoredebugadapter.log"));
     }
 
     usageTest() {
