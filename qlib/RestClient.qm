@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.24";
+    version = "2.25";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_25 RestClient v2.25
+    - @ref RestClient::RestPingPollOperation "RestPingPollOperation" and
+      @ref RestClient::RestRequestPollOperation "RestRequestPollOperation" include actionable guidance pointing to
+      \c RestClientIo when starting a follow-up request or token refresh on an async I/O thread fails with
+      \c SOCKET-SYNC-ON-IO-THREAD-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9885">issue 9885</a>)
 
     @section restclientv2_24 RestClient v2.24
     - added @ref RestClient::RestRequestContext::call_options "RestRequestContext.call_options" to carry per-call
@@ -14754,12 +14761,21 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
 
     private doStartGetToken() {
         rc.debug("RestConnection ping: get auth token");
-        if (real_opts.custom_token_auth) {
-            state = SPS_CUSTOM_GET_TOKEN;
-            poller = rc.startPollCustomGetToken();
-        } else {
-            state = SPS_OAUTH2_GET_TOKEN;
-            poller = rc.startOAuth2PollSendRecv();
+        try {
+            if (real_opts.custom_token_auth) {
+                state = SPS_CUSTOM_GET_TOKEN;
+                poller = rc.startPollCustomGetToken();
+            } else {
+                state = SPS_OAUTH2_GET_TOKEN;
+                poller = rc.startOAuth2PollSendRecv();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
+                rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
+                    "refresh on an async I/O thread; drive the operation from a worker thread or use RestClientIo "
+                    "instead", ex.desc), ex.arg;
+            }
+            rethrow;
         }
     }
 
@@ -14767,12 +14783,21 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         # remove the Authorization header, so it can be set from the new token
         headers -= "Authorization";
         rc.debug("RestConnecton ping: refresh auth token");
-        if (real_opts.custom_token_auth) {
-            state = SPS_CUSTOM_GET_TOKEN;
-            poller = rc.startPollCustomGetToken();
-        } else {
-            state = SPS_OAUTH2_REFRESH_TOKEN;
-            poller = rc.startOAuth2PollRefreshToken();
+        try {
+            if (real_opts.custom_token_auth) {
+                state = SPS_CUSTOM_GET_TOKEN;
+                poller = rc.startPollCustomGetToken();
+            } else {
+                state = SPS_OAUTH2_REFRESH_TOKEN;
+                poller = rc.startOAuth2PollRefreshToken();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
+                rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
+                    "refresh on an async I/O thread; drive the operation from a worker thread or use RestClientIo "
+                    "instead", ex.desc), ex.arg;
+            }
+            rethrow;
         }
         in_refresh = True;
     }
@@ -14804,7 +14829,16 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             prc.maskDiagnosticUrl(prc.getSafeURL()), rc.maskDiagnosticPath(path), http_version,
             rc.getSafeHeaders(headers));
         state = SPS_REST_PING;
-        poller = prc.startPollSendRecv(method, path, request_body, headers);
+        try {
+            poller = prc.startPollSendRecv(method, path, request_body, headers);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
+                rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
+                    "refresh on an async I/O thread; drive the operation from a worker thread or use RestClientIo "
+                    "instead", ex.desc), ex.arg;
+            }
+            rethrow;
+        }
     }
 
     private checkUrl() {
@@ -15115,16 +15149,34 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
     private doStartSendRequest() {
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
         rc.debug("RestRequestPollOperation: sending %s %s", method, rc.maskDiagnosticPath(path));
-        poller = rc.startPollSendRecv(method, path, body, hdr);
+        try {
+            poller = rc.startPollSendRecv(method, path, body, hdr);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
+                rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
+                    "refresh on an async I/O thread; drive the operation from a worker thread or use RestClientIo "
+                    "instead", ex.desc), ex.arg;
+            }
+            rethrow;
+        }
     }
 
     private doStartAuthRefresh() {
         auth_refreshed = True;
         state = SPS_AUTH_REFRESH;
-        if (rc.hasCustomTokenAuth()) {
-            poller = rc.startPollCustomGetToken();
-        } else {
-            poller = rc.startOAuth2PollRefreshToken();
+        try {
+            if (rc.hasCustomTokenAuth()) {
+                poller = rc.startPollCustomGetToken();
+            } else {
+                poller = rc.startOAuth2PollRefreshToken();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
+                rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
+                    "refresh on an async I/O thread; drive the operation from a worker thread or use RestClientIo "
+                    "instead", ex.desc), ex.arg;
+            }
+            rethrow;
         }
     }
 }
