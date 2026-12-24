@@ -11795,22 +11795,24 @@ extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_list_index_store
     return result;
 }
 
-// Runtime type check: returns 1 if value is NT_LIST or NT_OBJECT, 0 otherwise
-// Used by select to determine if the result should be returned as a list or unwrapped
+// Runtime type check: returns 1 if the value is a list or an AbstractIterator object, or a weak reference to one, which
+// a functional operator iterates as well, 0 otherwise
+// Used by map and select to determine if the result should be returned as a list or unwrapped
 // documented in JITRuntime.h
 extern "C" DLLEXPORT int64_t qore_rt_is_collection_type(uint64_t val) {
     QoreValue v = fromBits(val);
     qore_type_t t = v.getType();
-    if (t == NT_LIST) {
+    if (t == NT_LIST || t == NT_WEAKREF_LIST) {
         return 1;
     }
-    if (t != NT_OBJECT) {
+    if (t != NT_OBJECT && t != NT_WEAKREF) {
         return 0;
     }
     // as the AST interpreter's functional operators, which iterate an object only if it is an AbstractIterator
     // (AbstractIteratorHelper) and give any other object as a single value
+    const QoreObject* o = t == NT_OBJECT ? v.get<const QoreObject>() : v.get<const WeakReferenceNode>()->get();
     bool priv;
-    return v.get<const QoreObject>()->getClass()->getClass(*QC_ABSTRACTITERATOR, priv) ? 1 : 0;
+    return o->getClass()->getClass(*QC_ABSTRACTITERATOR, priv) ? 1 : 0;
 }
 
 // Optimized list iteration helpers for foldl/map/select

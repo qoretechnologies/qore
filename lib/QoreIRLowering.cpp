@@ -345,14 +345,51 @@ static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
     return val.getTypeInfo();
 }
 
-//! Returns true if a value of the type is an object of a class that is an AbstractIterator
+//! Returns true if a value of the type is a list, an object of an AbstractIterator class, or no value
 /** A functional operator (map, select, map-select) iterates a list or an AbstractIterator object and gives any other
     value as a single value, as the AST interpreter does (QoreMapOperatorNode::parseInitImpl()); an object of another
-    class is a single value
+    class is a single value.  Every type that a union gives counts: a source of type union<list<int>, int> can be a
+    single value (qore#9871), which QoreIROpcode::IsCollectionType finds out when the code runs.
+
+    Only the first type decides for a type that names a buffer, or that has a type parameter or a wildcard, which can be
+    a buffer: with a list first, such a source, or a slice of it, is iterated, whether it is a list or a buffer
 */
-static bool qore_ir_type_is_iterator_class(const QoreTypeInfo* ti) {
-    const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(ti);
-    return qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
+static bool qore_ir_type_is_collection(const QoreTypeInfo* ti) {
+    if (!QoreTypeInfo::hasType(ti)) {
+        return false;
+    }
+    auto is_iterator = [](const QoreClass* qc) {
+        return qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
+    };
+    bool can_be_buffer = false;
+    bool can_be_single = false;
+    for (const QoreReturnSpec& ret : ti->return_vec) {
+        switch (ret.spec.getTypeSpec()) {
+            case QTS_TYPEPARAM:
+            case QTS_WILDCARD:
+            case QTS_INITIALIZER_FILTER:
+                can_be_buffer = true;
+                continue;
+            default:
+                break;
+        }
+        switch (ret.spec.getType()) {
+            case NT_LIST:
+            case NT_NOTHING:
+                break;
+            case NT_BUFFER:
+                can_be_buffer = true;
+                break;
+            case NT_OBJECT:
+                can_be_single = can_be_single || !is_iterator(ret.spec.getClass());
+                break;
+            default:
+                can_be_single = true;
+                break;
+        }
+    }
+    return can_be_buffer ? QoreTypeInfo::isListType(ti) || is_iterator(QoreTypeInfo::getUniqueReturnClass(ti))
+        : !can_be_single;
 }
 
 static bool qore_expr_is_call(const AbstractQoreNode* node) {
@@ -23250,7 +23287,8 @@ QoreIRValue QoreIRLowering::lowerFoldlImpl(const QoreValue& expr, std::string& e
                 foldl->getRight().getInternalNode());
             if (inner_map) {
                 const QoreTypeInfo* source_type = getExprTypeInfo(inner_map->getRight());
-                bool exact_list_source = source_type && QoreTypeInfo::isListType(source_type);
+                bool exact_list_source = QoreTypeInfo::isListType(source_type)
+                    && qore_ir_type_is_collection(source_type);
                 const QoreTypeInfo* fold_type = nullptr;
                 const QoreTypeInfo* list_type = qore_ir_fold_source_type(foldl->getRight());
                 QoreIROpcode fold_opcode = analyzeFoldPattern(
@@ -24798,9 +24836,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     // If the source type is unknown (for example an auto-typed local), runtime
     // scalar inputs must preserve AST semantics: map returns the mapped scalar,
     // not a single-element list. Lists and iterator objects still return lists.
-    bool is_known_collection = list_type
-        && (QoreTypeInfo::isListType(list_type)
-            || qore_ir_type_is_iterator_class(list_type));
+    bool is_known_collection = qore_ir_type_is_collection(list_type);
     bool needs_runtime_unwrap_check = need_result && !is_known_collection;
 
     QoreIRValue is_collection_val;
@@ -25369,9 +25405,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Check at compile time if we know whether the input is a collection (list/object)
     // or a scalar.  For unknown (auto) types, we need a runtime check.
-    bool is_known_collection = list_type
-        && (QoreTypeInfo::isListType(list_type)
-            || qore_ir_type_is_iterator_class(list_type));
+    bool is_known_collection = qore_ir_type_is_collection(list_type);
     bool needs_runtime_unwrap_check = !is_known_collection;
 
     // For runtime unwrap check: determine if input is a collection before creating
@@ -26650,9 +26684,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     // Match AST semantics for scalar sources with unknown static type: a
     // map-select over a scalar returns the mapped scalar when selected, or
     // NOTHING when filtered out. Collections still return lists.
-    bool is_known_collection = list_type
-        && (QoreTypeInfo::isListType(list_type)
-            || qore_ir_type_is_iterator_class(list_type));
+    bool is_known_collection = qore_ir_type_is_collection(list_type);
     bool needs_runtime_unwrap_check = need_result && !is_known_collection;
 
     QoreIRValue is_collection_val;
@@ -28153,9 +28185,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     if (selector_source) {
         base_source_type = getExprTypeInfo(selector_source.op->getLeft());
     }
-    bool base_source_known_collection = base_source_type
-        && (QoreTypeInfo::isListType(base_source_type)
-            || qore_ir_type_is_iterator_class(base_source_type));
+    bool base_source_known_collection = qore_ir_type_is_collection(base_source_type);
     bool functional_stages_only = true;
     for (size_t i = 0; i < stages.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "typed pipeline sink analysis")) {

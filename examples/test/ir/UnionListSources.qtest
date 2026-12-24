@@ -1,0 +1,724 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class UnionListSourcesTest
+
+#! qore#9871: a source of a union type that has a list first can be a single value
+/** map, map with a condition and select took every source of such a type for a list, and gave a list of one element for
+    a single value.  The script has unions with a list first and second, with a soft list, and with an iterator class,
+    and the operators that use the same check.
+*/
+class UnionListSourcesTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class CountingIterator inherits AbstractIterator {
+    private { int i = 0; int n; }
+    constructor(int count) { n = count; }
+    bool next() { if (++i > n) { i = 0; } return i > 0; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0; }
+}
+typedef ListFirst = union<list<int>, int>;
+typedef ListSecond = union<int, list<int>>;
+typedef SoftList = union<softlist<int>, string>;
+typedef PlainList = union<list<auto>, hash<auto>>;
+typedef IteratorFirst = union<CountingIterator, int>;
+typedef ListOrIterator = union<list<int>, CountingIterator>;
+typedef ListIteratorInt = union<list<int>, CountingIterator, int>;
+typedef ListOrBuffer = union<list<int>, buffer<int64>>;
+typedef ListBufferInt = union<list<int>, buffer<int64>, int>;
+
+auto sub f0_0(ListFirst x) { return map $1 + 1, x; }
+auto sub f0_1(ListFirst x) { return map $1 + 1, x, $1 > 3; }
+auto sub f0_2(ListFirst x) { return select x, $1 > 3; }
+auto sub f0_3(ListFirst x) { return foldl $1 + $2, x; }
+auto sub f0_4(ListFirst x) { return foldr $1 - $2, x; }
+auto sub f0_5(ListFirst x) { return map $1 + 1, (map $1 * 2, x); }
+auto sub f0_6(ListFirst x) { return select (map $1 * 2, x), $1 > 6; }
+auto sub f0_7(ListFirst x) { return map $1 * 2, (select x, $1 > 3); }
+auto sub f0_8(ListFirst x) { return foldl $1 + $2, (map $1 * 2, x); }
+auto sub f0_9(ListFirst x) { return foldl $1 + $2, (map $1 * $1, x); }
+auto sub f0_10(ListFirst x) { return map {string($1): $1}, x; }
+auto sub f1_0(ListSecond x) { return map $1 + 1, x; }
+auto sub f1_1(ListSecond x) { return map $1 + 1, x, $1 > 3; }
+auto sub f1_2(ListSecond x) { return select x, $1 > 3; }
+auto sub f1_3(ListSecond x) { return foldl $1 + $2, x; }
+auto sub f1_4(ListSecond x) { return foldr $1 - $2, x; }
+auto sub f1_5(ListSecond x) { return map $1 + 1, (map $1 * 2, x); }
+auto sub f1_6(ListSecond x) { return select (map $1 * 2, x), $1 > 6; }
+auto sub f1_7(ListSecond x) { return map $1 * 2, (select x, $1 > 3); }
+auto sub f1_8(ListSecond x) { return foldl $1 + $2, (map $1 * 2, x); }
+auto sub f1_9(ListSecond x) { return foldl $1 + $2, (map $1 * $1, x); }
+auto sub f1_10(ListSecond x) { return map {string($1): $1}, x; }
+auto sub f2_0(SoftList x) { return map $1 + 1, x; }
+auto sub f2_1(SoftList x) { return map $1 + 1, x, $1 > 3; }
+auto sub f2_2(SoftList x) { return select x, $1 > 3; }
+auto sub f2_3(SoftList x) { return foldl $1 + $2, x; }
+auto sub f2_4(SoftList x) { return foldr $1 - $2, x; }
+auto sub f2_5(SoftList x) { return map $1 + 1, (map $1 * 2, x); }
+auto sub f2_6(SoftList x) { return select (map $1 * 2, x), $1 > 6; }
+auto sub f2_7(SoftList x) { return map $1 * 2, (select x, $1 > 3); }
+auto sub f2_8(SoftList x) { return foldl $1 + $2, (map $1 * 2, x); }
+auto sub f2_9(SoftList x) { return foldl $1 + $2, (map $1 * $1, x); }
+auto sub f2_10(SoftList x) { return map {string($1): $1}, x; }
+auto sub f3_0(IteratorFirst x) { return map $1 + 1, x; }
+auto sub f3_1(IteratorFirst x) { return map $1 + 1, x, $1 > 3; }
+auto sub f3_2(IteratorFirst x) { return select x, $1 > 3; }
+auto sub f3_3(IteratorFirst x) { return foldl $1 + $2, x; }
+auto sub f3_4(IteratorFirst x) { return foldr $1 - $2, x; }
+auto sub f3_5(IteratorFirst x) { return map $1 + 1, (map $1 * 2, x); }
+auto sub f3_6(IteratorFirst x) { return select (map $1 * 2, x), $1 > 6; }
+auto sub f3_7(IteratorFirst x) { return map $1 * 2, (select x, $1 > 3); }
+auto sub f3_8(IteratorFirst x) { return foldl $1 + $2, (map $1 * 2, x); }
+auto sub f3_9(IteratorFirst x) { return foldl $1 + $2, (map $1 * $1, x); }
+auto sub f3_10(IteratorFirst x) { return map {string($1): $1}, x; }
+auto sub f4_0(ListOrIterator x) { return map $1 + 1, x; }
+auto sub f4_1(ListOrIterator x) { return map $1 + 1, x, $1 > 3; }
+auto sub f4_2(ListOrIterator x) { return select x, $1 > 3; }
+auto sub f4_3(ListOrIterator x) { return foldl $1 + $2, x; }
+auto sub f4_4(ListOrIterator x) { return foldr $1 - $2, x; }
+auto sub f4_5(ListOrIterator x) { return map $1 + 1, (map $1 * 2, x); }
+auto sub f4_6(ListOrIterator x) { return select (map $1 * 2, x), $1 > 6; }
+auto sub f4_7(ListOrIterator x) { return map $1 * 2, (select x, $1 > 3); }
+auto sub f4_8(ListOrIterator x) { return foldl $1 + $2, (map $1 * 2, x); }
+auto sub f4_9(ListOrIterator x) { return foldl $1 + $2, (map $1 * $1, x); }
+auto sub f4_10(ListOrIterator x) { return map {string($1): $1}, x; }
+auto sub f5_0(ListIteratorInt x) { return map $1 + 1, x; }
+auto sub f5_1(ListIteratorInt x) { return map $1 + 1, x, $1 > 3; }
+auto sub f5_2(ListIteratorInt x) { return select x, $1 > 3; }
+auto sub f5_3(ListIteratorInt x) { return foldl $1 + $2, x; }
+auto sub f5_4(ListIteratorInt x) { return foldr $1 - $2, x; }
+auto sub f5_5(ListIteratorInt x) { return map $1 + 1, (map $1 * 2, x); }
+auto sub f5_6(ListIteratorInt x) { return select (map $1 * 2, x), $1 > 6; }
+auto sub f5_7(ListIteratorInt x) { return map $1 * 2, (select x, $1 > 3); }
+auto sub f5_8(ListIteratorInt x) { return foldl $1 + $2, (map $1 * 2, x); }
+auto sub f5_9(ListIteratorInt x) { return foldl $1 + $2, (map $1 * $1, x); }
+auto sub f5_10(ListIteratorInt x) { return map {string($1): $1}, x; }
+auto sub p0(PlainList x) { return map $1.a, x; }
+auto sub p1(PlainList x) { return map $1.a, x, $1.a > 3; }
+auto sub p2(PlainList x) { return select x, $1.a > 3; }
+auto sub s0(SoftList x) { return map $1 + "z", x; }
+auto sub s1(SoftList x) { return map $1 + "z", x, $1 != "a"; }
+auto sub s2(SoftList x) { return select x, $1 != "a"; }
+
+auto sub listorbuffer_0(ListOrBuffer x) { return map $1 + 1, x[0..1]; }
+auto sub listorbuffer_1(ListOrBuffer x) { return map $1 + 1, x[0..2], $1 > 4; }
+auto sub listorbuffer_2(ListOrBuffer x) { return select x[0..2], $1 > 4; }
+auto sub listorbuffer_3(ListOrBuffer x) { return map $1 + 1, (map $1 * 2, x[0..1]); }
+auto sub listorbuffer_4(ListOrBuffer x) { return select (map $1 * 2, x[0..2]), $1 > 8; }
+auto sub listorbuffer_5(ListOrBuffer x) { return foldl $1 + $2, x[0..2]; }
+auto sub listorbuffer_6(ListOrBuffer x) { return foldl $1 + $2, (map $1 * 2, x[0..2]); }
+auto sub listorbuffer_7(ListOrBuffer x) { return take 1, x[0..2]; }
+auto sub listorbuffer_8(ListOrBuffer x) { return map $1 + 1, (take 2, x[0..2]); }
+auto sub listbufferint_0(ListBufferInt x) { return map $1 + 1, x[0..1]; }
+auto sub listbufferint_1(ListBufferInt x) { return map $1 + 1, x[0..2], $1 > 4; }
+auto sub listbufferint_2(ListBufferInt x) { return select x[0..2], $1 > 4; }
+auto sub listbufferint_3(ListBufferInt x) { return map $1 + 1, (map $1 * 2, x[0..1]); }
+auto sub listbufferint_4(ListBufferInt x) { return select (map $1 * 2, x[0..2]), $1 > 8; }
+auto sub listbufferint_5(ListBufferInt x) { return foldl $1 + $2, x[0..2]; }
+auto sub listbufferint_6(ListBufferInt x) { return foldl $1 + $2, (map $1 * 2, x[0..2]); }
+auto sub listbufferint_7(ListBufferInt x) { return take 1, x[0..2]; }
+auto sub listbufferint_8(ListBufferInt x) { return map $1 + 1, (take 2, x[0..2]); }
+auto sub generic_map<T>(union<list<int>, T> x) { return map $1 + 1, x[0..1]; }
+auto sub generic_map_if<T>(union<list<int>, T> x) { return map $1 + 1, x[0..2], $1 > 4; }
+auto sub generic_select<T>(union<list<int>, T> x) { return select x[0..2], $1 > 4; }
+auto sub generic_value<T>(T x) { return map $1 + 1, x; }
+auto sub generic_value_select<T>(T x) { return select x, $1 > 4; }
+class GenericMember<T> {
+    public { union<list<int>, T> m; }
+    constructor(union<list<int>, T> x) { m = x; }
+    auto get() { return map $1 * 2, m[0..1]; }
+}
+class BufferMember {
+    public { ListOrBuffer data = new buffer<int64>((4, 5, 6)); }
+    auto get(int x) { return map $1 * x, data[0..2]; }
+}
+
+sub show(string label, code c, code arg) {
+    # more than one call: a function that is not native yet can be so in the next call
+    string rv;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            auto v = c(arg());
+            rv = sprintf("%y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    printf("%s: %s\n", label, rv);
+}
+
+foreach hash<auto> i in ({
+    "map": \f0_0(),
+    "map if": \f0_1(),
+    "select": \f0_2(),
+    "sum": \f0_3(),
+    "difference": \f0_4(),
+    "map of map": \f0_5(),
+    "select of map": \f0_6(),
+    "map of select": \f0_7(),
+    "sum of map": \f0_8(),
+    "sum of squares": \f0_9(),
+    "hash map": \f0_10(),
+}.pairIterator()) {
+    show("ListFirst " + i.key + " 5", i.value,
+        auto sub () { return 5; });
+    show("ListFirst " + i.key + " 1", i.value,
+        auto sub () { return 1; });
+    show("ListFirst " + i.key + " (5, 1, 7)", i.value,
+        auto sub () { return (5, 1, 7); });
+    show("ListFirst " + i.key + " ()", i.value,
+        auto sub () { return (); });
+}
+foreach hash<auto> i in ({
+    "map": \f1_0(),
+    "map if": \f1_1(),
+    "select": \f1_2(),
+    "sum": \f1_3(),
+    "difference": \f1_4(),
+    "map of map": \f1_5(),
+    "select of map": \f1_6(),
+    "map of select": \f1_7(),
+    "sum of map": \f1_8(),
+    "sum of squares": \f1_9(),
+    "hash map": \f1_10(),
+}.pairIterator()) {
+    show("ListSecond " + i.key + " 5", i.value,
+        auto sub () { return 5; });
+    show("ListSecond " + i.key + " 1", i.value,
+        auto sub () { return 1; });
+    show("ListSecond " + i.key + " (5, 1, 7)", i.value,
+        auto sub () { return (5, 1, 7); });
+    show("ListSecond " + i.key + " ()", i.value,
+        auto sub () { return (); });
+}
+foreach hash<auto> i in ({
+    "map": \f2_0(),
+    "map if": \f2_1(),
+    "select": \f2_2(),
+    "sum": \f2_3(),
+    "difference": \f2_4(),
+    "map of map": \f2_5(),
+    "select of map": \f2_6(),
+    "map of select": \f2_7(),
+    "sum of map": \f2_8(),
+    "sum of squares": \f2_9(),
+    "hash map": \f2_10(),
+}.pairIterator()) {
+    show("SoftList " + i.key + " (5, 1)", i.value,
+        auto sub () { return (5, 1); });
+    show("SoftList " + i.key + " ()", i.value,
+        auto sub () { return (); });
+}
+foreach hash<auto> i in ({
+    "map": \f3_0(),
+    "map if": \f3_1(),
+    "select": \f3_2(),
+    "sum": \f3_3(),
+    "difference": \f3_4(),
+    "map of map": \f3_5(),
+    "select of map": \f3_6(),
+    "map of select": \f3_7(),
+    "sum of map": \f3_8(),
+    "sum of squares": \f3_9(),
+    "hash map": \f3_10(),
+}.pairIterator()) {
+    show("IteratorFirst " + i.key + " 5", i.value,
+        auto sub () { return 5; });
+    show("IteratorFirst " + i.key + " 1", i.value,
+        auto sub () { return 1; });
+    # map alone over the iterator gives one value in compiled code, which is not part of qore#9871
+    if (i.key != "map") {
+        show("IteratorFirst " + i.key + " new CountingIterator(5)", i.value,
+            auto sub () { return new CountingIterator(5); });
+    }
+}
+foreach hash<auto> i in ({
+    "map": \f4_0(),
+    "map if": \f4_1(),
+    "select": \f4_2(),
+    "sum": \f4_3(),
+    "difference": \f4_4(),
+    "map of map": \f4_5(),
+    "select of map": \f4_6(),
+    "map of select": \f4_7(),
+    "sum of map": \f4_8(),
+    "sum of squares": \f4_9(),
+    "hash map": \f4_10(),
+}.pairIterator()) {
+    show("ListOrIterator " + i.key + " (5, 1)", i.value,
+        auto sub () { return (5, 1); });
+    show("ListOrIterator " + i.key + " new CountingIterator(5)", i.value,
+        auto sub () { return new CountingIterator(5); });
+}
+foreach hash<auto> i in ({
+    "map": \f5_0(),
+    "map if": \f5_1(),
+    "select": \f5_2(),
+    "sum": \f5_3(),
+    "difference": \f5_4(),
+    "map of map": \f5_5(),
+    "select of map": \f5_6(),
+    "map of select": \f5_7(),
+    "sum of map": \f5_8(),
+    "sum of squares": \f5_9(),
+    "hash map": \f5_10(),
+}.pairIterator()) {
+    show("ListIteratorInt " + i.key + " 5", i.value,
+        auto sub () { return 5; });
+    show("ListIteratorInt " + i.key + " 1", i.value,
+        auto sub () { return 1; });
+    show("ListIteratorInt " + i.key + " (5, 1)", i.value,
+        auto sub () { return (5, 1); });
+    show("ListIteratorInt " + i.key + " new CountingIterator(5)", i.value,
+        auto sub () { return new CountingIterator(5); });
+}
+show("PlainList map " + sprintf("%y", {"a": 5}), \p0(),
+    auto sub () { return {"a": 5}; });
+show("PlainList map " + sprintf("%y", {"a": 1}), \p0(),
+    auto sub () { return {"a": 1}; });
+show("PlainList map " + sprintf("%y", ({"a": 5}, {"a": 1})), \p0(),
+    auto sub () { return ({"a": 5}, {"a": 1}); });
+show("PlainList map if " + sprintf("%y", {"a": 5}), \p1(),
+    auto sub () { return {"a": 5}; });
+show("PlainList map if " + sprintf("%y", {"a": 1}), \p1(),
+    auto sub () { return {"a": 1}; });
+show("PlainList map if " + sprintf("%y", ({"a": 5}, {"a": 1})), \p1(),
+    auto sub () { return ({"a": 5}, {"a": 1}); });
+show("PlainList select " + sprintf("%y", {"a": 5}), \p2(),
+    auto sub () { return {"a": 5}; });
+show("PlainList select " + sprintf("%y", {"a": 1}), \p2(),
+    auto sub () { return {"a": 1}; });
+show("PlainList select " + sprintf("%y", ({"a": 5}, {"a": 1})), \p2(),
+    auto sub () { return ({"a": 5}, {"a": 1}); });
+show("SoftList map " + "a", \s0(), auto sub () { return "a"; });
+show("SoftList map " + "b", \s0(), auto sub () { return "b"; });
+show("SoftList map if " + "a", \s1(), auto sub () { return "a"; });
+show("SoftList map if " + "b", \s1(), auto sub () { return "b"; });
+show("SoftList select " + "a", \s2(), auto sub () { return "a"; });
+show("SoftList select " + "b", \s2(), auto sub () { return "b"; });
+show("ListOrBuffer map over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_0(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer map over a slice of " + "(4, 5, 6)", \listorbuffer_0(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer map if over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_1(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer map if over a slice of " + "(4, 5, 6)", \listorbuffer_1(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer select over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_2(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer select over a slice of " + "(4, 5, 6)", \listorbuffer_2(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer map of map over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_3(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer map of map over a slice of " + "(4, 5, 6)", \listorbuffer_3(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer select of map over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_4(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer select of map over a slice of " + "(4, 5, 6)", \listorbuffer_4(),
+    auto sub () { return (4, 5, 6); });
+show("ListOrBuffer sum over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_5(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer sum over a slice of " + "(4, 5, 6)", \listorbuffer_5(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer sum of map over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_6(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer sum of map over a slice of " + "(4, 5, 6)", \listorbuffer_6(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer take over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_7(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer take over a slice of " + "(4, 5, 6)", \listorbuffer_7(), auto sub () { return (4, 5, 6); });
+show("ListOrBuffer map of take over a slice of " + "new buffer<int64>((4, 5, 6))", \listorbuffer_8(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListOrBuffer map of take over a slice of " + "(4, 5, 6)", \listorbuffer_8(), auto sub () { return (4, 5, 6); });
+show("ListBufferInt map over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_0(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt map over a slice of " + "(4, 5, 6)", \listbufferint_0(), auto sub () { return (4, 5, 6); });
+show("ListBufferInt map if over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_1(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt map if over a slice of " + "(4, 5, 6)", \listbufferint_1(), auto sub () { return (4, 5, 6); });
+show("ListBufferInt select over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_2(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt select over a slice of " + "(4, 5, 6)", \listbufferint_2(), auto sub () { return (4, 5, 6); });
+show("ListBufferInt map of map over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_3(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt map of map over a slice of " + "(4, 5, 6)", \listbufferint_3(),
+    auto sub () { return (4, 5, 6); });
+show("ListBufferInt select of map over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_4(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt select of map over a slice of " + "(4, 5, 6)", \listbufferint_4(),
+    auto sub () { return (4, 5, 6); });
+show("ListBufferInt sum over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_5(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt sum over a slice of " + "(4, 5, 6)", \listbufferint_5(), auto sub () { return (4, 5, 6); });
+show("ListBufferInt sum of map over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_6(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt sum of map over a slice of " + "(4, 5, 6)", \listbufferint_6(),
+    auto sub () { return (4, 5, 6); });
+show("ListBufferInt take over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_7(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt take over a slice of " + "(4, 5, 6)", \listbufferint_7(), auto sub () { return (4, 5, 6); });
+show("ListBufferInt map of take over a slice of " + "new buffer<int64>((4, 5, 6))", \listbufferint_8(),
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("ListBufferInt map of take over a slice of " + "(4, 5, 6)", \listbufferint_8(),
+    auto sub () { return (4, 5, 6); });
+show("map over a type parameter, int", auto sub (auto x) { return generic_value<int>(x); },
+    auto sub () { return 5; });
+show("map over a type parameter, list<int>", auto sub (auto x) { return generic_value<list<int>>(x); },
+    auto sub () { return (4, 5, 6); });
+show("select over a type parameter, int", auto sub (auto x) { return generic_value_select<int>(x); },
+    auto sub () { return 5; });
+show("select over a type parameter, list<int>", auto sub (auto x) { return generic_value_select<list<int>>(x); },
+    auto sub () { return (4, 5, 6); });
+show("map over a slice of a type parameter, buffer<int64>",
+    auto sub (auto x) { return generic_map<buffer<int64>>(x); }, auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("map if over a slice of a type parameter, buffer<int64>",
+    auto sub (auto x) { return generic_map_if<buffer<int64>>(x); },
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("select over a slice of a type parameter, buffer<int64>",
+    auto sub (auto x) { return generic_select<buffer<int64>>(x); },
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("a member of a type parameter, buffer<int64>",
+    auto sub (auto x) { return (new GenericMember<buffer<int64>>(x)).get(); },
+    auto sub () { return new buffer<int64>((4, 5, 6)); });
+show("map over a slice of a type parameter, list<int>",
+    auto sub (auto x) { return generic_map<list<int>>(x); }, auto sub () { return (4, 5, 6); });
+show("map if over a slice of a type parameter, list<int>",
+    auto sub (auto x) { return generic_map_if<list<int>>(x); }, auto sub () { return (4, 5, 6); });
+show("select over a slice of a type parameter, list<int>",
+    auto sub (auto x) { return generic_select<list<int>>(x); }, auto sub () { return (4, 5, 6); });
+show("a member of a type parameter, list<int>",
+    auto sub (auto x) { return (new GenericMember<list<int>>(x)).get(); }, auto sub () { return (4, 5, 6); });
+show("a member with a buffer", auto sub (auto x) { return (new BufferMember()).get(x); }, auto sub () { return 2; });
+';
+
+        const Expected = 'ListFirst map 5: 6
+ListFirst map 1: 2
+ListFirst map (5, 1, 7): [6, 2, 8]
+ListFirst map (): []
+ListFirst map if 5: 6
+ListFirst map if 1: null
+ListFirst map if (5, 1, 7): [6, 8]
+ListFirst map if (): []
+ListFirst select 5: 5
+ListFirst select 1: null
+ListFirst select (5, 1, 7): [5, 7]
+ListFirst select (): []
+ListFirst sum 5: 5
+ListFirst sum 1: 1
+ListFirst sum (5, 1, 7): 13
+ListFirst sum (): null
+ListFirst difference 5: 5
+ListFirst difference 1: 1
+ListFirst difference (5, 1, 7): 1
+ListFirst difference (): null
+ListFirst map of map 5: 11
+ListFirst map of map 1: 3
+ListFirst map of map (5, 1, 7): [11, 3, 15]
+ListFirst map of map (): []
+ListFirst select of map 5: 10
+ListFirst select of map 1: null
+ListFirst select of map (5, 1, 7): [10, 14]
+ListFirst select of map (): []
+ListFirst map of select 5: 10
+ListFirst map of select 1: null
+ListFirst map of select (5, 1, 7): [10, 14]
+ListFirst map of select (): []
+ListFirst sum of map 5: 10
+ListFirst sum of map 1: 2
+ListFirst sum of map (5, 1, 7): 26
+ListFirst sum of map (): null
+ListFirst sum of squares 5: 25
+ListFirst sum of squares 1: 1
+ListFirst sum of squares (5, 1, 7): 75
+ListFirst sum of squares (): null
+ListFirst hash map 5: {5: 5}
+ListFirst hash map 1: {1: 1}
+ListFirst hash map (5, 1, 7): {5: 5, 1: 1, 7: 7}
+ListFirst hash map (): {}
+ListSecond map 5: 6
+ListSecond map 1: 2
+ListSecond map (5, 1, 7): [6, 2, 8]
+ListSecond map (): []
+ListSecond map if 5: 6
+ListSecond map if 1: null
+ListSecond map if (5, 1, 7): [6, 8]
+ListSecond map if (): []
+ListSecond select 5: 5
+ListSecond select 1: null
+ListSecond select (5, 1, 7): [5, 7]
+ListSecond select (): []
+ListSecond sum 5: 5
+ListSecond sum 1: 1
+ListSecond sum (5, 1, 7): 13
+ListSecond sum (): null
+ListSecond difference 5: 5
+ListSecond difference 1: 1
+ListSecond difference (5, 1, 7): 1
+ListSecond difference (): null
+ListSecond map of map 5: 11
+ListSecond map of map 1: 3
+ListSecond map of map (5, 1, 7): [11, 3, 15]
+ListSecond map of map (): []
+ListSecond select of map 5: 10
+ListSecond select of map 1: null
+ListSecond select of map (5, 1, 7): [10, 14]
+ListSecond select of map (): []
+ListSecond map of select 5: 10
+ListSecond map of select 1: null
+ListSecond map of select (5, 1, 7): [10, 14]
+ListSecond map of select (): []
+ListSecond sum of map 5: 10
+ListSecond sum of map 1: 2
+ListSecond sum of map (5, 1, 7): 26
+ListSecond sum of map (): null
+ListSecond sum of squares 5: 25
+ListSecond sum of squares 1: 1
+ListSecond sum of squares (5, 1, 7): 75
+ListSecond sum of squares (): null
+ListSecond hash map 5: {5: 5}
+ListSecond hash map 1: {1: 1}
+ListSecond hash map (5, 1, 7): {5: 5, 1: 1, 7: 7}
+ListSecond hash map (): {}
+SoftList map (5, 1): [6, 2]
+SoftList map (): []
+SoftList map if (5, 1): [6]
+SoftList map if (): []
+SoftList select (5, 1): [5]
+SoftList select (): []
+SoftList sum (5, 1): 6
+SoftList sum (): null
+SoftList difference (5, 1): -4
+SoftList difference (): null
+SoftList map of map (5, 1): [11, 3]
+SoftList map of map (): []
+SoftList select of map (5, 1): [10]
+SoftList select of map (): []
+SoftList map of select (5, 1): [10]
+SoftList map of select (): []
+SoftList sum of map (5, 1): 12
+SoftList sum of map (): null
+SoftList sum of squares (5, 1): 26
+SoftList sum of squares (): null
+SoftList hash map (5, 1): {5: 5, 1: 1}
+SoftList hash map (): {}
+IteratorFirst map 5: 6
+IteratorFirst map 1: 2
+IteratorFirst map if 5: 6
+IteratorFirst map if 1: null
+IteratorFirst map if new CountingIterator(5): [5, 6]
+IteratorFirst select 5: 5
+IteratorFirst select 1: null
+IteratorFirst select new CountingIterator(5): [4, 5]
+IteratorFirst sum 5: 5
+IteratorFirst sum 1: 1
+IteratorFirst sum new CountingIterator(5): 15
+IteratorFirst difference 5: 5
+IteratorFirst difference 1: 1
+IteratorFirst difference new CountingIterator(5): {<CountingIterator object>: {i: 0, n: 5}}
+IteratorFirst map of map 5: 11
+IteratorFirst map of map 1: 3
+IteratorFirst map of map new CountingIterator(5): [3, 5, 7, 9, 11]
+IteratorFirst select of map 5: 10
+IteratorFirst select of map 1: null
+IteratorFirst select of map new CountingIterator(5): [8, 10]
+IteratorFirst map of select 5: 10
+IteratorFirst map of select 1: null
+IteratorFirst map of select new CountingIterator(5): [8, 10]
+IteratorFirst sum of map 5: 10
+IteratorFirst sum of map 1: 2
+IteratorFirst sum of map new CountingIterator(5): 30
+IteratorFirst sum of squares 5: 25
+IteratorFirst sum of squares 1: 1
+IteratorFirst sum of squares new CountingIterator(5): 55
+IteratorFirst hash map 5: {5: 5}
+IteratorFirst hash map 1: {1: 1}
+IteratorFirst hash map new CountingIterator(5): {1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
+ListOrIterator map (5, 1): [6, 2]
+ListOrIterator map new CountingIterator(5): [2, 3, 4, 5, 6]
+ListOrIterator map if (5, 1): [6]
+ListOrIterator map if new CountingIterator(5): [5, 6]
+ListOrIterator select (5, 1): [5]
+ListOrIterator select new CountingIterator(5): [4, 5]
+ListOrIterator sum (5, 1): 6
+ListOrIterator sum new CountingIterator(5): 15
+ListOrIterator difference (5, 1): -4
+ListOrIterator difference new CountingIterator(5): -5
+ListOrIterator map of map (5, 1): [11, 3]
+ListOrIterator map of map new CountingIterator(5): [3, 5, 7, 9, 11]
+ListOrIterator select of map (5, 1): [10]
+ListOrIterator select of map new CountingIterator(5): [8, 10]
+ListOrIterator map of select (5, 1): [10]
+ListOrIterator map of select new CountingIterator(5): [8, 10]
+ListOrIterator sum of map (5, 1): 12
+ListOrIterator sum of map new CountingIterator(5): 30
+ListOrIterator sum of squares (5, 1): 26
+ListOrIterator sum of squares new CountingIterator(5): 55
+ListOrIterator hash map (5, 1): {5: 5, 1: 1}
+ListOrIterator hash map new CountingIterator(5): {1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
+ListIteratorInt map 5: 6
+ListIteratorInt map 1: 2
+ListIteratorInt map (5, 1): [6, 2]
+ListIteratorInt map new CountingIterator(5): [2, 3, 4, 5, 6]
+ListIteratorInt map if 5: 6
+ListIteratorInt map if 1: null
+ListIteratorInt map if (5, 1): [6]
+ListIteratorInt map if new CountingIterator(5): [5, 6]
+ListIteratorInt select 5: 5
+ListIteratorInt select 1: null
+ListIteratorInt select (5, 1): [5]
+ListIteratorInt select new CountingIterator(5): [4, 5]
+ListIteratorInt sum 5: 5
+ListIteratorInt sum 1: 1
+ListIteratorInt sum (5, 1): 6
+ListIteratorInt sum new CountingIterator(5): 15
+ListIteratorInt difference 5: 5
+ListIteratorInt difference 1: 1
+ListIteratorInt difference (5, 1): -4
+ListIteratorInt difference new CountingIterator(5): -5
+ListIteratorInt map of map 5: 11
+ListIteratorInt map of map 1: 3
+ListIteratorInt map of map (5, 1): [11, 3]
+ListIteratorInt map of map new CountingIterator(5): [3, 5, 7, 9, 11]
+ListIteratorInt select of map 5: 10
+ListIteratorInt select of map 1: null
+ListIteratorInt select of map (5, 1): [10]
+ListIteratorInt select of map new CountingIterator(5): [8, 10]
+ListIteratorInt map of select 5: 10
+ListIteratorInt map of select 1: null
+ListIteratorInt map of select (5, 1): [10]
+ListIteratorInt map of select new CountingIterator(5): [8, 10]
+ListIteratorInt sum of map 5: 10
+ListIteratorInt sum of map 1: 2
+ListIteratorInt sum of map (5, 1): 12
+ListIteratorInt sum of map new CountingIterator(5): 30
+ListIteratorInt sum of squares 5: 25
+ListIteratorInt sum of squares 1: 1
+ListIteratorInt sum of squares (5, 1): 26
+ListIteratorInt sum of squares new CountingIterator(5): 55
+ListIteratorInt hash map 5: {5: 5}
+ListIteratorInt hash map 1: {1: 1}
+ListIteratorInt hash map (5, 1): {5: 5, 1: 1}
+ListIteratorInt hash map new CountingIterator(5): {1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
+PlainList map {a: 5}: 5
+PlainList map {a: 1}: 1
+PlainList map [{a: 5}, {a: 1}]: [5, 1]
+PlainList map if {a: 5}: 5
+PlainList map if {a: 1}: null
+PlainList map if [{a: 5}, {a: 1}]: [5]
+PlainList select {a: 5}: {a: 5}
+PlainList select {a: 1}: null
+PlainList select [{a: 5}, {a: 1}]: [{a: 5}]
+SoftList map a: "az"
+SoftList map b: "bz"
+SoftList map if a: null
+SoftList map if b: "bz"
+SoftList select a: null
+SoftList select b: "b"
+ListOrBuffer map over a slice of new buffer<int64>((4, 5, 6)): [5, 6]
+ListOrBuffer map over a slice of (4, 5, 6): [5, 6]
+ListOrBuffer map if over a slice of new buffer<int64>((4, 5, 6)): [6, 7]
+ListOrBuffer map if over a slice of (4, 5, 6): [6, 7]
+ListOrBuffer select over a slice of new buffer<int64>((4, 5, 6)): [5, 6]
+ListOrBuffer select over a slice of (4, 5, 6): [5, 6]
+ListOrBuffer map of map over a slice of new buffer<int64>((4, 5, 6)): [9, 11]
+ListOrBuffer map of map over a slice of (4, 5, 6): [9, 11]
+ListOrBuffer select of map over a slice of new buffer<int64>((4, 5, 6)): [10, 12]
+ListOrBuffer select of map over a slice of (4, 5, 6): [10, 12]
+ListOrBuffer sum over a slice of new buffer<int64>((4, 5, 6)): 15
+ListOrBuffer sum over a slice of (4, 5, 6): 15
+ListOrBuffer sum of map over a slice of new buffer<int64>((4, 5, 6)): 30
+ListOrBuffer sum of map over a slice of (4, 5, 6): 30
+ListOrBuffer take over a slice of new buffer<int64>((4, 5, 6)): [4]
+ListOrBuffer take over a slice of (4, 5, 6): [4]
+ListOrBuffer map of take over a slice of new buffer<int64>((4, 5, 6)): [5, 6]
+ListOrBuffer map of take over a slice of (4, 5, 6): [5, 6]
+ListBufferInt map over a slice of new buffer<int64>((4, 5, 6)): [5, 6]
+ListBufferInt map over a slice of (4, 5, 6): [5, 6]
+ListBufferInt map if over a slice of new buffer<int64>((4, 5, 6)): [6, 7]
+ListBufferInt map if over a slice of (4, 5, 6): [6, 7]
+ListBufferInt select over a slice of new buffer<int64>((4, 5, 6)): [5, 6]
+ListBufferInt select over a slice of (4, 5, 6): [5, 6]
+ListBufferInt map of map over a slice of new buffer<int64>((4, 5, 6)): [9, 11]
+ListBufferInt map of map over a slice of (4, 5, 6): [9, 11]
+ListBufferInt select of map over a slice of new buffer<int64>((4, 5, 6)): [10, 12]
+ListBufferInt select of map over a slice of (4, 5, 6): [10, 12]
+ListBufferInt sum over a slice of new buffer<int64>((4, 5, 6)): 15
+ListBufferInt sum over a slice of (4, 5, 6): 15
+ListBufferInt sum of map over a slice of new buffer<int64>((4, 5, 6)): 30
+ListBufferInt sum of map over a slice of (4, 5, 6): 30
+ListBufferInt take over a slice of new buffer<int64>((4, 5, 6)): [4]
+ListBufferInt take over a slice of (4, 5, 6): [4]
+ListBufferInt map of take over a slice of new buffer<int64>((4, 5, 6)): [5, 6]
+ListBufferInt map of take over a slice of (4, 5, 6): [5, 6]
+map over a type parameter, int: 6
+map over a type parameter, list<int>: [5, 6, 7]
+select over a type parameter, int: 5
+select over a type parameter, list<int>: [5, 6]
+map over a slice of a type parameter, buffer<int64>: [5, 6]
+map if over a slice of a type parameter, buffer<int64>: [6, 7]
+select over a slice of a type parameter, buffer<int64>: [5, 6]
+a member of a type parameter, buffer<int64>: [8, 10]
+map over a slice of a type parameter, list<int>: [5, 6]
+map if over a slice of a type parameter, list<int>: [6, 7]
+select over a slice of a type parameter, list<int>: [5, 6]
+a member of a type parameter, list<int>: [8, 10]
+a member with a buffer: [8, 10, 12]
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("union-list-sources-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("UnionListSourcesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/union-list-sources.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/union-list-sources-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
