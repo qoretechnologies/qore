@@ -57308,12 +57308,15 @@ static QoreValue f_dbg_quic_wait_idle(const QoreListNode* params, RuntimeConfig&
     return dbg_quic_wait_until([&session]() { return session->isSendIdle(); }, static_cast<int>(timeout_ms));
 }
 
+// an anonymous namespace, so that the library does not export the std::vector functions for this type
+namespace {
 //! a cancel or a release of a stream of a client's QUIC session
 struct DbgQuicClientStreamCall {
     const char* call;
     int64_t session_id;
     int64_t stream_id;
 };
+}
 
 // a leaf lock: it is taken with the lock of a session held
 static QoreNeverDestroyed<std::mutex> dbg_quic_client_stream_calls_m;
