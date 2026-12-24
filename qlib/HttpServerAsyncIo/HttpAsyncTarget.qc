@@ -256,6 +256,41 @@ public class HttpAsyncTarget {
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
     }
 
+    #! Returns @ref True "True" if the body of the request can be collected before the request is dispatched
+    /** Called for an HTTP/2 or HTTP/3 request whose body has not arrived with its headers.  If this method returns
+        @ref True "True", the request is prepared and dispatched when its body is complete, when enough of it has arrived,
+        or when it does not arrive in time, so that a slow client holds no handler thread.  The \c deferred_body key of
+        the header information then has the body collected so far, which the target must take before it reads the rest.
+
+        The default implementation returns @ref False "False": the request is dispatched with its headers.
+
+        @warning This callback must be fast and non-blocking because it runs on an async callback dispatcher
+        worker.
+
+        @param info connection and request information
+
+        @since HttpServerAsyncIo 1.4
+    */
+    bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
+        return False;
+    }
+
+    #! Called when the stream or the connection of a request ended before a handler thread had the request
+    /** Only for a request for which @ref canDeferRequestBody() returned @ref True "True": onHttpRequest() is not called
+        for it, also if its body is complete, as nobody waits for its answer.  If the request was prepared,
+        @ref cancelPreparedHttpRequest() is called as well.  The default implementation does nothing.
+
+        @warning This callback must be fast and non-blocking because it runs on an async callback dispatcher
+        worker.
+
+        @param info connection and request information
+        @param error a hash with the keys \c err and \c desc
+
+        @since HttpServerAsyncIo 1.4
+    */
+    requestBodyAborted(hash<HttpConnectionInfo> info, hash<auto> error) {
+    }
+
     #! Saves per-thread dispatch state before invoking user code on a handler-pool thread
     /** Called by @ref HttpAsyncSocketIoController on a handler-pool thread immediately
         before invoking any user-code callback (\c onHttpRequest(),

@@ -204,6 +204,11 @@ public:
             || peer_closed_streams.find(stream_id) != peer_closed_streams.end();
     }
 
+    //! Returns true if no more data of the given stream can arrive: the peer has ended or reset it
+    DLLLOCAL bool isStreamBodyReceived(int32_t stream_id) const {
+        return !sock || qore_socket_object_private(sock).isHttp2StreamBodyReceived(stream_id);
+    }
+
     //! Returns true if an error occurred
     DLLLOCAL bool hasError() const {
         AutoLocker al(op_lock);

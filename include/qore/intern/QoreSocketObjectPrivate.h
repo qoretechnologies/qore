@@ -307,6 +307,11 @@ public:
     //! Internal async-poll helper for HTTP/2 stream closed checks.
     DLLLOCAL bool isHttp2StreamClosedForAsyncPoll(int32_t stream_id) const;
 
+    //! Returns true if the client has ended the HTTP/2 stream, or if there is no such stream; called on any thread
+    /** Reads the state of the session under its lock, which is never held during I/O: no operation is run for it
+    */
+    DLLLOCAL bool isHttp2StreamBodyReceived(int32_t stream_id) const;
+
     //! Internal async-poll helper for HTTP/2 remote stream closed checks.
     DLLLOCAL bool isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const;
 

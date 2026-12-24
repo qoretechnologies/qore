@@ -2034,7 +2034,9 @@ public hashdecl HttpListenerOptionInfo {
     #! The time in which the whole body of a request must arrive; 0 means no limit
     /** It applies to the same bodies as @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
         "request_body_min_rate" and counts from the start of the read; the time that the handler works after it is not
-        counted.  A value applies to every such body.  Without a value, the time depends on the request:
+        counted, nor is the time that an HTTP/2 or HTTP/3 request waits for a handler thread and its authentication
+        when a part of its body has been read.  A value applies to every such body.  Without a value, the time depends
+        on the request:
         |!Request|!Time
         |HTTP/1.x, a body of at most 1 MiB with a \c Content-Length|10 minutes
         |HTTP/1.x, another body, with a login|10 minutes
@@ -2043,8 +2045,9 @@ public hashdecl HttpListenerOptionInfo {
         |HTTP/2 and HTTP/3, without a login|10 minutes
 
         A request has a login if its authentication set the \c user key of the request context (see
-        @ref httpserverutil_request_context).  A server that accepts large bodies from slow clients without a login must
-        set this option, or read them as a stream.
+        @ref httpserverutil_request_context).  The authentication of an HTTP/2 or HTTP/3 request whose body arrives slowly
+        runs when 1 MiB of the body is there, or at the end of the time without a login.  A server that accepts large
+        bodies from slow clients without a login must set this option, or read them as a stream.
 
         @since HttpServerUtil 1.17
     */
@@ -3748,6 +3751,15 @@ public class HttpListenerInterface inherits AbstractLogger {
     */
     date getRequestBodyMinRateWindow() {
         return DefaultRequestBodyMinRateWindow;
+    }
+
+    #! Returns the maximum size of a request body that the server reads into memory
+    /** @return the maximum body size in bytes; 0 means unlimited; this method returns 0
+
+        @since HttpServerUtil 1.17
+    */
+    int getMaxRequestBodySize() {
+        return 0;
     }
 
     #! Returns the time in milliseconds in which the whole body of a request must arrive; 0 means no limit
@@ -7342,6 +7354,8 @@ public class RequestBodyBound {
         #! the start of the read and of the current block on the monotonic clock in milliseconds
         int start;
         int block_start;
+        #! the time at which pause() stopped the clock, until resume()
+        *int paused;
         #! the bytes of the current block
         int received = 0;
     }
@@ -7404,7 +7418,7 @@ public class RequestBodyBound {
     /** At least one millisecond, so that data that arrived while the thread did not run is still taken
     */
     int getWait() {
-        int t = RequestBodyBound::now();
+        int t = time();
         int wait = min(read_timeout, block_start + window - t);
         if (total) {
             wait = min(wait, start + total - t);
@@ -7416,7 +7430,7 @@ public class RequestBodyBound {
     /** @throw HTTP-REQUEST-BODY-TIMEOUT the time for the whole body, or for a block, is over
     */
     add(int size) {
-        int t = RequestBodyBound::now();
+        int t = time();
         received += size;
         if (total && t - start > total) {
             timedOut();
@@ -7433,11 +7447,31 @@ public class RequestBodyBound {
         }
     }
 
+    #! Stops the clock while the client waits for the server
+    pause() {
+        paused = time();
+    }
+
+    #! Continues after pause(): the time since then is not charged to the client
+    resume() {
+        if (exists paused) {
+            int t = RequestBodyBound::now() - paused;
+            start += t;
+            block_start += t;
+            remove paused;
+        }
+    }
+
+    #! Sets the time for the whole body, which can depend on the login of the request
+    setTotal(*int total) {
+        self.total = total ?? 0;
+    }
+
     #! Raises the exception for a body that did not arrive in time
     /** @throw HTTP-REQUEST-BODY-TIMEOUT always
     */
     timedOut() {
-        if (total && RequestBodyBound::now() - start >= total) {
+        if (total && time() - start >= total) {
             throw "HTTP-REQUEST-BODY-TIMEOUT", sprintf("Request Timeout: the request body did not arrive within %d ms "
                 "(listener option \"request_body_timeout\")", total);
         }
@@ -7450,8 +7484,241 @@ public class RequestBodyBound {
             window);
     }
 
+    #! Returns the time that counts for the client
+    private int time() {
+        return paused ?? RequestBodyBound::now();
+    }
+
     private static int now() {
         return clock_get_monotonic_us() / 1000;
+    }
+}
+
+#! The most bytes of a request body that are collected before a thread handles the request
+public const DeferredRequestBodySize = 1024 * 1024;
+
+#! The body of an HTTP/2 or HTTP/3 request that is collected before a thread handles the request
+/** The request is dispatched once, by the call that returns True: when the body is complete or has ended with an error,
+    when enough of it is there, or when it is late; the thread that handles the request then takes what was collected and
+    reads the rest itself.  So a client that sends its body slowly, or not at all, holds no thread meanwhile.
+*/
+public class DeferredRequestBody {
+    private:internal {
+        Mutex lck();
+        #! the part of the body that was collected
+        binary body = binary();
+        #! the time limits of the body
+        RequestBodyBound bound;
+        #! the request is dispatched when this much of the body is there
+        int enough = DeferredRequestBodySize;
+        #! True once the request has been dispatched
+        bool dispatched = False;
+        #! True once a thread has the request, or nobody needs the body any more: see settle()
+        bool settled = False;
+        #! True if the whole body was collected
+        bool complete = False;
+        #! True if the body did not arrive in time
+        bool late = False;
+        #! the error that the body ended with
+        *hash<auto> error;
+
+        #! the most classes that handlerDecides() keeps its decision for; the cache is emptied when it is full
+        const MaxDecisionClasses = 4096;
+
+        #! the decisions of handlerDecides() by class ID (class IDs are never reused in a process)
+        static hash<string, bool> decision_classes;
+    }
+
+    constructor(HttpListenerInterface listener) {
+        # the login of the request is not known yet: see getBound()
+        bound = new RequestBodyBound(RequestBodyBound::getLimits(listener, True, False),
+            get_duration_milliseconds(ReadTimeout));
+        # a body that is too large is refused as soon as it is
+        int max_size = listener.getMaxRequestBodySize();
+        if (max_size > 0 && max_size < enough) {
+            enough = max_size + 1;
+        }
+    }
+
+    #! Returns True if the handler decides for each request whether it reads the body itself
+    /** This is so if another class of the handler's hierarchy than AbstractHttpRequestHandler declares a method
+        wantsBodyStreaming(); the method of AbstractHttpRequestHandler returns False for each request.  Also True if the
+        hierarchy cannot be read
+    */
+    static bool handlerDecides(AbstractHttpRequestHandler handler) {
+%ifdef NO_REFLECTION
+        return True;
+%else
+        try {
+            Reflection::Class cls = Reflection::Class::getClass(handler);
+            string key = cls.getId().toString();
+            *bool rv = decision_classes{key};
+            if (exists rv) {
+                return rv;
+            }
+            int declaring = 0;
+            foreach Reflection::Class c in (cls.getClassHierarchy()) {
+                foreach Reflection::AbstractMethod m in (c.getMethods()) {
+                    if (m.getName() == "wantsBodyStreaming") {
+                        ++declaring;
+                        break;
+                    }
+                }
+            }
+            rv = declaring != 1;
+            if (decision_classes.size() >= MaxDecisionClasses) {
+                decision_classes = {};
+            }
+            decision_classes{key} = rv;
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+%endif
+    }
+
+    #! Returns the time to wait for the next data in milliseconds
+    int getWait() {
+        AutoLock al(lck);
+        return bound.getWait();
+    }
+
+    #! Returns True if the request has been dispatched
+    bool isDispatched() {
+        AutoLock al(lck);
+        return dispatched;
+    }
+
+    #! Adds a part of the body; returns True if the request is to be dispatched by the caller
+    /** @param part the part
+        @param room False if the connection has no more room for the bodies of its requests
+    */
+    bool add(binary part, bool room = True) {
+        AutoLock al(lck);
+        # a part that comes after the dispatch belongs to the body all the same: the thread takes it
+        int size = body.size();
+        body += part;
+        if (body.size() != size + part.size()) {
+            error = {
+                "err": "HTTP-BODY-MEMORY-ERROR",
+                "desc": sprintf("the memory for a request body of %d bytes could not be allocated",
+                    size + part.size()),
+            };
+        } else {
+            try {
+                bound.add(part.size());
+            } catch (hash<ExceptionInfo> ex) {
+                late = True;
+            }
+        }
+        return (error || late || !room || body.size() >= enough) && dispatch();
+    }
+
+    #! Ends the body; returns True if the request is to be dispatched by the caller
+    /** @param error a hash with the keys \c err and \c desc if the body is not complete
+    */
+    bool end(*hash<auto> error) {
+        AutoLock al(lck);
+        if (error) {
+            self.error = error;
+        } else {
+            complete = True;
+        }
+        return dispatch();
+    }
+
+    #! Called when no data has arrived in the time of getWait(); returns True if the request is to be dispatched
+    bool timedOut() {
+        AutoLock al(lck);
+        if (!dispatched) {
+            late = True;
+        }
+        return dispatch();
+    }
+
+    #! Returns the error of a request whose client ended the stream or the connection before a thread had the request
+    *hash<auto> getAbortError() {
+        AutoLock al(lck);
+        return error.err == "HTTP-BODY-INCOMPLETE" || error.err == "QUIC-ERROR" ? error : NOTHING;
+    }
+
+    #! Takes the part of the body that was collected
+    binary takeBody() {
+        AutoLock al(lck);
+        return remove body;
+    }
+
+    #! Returns True if there is no more of the body to read
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body did not arrive in time
+        @throw HTTP-BODY-TOO-LARGE the I/O layer refused the rest of the body
+        @throw HTTP-BODY-INCOMPLETE the body ended before its end
+    */
+    bool hasEnded() {
+        AutoLock al(lck);
+        if (error) {
+            throw error.err, error.desc;
+        }
+        # a body that is late without a login can be in time with one: see getBound()
+        if (late && bound.getWait() <= 1) {
+            bound.timedOut();
+        }
+        return complete;
+    }
+
+    #! Returns the time limits for the rest of the body, whose clock goes on now
+    /** The clock stands from the dispatch until this call: the client is not charged for the time that the request waits
+        for a thread and for its login
+
+        @param limits the limits of the request, whose login is known now
+    */
+    RequestBodyBound getBound(hash<auto> limits) {
+        AutoLock al(lck);
+        bound.resume();
+        bound.setTotal(limits.total);
+        return bound;
+    }
+
+    #! Returns the queue that gives the rest of an HTTP/2 body
+    *Queue getQueue() {
+    }
+
+    #! Called by the thread that handles the request before it does so
+    /** @return False if the client has ended the stream or the connection: the request is not to be handled then
+    */
+    bool take() {
+        return True;
+    }
+
+    #! Called when the request has been handled or refused: what nobody has read of the body is discarded
+    release() {
+    }
+
+    #! Ends the time in which the request waits for a thread; returns True for the first call only
+    /** @param drop True if nobody needs the body
+        @param error the reason if the client is gone
+    */
+    private bool settle(bool drop, *hash<auto> error) {
+        AutoLock al(lck);
+        if (settled) {
+            return False;
+        }
+        settled = True;
+        if (drop) {
+            body = binary();
+        }
+        if (error) {
+            self.error = error;
+        }
+        return True;
+    }
+
+    #! Returns True for the first call; called with the lock held
+    private:internal bool dispatch() {
+        if (dispatched) {
+            return False;
+        }
+        bound.pause();
+        return dispatched = True;
     }
 }
 #! @endcond
@@ -8862,6 +9129,12 @@ public class AbstractHttpRequestHandler {
     /** When @ref True "True" and the request has \c body_streaming set in \c header_info, the handler is called
         immediately when headers arrive, before the request body has been fully received.  The handler reads
         body data incrementally using protocol-specific methods:
+
+        The method is called before the request is authenticated and before it has a thread: it must be fast and must not
+        block, and decides by the header of the request; the context has no login, no session token and no socket of the
+        request yet, and its \c id can be another one than when the request is handled.  The decision is made once,
+        before the body is received; the handler is looked up again when the request is dispatched, so if it was
+        replaced in between, a new handler that wants a stream gets the collected body.
 
         - <b>HTTP/3</b>: use @ref Qore::Socket::readQuicStreamDataBlock() with \c session_id and \c stream_id
           from \c cx."header-info".  The I/O thread drives the shared UDP socket; the handler waits on a

@@ -229,6 +229,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         addTestCase("HTTP/3: limits", \multiplexTest(), ("h3",));
         addTestCase("HTTP/2: other streams during a login", \loginTest(), ("h2",));
         addTestCase("HTTP/3: other streams during a login", \loginTest(), ("h3",));
+        addTestCase("HTTP/2 and HTTP/3: a login that takes longer than the time for a part", \slowLoginTest());
         addTestCase("HTTP/2: the parts of a body in a queue with a maximum", \loginTest(), ("h2", "body/login-queue"));
         addTestCase("HTTP/2: a length that is larger than the maximum", \h2LengthTest());
         set_return_value(main());
@@ -525,8 +526,9 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
 %endif
 
     loginTest(string protocol, string path = "body/login") {
+        # the time of the request includes the login, which lasts for hundreds of other requests
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "protocol": protocol, "accept_all_certs": True, "request_timeout": Guard, "connect_timeout": 10s,
+            "protocol": protocol, "accept_all_certs": True, "request_timeout": 5m, "connect_timeout": 10s,
         });
         on_exit delete mgr;
         string url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
@@ -556,19 +558,21 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             assertTrue(done.empty(), "the login has not ended");
 %ifdef QoreDebug
             if (protocol == "h2") {
-                # no more of the body than the window of a stream is taken before the login has ended
+                # no more of the body than the window of a stream is taken before the login has ended; the client gets
+                # credit again when half of the window has been taken, so that at least the other half arrives
                 int held;
-                for (int i = 0; i < 2000 && held < 1048576; ++i) {
+                for (int i = 0; i < 2000 && held < 524288; ++i) {
                     assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);
                     handler.calls.get(Guard);
                     held = heldBody();
                 }
-                assertEq(1048576, held, "one window is held");
-                for (int i = 0; i < 20; ++i) {
+                assertTrue(held >= 524288, "half of a window is held: " + held);
+                for (int i = 0; i < 200; ++i) {
                     mgr.request(url, "POST", "/body", NOTHING, "abc");
                     handler.calls.get(Guard);
                 }
-                assertEq(1048576, heldBody(), "no more is taken");
+                held = heldBody();
+                assertTrue(held <= 1048576, "no more than one window is taken: " + held);
             }
 %endif
         }
@@ -580,6 +584,47 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             assertTrue(largest > 0 && largest <= 65536, "the largest part: " + largest);
         } else {
             assertEq(path, handler.calls.get(Guard));
+        }
+    }
+
+    #! the client is not charged for the time that the server takes for the login
+    slowLoginTest() {
+        const list<string> Protocols = ("h2", "h3");
+        # 40000 bytes must arrive in at most twice the window; a frame, which has less, does not extend that time
+        const timeout Window = 2000;
+        string url = sprintf("https://127.0.0.1:%d", listen({"request_body_min_rate": 20000,
+            "request_body_min_rate_window": milliseconds(Window)}, True));
+        string data = strmul("x", 3000000);
+        Queue done();
+        {
+            handler.login_gate.inc();
+            on_exit handler.login_gate.dec();
+            foreach string protocol in (Protocols) {
+                string p = protocol;
+                background sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr(
+                            <HttpClientIo::HttpClientConnectionManagerOptions>{
+                        "protocol": p, "accept_all_certs": True, "request_timeout": 5m, "connect_timeout": 10s,
+                    });
+                    on_exit delete mgr;
+                    try {
+                        hash<auto> resp = mgr.request(url, "POST", "/body/login", NOTHING, data);
+                        done.push(p + ": " + resp.status_code + ": " + resp.body);
+                    } catch (hash<ExceptionInfo> ex) {
+                        done.push(p + ": " + ex.err + ": " + ex.desc);
+                    }
+                }();
+            }
+            foreach string protocol in (Protocols) {
+                assertEq("body/login", handler.logins.get(Guard));
+            }
+            # the time is what is tested here
+            usleep((Window * 2 + 500) * 1000);
+            assertTrue(done.empty(), "the logins have not ended");
+        }
+        assertEq((map $1 + ": 200: size 3000000", Protocols), sort((done.get(Guard), done.get(Guard))));
+        foreach string protocol in (Protocols) {
+            assertEq("body/login", handler.calls.get(Guard));
         }
     }
 
@@ -1089,14 +1134,23 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         assertTrue(r.ms >= 1400, "slow: " + r.ms);
         assertEq("body", handler.calls.get(Guard));
 
-        # refused at once, with the longest limits, also when the client goes on sending
+        # no handler: refused at once, with the longest limits, also when the client goes on sending
         url = sprintf("https://127.0.0.1:%d", listen(NOTHING, True));
-        foreach hash<auto> i in ({"/body/refused": 401, "/none": 501}.pairIterator()) {
-            foreach int parts in ((0, 1, 40)) {
-                r = stream(mgr, url, i.key, parts, strmul("x", 10000), 20ms, False);
-                assertEq(i.value, r.code, sprintf("%s: %d", i.key, parts));
-                assertTrue(r.ms < 10000);
-            }
+        foreach int parts in ((0, 1, 40)) {
+            r = stream(mgr, url, "/none", parts, strmul("x", 10000), 20ms, False);
+            assertEq(501, r.code, "no handler: " + parts);
+            assertTrue(r.ms < 10000);
+        }
+        # no login: refused when enough of the body is there...
+        r = stream(mgr, url, "/body/refused", 150, strmul("x", 10000), 5ms, False);
+        assertEq(401, r.code, "no login");
+        assertTrue(r.ms < 15000, "no login: " + r.ms);
+        # ...or when its time is over: no thread waits for it
+        string limited = sprintf("https://127.0.0.1:%d", listen(Limits, True));
+        foreach int parts in ((0, 1)) {
+            r = stream(mgr, limited, "/body/refused", parts, "x", 1ms, False);
+            assertEq(401, r.code, "no login: " + parts);
+            assertTrue(r.ms >= 400 && r.ms < 6000, sprintf("no login: %d: %d", parts, r.ms));
         }
         # the connection still serves requests
         assertEq(200, mgr.request(url, "POST", "/body", NOTHING, "abc").status_code);

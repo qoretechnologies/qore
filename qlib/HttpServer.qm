@@ -550,6 +550,14 @@ log("started listener on %s", lh.desc);
       @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate" and
       @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "request_body_timeout"); otherwise the request is
       answered with HTTP 408
+    - an HTTP/2 or HTTP/3 request takes a handler thread only when its body is complete, 1 MiB of it has arrived or it is
+      late, unless the handler reads the body itself (see
+      @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()"); a client that sends only
+      the header of such a request gets the answer of the authentication at the end of that time, or at once if it sends
+      \c "Expect: 100-continue"; such a request whose stream or connection ends before a thread has it is not handled,
+      also if its body is complete, and an error is logged.  The server collects at most 16 MiB for the requests of one
+      connection that wait for a thread, and dispatches further requests with what has arrived; there is no limit for
+      all connections together
     - a request with a \c Content-Length above the maximum size is answered with HTTP 413 also if the client waits for
       the answer before it sends the body
     - the rest of a chunked body that a handler left unread is read only if it is small (see
@@ -2364,11 +2372,11 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         that is incompatible with the inline path.
 
         @param hdr parsed HTTP headers
+        @param root_path set to the root path of the handler, if any
         @return the handler info if found, NOTHING otherwise
     */
-    *HandlerInfo findGlobalHandler(hash<auto> hdr) {
+    *HandlerInfo findGlobalHandler(hash<auto> hdr, *reference<string> root_path) {
         int score = 0;
-        string root_path;
         *HandlerInfo hi = handlers.findHandler(hdr, \score, False, \root_path);
         # the full path searches the dynamic handlers too, unless a permanent handler matched the path, and a dynamic
         # handler takes the request from a permanent one that matched less or from the default handler: a request that
@@ -2392,7 +2400,14 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             "submit": \HttpServer::startThreadFor(),
             "loan": \HttpServer::dispatchLoanCallsFor(),
             "own_credentials": \HttpServer::ownProgramCredentialsFor(),
+            "context": \HttpServer::setupRequestContextFor(),
         };
+    }
+
+    #! Adds what the server gives each request to the context of a request of the given listener
+    private:internal static setupRequestContextFor(HttpServer server, HttpListener listener,
+            reference<hash<auto>> cx, hash<auto> hdr) {
+        server.setupRequestContext(listener, \cx, hdr);
     }
 
     #! Returns @ref True if the handler of a request of the given server gets the \c Authorization field of its request by default; see ownProgramCredentials() (qore#9583)
@@ -8186,12 +8201,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 refuseRequestBody(listener, s, \cx, hdr, 413, etxt, is_multiplexed, \async_response_out);
                 return NOTHING;
             }
-            RequestBodyBound bound(RequestBodyBound::getLimits(listener, True, cx.user.val()), ReadTimeoutMs);
+            hash<auto> limits = RequestBodyBound::getLimits(listener, True, cx.user.val());
+            # the part of the body that was collected before this thread got the request
+            *DeferredRequestBody deferred = remove request_helper.deferred_body;
+            RequestBodyBound bound = deferred ? deferred.getBound(limits) : new RequestBodyBound(limits, ReadTimeoutMs);
+            if (deferred) {
+                body_data = deferred.takeBody();
+                hit_max_body = (max_body > 0 && body_data.size() > max_body);
+            }
             if (cx."header-info".http3) {
                 # HTTP/3: use QUIC stream data methods (CV-based; I/O thread stays active)
                 int session_id = cx."header-info".session_id;
                 try {
-                    while (True) {
+                    while (!hit_max_body && !(deferred && deferred.hasEnded())) {
                         *binary chunk = s.readQuicStreamDataBlock(session_id, sid, bound.getWait());
                         if (!chunk) {
                             break;
@@ -8233,16 +8255,30 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sprintf("body_streaming dispatch missing register_body_queue "
                             "closure for stream %d", sid);
                 }
-                Queue body_queue(-1);
-                register_body_queue(body_queue);
+                Queue body_queue;
+                if (deferred) {
+                    # registered already
+                    body_queue = deferred.getQueue();
+                } else {
+                    body_queue = new Queue(-1);
+                    register_body_queue(body_queue);
+                }
 
                 bool h2_complete = False;
-                while (True) {
+                while (!hit_max_body) {
                     auto chunk;
                     try {
+                        if (deferred && deferred.hasEnded()) {
+                            h2_complete = True;
+                            break;
+                        }
                         chunk = body_queue.get(bound.getWait());
                     } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "QUEUE-TIMEOUT") {
+                        if (ex.err == "QUEUE-TIMEOUT" || ex.err == "HTTP-REQUEST-BODY-TIMEOUT") {
+                            break;
+                        }
+                        if (ex.err == "HTTP-BODY-TOO-LARGE") {
+                            hit_max_body = True;
                             break;
                         }
                         rethrow;
@@ -8509,6 +8545,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # the socket of an HTTP/1.x request that the handler gets, if it gets one, is ended by the callers when this
         # method returns (on every path), as well as before the server answers the request (qore#7305)
         remove cx."response-sent";
+        # for the server only: no code of the handler gets it
+        request_helper.deferred_body = remove cx."header-info".deferred_body;
         # the listener object of the handlers (qore#6921), read once per request
         HttpServer::HttpListenerInterface hview = listener.getHandlerView();
         bool is_http2 = cx."header-info".http2 ?? False;
@@ -8938,7 +8976,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         s.setHttp2MaxRequestBodySize(max_body);
 
         # Check if handler wants body streaming (bidi) for HTTP/2 or HTTP/3
+        # (a handler that wants it gets the request with its headers: see canDeferRequestBody())
         bool want_streaming = cx."header-info".body_streaming
+            && !request_helper.deferred_body
             && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
 
         # an HTTP/1.x body with a Content-Length that a stream handler wants as a stream (qore#7308): decided
@@ -12284,6 +12324,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @since HttpServer 1.6
     */
     *AbstractHttpRequestHandler findHandlerForInlineCheck(hash<auto> hdr, *hash<auto> header_info) {
+        return findHandlerFromHead(hdr, header_info).obj;
+    }
+
+    #! Returns the information about the handler that findHandlerForInlineCheck() returns
+    private:internal *HandlerInfo findHandlerFromHead(hash<auto> hdr, *hash<auto> header_info) {
         # the full path rejects the HTTP/2 connection preface and unsupported methods before calling a handler
         if (!serv.acceptsHttpMethod(hdr.method)) {
             return;
@@ -12303,22 +12348,80 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
         hdr.path = path;
         setupRequestContentType(\hdr, header_info);
-        int score = 0;
         string root_path;
-        *HandlerInfo hi;
+        return findPermanentHandler(hdr, \root_path);
+    }
+
+    #! Returns the handler that the full path gives the request, if it is a permanent one that is known already
+    /** @param hdr the request header as the routing of the full path gets it
+        @param root_path set to the root path of the handler, if any
+    */
+    private:internal *HandlerInfo findPermanentHandler(hash<auto> hdr, reference<string> root_path) {
         if (hasHandlers()) {
-            hi = findHandler(hdr, \score, True, \root_path);
-            if (!hi) {
-                hi = defaultHandler;
+            int score = 0;
+            return findHandler(hdr, \score, True, \root_path) ?? defaultHandler;
+        }
+        # a listener that serves only its own handlers never serves those of the server (qore#7690)
+        return own_handlers_only ? NOTHING : serv.findGlobalHandler(hdr, \root_path);
+    }
+
+    #! Returns True if the body of an HTTP/2 or HTTP/3 request can be collected before the request is dispatched
+    /** Called by HttpServerNativeAsyncTarget::canDeferRequestBody().  A request that is answered without its body, or whose
+        handler reads the body itself, is dispatched with its headers
+
+        @since HttpServer 1.18
+    */
+    bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        # the client waits for the answer to its headers before it sends the body
+        if (http_get_field(info.hdr, "expect")) {
+            return False;
+        }
+        # a body that is too large is refused before it is read
+        if (*int content_length = http_parse_content_length(http_get_field(info.hdr, "content-length"))) {
+            int max_body = getMaxRequestBodySize();
+            if (max_body > 0 && content_length > max_body) {
+                return False;
             }
-        } else if (!own_handlers_only) {
-            # a listener that serves only its own handlers never serves those of the server (qore#7690)
-            hi = serv.findGlobalHandler(hdr);
         }
-        if (hi) {
-            return hi.obj;
+        *HandlerInfo hi = findHandlerFromHead(info.hdr, info.header_info);
+        if (!hi) {
+            return False;
         }
-        return NOTHING;
+        # the context is made only for a handler that uses it
+        if (!hi.decides_body) {
+            return True;
+        }
+        # the handler decides with the context and the header that it gets when the request is dispatched
+        hash<auto> cx;
+        hash<auto> hdr = setupQueuedRequest(\cx, getContextTemplate(info.cx.peer), info, info.sock);
+        if (cx."request-head-error" || hdr.path.contains(chr(0))) {
+            return False;
+        }
+        string root_path;
+        hi = findPermanentHandler(hdr, \root_path);
+        if (!hi) {
+            return False;
+        }
+        cx.handler_name = hi.name;
+        if (root_path) {
+            cx.root_path = root_path;
+        }
+        # the request has no socket of its own yet, and no response that it could send
+        cx."header-info" = HttpListener::getHandlerHeaderInfo(info.header_info) - "send_stream_data";
+        server_calls.context(serv, self, \cx, hdr);
+        return !http_handler_wants_body_streaming(hi.obj, hi.obj.handlerCodeIsRestricted(), cx, hdr);
+    }
+
+    #! Logs a request that is not handled, as its client did not send the whole body
+    /** Called by HttpServerNativeAsyncTarget::requestBodyAborted()
+
+        @since HttpServer 1.18
+    */
+    logAbortedRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
+        hash<auto> cx;
+        hash<auto> hdr = setupQueuedRequest(\cx, getContextTemplate(info.cx.peer), info, info.sock);
+        logErrorIntern("cid %d src %y: %s %s is not handled: %s: %s", cx.id, cx."peer-info".address_desc, hdr.method,
+            cx.masked_path, error.err, log_get_masked_exception_desc(error));
     }
 
     #! Answers a request on the async callback dispatcher worker if its handler answers it inline
@@ -18664,6 +18767,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("startPollRecvAvailableBinary");
     }
 
+    AbstractPollOperation<auto> startPollReadQuicStreamData(int session_id, int stream_id) {
+        refuse("startPollReadQuicStreamData");
+    }
+
     AbstractPollOperation<auto> startPollRecvBinary(int size) {
         refuse("startPollRecvBinary");
     }
@@ -19671,6 +19778,9 @@ class HandlerInfo {
         #! True if the server enters the frames of a request for the handler, decided when the handler is set from
         #! its class (see ServerFrameMarker::needsFrame(); qore#9323)
         bool tld_frame;
+        #! True if the handler decides for each request whether it reads the body itself, decided when the handler is
+        #! set from its class (see DeferredRequestBody::handlerDecides())
+        bool decides_body;
     }
 
     #! Creates the object from the parameters
@@ -19688,6 +19798,7 @@ class HandlerInfo {
         hosts_code = obj.hostsCode();
         # the class of the handler does not change: decided once; fails closed (qore#9323)
         tld_frame = ServerFrameMarker::needsFrame(obj);
+        decides_body = DeferredRequestBody::handlerDecides(obj);
         path = info.path;
         isregex = info.isregex;
         if (isregex && path) {
@@ -20112,6 +20223,26 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
             return NOTHING;
         }
         return cast<HttpListener>(info.listener).tryInlineRequest(info.sock, info.cx, info.hdr, info.header_info);
+    }
+
+    #! Returns True if the body of the request can be collected before the request is dispatched
+    /** @param info connection and request information
+
+        @since HttpServer 1.18
+    */
+    bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return inlineHeadValid(info.hdr, info.header_info)
+            && cast<HttpListener>(info.listener).canDeferRequestBody(info);
+    }
+
+    #! Called when the client ended a request before the end of its body: the request is not handled
+    /** @param info connection and request information
+        @param error a hash with the keys \c err and \c desc
+
+        @since HttpServer 1.18
+    */
+    requestBodyAborted(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
+        cast<HttpListener>(info.listener).logAbortedRequest(info, error);
     }
 
     #! Called when an HTTP request is ready (header fully parsed)
@@ -20996,6 +21127,9 @@ class RequestHelper {
 
         #! True if the handler of the current request gets the HTTP/1.x body as a reader (qore#7308)
         bool want_body_reader = False;
+
+        #! The body of an HTTP/2 or HTTP/3 request that was collected before its dispatch
+        *DeferredRequestBody deferred_body;
 
         #! Reports the end of the WebSocket connection or SSE stream that the request leaves open to the async target
         /** Set when the request's connection or stream stays open after the request returns; returned in the

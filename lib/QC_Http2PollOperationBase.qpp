@@ -1505,6 +1505,21 @@ bool Http2PollOperationBase::isStreamPeerClosed(int stream_id) [flags=RET_VALUE_
     return priv->isStreamPeerClosed((int32_t)stream_id);
 }
 
+//! Returns True if no more data of the given stream can arrive
+/** True when the peer has ended the stream with \c END_STREAM or reset it, or when the stream or the connection is gone.
+    The data that has arrived is not affected: it can still be read, for example with a queue (see
+    @ref registerStreamQueue()).
+
+    @param stream_id the HTTP/2 stream ID
+
+    @return True if the whole body has arrived, or no more of it can arrive
+
+    @since %Qore 3.0
+*/
+bool Http2PollOperationBase::isStreamBodyReceived(int stream_id) [flags=RET_VALUE_ONLY] {
+    return priv->isStreamBodyReceived((int32_t)stream_id);
+}
+
 //! Sends a GOAWAY frame with error code \c NO_ERROR to tell the client that the server is closing the connection
 /** Used when the server stops: the frame gives the client the ID of the last stream that the server processed, so
     that the client knows which of its requests it can retry on another connection, and tells it to send no more

@@ -690,9 +690,9 @@
     @ref HttpServer::HttpServerOptionInfo::max_request_body_size "max_request_body_size" option to \c 0 for no limit.
 
     @par HttpServer Reads a Request Body After the Authentication and Within a Time Limit
-    @ref HttpServer::HttpServer "HttpServer" authenticates a request before it reads the body (a signature over the body
-    must be checked in the handler) and answers with HTTP 408 when a body takes too long or arrives at less than
-    1 KiB/s; see @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "request_body_timeout" and
+    @ref HttpServer::HttpServer "HttpServer" authenticates a request before it gives the body to the handler (a signature
+    over the body must be checked there), over HTTP/2 and HTTP/3 once 1 MiB of a slow body is there, and refuses a slow
+    body with HTTP 408; see @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "request_body_timeout" and
     @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate".
 
     @par Library Code Gives Restricted Code No Other Host Information

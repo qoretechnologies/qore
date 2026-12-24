@@ -11699,6 +11699,46 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     return s->readQuicStreamDataBlock(session_id, stream_id, (int)timeout_ms, xsink);
 }
 
+//! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object that reads the data of an HTTP/3 request body that has arrived, or waits for it
+/** The operation is done as soon as the stream has data, or when it is complete: it is @ref readQuicStreamDataBlock()
+    without a thread that waits.
+
+    @param session_id the QUIC session ID (from \c cx."header-info".session_id)
+    @param stream_id the HTTP/3 stream ID (from \c cx."header-info".stream_id)
+
+    @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object; its
+    @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" call returns a binary object
+    after a successful poll, or @ref nothing if the stream is complete.  The poll raises the exceptions that
+    @ref readQuicStreamDataBlock() raises, except for the timeout
+
+    @throw QUIC-ERROR if session_id or stream_id is invalid
+
+    @see @ref readQuicStreamDataBlock()
+
+    @since %Qore 3.0
+*/
+AbstractPollOperation<auto> Socket::startPollReadQuicStreamData(int session_id, int stream_id) [flags=NAMED_ARGS] {
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
+        return QoreValue();
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return QoreValue();
+    }
+    ReferenceHolder<SocketPollOperationBase> poller(
+        new QoreSocketObjectQuicStreamDataPollOperation(s, session_id, stream_id), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    poller->setSelf(*rv);
+    poller.release();
+
+    if (!*xsink) {
+        qore_poll_op_set_member(rv, "sock", self->objectRefSelf(), xsink);
+        qore_poll_op_set_member(rv, "goal", new QoreStringNode("received"), xsink);
+    }
+    return rv.release();
+}
+
 //! Check if an HTTP/3 stream has received END_STREAM
 /** Returns @ref True "True" if all body data has been received for the given stream
     (i.e., END_STREAM has been received), or if the stream is not found in the session.
