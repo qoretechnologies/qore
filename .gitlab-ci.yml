@@ -468,10 +468,10 @@ check-third-party-sources:
     - . test/docker_test/tree-tested-skip.sh
     - cmake -DQORE_THIRD_PARTY_MIRROR="${QORE_THIRD_PARTY_MIRROR}" -P cmake/QoreCheckThirdPartySources.cmake
 
-# Early fail-fast stage (qore#9395): runs the whole-tree check list in examples/test/docker_test/whole-tree-checks.txt
+# The early-checks job (qore#9395) runs the whole-tree check list in examples/test/docker_test/whole-tree-checks.txt
 # on the Release build from build-perf (once, default mode), plus the data-provider i18n catalog check and the language
-# release-notes check.  Linux amd64 test jobs wait for it. ARM64 tests wait for their own builds.
-# Both macOS shards build their own tree.
+# release-notes check.  The test jobs start when their inputs are ready.  Only pipeline-passed waits for
+# early-checks, so a failed whole-tree check still blocks the merge.
 early-checks:
   extends: .not-nightly
   stage: early-checks
@@ -526,13 +526,13 @@ early-checks:
 # the C, C++ and linker flags, and with it the tests that compile C++ fixtures against libqore (qore#6587,
 # qore#6682) and the qore/threads and qore/debug suites (test/docker_test/test-tsan.sh, with the options of "Running
 # Tests Under ThreadSanitizer" in CLAUDE.md).  It fails when a test fails or TSan writes a report, which the log
-# prints.  It builds on its own, so it needs no build job and starts after early-checks; its log gives the times of the
-# build and of the tests.  Its tests need no database or other service.
+# prints.  It builds on its own and can start as soon as the image is resolved.  Its log gives the times of
+# the build and of the tests.  Its tests need no database or other service.
 test-tsan-ubuntu-amd64:
   extends: .parallel-tests
   stage: test
   timeout: 60 minutes
-  needs: [resolve-qore-test-base-images, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -559,7 +559,7 @@ test-ubuntu-amd64:
   stage: test
   parallel: 4
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -604,7 +604,7 @@ test-alpine-amd64:
   stage: test
   parallel: 4
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
   tags:
     - k8s
@@ -646,7 +646,7 @@ test-tiered-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -688,7 +688,7 @@ test-jit-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -730,7 +730,7 @@ test-ir-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -773,7 +773,7 @@ test-ast-ubuntu-amd64:
   stage: test
   resource_group: "ast-perf-$CI_PIPELINE_IID"
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -833,7 +833,7 @@ test-cmake-alpine-amd64:
   extends: .cmake-test-suites
   stage: test
   timeout: 30 minutes
-  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
   tags:
     - k8s
@@ -852,7 +852,7 @@ test-cmake-ubuntu-amd64:
   extends: .cmake-test-suites
   stage: test
   timeout: 30 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -924,7 +924,7 @@ test-perf:
   stage: test
   resource_group: "ast-perf-$CI_PIPELINE_IID"
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-perf, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-perf, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
