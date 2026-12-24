@@ -121,6 +121,11 @@ public:
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
+    //! The value of first, any, all or count is the result of the operator; see FunctionalOperator::singleIsResult()
+    DLLLOCAL virtual bool singleIsResult() const {
+        return isTerminal();
+    }
+
 protected:
     template <bool StrictBoolean>
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue evalCommon(bool& needs_deref, ExceptionSink* xsink) const;

@@ -370,8 +370,14 @@ template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreStreamingOperatorNode::getFunctionalIteratorCommon(FunctionalValueType& value_type,
         ExceptionSink* xsink) const {
     if (isTerminal()) {
-        value_type = nothing;
-        return nullptr;
+        // the operator gives one value, which is the source of the operator or statement around it (qore#9914)
+        bool needs_deref = true;
+        ValueHolder result(evalCommon<StrictBoolean>(needs_deref, xsink), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        return FunctionalOperatorInterface::getFunctionalIteratorForValue(value_type, *result, true,
+            getOperatorName(), xsink);
     }
 
     std::unique_ptr<FunctionalOperatorInterface> f(getSourceElements(value_type, xsink));

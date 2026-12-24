@@ -1,0 +1,1617 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class StreamingOperatorResultSourceTest
+
+#! qore#9914: the value of first, count, any or all is the source of the operator or statement around it
+/** Each row must give what the same operator gives for the same value in a variable; a row that does not says so in its
+    output.  A closure is called 101 times, as it is compiled after 100 calls, and must give the same in every call.
+*/
+class StreamingOperatorResultSourceTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%allow-weak-references
+%disable-all-warnings
+
+class Item {
+    public { int a = 5; }
+}
+class ItemIterator inherits AbstractIterator {
+    private { int i = 0; }
+    bool next() { if (++i > 2) { i = 0; } return i > 0; }
+    auto getValue() { return "value " + i; }
+    bool valid() { return i > 0; }
+}
+our int calls = 0;
+auto sub act(auto v) { ++calls; return v; }
+string sub str(auto v) {
+    switch (v.typeCode()) {
+        case NT_OBJECT: return "<" + v.className() + ">";
+        case NT_LIST: return "[" + (foldl $1 + " " + $2, (map str($1), v)) + "]";
+        case NT_HASH: return "{" + (foldl $1 + " " + $2, (map $1.key + "=" + str($1.value), v.pairIterator())) + "}";
+    }
+    return sprintf("%y", v);
+}
+string sub run(code c, auto v) {
+    calls = 0;
+    try {
+        return str(c(v)) + (calls ? sprintf(", %d calls", calls) : "");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the direct form must give what the form with a variable gives, also in a closure, which is compiled after 100 calls
+sub show(string name, code direct, code variable, code closure, code make) {
+    string d = run(direct, make());
+    string v = run(variable, make());
+    list<int> other = ();
+    for (int i = 1; i <= 101; ++i) {
+        string r = run(closure, make());
+        if (r != d) {
+            other += i;
+        }
+    }
+    printf("%s: %s%s%s\n", name, d, d == v ? "" : " BUT " + v + " from a variable",
+        other
+            ? sprintf(" BUT ANOTHER RESULT in %d calls of a closure, up to call %d", other.size(), other.last())
+            : "");
+}
+
+auto sub d0(list<auto> l) {
+    return map act($1), (first l);
+}
+auto sub v0(list<auto> l) {
+    auto y = (first l); return map act($1), y;
+}
+auto sub d1(list<auto> l) {
+    return map act($1), (first l), True;
+}
+auto sub v1(list<auto> l) {
+    auto y = (first l); return map act($1), y, True;
+}
+auto sub d2(list<auto> l) {
+    return select (first l), True;
+}
+auto sub v2(list<auto> l) {
+    auto y = (first l); return select y, True;
+}
+auto sub d3(list<auto> l) {
+    return select (first l), False;
+}
+auto sub v3(list<auto> l) {
+    auto y = (first l); return select y, False;
+}
+auto sub d4(list<auto> l) {
+    return foldl act($2), (first l);
+}
+auto sub v4(list<auto> l) {
+    auto y = (first l); return foldl act($2), y;
+}
+auto sub d5(list<auto> l) {
+    return foldr act($2), (first l);
+}
+auto sub v5(list<auto> l) {
+    auto y = (first l); return foldr act($2), y;
+}
+auto sub d6(list<auto> l) {
+    return map {str($1): $#}, (first l);
+}
+auto sub v6(list<auto> l) {
+    auto y = (first l); return map {str($1): $#}, y;
+}
+auto sub d7(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((first l)) { r += str(x); } return r;
+}
+auto sub v7(list<auto> l) {
+    auto y = (first l); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d8(list<auto> l) {
+    return count (first l);
+}
+auto sub v8(list<auto> l) {
+    auto y = (first l); return count y;
+}
+auto sub d9(list<auto> l) {
+    return first (first l);
+}
+auto sub v9(list<auto> l) {
+    auto y = (first l); return first y;
+}
+auto sub d10(list<auto> l) {
+    return take 2, (first l);
+}
+auto sub v10(list<auto> l) {
+    auto y = (first l); return take 2, y;
+}
+auto sub d11(list<auto> l) {
+    return drop 1, (first l);
+}
+auto sub v11(list<auto> l) {
+    auto y = (first l); return drop 1, y;
+}
+auto sub d12(list<auto> l) {
+    return map act($1), (map $1, (first l));
+}
+auto sub v12(list<auto> l) {
+    auto y = (first l); return map act($1), (map $1, y);
+}
+auto sub d13(list<auto> l) {
+    return (1, (map $1, (first l)), (select (first l), True));
+}
+auto sub v13(list<auto> l) {
+    auto y = (first l); return (1, (map $1, y), (select y, True));
+}
+auto sub d14(list<auto> l) {
+    return map $1, (iterate (first l));
+}
+auto sub v14(list<auto> l) {
+    auto y = (first l); return map $1, (iterate y);
+}
+auto sub d15(list<auto> l) {
+    return map act($1), (first l);
+}
+auto sub v15(list<auto> l) {
+    auto y = (first l); return map act($1), y;
+}
+auto sub d16(list<auto> l) {
+    return map act($1), (first l), True;
+}
+auto sub v16(list<auto> l) {
+    auto y = (first l); return map act($1), y, True;
+}
+auto sub d17(list<auto> l) {
+    return select (first l), True;
+}
+auto sub v17(list<auto> l) {
+    auto y = (first l); return select y, True;
+}
+auto sub d18(list<auto> l) {
+    return select (first l), False;
+}
+auto sub v18(list<auto> l) {
+    auto y = (first l); return select y, False;
+}
+auto sub d19(list<auto> l) {
+    return foldl act($2), (first l);
+}
+auto sub v19(list<auto> l) {
+    auto y = (first l); return foldl act($2), y;
+}
+auto sub d20(list<auto> l) {
+    return foldr act($2), (first l);
+}
+auto sub v20(list<auto> l) {
+    auto y = (first l); return foldr act($2), y;
+}
+auto sub d21(list<auto> l) {
+    return map {str($1): $#}, (first l);
+}
+auto sub v21(list<auto> l) {
+    auto y = (first l); return map {str($1): $#}, y;
+}
+auto sub d22(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((first l)) { r += str(x); } return r;
+}
+auto sub v22(list<auto> l) {
+    auto y = (first l); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d23(list<auto> l) {
+    return count (first l);
+}
+auto sub v23(list<auto> l) {
+    auto y = (first l); return count y;
+}
+auto sub d24(list<auto> l) {
+    return first (first l);
+}
+auto sub v24(list<auto> l) {
+    auto y = (first l); return first y;
+}
+auto sub d25(list<auto> l) {
+    return take 2, (first l);
+}
+auto sub v25(list<auto> l) {
+    auto y = (first l); return take 2, y;
+}
+auto sub d26(list<auto> l) {
+    return drop 1, (first l);
+}
+auto sub v26(list<auto> l) {
+    auto y = (first l); return drop 1, y;
+}
+auto sub d27(list<auto> l) {
+    return map act($1), (map $1, (first l));
+}
+auto sub v27(list<auto> l) {
+    auto y = (first l); return map act($1), (map $1, y);
+}
+auto sub d28(list<auto> l) {
+    return (1, (map $1, (first l)), (select (first l), True));
+}
+auto sub v28(list<auto> l) {
+    auto y = (first l); return (1, (map $1, y), (select y, True));
+}
+auto sub d29(list<auto> l) {
+    return map $1, (iterate (first l));
+}
+auto sub v29(list<auto> l) {
+    auto y = (first l); return map $1, (iterate y);
+}
+auto sub d30(list<auto> l) {
+    return map act($1), (first l);
+}
+auto sub v30(list<auto> l) {
+    auto y = (first l); return map act($1), y;
+}
+auto sub d31(list<auto> l) {
+    return map act($1), (first l), True;
+}
+auto sub v31(list<auto> l) {
+    auto y = (first l); return map act($1), y, True;
+}
+auto sub d32(list<auto> l) {
+    return select (first l), True;
+}
+auto sub v32(list<auto> l) {
+    auto y = (first l); return select y, True;
+}
+auto sub d33(list<auto> l) {
+    return select (first l), False;
+}
+auto sub v33(list<auto> l) {
+    auto y = (first l); return select y, False;
+}
+auto sub d34(list<auto> l) {
+    return foldl act($2), (first l);
+}
+auto sub v34(list<auto> l) {
+    auto y = (first l); return foldl act($2), y;
+}
+auto sub d35(list<auto> l) {
+    return foldr act($2), (first l);
+}
+auto sub v35(list<auto> l) {
+    auto y = (first l); return foldr act($2), y;
+}
+auto sub d36(list<auto> l) {
+    return map {str($1): $#}, (first l);
+}
+auto sub v36(list<auto> l) {
+    auto y = (first l); return map {str($1): $#}, y;
+}
+auto sub d37(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((first l)) { r += str(x); } return r;
+}
+auto sub v37(list<auto> l) {
+    auto y = (first l); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d38(list<auto> l) {
+    return count (first l);
+}
+auto sub v38(list<auto> l) {
+    auto y = (first l); return count y;
+}
+auto sub d39(list<auto> l) {
+    return first (first l);
+}
+auto sub v39(list<auto> l) {
+    auto y = (first l); return first y;
+}
+auto sub d40(list<auto> l) {
+    return take 2, (first l);
+}
+auto sub v40(list<auto> l) {
+    auto y = (first l); return take 2, y;
+}
+auto sub d41(list<auto> l) {
+    return drop 1, (first l);
+}
+auto sub v41(list<auto> l) {
+    auto y = (first l); return drop 1, y;
+}
+auto sub d42(list<auto> l) {
+    return map act($1), (map $1, (first l));
+}
+auto sub v42(list<auto> l) {
+    auto y = (first l); return map act($1), (map $1, y);
+}
+auto sub d43(list<auto> l) {
+    return (1, (map $1, (first l)), (select (first l), True));
+}
+auto sub v43(list<auto> l) {
+    auto y = (first l); return (1, (map $1, y), (select y, True));
+}
+auto sub d44(list<auto> l) {
+    return map $1, (iterate (first l));
+}
+auto sub v44(list<auto> l) {
+    auto y = (first l); return map $1, (iterate y);
+}
+auto sub d45(list<auto> l) {
+    return select (first l), False;
+}
+auto sub v45(list<auto> l) {
+    auto y = (first l); return select y, False;
+}
+auto sub d46(list<auto> l) {
+    return first (first l);
+}
+auto sub v46(list<auto> l) {
+    auto y = (first l); return first y;
+}
+auto sub d47(list<auto> l) {
+    return select (first l), True;
+}
+auto sub v47(list<auto> l) {
+    auto y = (first l); return select y, True;
+}
+auto sub d48(list<auto> l) {
+    return count (first l);
+}
+auto sub v48(list<auto> l) {
+    auto y = (first l); return count y;
+}
+auto sub d49(list<auto> l) {
+    return map $1, (iterate (first l));
+}
+auto sub v49(list<auto> l) {
+    auto y = (first l); return map $1, (iterate y);
+}
+auto sub d50(list<auto> l) {
+    return foldr act($2), (count l);
+}
+auto sub v50(list<auto> l) {
+    auto y = (count l); return foldr act($2), y;
+}
+auto sub d51(list<auto> l) {
+    return drop 1, (count l);
+}
+auto sub v51(list<auto> l) {
+    auto y = (count l); return drop 1, y;
+}
+auto sub d52(list<auto> l) {
+    return foldl act($2), (count l);
+}
+auto sub v52(list<auto> l) {
+    auto y = (count l); return foldl act($2), y;
+}
+auto sub d53(list<auto> l) {
+    return take 2, (count l);
+}
+auto sub v53(list<auto> l) {
+    auto y = (count l); return take 2, y;
+}
+auto sub d54(list<auto> l) {
+    return select (count l), False;
+}
+auto sub v54(list<auto> l) {
+    auto y = (count l); return select y, False;
+}
+auto sub d55(list<auto> l) {
+    return first (count l);
+}
+auto sub v55(list<auto> l) {
+    auto y = (count l); return first y;
+}
+auto sub d56(list<auto> l) {
+    return select (count l), True;
+}
+auto sub v56(list<auto> l) {
+    auto y = (count l); return select y, True;
+}
+auto sub d57(list<auto> l) {
+    return count (count l);
+}
+auto sub v57(list<auto> l) {
+    auto y = (count l); return count y;
+}
+auto sub d58(list<auto> l) {
+    return map $1, (iterate (count l));
+}
+auto sub v58(list<auto> l) {
+    auto y = (count l); return map $1, (iterate y);
+}
+auto sub d59(list<auto> l) {
+    return map act($1), (count l), True;
+}
+auto sub v59(list<auto> l) {
+    auto y = (count l); return map act($1), y, True;
+}
+auto sub d60(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((count l)) { r += str(x); } return r;
+}
+auto sub v60(list<auto> l) {
+    auto y = (count l); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d61(list<auto> l) {
+    return (1, (map $1, (count l)), (select (count l), True));
+}
+auto sub v61(list<auto> l) {
+    auto y = (count l); return (1, (map $1, y), (select y, True));
+}
+auto sub d62(list<auto> l) {
+    return foldl act($2), (any (l));
+}
+auto sub v62(list<auto> l) {
+    auto y = (any (l)); return foldl act($2), y;
+}
+auto sub d63(list<auto> l) {
+    return take 2, (any (l));
+}
+auto sub v63(list<auto> l) {
+    auto y = (any (l)); return take 2, y;
+}
+auto sub d64(list<auto> l) {
+    return select (any (l)), False;
+}
+auto sub v64(list<auto> l) {
+    auto y = (any (l)); return select y, False;
+}
+auto sub d65(list<auto> l) {
+    return first (any (l));
+}
+auto sub v65(list<auto> l) {
+    auto y = (any (l)); return first y;
+}
+auto sub d66(list<auto> l) {
+    return select (any (l)), True;
+}
+auto sub v66(list<auto> l) {
+    auto y = (any (l)); return select y, True;
+}
+auto sub d67(list<auto> l) {
+    return count (any (l));
+}
+auto sub v67(list<auto> l) {
+    auto y = (any (l)); return count y;
+}
+auto sub d68(list<auto> l) {
+    return map act($1), (any (l)), True;
+}
+auto sub v68(list<auto> l) {
+    auto y = (any (l)); return map act($1), y, True;
+}
+auto sub d69(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((any (l))) { r += str(x); } return r;
+}
+auto sub v69(list<auto> l) {
+    auto y = (any (l)); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d70(list<auto> l) {
+    return (1, (map $1, (any (l))), (select (any (l)), True));
+}
+auto sub v70(list<auto> l) {
+    auto y = (any (l)); return (1, (map $1, y), (select y, True));
+}
+auto sub d71(list<auto> l) {
+    return map act($1), (any (l));
+}
+auto sub v71(list<auto> l) {
+    auto y = (any (l)); return map act($1), y;
+}
+auto sub d72(list<auto> l) {
+    return map {str($1): $#}, (any (l));
+}
+auto sub v72(list<auto> l) {
+    auto y = (any (l)); return map {str($1): $#}, y;
+}
+auto sub d73(list<auto> l) {
+    return map act($1), (map $1, (any (l)));
+}
+auto sub v73(list<auto> l) {
+    auto y = (any (l)); return map act($1), (map $1, y);
+}
+auto sub d74(list<auto> l) {
+    return select (all $1 != 4, l), False;
+}
+auto sub v74(list<auto> l) {
+    auto y = (all $1 != 4, l); return select y, False;
+}
+auto sub d75(list<auto> l) {
+    return first (all $1 != 4, l);
+}
+auto sub v75(list<auto> l) {
+    auto y = (all $1 != 4, l); return first y;
+}
+auto sub d76(list<auto> l) {
+    return select (all $1 != 4, l), True;
+}
+auto sub v76(list<auto> l) {
+    auto y = (all $1 != 4, l); return select y, True;
+}
+auto sub d77(list<auto> l) {
+    return count (all $1 != 4, l);
+}
+auto sub v77(list<auto> l) {
+    auto y = (all $1 != 4, l); return count y;
+}
+auto sub d78(list<auto> l) {
+    return map act($1), (all $1 != 4, l), True;
+}
+auto sub v78(list<auto> l) {
+    auto y = (all $1 != 4, l); return map act($1), y, True;
+}
+auto sub d79(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((all $1 != 4, l)) { r += str(x); } return r;
+}
+auto sub v79(list<auto> l) {
+    auto y = (all $1 != 4, l); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d80(list<auto> l) {
+    return (1, (map $1, (all $1 != 4, l)), (select (all $1 != 4, l), True));
+}
+auto sub v80(list<auto> l) {
+    auto y = (all $1 != 4, l); return (1, (map $1, y), (select y, True));
+}
+auto sub d81(list<auto> l) {
+    return map act($1), (all $1 != 4, l);
+}
+auto sub v81(list<auto> l) {
+    auto y = (all $1 != 4, l); return map act($1), y;
+}
+auto sub d82(list<auto> l) {
+    return map {str($1): $#}, (all $1 != 4, l);
+}
+auto sub v82(list<auto> l) {
+    auto y = (all $1 != 4, l); return map {str($1): $#}, y;
+}
+auto sub d83(list<auto> l) {
+    return map act($1), (map $1, (all $1 != 4, l));
+}
+auto sub v83(list<auto> l) {
+    auto y = (all $1 != 4, l); return map act($1), (map $1, y);
+}
+auto sub d84(list<auto> l) {
+    return foldr act($2), (all $1 != 4, l);
+}
+auto sub v84(list<auto> l) {
+    auto y = (all $1 != 4, l); return foldr act($2), y;
+}
+auto sub d85(list<auto> l) {
+    return drop 1, (all $1 != 4, l);
+}
+auto sub v85(list<auto> l) {
+    auto y = (all $1 != 4, l); return drop 1, y;
+}
+auto sub d86(list<auto> l) {
+    return select (first $# == 1, l), True;
+}
+auto sub v86(list<auto> l) {
+    auto y = (first $# == 1, l); return select y, True;
+}
+auto sub d87(list<auto> l) {
+    return count (first $# == 1, l);
+}
+auto sub v87(list<auto> l) {
+    auto y = (first $# == 1, l); return count y;
+}
+auto sub d88(list<auto> l) {
+    return map $1, (iterate (first $# == 1, l));
+}
+auto sub v88(list<auto> l) {
+    auto y = (first $# == 1, l); return map $1, (iterate y);
+}
+auto sub d89(list<auto> l) {
+    return map act($1), (first $# == 1, l), True;
+}
+auto sub v89(list<auto> l) {
+    auto y = (first $# == 1, l); return map act($1), y, True;
+}
+auto sub d90(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((first $# == 1, l)) { r += str(x); } return r;
+}
+auto sub v90(list<auto> l) {
+    auto y = (first $# == 1, l); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d91(list<auto> l) {
+    return (1, (map $1, (first $# == 1, l)), (select (first $# == 1, l), True));
+}
+auto sub v91(list<auto> l) {
+    auto y = (first $# == 1, l); return (1, (map $1, y), (select y, True));
+}
+auto sub d92(list<auto> l) {
+    return map act($1), (first $# == 1, l);
+}
+auto sub v92(list<auto> l) {
+    auto y = (first $# == 1, l); return map act($1), y;
+}
+auto sub d93(list<auto> l) {
+    return map {str($1): $#}, (first $# == 1, l);
+}
+auto sub v93(list<auto> l) {
+    auto y = (first $# == 1, l); return map {str($1): $#}, y;
+}
+auto sub d94(list<auto> l) {
+    return map act($1), (map $1, (first $# == 1, l));
+}
+auto sub v94(list<auto> l) {
+    auto y = (first $# == 1, l); return map act($1), (map $1, y);
+}
+auto sub d95(list<auto> l) {
+    return foldr act($2), (first $# == 1, l);
+}
+auto sub v95(list<auto> l) {
+    auto y = (first $# == 1, l); return foldr act($2), y;
+}
+auto sub d96(list<auto> l) {
+    return drop 1, (first $# == 1, l);
+}
+auto sub v96(list<auto> l) {
+    auto y = (first $# == 1, l); return drop 1, y;
+}
+auto sub d97(list<auto> l) {
+    return foldl act($2), (first $# == 1, l);
+}
+auto sub v97(list<auto> l) {
+    auto y = (first $# == 1, l); return foldl act($2), y;
+}
+auto sub d98(list<auto> l) {
+    return take 2, (first $# == 1, l);
+}
+auto sub v98(list<auto> l) {
+    auto y = (first $# == 1, l); return take 2, y;
+}
+auto sub d99(list<auto> l) {
+    return map act($1), (first (take 1, l)), True;
+}
+auto sub v99(list<auto> l) {
+    auto y = (first (take 1, l)); return map act($1), y, True;
+}
+auto sub d100(list<auto> l) {
+    list<auto> r = (); foreach auto x in ((first (take 1, l))) { r += str(x); } return r;
+}
+auto sub v100(list<auto> l) {
+    auto y = (first (take 1, l)); list<auto> r = (); foreach auto x in (y) { r += str(x); } return r;
+}
+auto sub d101(list<auto> l) {
+    return (1, (map $1, (first (take 1, l))), (select (first (take 1, l)), True));
+}
+auto sub v101(list<auto> l) {
+    auto y = (first (take 1, l)); return (1, (map $1, y), (select y, True));
+}
+auto sub d102(list<auto> l) {
+    return map act($1), (first (take 1, l));
+}
+auto sub v102(list<auto> l) {
+    auto y = (first (take 1, l)); return map act($1), y;
+}
+auto sub d103(list<auto> l) {
+    return map {str($1): $#}, (first (take 1, l));
+}
+auto sub v103(list<auto> l) {
+    auto y = (first (take 1, l)); return map {str($1): $#}, y;
+}
+auto sub d104(list<auto> l) {
+    return map act($1), (map $1, (first (take 1, l)));
+}
+auto sub v104(list<auto> l) {
+    auto y = (first (take 1, l)); return map act($1), (map $1, y);
+}
+auto sub d105(list<auto> l) {
+    return foldr act($2), (first (take 1, l));
+}
+auto sub v105(list<auto> l) {
+    auto y = (first (take 1, l)); return foldr act($2), y;
+}
+auto sub d106(list<auto> l) {
+    return drop 1, (first (take 1, l));
+}
+auto sub v106(list<auto> l) {
+    auto y = (first (take 1, l)); return drop 1, y;
+}
+auto sub d107(list<auto> l) {
+    return foldl act($2), (first (take 1, l));
+}
+auto sub v107(list<auto> l) {
+    auto y = (first (take 1, l)); return foldl act($2), y;
+}
+auto sub d108(list<auto> l) {
+    return take 2, (first (take 1, l));
+}
+auto sub v108(list<auto> l) {
+    auto y = (first (take 1, l)); return take 2, y;
+}
+auto sub d109(list<auto> l) {
+    return select (first (take 1, l)), False;
+}
+auto sub v109(list<auto> l) {
+    auto y = (first (take 1, l)); return select y, False;
+}
+auto sub d110(list<auto> l) {
+    return first (first (take 1, l));
+}
+auto sub v110(list<auto> l) {
+    auto y = (first (take 1, l)); return first y;
+}
+auto sub d111(list<auto> l) {
+    return map act($1), (first False, l);
+}
+auto sub v111(list<auto> l) {
+    auto y = (first False, l); return map act($1), y;
+}
+auto sub d112(list<auto> l) {
+    return map {str($1): $#}, (first False, l);
+}
+auto sub v112(list<auto> l) {
+    auto y = (first False, l); return map {str($1): $#}, y;
+}
+auto sub d113(list<auto> l) {
+    return map act($1), (map $1, (first False, l));
+}
+auto sub v113(list<auto> l) {
+    auto y = (first False, l); return map act($1), (map $1, y);
+}
+auto sub d114(list<auto> l) {
+    return foldr act($2), (first False, l);
+}
+auto sub v114(list<auto> l) {
+    auto y = (first False, l); return foldr act($2), y;
+}
+auto sub d115(list<auto> l) {
+    return drop 1, (first False, l);
+}
+auto sub v115(list<auto> l) {
+    auto y = (first False, l); return drop 1, y;
+}
+auto sub d116(list<auto> l) {
+    return foldl act($2), (first False, l);
+}
+auto sub v116(list<auto> l) {
+    auto y = (first False, l); return foldl act($2), y;
+}
+auto sub d117(list<auto> l) {
+    return take 2, (first False, l);
+}
+auto sub v117(list<auto> l) {
+    auto y = (first False, l); return take 2, y;
+}
+auto sub d118(list<auto> l) {
+    return select (first False, l), False;
+}
+auto sub v118(list<auto> l) {
+    auto y = (first False, l); return select y, False;
+}
+auto sub d119(list<auto> l) {
+    return first (first False, l);
+}
+auto sub v119(list<auto> l) {
+    auto y = (first False, l); return first y;
+}
+auto sub d120(list<auto> l) {
+    return select (first False, l), True;
+}
+auto sub v120(list<auto> l) {
+    auto y = (first False, l); return select y, True;
+}
+auto sub d121(list<auto> l) {
+    return count (first False, l);
+}
+auto sub v121(list<auto> l) {
+    auto y = (first False, l); return count y;
+}
+auto sub d122(list<auto> l) {
+    return map $1, (iterate (first False, l));
+}
+auto sub v122(list<auto> l) {
+    auto y = (first False, l); return map $1, (iterate y);
+}
+sub run0() {
+    show("map over first, ints", \d0(), \v0(), auto sub (list<auto> l) {
+        return map act($1), (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("map with a condition over first, ints", \d1(), \v1(), auto sub (list<auto> l) {
+        return map act($1), (first l), True;
+    }, auto sub () { return (3, 4, 5); });
+    show("select over first, ints", \d2(), \v2(), auto sub (list<auto> l) {
+        return select (first l), True;
+    }, auto sub () { return (3, 4, 5); });
+    show("select not over first, ints", \d3(), \v3(), auto sub (list<auto> l) {
+        return select (first l), False;
+    }, auto sub () { return (3, 4, 5); });
+    show("foldl over first, ints", \d4(), \v4(), auto sub (list<auto> l) {
+        return foldl act($2), (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("foldr over first, ints", \d5(), \v5(), auto sub (list<auto> l) {
+        return foldr act($2), (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("map to a hash over first, ints", \d6(), \v6(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("foreach over first, ints", \d7(), \v7(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((first l)) { r += str(x); } return r;
+    }, auto sub () { return (3, 4, 5); });
+    show("count over first, ints", \d8(), \v8(), auto sub (list<auto> l) {
+        return count (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("first over first, ints", \d9(), \v9(), auto sub (list<auto> l) {
+        return first (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("take over first, ints", \d10(), \v10(), auto sub (list<auto> l) {
+        return take 2, (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("drop over first, ints", \d11(), \v11(), auto sub (list<auto> l) {
+        return drop 1, (first l);
+    }, auto sub () { return (3, 4, 5); });
+    show("map of map over first, ints", \d12(), \v12(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (first l));
+    }, auto sub () { return (3, 4, 5); });
+    show("in a list over first, ints", \d13(), \v13(), auto sub (list<auto> l) {
+        return (1, (map $1, (first l)), (select (first l), True));
+    }, auto sub () { return (3, 4, 5); });
+    show("iterate over first, ints", \d14(), \v14(), auto sub (list<auto> l) {
+        return map $1, (iterate (first l));
+    }, auto sub () { return (3, 4, 5); });
+    show("map over first, a list first", \d15(), \v15(), auto sub (list<auto> l) {
+        return map act($1), (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map with a condition over first, a list first", \d16(), \v16(), auto sub (list<auto> l) {
+        return map act($1), (first l), True;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("select over first, a list first", \d17(), \v17(), auto sub (list<auto> l) {
+        return select (first l), True;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("select not over first, a list first", \d18(), \v18(), auto sub (list<auto> l) {
+        return select (first l), False;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("foldl over first, a list first", \d19(), \v19(), auto sub (list<auto> l) {
+        return foldl act($2), (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("foldr over first, a list first", \d20(), \v20(), auto sub (list<auto> l) {
+        return foldr act($2), (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map to a hash over first, a list first", \d21(), \v21(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("foreach over first, a list first", \d22(), \v22(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((first l)) { r += str(x); } return r;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("count over first, a list first", \d23(), \v23(), auto sub (list<auto> l) {
+        return count (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("first over first, a list first", \d24(), \v24(), auto sub (list<auto> l) {
+        return first (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("take over first, a list first", \d25(), \v25(), auto sub (list<auto> l) {
+        return take 2, (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("drop over first, a list first", \d26(), \v26(), auto sub (list<auto> l) {
+        return drop 1, (first l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map of map over first, a list first", \d27(), \v27(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (first l));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("in a list over first, a list first", \d28(), \v28(), auto sub (list<auto> l) {
+        return (1, (map $1, (first l)), (select (first l), True));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("iterate over first, a list first", \d29(), \v29(), auto sub (list<auto> l) {
+        return map $1, (iterate (first l));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map over first, an iterator first", \d30(), \v30(), auto sub (list<auto> l) {
+        return map act($1), (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map with a condition over first, an iterator first", \d31(), \v31(), auto sub (list<auto> l) {
+        return map act($1), (first l), True;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("select over first, an iterator first", \d32(), \v32(), auto sub (list<auto> l) {
+        return select (first l), True;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("select not over first, an iterator first", \d33(), \v33(), auto sub (list<auto> l) {
+        return select (first l), False;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("foldl over first, an iterator first", \d34(), \v34(), auto sub (list<auto> l) {
+        return foldl act($2), (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("foldr over first, an iterator first", \d35(), \v35(), auto sub (list<auto> l) {
+        return foldr act($2), (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map to a hash over first, an iterator first", \d36(), \v36(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("foreach over first, an iterator first", \d37(), \v37(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((first l)) { r += str(x); } return r;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("count over first, an iterator first", \d38(), \v38(), auto sub (list<auto> l) {
+        return count (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("first over first, an iterator first", \d39(), \v39(), auto sub (list<auto> l) {
+        return first (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+}
+sub run40() {
+    show("take over first, an iterator first", \d40(), \v40(), auto sub (list<auto> l) {
+        return take 2, (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("drop over first, an iterator first", \d41(), \v41(), auto sub (list<auto> l) {
+        return drop 1, (first l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map of map over first, an iterator first", \d42(), \v42(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (first l));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("in a list over first, an iterator first", \d43(), \v43(), auto sub (list<auto> l) {
+        return (1, (map $1, (first l)), (select (first l), True));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("iterate over first, an iterator first", \d44(), \v44(), auto sub (list<auto> l) {
+        return map $1, (iterate (first l));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("select not over first, a string first", \d45(), \v45(), auto sub (list<auto> l) {
+        return select (first l), False;
+    }, auto sub () { return ("xyz", "ab"); });
+    show("first over first, a string first", \d46(), \v46(), auto sub (list<auto> l) {
+        return first (first l);
+    }, auto sub () { return ("xyz", "ab"); });
+    show("select over first, nothing in it", \d47(), \v47(), auto sub (list<auto> l) {
+        return select (first l), True;
+    }, auto sub () { return (); });
+    show("count over first, nothing in it", \d48(), \v48(), auto sub (list<auto> l) {
+        return count (first l);
+    }, auto sub () { return (); });
+    show("iterate over first, nothing in it", \d49(), \v49(), auto sub (list<auto> l) {
+        return map $1, (iterate (first l));
+    }, auto sub () { return (); });
+    show("foldr over count, ints", \d50(), \v50(), auto sub (list<auto> l) {
+        return foldr act($2), (count l);
+    }, auto sub () { return (3, 4, 5); });
+    show("drop over count, ints", \d51(), \v51(), auto sub (list<auto> l) {
+        return drop 1, (count l);
+    }, auto sub () { return (3, 4, 5); });
+    show("foldl over count, a list first", \d52(), \v52(), auto sub (list<auto> l) {
+        return foldl act($2), (count l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("take over count, a list first", \d53(), \v53(), auto sub (list<auto> l) {
+        return take 2, (count l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("select not over count, an iterator first", \d54(), \v54(), auto sub (list<auto> l) {
+        return select (count l), False;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("first over count, an iterator first", \d55(), \v55(), auto sub (list<auto> l) {
+        return first (count l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("select over count, a string first", \d56(), \v56(), auto sub (list<auto> l) {
+        return select (count l), True;
+    }, auto sub () { return ("xyz", "ab"); });
+    show("count over count, a string first", \d57(), \v57(), auto sub (list<auto> l) {
+        return count (count l);
+    }, auto sub () { return ("xyz", "ab"); });
+    show("iterate over count, a string first", \d58(), \v58(), auto sub (list<auto> l) {
+        return map $1, (iterate (count l));
+    }, auto sub () { return ("xyz", "ab"); });
+    show("map with a condition over count, nothing in it", \d59(), \v59(), auto sub (list<auto> l) {
+        return map act($1), (count l), True;
+    }, auto sub () { return (); });
+    show("foreach over count, nothing in it", \d60(), \v60(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((count l)) { r += str(x); } return r;
+    }, auto sub () { return (); });
+    show("in a list over count, nothing in it", \d61(), \v61(), auto sub (list<auto> l) {
+        return (1, (map $1, (count l)), (select (count l), True));
+    }, auto sub () { return (); });
+    show("foldl over any, ints", \d62(), \v62(), auto sub (list<auto> l) {
+        return foldl act($2), (any (l));
+    }, auto sub () { return (3, 4, 5); });
+    show("take over any, ints", \d63(), \v63(), auto sub (list<auto> l) {
+        return take 2, (any (l));
+    }, auto sub () { return (3, 4, 5); });
+    show("select not over any, a list first", \d64(), \v64(), auto sub (list<auto> l) {
+        return select (any (l)), False;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("first over any, a list first", \d65(), \v65(), auto sub (list<auto> l) {
+        return first (any (l));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("select over any, an iterator first", \d66(), \v66(), auto sub (list<auto> l) {
+        return select (any (l)), True;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("count over any, an iterator first", \d67(), \v67(), auto sub (list<auto> l) {
+        return count (any (l));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map with a condition over any, a string first", \d68(), \v68(), auto sub (list<auto> l) {
+        return map act($1), (any (l)), True;
+    }, auto sub () { return ("xyz", "ab"); });
+    show("foreach over any, a string first", \d69(), \v69(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((any (l))) { r += str(x); } return r;
+    }, auto sub () { return ("xyz", "ab"); });
+    show("in a list over any, a string first", \d70(), \v70(), auto sub (list<auto> l) {
+        return (1, (map $1, (any (l))), (select (any (l)), True));
+    }, auto sub () { return ("xyz", "ab"); });
+    show("map over any, nothing in it", \d71(), \v71(), auto sub (list<auto> l) {
+        return map act($1), (any (l));
+    }, auto sub () { return (); });
+    show("map to a hash over any, nothing in it", \d72(), \v72(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (any (l));
+    }, auto sub () { return (); });
+    show("map of map over any, nothing in it", \d73(), \v73(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (any (l)));
+    }, auto sub () { return (); });
+    show("select not over all, ints", \d74(), \v74(), auto sub (list<auto> l) {
+        return select (all $1 != 4, l), False;
+    }, auto sub () { return (3, 4, 5); });
+    show("first over all, ints", \d75(), \v75(), auto sub (list<auto> l) {
+        return first (all $1 != 4, l);
+    }, auto sub () { return (3, 4, 5); });
+    show("select over all, a list first", \d76(), \v76(), auto sub (list<auto> l) {
+        return select (all $1 != 4, l), True;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("count over all, a list first", \d77(), \v77(), auto sub (list<auto> l) {
+        return count (all $1 != 4, l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map with a condition over all, an iterator first", \d78(), \v78(), auto sub (list<auto> l) {
+        return map act($1), (all $1 != 4, l), True;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("foreach over all, an iterator first", \d79(), \v79(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((all $1 != 4, l)) { r += str(x); } return r;
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+}
+sub run80() {
+    show("in a list over all, an iterator first", \d80(), \v80(), auto sub (list<auto> l) {
+        return (1, (map $1, (all $1 != 4, l)), (select (all $1 != 4, l), True));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map over all, a string first", \d81(), \v81(), auto sub (list<auto> l) {
+        return map act($1), (all $1 != 4, l);
+    }, auto sub () { return ("xyz", "ab"); });
+    show("map to a hash over all, a string first", \d82(), \v82(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (all $1 != 4, l);
+    }, auto sub () { return ("xyz", "ab"); });
+    show("map of map over all, a string first", \d83(), \v83(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (all $1 != 4, l));
+    }, auto sub () { return ("xyz", "ab"); });
+    show("foldr over all, nothing in it", \d84(), \v84(), auto sub (list<auto> l) {
+        return foldr act($2), (all $1 != 4, l);
+    }, auto sub () { return (); });
+    show("drop over all, nothing in it", \d85(), \v85(), auto sub (list<auto> l) {
+        return drop 1, (all $1 != 4, l);
+    }, auto sub () { return (); });
+    show("select over first with a predicate, ints", \d86(), \v86(), auto sub (list<auto> l) {
+        return select (first $# == 1, l), True;
+    }, auto sub () { return (3, 4, 5); });
+    show("count over first with a predicate, ints", \d87(), \v87(), auto sub (list<auto> l) {
+        return count (first $# == 1, l);
+    }, auto sub () { return (3, 4, 5); });
+    show("iterate over first with a predicate, ints", \d88(), \v88(), auto sub (list<auto> l) {
+        return map $1, (iterate (first $# == 1, l));
+    }, auto sub () { return (3, 4, 5); });
+    show("map with a condition over first with a predicate, a list first", \d89(), \v89(), auto sub (list<auto> l) {
+        return map act($1), (first $# == 1, l), True;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("foreach over first with a predicate, a list first", \d90(), \v90(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((first $# == 1, l)) { r += str(x); } return r;
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("in a list over first with a predicate, a list first", \d91(), \v91(), auto sub (list<auto> l) {
+        return (1, (map $1, (first $# == 1, l)), (select (first $# == 1, l), True));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map over first with a predicate, an iterator first", \d92(), \v92(), auto sub (list<auto> l) {
+        return map act($1), (first $# == 1, l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map to a hash over first with a predicate, an iterator first", \d93(), \v93(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (first $# == 1, l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("map of map over first with a predicate, an iterator first", \d94(), \v94(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (first $# == 1, l));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("foldr over first with a predicate, a string first", \d95(), \v95(), auto sub (list<auto> l) {
+        return foldr act($2), (first $# == 1, l);
+    }, auto sub () { return ("xyz", "ab"); });
+    show("drop over first with a predicate, a string first", \d96(), \v96(), auto sub (list<auto> l) {
+        return drop 1, (first $# == 1, l);
+    }, auto sub () { return ("xyz", "ab"); });
+    show("foldl over first with a predicate, nothing in it", \d97(), \v97(), auto sub (list<auto> l) {
+        return foldl act($2), (first $# == 1, l);
+    }, auto sub () { return (); });
+    show("take over first with a predicate, nothing in it", \d98(), \v98(), auto sub (list<auto> l) {
+        return take 2, (first $# == 1, l);
+    }, auto sub () { return (); });
+    show("map with a condition over first of take, ints", \d99(), \v99(), auto sub (list<auto> l) {
+        return map act($1), (first (take 1, l)), True;
+    }, auto sub () { return (3, 4, 5); });
+    show("foreach over first of take, ints", \d100(), \v100(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in ((first (take 1, l))) { r += str(x); } return r;
+    }, auto sub () { return (3, 4, 5); });
+    show("in a list over first of take, ints", \d101(), \v101(), auto sub (list<auto> l) {
+        return (1, (map $1, (first (take 1, l))), (select (first (take 1, l)), True));
+    }, auto sub () { return (3, 4, 5); });
+    show("map over first of take, a list first", \d102(), \v102(), auto sub (list<auto> l) {
+        return map act($1), (first (take 1, l));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map to a hash over first of take, a list first", \d103(), \v103(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (first (take 1, l));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("map of map over first of take, a list first", \d104(), \v104(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (first (take 1, l)));
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("foldr over first of take, an iterator first", \d105(), \v105(), auto sub (list<auto> l) {
+        return foldr act($2), (first (take 1, l));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("drop over first of take, an iterator first", \d106(), \v106(), auto sub (list<auto> l) {
+        return drop 1, (first (take 1, l));
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("foldl over first of take, a string first", \d107(), \v107(), auto sub (list<auto> l) {
+        return foldl act($2), (first (take 1, l));
+    }, auto sub () { return ("xyz", "ab"); });
+    show("take over first of take, a string first", \d108(), \v108(), auto sub (list<auto> l) {
+        return take 2, (first (take 1, l));
+    }, auto sub () { return ("xyz", "ab"); });
+    show("select not over first of take, nothing in it", \d109(), \v109(), auto sub (list<auto> l) {
+        return select (first (take 1, l)), False;
+    }, auto sub () { return (); });
+    show("first over first of take, nothing in it", \d110(), \v110(), auto sub (list<auto> l) {
+        return first (first (take 1, l));
+    }, auto sub () { return (); });
+    show("map over nothing, ints", \d111(), \v111(), auto sub (list<auto> l) {
+        return map act($1), (first False, l);
+    }, auto sub () { return (3, 4, 5); });
+    show("map to a hash over nothing, ints", \d112(), \v112(), auto sub (list<auto> l) {
+        return map {str($1): $#}, (first False, l);
+    }, auto sub () { return (3, 4, 5); });
+    show("map of map over nothing, ints", \d113(), \v113(), auto sub (list<auto> l) {
+        return map act($1), (map $1, (first False, l));
+    }, auto sub () { return (3, 4, 5); });
+    show("foldr over nothing, a list first", \d114(), \v114(), auto sub (list<auto> l) {
+        return foldr act($2), (first False, l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("drop over nothing, a list first", \d115(), \v115(), auto sub (list<auto> l) {
+        return drop 1, (first False, l);
+    }, auto sub () { return ((1, 2), (3, 4)); });
+    show("foldl over nothing, an iterator first", \d116(), \v116(), auto sub (list<auto> l) {
+        return foldl act($2), (first False, l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("take over nothing, an iterator first", \d117(), \v117(), auto sub (list<auto> l) {
+        return take 2, (first False, l);
+    }, auto sub () { return (new ItemIterator(), new ItemIterator()); });
+    show("select not over nothing, a string first", \d118(), \v118(), auto sub (list<auto> l) {
+        return select (first False, l), False;
+    }, auto sub () { return ("xyz", "ab"); });
+    show("first over nothing, a string first", \d119(), \v119(), auto sub (list<auto> l) {
+        return first (first False, l);
+    }, auto sub () { return ("xyz", "ab"); });
+}
+sub run120() {
+    show("select over nothing, nothing in it", \d120(), \v120(), auto sub (list<auto> l) {
+        return select (first False, l), True;
+    }, auto sub () { return (); });
+    show("count over nothing, nothing in it", \d121(), \v121(), auto sub (list<auto> l) {
+        return count (first False, l);
+    }, auto sub () { return (); });
+    show("iterate over nothing, nothing in it", \d122(), \v122(), auto sub (list<auto> l) {
+        return map $1, (iterate (first False, l));
+    }, auto sub () { return (); });
+}
+run0();
+run40();
+run80();
+run120();
+# first gives a weak reference to a list, whose elements are iterated
+auto sub wd0(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return map $1, (first l);
+}
+auto sub wv0(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; auto t = first l; return map $1, t;
+}
+auto sub wd1(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return map $1, (first l), $1 > 1;
+}
+auto sub wv1(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; auto t = first l; return map $1, t, $1 > 1;
+}
+auto sub wd2(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return select (first l), $1 > 0;
+}
+auto sub wv2(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; auto t = first l; return select t, $1 > 0;
+}
+auto sub wd3(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return foldl $1 + $2, (first l);
+}
+auto sub wv3(auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; auto t = first l; return foldl $1 + $2, t;
+}
+auto sub wd4(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return map $1, (first l);
+}
+auto sub wv4(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; auto t = first l; return map $1, t;
+}
+auto sub wd5(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return map $1, (first l), $1 > 1;
+}
+auto sub wv5(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; auto t = first l; return map $1, t, $1 > 1;
+}
+auto sub wd6(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return select (first l), $1 > 0;
+}
+auto sub wv6(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; auto t = first l; return select t, $1 > 0;
+}
+auto sub wd7(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return foldl $1 + $2, (first l);
+}
+auto sub wv7(auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; auto t = first l; return foldl $1 + $2, t;
+}
+auto sub wd8(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return map $1, (first l);
+}
+auto sub wv8(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; auto t = first l; return map $1, t;
+}
+auto sub wd9(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return map $1, (first l), $1 > 1;
+}
+auto sub wv9(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; auto t = first l; return map $1, t, $1 > 1;
+}
+auto sub wd10(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return select (first l), $1 > 0;
+}
+auto sub wv10(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; auto t = first l; return select t, $1 > 0;
+}
+auto sub wd11(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return foldl $1 + $2, (first l);
+}
+auto sub wv11(auto v) {
+    list<auto> l = (3, "a"); l[0] := v; auto t = first l; return foldl $1 + $2, t;
+}
+show("map over first of a weak reference to a list, a union", \wd0(), \wv0(), auto sub (auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return map $1, (first l);
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("map if over first of a weak reference to a list, a union", \wd1(), \wv1(), auto sub (auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return map $1, (first l), $1 > 1;
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("select over first of a weak reference to a list, a union", \wd2(), \wv2(), auto sub (auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return select (first l), $1 > 0;
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("foldl over first of a weak reference to a list, a union", \wd3(), \wv3(), auto sub (auto v) {
+    list<union<list<int>, int>> l = (3, 4); l[0] := v; return foldl $1 + $2, (first l);
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("map over first of a weak reference to a list, an optional union", \wd4(), \wv4(), auto sub (auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return map $1, (first l);
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("map if over first of a weak reference to a list, an optional union", \wd5(), \wv5(), auto sub (auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return map $1, (first l), $1 > 1;
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("select over first of a weak reference to a list, an optional union", \wd6(), \wv6(), auto sub (auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return select (first l), $1 > 0;
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("foldl over first of a weak reference to a list, an optional union", \wd7(), \wv7(), auto sub (auto v) {
+    list<*union<list<int>, string>> l = ("a", "b"); l[0] := v; return foldl $1 + $2, (first l);
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("map over first of a weak reference to a list, auto", \wd8(), \wv8(), auto sub (auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return map $1, (first l);
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("map if over first of a weak reference to a list, auto", \wd9(), \wv9(), auto sub (auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return map $1, (first l), $1 > 1;
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("select over first of a weak reference to a list, auto", \wd10(), \wv10(), auto sub (auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return select (first l), $1 > 0;
+}, auto sub () { return cast<list<int>>((1, 2)); });
+show("foldl over first of a weak reference to a list, auto", \wd11(), \wv11(), auto sub (auto v) {
+    list<auto> l = (3, "a"); l[0] := v; return foldl $1 + $2, (first l);
+}, auto sub () { return cast<list<int>>((1, 2)); });
+# any and all as the outer operator (over a value that is lost, any gives False and all gives True), and more pairs
+auto sub pd0(list<auto> l) {
+    return any act($1) > 0, (first l);
+}
+auto sub pv0(list<auto> l) {
+    auto y = (first l); return any act($1) > 0, y;
+}
+auto sub pd1(list<auto> l) {
+    return all act($1) > 100, (first l);
+}
+auto sub pv1(list<auto> l) {
+    auto y = (first l); return all act($1) > 100, y;
+}
+auto sub pd2(list<auto> l) {
+    return any act($1) > 0, (count l);
+}
+auto sub pv2(list<auto> l) {
+    auto y = (count l); return any act($1) > 0, y;
+}
+auto sub pd3(list<auto> l) {
+    return all act($1) > 100, (count l);
+}
+auto sub pv3(list<auto> l) {
+    auto y = (count l); return all act($1) > 100, y;
+}
+auto sub pd4(list<auto> l) {
+    return any act($1), (any $1 > 7, l);
+}
+auto sub pv4(list<auto> l) {
+    auto y = (any $1 > 7, l); return any act($1), y;
+}
+auto sub pd5(list<auto> l) {
+    return all !act($1), (any $1 > 7, l);
+}
+auto sub pv5(list<auto> l) {
+    auto y = (any $1 > 7, l); return all !act($1), y;
+}
+auto sub pd6(list<auto> l) {
+    return any act($1), (all $1 > 1, l);
+}
+auto sub pv6(list<auto> l) {
+    auto y = (all $1 > 1, l); return any act($1), y;
+}
+auto sub pd7(list<auto> l) {
+    return all !act($1), (all $1 > 1, l);
+}
+auto sub pv7(list<auto> l) {
+    auto y = (all $1 > 1, l); return all !act($1), y;
+}
+auto sub pd8(list<auto> l) {
+    return map {str($1): $#}, (count l);
+}
+auto sub pv8(list<auto> l) {
+    auto y = (count l); return map {str($1): $#}, y;
+}
+auto sub pd9(list<auto> l) {
+    return foldl act($2), (all $1 > 1, l);
+}
+auto sub pv9(list<auto> l) {
+    auto y = (all $1 > 1, l); return foldl act($2), y;
+}
+auto sub pd10(list<auto> l) {
+    return foldr act($2), (any $1 > 7, l);
+}
+auto sub pv10(list<auto> l) {
+    auto y = (any $1 > 7, l); return foldr act($2), y;
+}
+auto sub pd11(list<auto> l) {
+    return take 2, (all $1 > 1, l);
+}
+auto sub pv11(list<auto> l) {
+    auto y = (all $1 > 1, l); return take 2, y;
+}
+auto sub pd12(list<auto> l) {
+    return drop 0, (any $1 > 7, l);
+}
+auto sub pv12(list<auto> l) {
+    auto y = (any $1 > 7, l); return drop 0, y;
+}
+show("any over first, two ints", \pd0(), \pv0(), auto sub (list<auto> l) {
+    return any act($1) > 0, (first l);
+}, auto sub () { return (7, 8); });
+show("all over first, two ints", \pd1(), \pv1(), auto sub (list<auto> l) {
+    return all act($1) > 100, (first l);
+}, auto sub () { return (7, 8); });
+show("any over count, two ints", \pd2(), \pv2(), auto sub (list<auto> l) {
+    return any act($1) > 0, (count l);
+}, auto sub () { return (7, 8); });
+show("all over count, two ints", \pd3(), \pv3(), auto sub (list<auto> l) {
+    return all act($1) > 100, (count l);
+}, auto sub () { return (7, 8); });
+show("any over any, two ints", \pd4(), \pv4(), auto sub (list<auto> l) {
+    return any act($1), (any $1 > 7, l);
+}, auto sub () { return (7, 8); });
+show("all over any, two ints", \pd5(), \pv5(), auto sub (list<auto> l) {
+    return all !act($1), (any $1 > 7, l);
+}, auto sub () { return (7, 8); });
+show("any over all, two ints", \pd6(), \pv6(), auto sub (list<auto> l) {
+    return any act($1), (all $1 > 1, l);
+}, auto sub () { return (7, 8); });
+show("all over all, two ints", \pd7(), \pv7(), auto sub (list<auto> l) {
+    return all !act($1), (all $1 > 1, l);
+}, auto sub () { return (7, 8); });
+show("map to a hash over count, two ints", \pd8(), \pv8(), auto sub (list<auto> l) {
+    return map {str($1): $#}, (count l);
+}, auto sub () { return (7, 8); });
+show("foldl over all, two ints", \pd9(), \pv9(), auto sub (list<auto> l) {
+    return foldl act($2), (all $1 > 1, l);
+}, auto sub () { return (7, 8); });
+show("foldr over any, two ints", \pd10(), \pv10(), auto sub (list<auto> l) {
+    return foldr act($2), (any $1 > 7, l);
+}, auto sub () { return (7, 8); });
+show("take over all, two ints", \pd11(), \pv11(), auto sub (list<auto> l) {
+    return take 2, (all $1 > 1, l);
+}, auto sub () { return (7, 8); });
+show("drop over any, two ints", \pd12(), \pv12(), auto sub (list<auto> l) {
+    return drop 0, (any $1 > 7, l);
+}, auto sub () { return (7, 8); });
+';
+
+        const Expected = "map over first, ints: 3, 1 calls
+map with a condition over first, ints: 3, 1 calls
+select over first, ints: 3
+select not over first, ints: null
+foldl over first, ints: 3
+foldr over first, ints: 3
+map to a hash over first, ints: {3=0}
+foreach over first, ints: [\"3\"]
+count over first, ints: 3
+first over first, ints: 0
+take over first, ints: [0 1]
+drop over first, ints: [1 2]
+map of map over first, ints: 3, 1 calls
+in a list over first, ints: [1 3 3]
+iterate over first, ints: [0 1 2]
+map over first, a list first: [1 2], 2 calls
+map with a condition over first, a list first: [1 2], 2 calls
+select over first, a list first: [1 2]
+select not over first, a list first: []
+foldl over first, a list first: 2, 1 calls
+foldr over first, a list first: 1, 1 calls
+map to a hash over first, a list first: {1=0 2=1}
+foreach over first, a list first: [\"1\" \"2\"]
+count over first, a list first: 2
+first over first, a list first: 1
+take over first, a list first: [1 2]
+drop over first, a list first: [2]
+map of map over first, a list first: [1 2], 2 calls
+in a list over first, a list first: [1 [1 2] [1 2]]
+iterate over first, a list first: [1 2]
+map over first, an iterator first: [\"value 1\" \"value 2\"], 2 calls
+map with a condition over first, an iterator first: [\"value 1\" \"value 2\"], 2 calls
+select over first, an iterator first: [\"value 1\" \"value 2\"]
+select not over first, an iterator first: []
+foldl over first, an iterator first: \"value 2\", 1 calls
+foldr over first, an iterator first: <ItemIterator>
+map to a hash over first, an iterator first: {\"value 1\"=0 \"value 2\"=1}
+foreach over first, an iterator first: [\"\\\"value 1\\\"\" \"\\\"value 2\\\"\"]
+count over first, an iterator first: 2
+first over first, an iterator first: \"value 1\"
+take over first, an iterator first: [\"value 1\" \"value 2\"]
+drop over first, an iterator first: [\"value 2\"]
+map of map over first, an iterator first: [\"value 1\" \"value 2\"], 2 calls
+in a list over first, an iterator first: [1 [\"value 1\" \"value 2\"] [\"value 1\" \"value 2\"]]
+iterate over first, an iterator first: [\"value 1\" \"value 2\"]
+select not over first, a string first: null
+first over first, a string first: c'x'
+select over first, nothing in it: null
+count over first, nothing in it: 0
+iterate over first, nothing in it: null
+foldr over count, ints: 3
+drop over count, ints: [1 2]
+foldl over count, a list first: 2
+take over count, a list first: [0 1]
+select not over count, an iterator first: null
+first over count, an iterator first: 0
+select over count, a string first: 2
+count over count, a string first: 2
+iterate over count, a string first: [0 1]
+map with a condition over count, nothing in it: 0, 1 calls
+foreach over count, nothing in it: [\"0\"]
+in a list over count, nothing in it: [1 0 0]
+foldl over any, ints: True
+take over any, ints: [True]
+select not over any, a list first: null
+first over any, a list first: True
+select over any, an iterator first: True
+count over any, an iterator first: 1
+map with a condition over any, a string first: True, 1 calls
+foreach over any, a string first: [\"True\"]
+in a list over any, a string first: [1 True True]
+map over any, nothing in it: False, 1 calls
+map to a hash over any, nothing in it: {False=0}
+map of map over any, nothing in it: False, 1 calls
+select not over all, ints: null
+first over all, ints: False
+select over all, a list first: True
+count over all, a list first: 1
+map with a condition over all, an iterator first: True, 1 calls
+foreach over all, an iterator first: [\"True\"]
+in a list over all, an iterator first: [1 True True]
+map over all, a string first: True, 1 calls
+map to a hash over all, a string first: {True=0}
+map of map over all, a string first: True, 1 calls
+foldr over all, nothing in it: True
+drop over all, nothing in it: []
+select over first with a predicate, ints: 4
+count over first with a predicate, ints: 4
+iterate over first with a predicate, ints: [0 1 2 3]
+map with a condition over first with a predicate, a list first: [3 4], 2 calls
+foreach over first with a predicate, a list first: [\"3\" \"4\"]
+in a list over first with a predicate, a list first: [1 [3 4] [3 4]]
+map over first with a predicate, an iterator first: [\"value 1\" \"value 2\"], 2 calls
+map to a hash over first with a predicate, an iterator first: {\"value 1\"=0 \"value 2\"=1}
+map of map over first with a predicate, an iterator first: [\"value 1\" \"value 2\"], 2 calls
+foldr over first with a predicate, a string first: \"ab\"
+drop over first with a predicate, a string first: [c'b']
+foldl over first with a predicate, nothing in it: null
+take over first with a predicate, nothing in it: null
+map with a condition over first of take, ints: 3, 1 calls
+foreach over first of take, ints: [\"3\"]
+in a list over first of take, ints: [1 3 3]
+map over first of take, a list first: [1 2], 2 calls
+map to a hash over first of take, a list first: {1=0 2=1}
+map of map over first of take, a list first: [1 2], 2 calls
+foldr over first of take, an iterator first: <ItemIterator>
+drop over first of take, an iterator first: [\"value 2\"]
+foldl over first of take, a string first: \"xyz\"
+take over first of take, a string first: [c'x' c'y']
+select not over first of take, nothing in it: null
+first over first of take, nothing in it: null
+map over nothing, ints: null
+map to a hash over nothing, ints: null
+map of map over nothing, ints: null
+foldr over nothing, a list first: null
+drop over nothing, a list first: null
+foldl over nothing, an iterator first: null
+take over nothing, an iterator first: null
+select not over nothing, a string first: null
+first over nothing, a string first: null
+select over nothing, nothing in it: null
+count over nothing, nothing in it: 0
+iterate over nothing, nothing in it: null
+map over first of a weak reference to a list, a union: [1 2]
+map if over first of a weak reference to a list, a union: [2]
+select over first of a weak reference to a list, a union: [1 2]
+foldl over first of a weak reference to a list, a union: 3
+map over first of a weak reference to a list, an optional union: [1 2]
+map if over first of a weak reference to a list, an optional union: [2]
+select over first of a weak reference to a list, an optional union: [1 2]
+foldl over first of a weak reference to a list, an optional union: 3
+map over first of a weak reference to a list, auto: [1 2]
+map if over first of a weak reference to a list, auto: [2]
+select over first of a weak reference to a list, auto: [1 2]
+foldl over first of a weak reference to a list, auto: 3
+any over first, two ints: True, 2 calls
+all over first, two ints: False, 1 calls
+any over count, two ints: True, 2 calls
+all over count, two ints: False, 1 calls
+any over any, two ints: True, 1 calls
+all over any, two ints: False, 1 calls
+any over all, two ints: True, 1 calls
+all over all, two ints: False, 1 calls
+map to a hash over count, two ints: {2=0}
+foldl over all, two ints: True
+foldr over any, two ints: True
+take over all, two ints: [True]
+drop over any, two ints: [True]
+";
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("streaming-operator-result-source-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("StreamingOperatorResultSourceTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/streaming-operator-result-source.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/streaming-operator-result-source-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
