@@ -8,12 +8,12 @@ outside DP: m=ok pub=ok set=ok self=ok keys=pub
 outside BIP: m=METHOD-DOES-NOT-EXIST pub=PRIVATE-MEMBER set=PRIVATE-MEMBER self=METHOD-DOES-NOT-EXIST keys=ok
 A B: m=ok pub=ok set=ok self=ok keys=pub
 A C: m=ok pub=ok set=ok self=ok keys=pub
-A BI: m=METHOD-DOES-NOT-EXIST pub=ok set=ok self=METHOD-DOES-NOT-EXIST keys=pub
-A CI: m=METHOD-DOES-NOT-EXIST pub=ok set=ok self=METHOD-DOES-NOT-EXIST keys=pub
+A BI: m=ok pub=ok set=ok self=ok keys=pub
+A CI: m=ok pub=ok set=ok self=ok keys=pub
 A D1: m=ok pub=ok set=ok self=ok keys=pub
 A D2: m=ok pub=ok set=ok self=ok keys=pub
 A DP: m=ok pub=ok set=ok self=ok keys=pub
-A BIP: m=METHOD-DOES-NOT-EXIST pub=ok set=ok self=METHOD-DOES-NOT-EXIST keys=pub
+A BIP: m=ok pub=ok set=ok self=ok keys=pub
 B B: m=ok pub=ok set=ok self=ok keys=pub
 B C: m=ok pub=ok set=ok self=ok keys=pub
 B BI: m=METHOD-DOES-NOT-EXIST pub=PRIVATE-MEMBER set=PRIVATE-MEMBER self=METHOD-DOES-NOT-EXIST keys=ok

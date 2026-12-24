@@ -1,0 +1,759 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# Comprehensive fixture for qore#9773: a class calling its own public method on an object that inherits it through
+# private:internal inheritance, across all call forms (unqualified self, qualified, dot on self/typed/auto, bare and
+# explicit method references with positional and named arguments, saved references called after creator returns,
+# call_object_method / call_object_method_args, hasCallableMethod, overrides, private shadows, unrelated objects,
+# inherited public base methods, and .qmod module classes).
+
+%modern
+%requires PrivateInternalPublicBaseMod
+
+int side_effects = 0;
+
+int sub tick(int v = 1) {
+    ++side_effects;
+    return v;
+}
+
+class Base {
+    public {
+        string member_val = "M";
+    }
+
+    string pub(int v = 1) {
+        return sprintf("Base::pub %d", v);
+    }
+
+    string pubNamed(int a, string b) {
+        return sprintf("Base::pubNamed %d %s", a, b);
+    }
+
+    private string priv(int v = 1) {
+        return sprintf("Base::priv %d", v);
+    }
+
+    private:internal string pi(int v = 1) {
+        return sprintf("Base::pi %d", v);
+    }
+
+    static string stat() {
+        return "Base::stat";
+    }
+
+    private:internal int deleteSelf() {
+        delete self;
+        return 1;
+    }
+
+    string viaPlain(int v) { return pub(v); }
+    string viaPlainNamed(int a, string b) { return pubNamed(a: a, b: b); }
+    string viaQual(int v) { return Base::pub(v); }
+    string viaSelf(int v) { return self.pub(v); }
+    string viaSelfNamed(int a, string b) { return self.pubNamed(a: a, b: b); }
+    string viaPi(int v) { return pi(v); }
+    string viaPriv(int v) { return priv(v); }
+    string viaSelfPriv(int v) { return self.priv(v); }
+    string viaSelfStat() { return self.stat(); }
+    string viaMember() { return self.member_val; }
+
+    string viaPlainSideEffect() { return pub(tick(9)); }
+    string viaPlainNamedSideEffect() { return pubNamed(a: tick(9), b: "z"); }
+    string viaSelfSideEffect() { return self.pub(tick(9)); }
+    string viaSelfNamedSideEffect() { return self.pubNamed(a: tick(9), b: "z"); }
+
+    string viaBareRef(int v) { code f = \pub(); return f(v); }
+    string viaBareRefNamed(int a, string b) { code f = \pubNamed(); return f(a: a, b: b); }
+    string viaSelfRef(int v) { code f = \self.pub(); return f(v); }
+    string viaSelfRefNamed(int a, string b) { code f = \self.pubNamed(); return f(a: a, b: b); }
+    string viaHashRef(int v) { hash<auto> h = {"f": \pub()}; return h.f(v); }
+    string viaSelfHashRef(int v) { hash<auto> h = {"f": \self.pub()}; return h.f(v); }
+
+    string viaBareRefDeleteArgs() { code f = \pub(); return f(deleteSelf()); }
+    string viaBareRefNamedDeleteArgs() { code f = \pubNamed(); return f(a: deleteSelf(), b: "x"); }
+    string viaSelfRefDeleteArgs() { code f = \self.pub(); return f(deleteSelf()); }
+    string viaSelfRefNamedDeleteArgs() { code f = \self.pubNamed(); return f(a: deleteSelf(), b: "x"); }
+
+    code makeBareRef() { return \pub(); }
+    code makeBareNamedRef() { return \pubNamed(); }
+    code makeSelfRef() { return \self.pub(); }
+    code makeSelfNamedRef() { return \self.pubNamed(); }
+    code makeBarePrivRef() { return \priv(); }
+    code makeSelfPrivRef() { return \self.priv(); }
+
+    string viaCallByName(int v) { return call_object_method(self, "pub", v); }
+    string viaCallByNameArgs(int v) { return call_object_method_args(self, "pub", (v,)); }
+    string viaCallByNameStat() { return call_object_method(self, "stat"); }
+    string viaCallByNamePriv(int v) { return call_object_method(self, "priv", v); }
+    bool viaHasCallablePub() { return self.hasCallableMethod("pub"); }
+    bool viaHasCallablePriv() { return self.hasCallableMethod("priv"); }
+
+    static string viaTypedObj(Base a, int v) { return a.pub(v); }
+    static string viaTypedObjNamed(Base a, int a0, string b0) { return a.pubNamed(a: a0, b: b0); }
+    static string viaAutoObj(auto a, int v) { return a.pub(v); }
+    static string viaAutoObjStat(auto a) { return a.stat(); }
+    static string viaAutoObjRef(auto a, int v) { code f = \a.pub(); return f(v); }
+    static string viaAutoObjNamedRef(auto a, int a0, string b0) { code f = \a.pubNamed(); return f(a: a0, b: b0); }
+    static code makeAutoObjRef(auto a) { return \a.pub(); }
+    static code makeAutoObjNamedRef(auto a) { return \a.pubNamed(); }
+    static string viaAutoCallByName(auto a, int v) { return call_object_method(a, "pub", v); }
+
+    # Adversarial: invoking an externally created reference inside Base must not escalate to Base's access
+    static auto invokeExternalRef(code f) {
+        return f();
+    }
+}
+
+class InheritedMid inherits Base {
+    string callInheritedPub(int v) { return pub(v); }
+    string callInheritedSelfPub(int v) { return self.pub(v); }
+    code makeInheritedRef() { return \pub(); }
+    code makeInheritedSelfRef() { return \self.pub(); }
+    string callInheritedByName(int v) { return call_object_method(self, "pub", v); }
+}
+
+class SubInheritedMid inherits private:internal InheritedMid {
+    string runAll() {
+        code r1 = makeInheritedRef();
+        code r2 = makeInheritedSelfRef();
+        return sprintf("%s|%s|%s|%s|%s",
+            callInheritedPub(3), callInheritedSelfPub(4), r1(5), r2(6), callInheritedByName(7));
+    }
+}
+
+class DirectChild inherits private:internal Base {
+    auto dispatch(string op) {
+        switch (op) {
+            case "plain": return viaPlain(2);
+            case "plain_named": return viaPlainNamed(2, "p");
+            case "qual": return viaQual(2);
+            case "self": return viaSelf(2);
+            case "self_named": return viaSelfNamed(2, "s");
+            case "pi": return viaPi(2);
+            case "priv": return viaPriv(2);
+            case "self_priv": return viaSelfPriv(2);
+            case "stat": return viaSelfStat();
+            case "member": return viaMember();
+            case "plain_se": return viaPlainSideEffect();
+            case "plain_named_se": return viaPlainNamedSideEffect();
+            case "self_se": return viaSelfSideEffect();
+            case "self_named_se": return viaSelfNamedSideEffect();
+            case "bare_ref": return viaBareRef(2);
+            case "bare_ref_named": return viaBareRefNamed(2, "br");
+            case "self_ref": return viaSelfRef(2);
+            case "self_ref_named": return viaSelfRefNamed(2, "sr");
+            case "hash_ref": return viaHashRef(2);
+            case "self_hash_ref": return viaSelfHashRef(2);
+            case "bare_del": return viaBareRefDeleteArgs();
+            case "bare_named_del": return viaBareRefNamedDeleteArgs();
+            case "self_del": return viaSelfRefDeleteArgs();
+            case "self_named_del": return viaSelfRefNamedDeleteArgs();
+            case "call_name": return viaCallByName(2);
+            case "call_name_args": return viaCallByNameArgs(2);
+            case "call_name_stat": return viaCallByNameStat();
+            case "call_name_priv": return viaCallByNamePriv(2);
+            case "has_pub": return viaHasCallablePub();
+            case "has_priv": return viaHasCallablePriv();
+            case "mk_bare": return makeBareRef();
+            case "mk_bare_named": return makeBareNamedRef();
+            case "mk_self": return makeSelfRef();
+            case "mk_self_named": return makeSelfNamedRef();
+            case "mk_bare_priv": return makeBarePrivRef();
+            case "mk_self_priv": return makeSelfPrivRef();
+            case "typed_obj": return Base::viaTypedObj(self, 2);
+            case "typed_named": return Base::viaTypedObjNamed(self, 2, "tn");
+            case "auto_obj": return Base::viaAutoObj(self, 2);
+            case "auto_stat": return Base::viaAutoObjStat(self);
+            case "auto_ref": return Base::viaAutoObjRef(self, 2);
+            case "auto_named_ref": return Base::viaAutoObjNamedRef(self, 2, "anr");
+            case "auto_call_name": return Base::viaAutoCallByName(self, 2);
+        }
+        throw "BAD-OP", op;
+    }
+}
+
+class GrandChild inherits DirectChild {
+    # Subclass beyond private:internal has NO access to Base: all runtime/dynamic attempts to reach Base::pub()
+    # on self or on another DirectChild must be refused
+    auto trySelfAutoDot() { auto s = self; return s.pub(2); }
+    auto trySelfCallByName() { return call_object_method(self, "pub", 2); }
+    auto trySelfCallByNameArgs() { return call_object_method_args(self, "pub", (2,)); }
+    bool trySelfHasPub() { return self.hasCallableMethod("pub"); }
+    auto trySelfAutoRef() { auto s = self; code f = \s.pub(); return f(2); }
+    auto tryOtherAutoDot(auto d) { return d.pub(2); }
+    auto tryOtherCallByName(auto d) { return call_object_method(d, "pub", 2); }
+    auto tryOtherAutoRef(auto d) { code f = \d.pub(); return f(2); }
+}
+
+class PublicOverride inherits DirectChild {
+    string pub(int v = 1) { return sprintf("PublicOverride::pub %d", v); }
+    string pubNamed(int a, string b) { return sprintf("PublicOverride::pubNamed %d %s", a, b); }
+}
+
+class PrivateShadow inherits DirectChild {
+    private string pub(int v = 1) { return sprintf("PrivateShadow::pub %d", v); }
+    private string pubNamed(int a, string b) { return sprintf("PrivateShadow::pubNamed %d %s", a, b); }
+}
+
+class DirectPublicOverride inherits private:internal Base {
+    string pub(int v = 1) { return sprintf("DirectPublicOverride::pub %d", v); }
+    string run() { return sprintf("%s|%s|%s", viaPlain(2), viaSelf(2), viaCallByName(2)); }
+}
+
+class AbstractBase {
+    abstract string impl();
+    string forward() { return impl() + "|" + self.impl() + "|" + call_object_method(self, "impl"); }
+}
+
+class ConcreteChild inherits private:internal AbstractBase {
+    string impl() { return "ConcreteChild::impl"; }
+    string run() { return forward(); }
+}
+
+class DirectChildWithMember inherits DirectChild {
+    public {
+        auto pub;
+    }
+}
+
+class Unrelated {
+    public { int x = 1; }
+}
+
+class ModChild inherits private:internal ModBase {
+    string runDirect() {
+        return sprintf("%s|%s|%s|%s|%s",
+            viaPlain(2), viaSelf(2), viaNamed(2, "m"), viaSelfNamed(2, "ms"), viaCallByName(2));
+    }
+    code mkBare() { return getBareRef(); }
+    code mkSelf() { return getSelfRef(); }
+    code mkBareNamed() { return getBareNamedRef(); }
+    code mkSelfNamed() { return getSelfNamedRef(); }
+    string runPriv() { return viaPriv(2); }
+}
+
+class ModGrandChild inherits ModChild {}
+
+sub show(string label, code c) {
+    try {
+        printf("%s: %y\n", label, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s: %s\n", label, ex.err, ex.desc);
+    }
+}
+
+list<hash<auto>> targets = (
+    {"name": "direct", "make": DirectChild sub () { return new DirectChild(); }},
+    {"name": "grand", "make": DirectChild sub () { return new GrandChild(); }},
+    {"name": "pub_ovr", "make": DirectChild sub () { return new PublicOverride(); }},
+    {"name": "priv_shd", "make": DirectChild sub () { return new PrivateShadow(); }},
+);
+
+const Ops = (
+    "plain", "plain_named", "qual", "self", "self_named", "pi", "priv", "self_priv", "stat", "member",
+    "bare_ref", "bare_ref_named", "self_ref", "self_ref_named", "hash_ref", "self_hash_ref",
+    "bare_del", "bare_named_del", "self_del", "self_named_del",
+    "call_name", "call_name_args", "call_name_stat", "call_name_priv", "has_pub", "has_priv",
+    "typed_obj", "typed_named", "auto_obj", "auto_stat", "auto_ref", "auto_named_ref", "auto_call_name",
+);
+
+foreach hash<auto> t in (targets) {
+    foreach string op in (Ops) {
+        show(t.name + " " + op, auto sub () { return t.make().dispatch(op); });
+    }
+    # Side-effect order checks (especially critical for PrivateShadow: 0 side effects before METHOD-IS-PRIVATE)
+    foreach string op in (("plain_se", "plain_named_se", "self_se", "self_named_se")) {
+        side_effects = 0;
+        show(t.name + " " + op, auto sub () { return t.make().dispatch(op); });
+        printf("%s %s se: %d\n", t.name, op, side_effects);
+    }
+}
+
+# Saved references invoked AFTER creator returned (from outside Base), positional and named, through shared call sites
+auto sub site_pos(code c) { return c(tick(5)); }
+auto sub site_named(code c) { return c(a: tick(5), b: "sn"); }
+
+for (int round = 0; round < 2; ++round) {
+    foreach hash<auto> t in (targets) {
+        foreach string mk in (("mk_bare", "mk_self")) {
+            side_effects = 0;
+            show(sprintf("saved %d %s %s pos", round, t.name, mk), auto sub () {
+                DirectChild o = t.make();
+                code c = o.dispatch(mk);
+                return site_pos(c);
+            });
+            printf("saved %d %s %s pos se: %d\n", round, t.name, mk, side_effects);
+        }
+        foreach string mk in (("mk_bare_named", "mk_self_named")) {
+            side_effects = 0;
+            show(sprintf("saved %d %s %s named", round, t.name, mk), auto sub () {
+                DirectChild o = t.make();
+                code c = o.dispatch(mk);
+                return site_named(c);
+            });
+            printf("saved %d %s %s named se: %d\n", round, t.name, mk, side_effects);
+        }
+        # Saved reference from auto parameter
+        side_effects = 0;
+        show(sprintf("saved %d %s auto_pos", round, t.name), auto sub () {
+            DirectChild o = t.make();
+            code c = Base::makeAutoObjRef(o);
+            return site_pos(c);
+        });
+        printf("saved %d %s auto_pos se: %d\n", round, t.name, side_effects);
+
+        side_effects = 0;
+        show(sprintf("saved %d %s auto_named", round, t.name), auto sub () {
+            DirectChild o = t.make();
+            code c = Base::makeAutoObjNamedRef(o);
+            return site_named(c);
+        });
+        printf("saved %d %s auto_named se: %d\n", round, t.name, side_effects);
+
+        # Saved private ref must stay METHOD-DOES-NOT-EXIST (0 side effects)
+        side_effects = 0;
+        show(sprintf("saved %d %s priv_bare", round, t.name), auto sub () {
+            DirectChild o = t.make();
+            code c = o.dispatch("mk_bare_priv");
+            return site_pos(c);
+        });
+        printf("saved %d %s priv_bare se: %d\n", round, t.name, side_effects);
+    }
+}
+
+# Saved ref on deleted object reports the resolved class name
+show("saved deleted bare", auto sub () {
+    DirectChild o();
+    code c = o.dispatch("mk_bare");
+    delete o;
+    return c(1);
+});
+show("saved deleted self", auto sub () {
+    GrandChild o();
+    code c = o.dispatch("mk_self");
+    delete o;
+    return c(1);
+});
+
+# Direct override, inherited public base method, abstract concrete override
+show("direct_pub_ovr", string sub () { return (new DirectPublicOverride()).run(); });
+show("inherited_mid", string sub () { return (new SubInheritedMid()).runAll(); });
+show("abstract_concrete", string sub () { return (new ConcreteChild()).run(); });
+
+# Unrelated object called from Base: must miss across all forms
+{
+    Unrelated u();
+    show("unrelated auto", auto sub () { return Base::viaAutoObj(u, 2); });
+    show("unrelated auto_ref", auto sub () { return Base::viaAutoObjRef(u, 2); });
+    show("unrelated auto_named_ref", auto sub () { return Base::viaAutoObjNamedRef(u, 2, "u"); });
+    show("unrelated call_name", auto sub () { return Base::viaAutoCallByName(u, 2); });
+}
+
+# Outside Base calling DirectChild/GrandChild: must miss across all forms
+{
+    auto b = new DirectChild();
+    auto g = new GrandChild();
+    show("outside direct dot", auto sub () { return b.pub(2); });
+    show("outside direct ref", auto sub () { code f = \b.pub(); return f(2); });
+    show("outside direct call_name", auto sub () { return call_object_method(b, "pub", 2); });
+    show("outside direct has_pub", bool sub () { return b.hasCallableMethod("pub"); });
+    show("outside grand dot", auto sub () { return g.pub(2); });
+    show("outside grand call_name", auto sub () { return call_object_method(g, "pub", 2); });
+
+    # Inside GrandChild (subclass beyond private:internal, no access to Base): must refuse across all forms
+    {
+        GrandChild gc();
+        DirectChild dc();
+        show("grandchild self auto_dot", auto sub () { return gc.trySelfAutoDot(); });
+        show("grandchild self call_name", auto sub () { return gc.trySelfCallByName(); });
+        show("grandchild self call_name_args", auto sub () { return gc.trySelfCallByNameArgs(); });
+        show("grandchild self has_pub", bool sub () { return gc.trySelfHasPub(); });
+        show("grandchild self auto_ref", auto sub () { return gc.trySelfAutoRef(); });
+        show("grandchild other auto_dot", auto sub () { return gc.tryOtherAutoDot(dc); });
+        show("grandchild other call_name", auto sub () { return gc.tryOtherCallByName(dc); });
+        show("grandchild other auto_ref", auto sub () { return gc.tryOtherAutoRef(dc); });
+    }
+
+    # Adversarial: external reference (qc == nullptr) created via brace or callable-member slot, invoked inside Base,
+    # must NEVER escalate to Base's hidden-base fallback
+    show("adversarial external brace", auto sub () {
+        code ext = \b{"pub"}();
+        return Base::invokeExternalRef(ext);
+    });
+    show("adversarial external ref inside base", auto sub () {
+        DirectChildWithMember m();
+        code ext = \m.pub();
+        return Base::invokeExternalRef(ext);
+    });
+}
+
+# .qmod / module-imported class inherited private:internal
+foreach hash<auto> mt in (({"name": "mod_child", "obj": new ModChild()}, {"name": "mod_grand", "obj": new ModGrandChild()})) {
+    ModChild m = mt.obj;
+    show(mt.name + " direct", string sub () { return m.runDirect(); });
+    show(mt.name + " saved_bare", string sub () { code r = m.mkBare(); return r(3); });
+    show(mt.name + " saved_self", string sub () { code r = m.mkSelf(); return r(4); });
+    show(mt.name + " saved_bare_named", string sub () { code r = m.mkBareNamed(); return r(a: 5, b: "bn"); });
+    show(mt.name + " saved_self_named", string sub () { code r = m.mkSelfNamed(); return r(a: 6, b: "sn"); });
+    show(mt.name + " priv", string sub () { return m.runPriv(); });
+}
+
+# ==============================================================================
+# Intermediate overrides between caller class and receiver class (qore#9773 B1)
+# covering all 13 call forms (plain, self., call_object_method, _args, \pub,
+# \self.pub, auto dot, named args of each, static, hasCallableMethod) + saved refs
+# ==============================================================================
+class MidBase {
+    public string pub(int x = 1) { return sprintf("MidBase::pub %d", x); }
+    public string pubN(int a = 1, string b = "d") { return sprintf("MidBase::pubN %d %s", a, b); }
+    public static string spub(int x = 1) { return sprintf("MidBase::spub %d", x); }
+
+    public string f_plain() { return pub(2); }
+    public string f_self() { return self.pub(2); }
+    public string f_com() { return call_object_method(self, "pub", 2); }
+    public string f_coma() { return call_object_method_args(self, "pub", (2,)); }
+    public string f_ref_bare() { code c = \pub(); return c(2); }
+    public string f_ref_self() { code c = \self.pub(); return c(2); }
+    public string f_auto() { auto a = self; return a.pub(2); }
+    public string f_plain_n() { return pubN(a: 3, b: "p"); }
+    public string f_self_n() { return self.pubN(a: 3, b: "s"); }
+    public string f_auto_n() { auto a = self; code c = \a.pubN(); return c(a: 3, b: "a"); }
+    public string f_ref_bare_n() { code c = \pubN(); return c(a: 3, b: "rb"); }
+    public string f_ref_self_n() { code c = \self.pubN(); return c(a: 3, b: "rs"); }
+    public string f_static_auto() { auto a = self; return a.spub(4); }
+    public string f_static_com() { return call_object_method(self, "spub", 4); }
+    public bool f_has_pub() { return self.hasCallableMethod("pub"); }
+    public bool f_has_spub() { return self.hasCallableMethod("spub"); }
+    public code f_mk_saved_pos() { return \self.pub(); }
+    public code f_mk_saved_named() { return \self.pubN(); }
+
+    public string run_mid_form(string form) {
+        switch (form) {
+            case "plain": return f_plain();
+            case "self": return f_self();
+            case "com": return f_com();
+            case "coma": return f_coma();
+            case "ref_bare": return f_ref_bare();
+            case "ref_self": return f_ref_self();
+            case "auto": return f_auto();
+            case "plain_n": return f_plain_n();
+            case "self_n": return f_self_n();
+            case "auto_n": return f_auto_n();
+            case "ref_bare_n": return f_ref_bare_n();
+            case "ref_self_n": return f_ref_self_n();
+            case "static_auto": return f_static_auto();
+            case "static_com": return f_static_com();
+            case "has_pub": return f_has_pub() ? "True" : "False";
+            case "has_spub": return f_has_spub() ? "True" : "False";
+        }
+        throw "BAD-FORM", form;
+    }
+}
+
+class MP_Pub inherits MidBase {
+    public string pub(int x = 1) { return sprintf("MP_Pub::pub %d", x); }
+    public string pubN(int a = 1, string b = "d") { return sprintf("MP_Pub::pubN %d %s", a, b); }
+    public static string spub(int x = 1) { return sprintf("MP_Pub::spub %d", x); }
+    public string go(string form) { return MidBase::run_mid_form(form); }
+    public code mkPos() { return MidBase::f_mk_saved_pos(); }
+    public code mkNamed() { return MidBase::f_mk_saved_named(); }
+}
+class XP_Pub inherits private:internal MP_Pub {
+    public string run(string form) { return MP_Pub::go(form); }
+    public code getPos() { return MP_Pub::mkPos(); }
+    public code getNamed() { return MP_Pub::mkNamed(); }
+}
+
+class MP_Priv inherits MidBase {
+    private string pub(int x = 1) { return sprintf("MP_Priv::pub %d", x); }
+    private string pubN(int a = 1, string b = "d") { return sprintf("MP_Priv::pubN %d %s", a, b); }
+    private static string spub(int x = 1) { return sprintf("MP_Priv::spub %d", x); }
+    public string go(string form) { return MidBase::run_mid_form(form); }
+    public code mkPos() { return MidBase::f_mk_saved_pos(); }
+    public code mkNamed() { return MidBase::f_mk_saved_named(); }
+}
+class XP_Priv inherits private:internal MP_Priv {
+    public string run(string form) { return MP_Priv::go(form); }
+    public code getPos() { return MP_Priv::mkPos(); }
+    public code getNamed() { return MP_Priv::mkNamed(); }
+}
+
+class MP_PI inherits MidBase {
+    private:internal string pub(int x = 1) { return sprintf("MP_PI::pub %d", x); }
+    private:internal string pubN(int a = 1, string b = "d") { return sprintf("MP_PI::pubN %d %s", a, b); }
+    private:internal static string spub(int x = 1) { return sprintf("MP_PI::spub %d", x); }
+    public string go(string form) { return MidBase::run_mid_form(form); }
+    public code mkPos() { return MidBase::f_mk_saved_pos(); }
+    public code mkNamed() { return MidBase::f_mk_saved_named(); }
+}
+class XP_PI inherits private:internal MP_PI {
+    public string run(string form) { return MP_PI::go(form); }
+    public code getPos() { return MP_PI::mkPos(); }
+    public code getNamed() { return MP_PI::mkNamed(); }
+}
+
+class MP_PIEdge_Pub inherits private:internal MidBase {
+    public string pub(int x = 1) { return sprintf("MP_PIEdge_Pub::pub %d", x); }
+    public string pubN(int a = 1, string b = "d") { return sprintf("MP_PIEdge_Pub::pubN %d %s", a, b); }
+    public static string spub(int x = 1) { return sprintf("MP_PIEdge_Pub::spub %d", x); }
+    public string go(string form) { return MidBase::run_mid_form(form); }
+    public code mkPos() { return MidBase::f_mk_saved_pos(); }
+    public code mkNamed() { return MidBase::f_mk_saved_named(); }
+}
+class XP_PIEdge_Pub inherits private:internal MP_PIEdge_Pub {
+    public string run(string form) { return MP_PIEdge_Pub::go(form); }
+    public code getPos() { return MP_PIEdge_Pub::mkPos(); }
+    public code getNamed() { return MP_PIEdge_Pub::mkNamed(); }
+}
+
+class MP_PIEdge_Priv inherits private:internal MidBase {
+    private string pub(int x = 1) { return sprintf("MP_PIEdge_Priv::pub %d", x); }
+    private string pubN(int a = 1, string b = "d") { return sprintf("MP_PIEdge_Priv::pubN %d %s", a, b); }
+    private static string spub(int x = 1) { return sprintf("MP_PIEdge_Priv::spub %d", x); }
+    public string go(string form) { return MidBase::run_mid_form(form); }
+    public code mkPos() { return MidBase::f_mk_saved_pos(); }
+    public code mkNamed() { return MidBase::f_mk_saved_named(); }
+}
+class XP_PIEdge_Priv inherits private:internal MP_PIEdge_Priv {
+    public string run(string form) { return MP_PIEdge_Priv::go(form); }
+    public code getPos() { return MP_PIEdge_Priv::mkPos(); }
+    public code getNamed() { return MP_PIEdge_Priv::mkNamed(); }
+}
+
+class MP_PIEdge_PI inherits private:internal MidBase {
+    private:internal string pub(int x = 1) { return sprintf("MP_PIEdge_PI::pub %d", x); }
+    private:internal string pubN(int a = 1, string b = "d") { return sprintf("MP_PIEdge_PI::pubN %d %s", a, b); }
+    private:internal static string spub(int x = 1) { return sprintf("MP_PIEdge_PI::spub %d", x); }
+    public string go(string form) { return MidBase::run_mid_form(form); }
+    public code mkPos() { return MidBase::f_mk_saved_pos(); }
+    public code mkNamed() { return MidBase::f_mk_saved_named(); }
+}
+class XP_PIEdge_PI inherits private:internal MP_PIEdge_PI {
+    public string run(string form) { return MP_PIEdge_PI::go(form); }
+    public code getPos() { return MP_PIEdge_PI::mkPos(); }
+    public code getNamed() { return MP_PIEdge_PI::mkNamed(); }
+}
+
+# 2-hop private override across private:internal: must be refused (never silently bypass to MidBase::pub)
+class MP_Hop1 inherits private:internal MidBase {
+    public string go(string form) { return MidBase::run_mid_form(form); }
+}
+class MP_DeepPriv inherits MP_Hop1 {
+    private string pub(int x = 1) { return sprintf("MP_DeepPriv::pub %d", x); }
+}
+class XP_DeepPriv inherits private:internal MP_DeepPriv {
+    public string run(string form) { return MP_Hop1::go(form); }
+}
+
+# Diamond intermediate: first branch does not override, second branch overrides
+class MD1 inherits MidBase {}
+class MD2 inherits MidBase {
+    public string pub(int x = 1) { return sprintf("MD2::pub %d", x); }
+}
+class MP_Diamond inherits MD1, MD2 {
+    public string go(string form) { return MidBase::run_mid_form(form); }
+}
+class XP_Diamond inherits private:internal MP_Diamond {
+    public string run(string form) { return MP_Diamond::go(form); }
+}
+
+# Abstract method of caller class implemented in a hidden intermediate class
+class AbsMidBase {
+    public abstract string absPub(int x = 1);
+    public string callPlain() { return absPub(7); }
+    public string callSelf() { return self.absPub(7); }
+    public string callAuto() { auto a = self; return a.absPub(7); }
+    public string callRef() { code c = \self.absPub(); return c(7); }
+    public string callCom() { return call_object_method(self, "absPub", 7); }
+    public bool callHas() { return self.hasCallableMethod("absPub"); }
+}
+class MP_AbsPub inherits AbsMidBase {
+    public string absPub(int x = 1) { return sprintf("MP_AbsPub::absPub %d", x); }
+    public string goAll() {
+        return sprintf("%s|%s|%s|%s|%s|%y", callPlain(), callSelf(), callAuto(), callRef(), callCom(), callHas());
+    }
+}
+class XP_AbsPub inherits private:internal MP_AbsPub {
+    public string run() { return MP_AbsPub::goAll(); }
+}
+class MP_AbsPriv inherits AbsMidBase {
+    private string absPub(int x = 1) { return sprintf("MP_AbsPriv::absPub %d", x); }
+    public string goAll() {
+        string com_res;
+        try {
+            com_res = callCom();
+        } catch (hash<ExceptionInfo> ex) {
+            com_res = ex.err;
+        }
+        return sprintf("%s|%s|%s|%s|%s|%y", callPlain(), callSelf(), callAuto(), callRef(), com_res, callHas());
+    }
+}
+class XP_AbsPriv inherits private:internal MP_AbsPriv {
+    public string run() { return MP_AbsPriv::goAll(); }
+}
+
+const MidForms = (
+    "plain", "self", "com", "coma", "ref_bare", "ref_self", "auto",
+    "plain_n", "self_n", "auto_n", "ref_bare_n", "ref_self_n",
+    "static_auto", "static_com", "has_pub", "has_spub",
+);
+
+foreach hash<auto> mc in ((
+    {"name": "xp_pub", "obj": new XP_Pub()},
+    {"name": "xp_priv", "obj": new XP_Priv()},
+    {"name": "xp_pi", "obj": new XP_PI()},
+    {"name": "xp_piedge_pub", "obj": new XP_PIEdge_Pub()},
+    {"name": "xp_piedge_priv", "obj": new XP_PIEdge_Priv()},
+    {"name": "xp_piedge_pi", "obj": new XP_PIEdge_PI()},
+)) {
+    foreach string f in (MidForms) {
+        show(mc.name + " " + f, auto sub () { return mc.obj.run(f); });
+    }
+    show(mc.name + " saved_pos", auto sub () { code c = mc.obj.getPos(); return c(9); });
+    show(mc.name + " saved_named", auto sub () { code c = mc.obj.getNamed(); return c(a: 9, b: "sv"); });
+}
+
+{
+    XP_DeepPriv dp();
+    foreach string f in (("plain", "self", "com", "ref_self", "auto", "has_pub")) {
+        show("xp_deep_priv " + f, auto sub () { return dp.run(f); });
+    }
+}
+{
+    XP_Diamond dm();
+    show("xp_diamond plain", auto sub () { return dm.run("plain"); });
+    show("xp_diamond self", auto sub () { return dm.run("self"); });
+    show("xp_diamond com", auto sub () { return dm.run("com"); });
+}
+show("xp_abs_pub", string sub () { return (new XP_AbsPub()).run(); });
+show("xp_abs_priv", string sub () { return (new XP_AbsPriv()).run(); });
+
+# ==============================================================================
+# Behaviour changes vs pre-#9773 (Ruling 4): methodGate(), code member, pseudo-method
+# ==============================================================================
+class BehBase {
+    public string pub() { return "BehBase::pub"; }
+    public int size() { return 42; }
+    public string callPub() { return self.pub(); }
+    public string callMissing() { auto a = self; return a.noSuchMethod(); }
+    public int callSize() { return self.size(); }
+}
+class XP_Gate inherits private:internal BehBase {
+    public auto methodGate(string m) { return "XP_Gate::gate:" + m; }
+    public string runPub() { return BehBase::callPub(); }
+    public string runMissing() { return BehBase::callMissing(); }
+}
+class XP_CodeMember inherits private:internal BehBase {
+    public {
+        code pub = string sub () { return "XP_CodeMember::member"; };
+    }
+    public string runPub() { return BehBase::callPub(); }
+}
+class XP_Pseudo inherits private:internal BehBase {
+    public int runSize() { return BehBase::callSize(); }
+}
+
+show("beh_gate_pub", string sub () { return (new XP_Gate()).runPub(); });
+show("beh_gate_missing", string sub () { return (new XP_Gate()).runMissing(); });
+show("beh_code_member_pub", string sub () { return (new XP_CodeMember()).runPub(); });
+show("beh_pseudo_size", int sub () { return (new XP_Pseudo()).runSize(); });
+
+# ==============================================================================
+# F2: caller class inherits public method via private or private:internal edge,
+#     and receiver class inherits caller class via private:internal
+# ==============================================================================
+class F2_A {
+    public string m(int a = 1, string b = "d") { return sprintf("F2_A::m %d %s", a, b); }
+    public static string sm() { return "F2_A::sm"; }
+    private string p() { return "F2_A::p"; }
+}
+class F2_B_PI inherits private:internal F2_A {
+    public string callDot(F2_B_PI o) { return o.m(2, "dot"); }
+    public string callSelf() { return m(3, "self"); }
+    public string callCom(F2_B_PI o) { return call_object_method(o, "m", 4, "com"); }
+    public string callRef(F2_B_PI o) { code r = \o.m(); return r(5, "ref"); }
+    public string callNamed(F2_B_PI o) { return o.m(b: "nm", a: 6); }
+    public code getSavedRef(F2_B_PI o) { return \o.m(); }
+    public string callStatic(F2_B_PI o) { auto a = o; return a.sm(); }
+    public bool hasM(F2_B_PI o) { return o.hasCallableNormalMethod("m"); }
+    public string callPriv(F2_B_PI o) { return o.p(); }
+}
+class F2_C_PI inherits private:internal F2_B_PI {
+    public string run(string what) {
+        switch (what) {
+            case "dot": return F2_B_PI::callDot(self);
+            case "self": return F2_B_PI::callSelf();
+            case "com": return F2_B_PI::callCom(self);
+            case "ref": return F2_B_PI::callRef(self);
+            case "named": return F2_B_PI::callNamed(self);
+            case "static": return F2_B_PI::callStatic(self);
+            case "priv": return F2_B_PI::callPriv(self);
+        }
+        return "";
+    }
+    public code getSaved() { return F2_B_PI::getSavedRef(self); }
+    public bool checkHas() { return F2_B_PI::hasM(self); }
+}
+class F2_B_Priv inherits private F2_A {
+    public string callDot(F2_B_Priv o) { return o.m(7, "dot"); }
+    public string callCom(F2_B_Priv o) { return call_object_method(o, "m", 8, "com"); }
+    public string callRef(F2_B_Priv o) { code r = \o.m(); return r(9, "ref"); }
+    public string callNamed(F2_B_Priv o) { return o.m(b: "nm", a: 10); }
+    public bool hasM(F2_B_Priv o) { return o.hasCallableNormalMethod("m"); }
+}
+class F2_C_Priv inherits private:internal F2_B_Priv {
+    public string run(string what) {
+        switch (what) {
+            case "dot": return F2_B_Priv::callDot(self);
+            case "com": return F2_B_Priv::callCom(self);
+            case "ref": return F2_B_Priv::callRef(self);
+            case "named": return F2_B_Priv::callNamed(self);
+        }
+        return "";
+    }
+    public bool checkHas() { return F2_B_Priv::hasM(self); }
+}
+# Negative F2: M hides A via private:internal, so B (public M) cannot call A::m() even on B or C
+class F2_Mid_PI inherits private:internal F2_A {}
+class F2_B_Blocked inherits public F2_Mid_PI {
+    public string callDot(F2_B_Blocked o) { auto a = o; return a.m(); }
+}
+class F2_C_Blocked inherits private:internal F2_B_Blocked {
+    public string run() { return F2_B_Blocked::callDot(self); }
+}
+# F3 negative: unrelated class without private:internal parents still refused private method on another class
+class F3_Target {
+    private string secret() { return "F3_Target::secret"; }
+}
+class F3_Unrelated {
+    public string tryDot(F3_Target t) { auto a = t; return a.secret(); }
+    public string tryCom(F3_Target t) { return call_object_method(t, "secret"); }
+    public string tryRef(F3_Target t) { auto a = t; code r = \a.secret(); return r(); }
+}
+
+{
+    F2_C_PI c();
+    foreach string f in (("dot", "self", "com", "ref", "named", "static", "priv")) {
+        show("f2_pi " + f, string sub () { return c.run(f); });
+    }
+    show("f2_pi saved", string sub () { code r = c.getSaved(); return r(11, "sv"); });
+    show("f2_pi has", bool sub () { return c.checkHas(); });
+}
+{
+    F2_C_Priv c();
+    foreach string f in (("dot", "com", "ref", "named")) {
+        show("f2_priv " + f, string sub () { return c.run(f); });
+    }
+    show("f2_priv has", bool sub () { return c.checkHas(); });
+}
+show("f2_blocked", string sub () { return (new F2_C_Blocked()).run(); });
+{
+    F3_Target t();
+    F3_Unrelated u();
+    show("f3_unrelated dot", string sub () { return u.tryDot(t); });
+    show("f3_unrelated com", string sub () { return u.tryCom(t); });
+    show("f3_unrelated ref", string sub () { return u.tryRef(t); });
+}

@@ -128,6 +128,12 @@
     subclass's or unrelated class's non-static method this way is now refused (see @ref private_methods,
     <a href="https://github.com/qoretechnologies/qore/issues/9344">issue 9344</a>).
 
+    @par Public Base Methods Reached Through private:internal Inheritance Take Precedence Over methodGate(), Code Members, and Pseudo-Methods
+    When a class inherits a base class with <tt>private:internal</tt>, calls from the base class to accessible public
+    methods (or intermediate overrides) on \c self resolve to the method instead of @ref methodGate_methods "methodGate()",
+    a code member, or an \c <object> pseudo-method such as \c size() or \c typeCode()
+    (<a href="https://github.com/qoretechnologies/qore/issues/9773">issue 9773</a>).
+
     @par Built-In Hash Methods Take Precedence Over Code Stored Under Their Name
     A method call on a hash whose name is a built-in @ref Qore::zzz8hashzzz9 "<hash>" or
     @ref Qore::zzz8valuezzz9 "<value>" method now always calls that method, not code stored under the key;

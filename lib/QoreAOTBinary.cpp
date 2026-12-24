@@ -22879,6 +22879,7 @@ void QoreAOTBinaryDeserializer::commitClassPrepareOf(uint32_t i) {
         for (auto& mi : priv->shm) {
             priv->parseAddStaticAncestors(mi.second, &ancestor_access);
         }
+        priv->updateInternalInheritanceFlag();
     }
     // The hierarchy is resolved above, as initializeHierarchy() resolves it in source parsing, so the class is
     // marked as resolved like a parsed one; otherwise the first later parse that resolves it - a Program

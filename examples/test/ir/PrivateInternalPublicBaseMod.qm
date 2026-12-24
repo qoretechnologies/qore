@@ -1,0 +1,63 @@
+%modern
+
+module PrivateInternalPublicBaseMod {
+    version = "1.0";
+    desc = "test module for qore#9773";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public class ModBase {
+    string pub(int v = 1) {
+        return sprintf("ModBase::pub %d", v);
+    }
+
+    string pubNamed(int a, string b) {
+        return sprintf("ModBase::pubNamed %d %s", a, b);
+    }
+
+    private string priv(int v = 1) {
+        return sprintf("ModBase::priv %d", v);
+    }
+
+    string viaPlain(int v) {
+        return pub(v);
+    }
+
+    string viaSelf(int v) {
+        return self.pub(v);
+    }
+
+    string viaNamed(int a, string b) {
+        return pubNamed(a: a, b: b);
+    }
+
+    string viaSelfNamed(int a, string b) {
+        return self.pubNamed(a: a, b: b);
+    }
+
+    code getBareRef() {
+        return \pub();
+    }
+
+    code getSelfRef() {
+        return \self.pub();
+    }
+
+    code getBareNamedRef() {
+        return \pubNamed();
+    }
+
+    code getSelfNamedRef() {
+        return \self.pubNamed();
+    }
+
+    string viaCallByName(int v) {
+        return call_object_method(self, "pub", v);
+    }
+
+    string viaPriv(int v) {
+        return priv(v);
+    }
+}
