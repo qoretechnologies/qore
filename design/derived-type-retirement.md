@@ -430,9 +430,10 @@ A retired declaration is freed when:
 
 1. its epoch is recorded (its derived types are orphaned) and every thread's epoch is 0 or at least it;
 2. it is not unfreeable, and no declaration keeps it (`type_owner_kept_by`): a retired hashdecl that names it in its
-   members (the former "forever named" marks, now counted per keeper and released when the keeper is freed), or a
-   concrete declaration of a generic hashdecl whose type arguments name it (`HD<Foo>`, whose members name `Foo`'s types
-   without references; `qore_type_owner_keep_type_args()`);
+   members, those that it declares or those that it inherits from its parents or shares with the source of a copy (the
+   former "forever named" marks, now counted per keeper and released when the keeper is freed;
+   `type_owner_mark_forever_names()`), or a concrete declaration of a generic hashdecl whose type arguments name it
+   (`HD<Foo>`, whose members name `Foo`'s types without references; `qore_type_owner_keep_type_args()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).
 
 The scan runs at the outermost exit of a thread from Qore code

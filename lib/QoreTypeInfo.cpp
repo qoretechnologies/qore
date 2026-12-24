@@ -1824,19 +1824,32 @@ static void type_owner_release_keeps(QoreTypeOwner* keeper) {
     }
 }
 
-//! Marks the declarations that a retired hashdecl names, which are retired, not freed, until it is freed; the caller
-//! holds ctl
+//! Marks the declarations that a retired hashdecl names, itself or through its parents and the source of a copy, which
+//! are retired, not freed, until it is freed; the caller holds ctl
 static void type_owner_mark_forever_names(QoreTypeOwner* o) {
     // transitively: a declaration marked so is retired, and a retired hashdecl keeps what it names in turn; the
     // keeper counts them all, as one that it names can be released before it is
     std::vector<QoreTypeOwner*> work;
     std::set<QoreTypeOwner*> seen;
+    // the parents and the sources whose names have been walked; they are not marked themselves: the declaration that
+    // holds one references it until it is retired and keeps it from then on (type_owner_retire_held())
+    std::set<QoreTypeOwner*> seen_held;
+    std::vector<QoreTypeOwner*> held;
     work.push_back(o);
     while (!work.empty()) {
         QoreTypeOwner* m = work.back();
         work.pop_back();
         if (!m->type_owner_names_known || !m->keepsTypeOwnerMembers()) {
             continue;
+        }
+        // a parent keeps its members when it is retired after the declaration that holds it, and what they name can be
+        // released before that; one that is retired already keeps it itself
+        held.clear();
+        m->getTypeOwnerHeldRefs(held);
+        for (QoreTypeOwner* n : held) {
+            if (n != o && !n->type_owner_retired && seen_held.insert(n).second) {
+                work.push_back(n);
+            }
         }
         for (QoreTypeOwner* n : m->type_owner_names) {
             if (n == o || !seen.insert(n).second) {
@@ -4446,8 +4459,10 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             if (o->getTypeOwnerReferenceCount() > 1 + (i == internal.end() ? 0 : i->second)) {
                 survivors.insert(o);
                 work.push_back(o);
-            } else if (o->keepsTypeOwnerMembers() && (o->type_owner_forever_named || type_owner_derived(o))) {
-                // a hashdecl retired below keeps what it names until library cleanup
+            } else if (o->keepsTypeOwnerMembers() && (o->type_owner_forever_named || o->type_owner_kept_by
+                    || type_owner_derived(o))) {
+                // a hashdecl retired below keeps what it names until it is freed: also one that only a retired
+                // declaration of another Program holds (the source of a copy, or its parent)
                 type_owner_mark_forever_names(o);
             }
         }
