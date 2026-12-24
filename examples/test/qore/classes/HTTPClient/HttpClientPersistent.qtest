@@ -616,6 +616,12 @@ public class HttpClientPersistentTest inherits QUnit::Test {
         hc.get("/last");
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             assertEq(0, closed.waitForZero(Guard), "the client saw the close");
+        } else {
+            # there is no hold point to wait for: the first request of the persistent client after the close reports it,
+            # with an error that depends on when it is seen; without this request, a connect() could still find the
+            # old connection in the pool and use it again, so that the server would see no new connection
+            assertTrue(hc.isPersistent(), "another client would send the request on a new connection");
+            assertNeq("none", errorOf(sub () { hc.get("/ok"); }) ?? "none", "sent on another connection");
         }
     }
 
@@ -948,14 +954,6 @@ public class HttpClientPersistentTest inherits QUnit::Test {
         HTTPClient hc = connected();
         hc.setPersistent();
         closeByServer(hc);
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            # the close can be seen by the first request only, which then reports it
-            try {
-                hc.get("/ok");
-                fail("sent on another connection");
-            } catch (hash<ExceptionInfo> ex) {
-            }
-        }
         assertAllGone(hc, "closed");
         assertTrue(hc.isPersistent(), "the client stays persistent");
         assertEq(1, hc.getPersistentCount());
