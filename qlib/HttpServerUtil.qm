@@ -11503,7 +11503,7 @@ public final class HttpWebSocketPollOperationHandle {
     }
 
     #! Returns the size in bytes of the frames in the send queue
-    /** @since %HttpServerUtil 1.16
+    /** @since %HttpServerUtil 1.17
     */
     int getSendQueueBytes() {
         return op.getSendQueueBytes();

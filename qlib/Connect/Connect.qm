@@ -30,7 +30,7 @@
 %requires HttpServerUtil >= 1.7
 %requires(reexport) DataProvider
 %requires HttpClientIo
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.3
 
 %requires json >= 1.12
 

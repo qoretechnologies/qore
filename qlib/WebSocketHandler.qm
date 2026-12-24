@@ -25,8 +25,8 @@
 # minimum Qore version
 %requires qore >= 1.10
 
-%requires HttpServerUtil >= 1.11
-%requires WebSocketUtil >= 1.6
+%requires HttpServerUtil >= 1.17
+%requires WebSocketUtil >= 1.7
 %requires Util
 %requires AsyncSocketIo >= 3.3
 %requires AsyncApi >= 1.0
