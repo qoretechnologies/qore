@@ -6980,6 +6980,49 @@ static void ut_socket_close_race_releases_descriptor_once(UnitTestCounters& c) {
     }
 }
 
+//! Tests that a read error kept for the next call is raised once, with the argument that it had (qore#9962)
+static void ut_socket_deferred_recv_error_argument(UnitTestCounters& c) {
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv)) {
+        UT_ASSERT(c, false, "socketpair() for the socket under test succeeds");
+        return;
+    }
+    qore_socket_private* priv = new qore_socket_private(sv[0], AF_UNIX, SOCK_STREAM, 0);
+    ExceptionSink xsink;
+    UT_ASSERT(c, !priv->raiseDeferredRecvError(&xsink), "no error is kept at first");
+
+    // the alert of the peer that ended the TLS connection
+    ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), &xsink);
+    arg->setKeyValue("ssl_alert", static_cast<int64>(116), &xsink);
+    xsink.raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), new QoreStringNode("the alert"));
+    priv->deferRecvError(&xsink);
+    UT_ASSERT(c, !xsink, "the read that keeps the error raises nothing");
+    UT_ASSERT(c, priv->raiseDeferredRecvError(&xsink), "the kept error is raised by the next call");
+    {
+        QoreValue v = xsink.getExceptionArg();
+        UT_ASSERT(c, v.getType() == NT_HASH, "the argument is a hash");
+        if (v.getType() == NT_HASH) {
+            UT_ASSERT_EQ(c, static_cast<int64>(116),
+                v.get<const QoreHashNode>()->getKeyValue("ssl_alert").getAsBigInt(),
+                "the number of the alert is kept");
+        }
+    }
+    xsink.clear();
+    UT_ASSERT(c, !priv->raiseDeferredRecvError(&xsink), "the error is raised once");
+
+    // the errno of a transport error
+    xsink.raiseExceptionArg("SOCKET-RECV-ERROR", static_cast<int64>(ETIMEDOUT), new QoreStringNode("the timeout"));
+    priv->deferRecvError(&xsink);
+    UT_ASSERT(c, priv->raiseDeferredRecvError(&xsink), "the transport error is raised by the next call");
+    UT_ASSERT(c, xsink.getExceptionArg().getType() == NT_INT, "the argument is the errno");
+    UT_ASSERT_EQ(c, static_cast<int64>(ETIMEDOUT), xsink.getExceptionArg().getAsBigInt(), "the errno is kept");
+    xsink.clear();
+
+    priv->close_internal();
+    priv->deref();
+    close(sv[1]);
+}
+
 //! Tests that a close made while an I/O call uses the socket's descriptor leaves it open until the call ends
 /** The system gives the lowest free descriptor number to the next socket or file opened by any thread, so an I/O call
     still using the number of a closed descriptor could read from or write to another connection.  The close shuts
@@ -50117,6 +50160,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_socket_closed_during_cpp_call(c);
 #endif
     ut_socket_close_during_io_keeps_descriptor(c);
+    ut_socket_deferred_recv_error_argument(c);
     ut_network_security_rules(c);
     ut_asyncio_construction(c);
     ut_asyncio_poll_timeout_rounding(c);
