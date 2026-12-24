@@ -5189,7 +5189,10 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
             // the release of the Phi before a later write of the local in the statement then releases it, as the AST
             // interpreter, which borrows the value from the variable, releases it at the write (qore#8998, see
             // QoreIRFunction::releasePlainLocalReadsBeforeWrites()); a value read through a reference stays in the
-            // read's slot (see setPhiValue)
+            // read's slot (see setPhiValue).  Only a read in the block of the Phi's incoming edge, which runs each
+            // time that the edge does: a read made before a loop, whose value a ?? or ?: in the loop gives (the value
+            // of an int local, which its uses get directly), would be taken in the first round, and the later rounds
+            // would have no value (qore#9957)
             if (inc.value.isValid() && inc.value.id < counts.size()
                     && (def_by_call[inc.value.id] || (def_inst[inc.value.id]
                         && (def_inst[inc.value.id]->opcode == QoreIROpcode::IteratorNext
@@ -5197,7 +5200,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
                             || is_new_container(def_inst[inc.value.id]->opcode)
                             || (def_inst[inc.value.id]->opcode == QoreIROpcode::LoadLocal
-                                && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure))))
+                                && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure
+                                && def_block[inc.value.id] == inc.block))))
                     && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
                     && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
