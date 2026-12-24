@@ -103,8 +103,12 @@ examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-4.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-6.qtest
 "
+# QdbgClientOptions is left out: it starts about 150 processes of the debugger clients to check their command lines,
+# tokens and log texts, and each parses its modules, which takes about 15 s with TSan (over 30 minutes in all).  The
+# threads and connections of the same clients are tested here by QdbgScript-*, QdbgVscAdapterClosed and
+# QdbgRemoteClosed; the other jobs run QdbgClientOptions
 TSAN_TESTS=$( (for t in ${FIXTURE_TESTS}; do echo "$t"; done;
-    find examples/test/qore/threads examples/test/qore/debug -name '*.qtest') | sort -u)
+    find examples/test/qore/threads examples/test/qore/debug -name '*.qtest' ! -name QdbgClientOptions.qtest) | sort -u)
 for t in ${TSAN_TESTS}; do
     if [ ! -f "$t" ]; then
         echo "ERROR: the TSan test $t does not exist" >&2
