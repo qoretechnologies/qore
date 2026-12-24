@@ -72,6 +72,11 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \reexportImportKeyIsolationTest());
         addTestCase("S1 (fu6): set_module_parse_option_mask() invalidates failure cache (p_mask)",
             \parseOptionMaskInvalidationTest());
+        addTestCase("masked loads of a diamond DAG with a broken module fail fast (qore#9943)", \maskedDiamondTest());
+        addTestCase("failures of loads with different masks are separate (qore#9943)", \maskKeyTest());
+        addTestCase("failures of nested masked loads are those of the combined mask (qore#9943)", \nestedMaskTest());
+        addTestCase("a sandboxed caller of a masked load leaves no failure for other code (qore#9943)",
+            \maskedSandboxTest());
         addTestCase("S1 (fu6): module registered during failing load prevents caching (M_GEN)",
             \midLoadGenBumpNotCachedTest());
         addTestCase("B1 (fu7): child Program inheriting reexport-marked class/hashdecl isolates cache key (p_inh)",
@@ -1456,6 +1461,178 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             "    return 1;\n"
             "}\n", dir, dir, dir, dir, dir, dir, dir), "rx-main");
         assertEq(1, main_p.callFunction("ok"), "p_reexport_ns: reexport class & hashdecl imports isolated from p1 failure");
+    }
+
+    maskedDiamondTest() {
+        # a failure is remembered for the mask of the load: the broken module is read once for each mask
+        string dir = buildFlatDiamond("mk", 12, "nonexistent_binary_mod_9943");
+        list<hash<auto>> masks = (
+            {"label": "strip", "args": "PO_NO_THREAD_CONTROL"},
+            {"label": "add", "args": "0, PO_NO_EXTERNAL_INFO"},
+            {"label": "both", "args": "PO_NO_THREAD_CONTROL, PO_NO_EXTERNAL_INFO"},
+            {"label": "empty mask", "args": "0"},
+        );
+        # the error of a load without a mask, and the one with PO_NO_EXTERNAL_INFO, which does not give the
+        # module path
+        string expected = getLoadError(sprintf("load_module(\"%s/Flatmk_0.qm\");", dir));
+        string text = "LOAD-MODULE-ERROR: feature 'nonexistent_binary_mod_9943' is not builtin and no module with this "
+            "name could be found in the module path";
+        assertEq(text + ": ", expected.substr(0, text.size() + 2));
+        string expected_no_path = regex_subst(expected, "^(.*?in the module path): .*?( \\(while loading)", "$1$2");
+        # nor the directories of the modules that need it, except for the one that the call names
+        expected_no_path = replace(expected_no_path, dir + "/", "");
+        expected_no_path = replace(expected_no_path, "\"Flatmk_0.qm", "\"" + dir + "/Flatmk_0.qm");
+        assertNeq(expected, expected_no_path);
+        foreach hash<auto> mask in (masks) {
+%ifdef QoreDebug
+            dbg_reset_module_load_attempts();
+%endif
+            string masked = sprintf("load_module_masked(\"%s/Flatmk_0.qm\", %s);", dir, mask.args);
+            string exp = mask.args =~ /PO_NO_EXTERNAL_INFO/ ? expected_no_path : expected;
+            assertEq(exp, getLoadError(masked), mask.label);
+%ifdef QoreDebug
+            foreach string name in ("nonexistent_binary_mod_9943", "Flatmk_12", "Flatmk_6") {
+                assertEq(1, dbg_get_module_load_attempts(name), mask.label + ": attempts of " + name);
+            }
+%endif
+            # the second load gives the text of the first one
+            assertEq(exp, getLoadError(masked), mask.label + ": again");
+        }
+    }
+
+    #! returns the error of a load in a Program of its own
+    private string getLoadError(string load) {
+        Program p(PO_NEW_STYLE);
+        p.parse("%prepend-module-path \"" + tmp.path + "/mk\"\nstring sub test() { try { " + load
+            + " return \"loaded\"; } catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "masked");
+        return p.callFunction("test");
+    }
+
+    maskKeyTest() {
+        # one module load makes several loads of the same module with different masks: the failure under one mask is
+        # not the result under another
+        string dir = tmp.path + "/mkey";
+        mkdir(dir);
+        string head = "{ version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";";
+        # the modules need the filesystem and class definitions; a mask strips no functional-domain restriction of the
+        # calling code, so the second one is not a functional domain
+        writeFile(dir + "/NeedsFs9943.qm", "%modern\nmodule NeedsFs9943 " + head + " }\n"
+            "public bool sub fs9943() { return is_file(\"/\"); }\n");
+        writeFile(dir + "/NeedsClass9943.qm", "%modern\nmodule NeedsClass9943 " + head + " }\n"
+            "public class Box9943 {}\n");
+        string attempt = "    code t = string sub (code c) { try { c(); return \"ok\"; } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err; } };\n";
+        writeFile(dir + "/Masks9943.qm", "%modern\nmodule Masks9943 " + head + "\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,PROCESS_CONTROL,EXTERNAL_INFO\";\n"
+            "    init = sub () {\n" + attempt +
+            "        string fs = \"" + dir + "/NeedsFs9943.qm\";\n"
+            "        our list<string> added = (\n"
+            "            t(sub () { load_module_masked(fs, 0, PO_NO_FILESYSTEM); }),\n"
+            "            t(sub () { load_module_masked(fs, 0, PO_NO_FILESYSTEM); }),\n"
+            "            t(sub () { load_module_masked(fs, 0, PO_NO_DATABASE); }),\n"
+            "        );\n"
+            "    };\n"
+            "}\npublic list<string> sub get_added() { return added; }\n");
+        writeFile(dir + "/Strip9943.qm", "%modern\nmodule Strip9943 " + head + "\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,PROCESS_CONTROL\";\n"
+            "    init = sub () {\n" + attempt +
+            "        string cls = \"" + dir + "/NeedsClass9943.qm\";\n"
+            "        our list<string> stripped = (\n"
+            "            t(sub () { load_module_masked(cls, 0); }),\n"
+            "            t(sub () { load_module_masked(cls, PO_NO_DATABASE); }),\n"
+            "            t(sub () { load_module_masked(cls, new ParseOptions((\"no-class-defs\",))); }),\n"
+            "        );\n"
+            "    };\n"
+            "}\npublic list<string> sub get_stripped() { return stripped; }\n");
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("%%requires %s/Masks9943.qm\n", dir), "added");
+            assertEq(("PARSE-EXCEPTION", "PARSE-EXCEPTION", "ok"), p.callFunction("get_added"), "added restrictions");
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("%%no-class-defs\n%%requires %s/Strip9943.qm\n", dir), "stripped");
+            assertEq(("PARSE-EXCEPTION", "PARSE-EXCEPTION", "ok"), p.callFunction("get_stripped"),
+                "stripped restrictions");
+        }
+    }
+
+    nestedMaskTest() {
+        # the mask of a load made while another masked load runs is added to that one: the failure under both is not
+        # the result under the inner mask alone, and the failure under the inner mask alone is not that without a mask
+        string dir = tmp.path + "/mnest";
+        mkdir(dir);
+        string head = "{ version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";";
+        foreach string n in ("A", "B") {
+            writeFile(sprintf("%s/Leaf%s9943.qm", dir, n), sprintf("%%modern\nmodule Leaf%s9943 %s }\n"
+                "public bool sub leaf%s9943() { return is_file(\"/\"); }\n", n, head, n));
+        }
+        # modules that load a leaf with a mask of their own; the module fails with its leaf
+        foreach hash<auto> m in (
+            {"name": "UnderMask9943", "leaf": "A", "mask": "PO_NO_DATABASE"},
+            {"name": "NoMask9943", "leaf": "A", "mask": "PO_NO_DATABASE"},
+            {"name": "InnerMask9943", "leaf": "B", "mask": "PO_NO_FILESYSTEM"},
+        ) {
+            writeFile(sprintf("%s/%s.qm", dir, m.name), sprintf("%%modern\nmodule %s %s\n"
+                "    domains = \"EMBEDDED_LOGIC,MODULES,PROCESS_CONTROL\";\n"
+                "    init = sub () { load_module_masked(\"%s/Leaf%s9943.qm\", 0, %s); };\n}\n", m.name, head, dir,
+                m.leaf, m.mask));
+        }
+        writeFile(dir + "/Nest9943.qm", "%modern\nmodule Nest9943 " + head + "\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,PROCESS_CONTROL\";\n"
+            "    init = sub () {\n"
+            "        code t = bool sub (code c) { try { c(); return True; } catch (hash<ExceptionInfo> ex) { "
+            "return False; } };\n"
+            "        string d = \"" + dir + "\";\n"
+            "        our list<bool> nested = (\n"
+            "            t(sub () { load_module_masked(d + \"/UnderMask9943.qm\", 0, PO_NO_FILESYSTEM); }),\n"
+            "            t(sub () { load_module(d + \"/NoMask9943.qm\"); }),\n"
+            "            t(sub () { load_module(d + \"/InnerMask9943.qm\"); }),\n"
+            "            t(sub () { load_module(d + \"/LeafB9943.qm\"); }),\n"
+            "        );\n"
+            "    };\n"
+            "}\npublic list<bool> sub get_nested() { return nested; }\n");
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("%%requires %s/Nest9943.qm\n", dir), "nested");
+        assertEq((False, True, False, True), p.callFunction("get_nested"));
+    }
+
+    maskedSandboxTest() {
+        # sandboxed code can't make a masked load, and a load that its policy refuses while the masked load of trusted
+        # code runs is not the result of trusted code's load with the same mask
+        string dir = tmp.path + "/msb";
+        string other = dir + "/other";
+        mkdir(dir);
+        mkdir(other);
+        string head = "{ version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";";
+        writeFile(other + "/Sb9943.qm", "%modern\nmodule Sb9943 " + head + " }\n"
+            "public int sub sb9943() { return 9943; }\n");
+        writeFile(dir + "/SbInner9943.qm", "%modern\nmodule SbInner9943 " + head + "\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,PROCESS_CONTROL\";\n"
+            "    init = sub () {\n"
+            "        Program tp(PO_NEW_STYLE);\n"
+            "        Program s(PO_NEW_STYLE);\n"
+            "        SandboxManager sm();\n"
+            "        s.setSandboxManager(sm);\n"
+            "        string m = \"" + other + "/Sb9943.qm\";\n"
+            "        s.parse('string sub f(Program p, string m) {\n"
+            "            try { p.loadModule(m); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "        }\n"
+            "        string sub g(string m) {\n"
+            "            try { load_module_masked(m, 0, PO_NO_DATABASE); return \"ok\"; }\n"
+            "            catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "        }', 's');\n"
+            "        our list<string> results = (s.callFunction('g', m), s.callFunction('f', tp, m));\n"
+            "        tp.loadModule(m);\n"
+            "        tp.parse('int sub check() { return sb9943(); }', 'tp');\n"
+            "        push results, tp.callFunction('check').toString();\n"
+            "    };\n"
+            "}\npublic list<string> sub get_results() { return results; }\n");
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("nothing sub load() { load_module_masked(\"%s/SbInner9943.qm\", 0, PO_NO_DATABASE); }\n"
+            "list<string> sub results() { return call_function(\"get_results\"); }\n", dir), "sandboxed");
+        p.callFunction("load");
+        assertEq(("MODULE-PARSE-OPTION-MASK-ERROR", "FILESYSTEM-ACCESS-DENIED", "9943"), p.callFunction("results"));
     }
 
     parseOptionMaskInvalidationTest() {
