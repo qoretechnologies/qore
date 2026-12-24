@@ -6,12 +6,14 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
 
 %requires QUnit
 %requires reflection
 %requires DataProvider
 %requires RestSchemaValidator
 %requires OpenApi3
+%requires TrustedTypeCallFixture
 
 %exec-class DataTypesWithoutReflectionTest
 
@@ -28,6 +30,13 @@ class DataTypesWithoutReflectionTest inherits QUnit::Test {
             "no reflection": PO_NO_REFLECTION,
             "locked down": (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
                 | PO_NO_UNCONTROLLED_APIS,
+            # the options of a tenant's code: no modules are loaded after the ones that the host loads for it
+            "tenant": PO_MODERN | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
+                | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS
+                | PO_NO_INHERIT_GLOBAL_VARS | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA
+                | PO_ALLOW_WEAK_REFERENCES
+                | (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+                | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC,
         };
 
         const Schema = '{"openapi": "3.0.0", "info": {"title": "Things", "version": "1"}, "paths": {},
@@ -51,6 +60,17 @@ hashdecl Rec inherits Base { string a; *list<int> l; }
 # classes with methods that have the names of the ones that every value has
 class OwnTypeCode { int typeCode() { return NT_INT; } string type() { return "int"; } }
 class PrivateIsEnum { private bool isEnum() { return True; } }
+enum Color { Red = 1, Green = 2 }
+enum Letter : string { A = "a" }
+int sub three() { return 3; }
+# the enums of two Programs are different types, so an enum value is compared by the name of its type and its base value
+auto sub plain(auto v) {
+    return v.isEnum() ? (v.fullType(), v.typeCode() == NT_INT ? v.toInt() : v.toString()) : v;
+}
+hash<string, hash<ActionOptionInfo>> sub action_options(*AbstractDataProviderType t) {
+    return {"o": <ActionOptionInfo>{"type": t ?? new UnixTimestampType(), "display_name": "o", "short_desc": "o",
+        "desc": "o"}};
+}
 
 auto sub q_type_queries() {
     return map ($1.isMandatory(), $1.isOrNothingType(), $1.hasType(), $1.isList(), $1.getBaseTypeName(),
@@ -122,6 +142,13 @@ auto sub q_field() {
     QoreDataField f("n", "an integer", num(), 5);
     return (f.isMandatory(), f.getDefaultValue(), f.getInfo().default_value);
 }
+# the options of two registrations of an action
+auto sub q_compare_options() {
+    return map DataProviderActionCatalog::compareOptions(action_options($1), action_options($1)), (str(), num(), rec());
+}
+auto sub q_compare_other_options() {
+    return DataProviderActionCatalog::compareOptions(action_options(str()), action_options(num()));
+}
 # choices given before the type is known are converted when it is set
 auto sub q_field_type() {
     QoreDataField f("n", "an integer", AbstractDataProviderType::get(AutoType), NOTHING,
@@ -157,6 +184,28 @@ auto sub v_private_is_enum() {
 auto sub v_hashdecl(object t) { return t.acceptsValue({"a": "x", "b": 2, "l": (1, 2)}); }
 auto sub v_record() { return rec().acceptsValue({"a": "x", "n": 1}); }
 auto sub v_records() { return new ListDataType(rec()).acceptsValue(({"a": "x"}, {"a": "y", "n": 2})); }
+# enum values keep their type or are converted, and code stays code
+auto sub v_enum() { return values_as(AutoType); }
+auto sub v_enum_int() { return plain(num().acceptsValue(Color::Red)); }
+auto sub v_enum_string() { return plain(str().acceptsValue(Letter::A)); }
+auto sub v_enum_softstring() { return values_as(SoftStringType); }
+auto sub v_enum_in_record() { return map {$1.key: plain($1.value)}, rec().acceptsValue({"a": Letter::A, "n": Color::Green}).pairIterator(); }
+auto sub values_as(object t) {
+    AbstractDataProviderType type = AbstractDataProviderType::get(t);
+    return (plain(type.acceptsValue(Color::Red)), plain(type.acceptsValue(Letter::A)));
+}
+auto sub v_code() {
+    int n = 2;
+    list<auto> l = ();
+    foreach string t in (("auto", "code", "*code")) {
+        AbstractDataProviderType type = AbstractDataProviderType::get(t);
+        # a closure with a variable that it captured and a call reference
+        code c = type.acceptsValue(int sub (int i) { return i + n; });
+        code f = type.acceptsValue(\three());
+        l += (c(5), f());
+    }
+    return l;
+}
 
 auto sub e_int() { return num().acceptsValue("a"); }
 auto sub e_hash() { return AbstractDataProviderType::get(AutoHashType).acceptsValue(1); }
@@ -165,6 +214,24 @@ auto sub e_hashdecl(object t) { return t.acceptsValue({"a": 1}); }
 auto sub e_hashdecl_inherited(object t) { return t.acceptsValue({"b": "x"}); }
 auto sub e_record() { return rec().acceptsValue({"a": "x", "n": "y"}); }
 auto sub e_list() { return new ListDataType(num()).acceptsValue((1, "a")); }
+
+# errors whose text can name the value in another way
+auto sub x_enum_date() { return AbstractDataProviderType::get(DateType).acceptsValue(Color::Red); }
+auto sub x_enum_list() { return AbstractDataProviderType::get(AutoListType).acceptsValue(Letter::A); }
+auto sub x_code_int() { return num().acceptsValue(int sub () { return 1; }); }
+
+# a trusted call that library code makes for this one: no sandbox governs it, but the restrictions stay in force
+auto sub trusted() {
+    return map plain(TrustedTypeCalls::convert($1[0], $1[1])), ((num(), 1), (str(), "a"), (AbstractDataProviderType::get(AutoType), Color::Red),
+        (rec(), {"a": "x", "n": 2}), (AbstractDataProviderType::get("auto"), (1, "a")),
+        (new SoftListDataType(str()), "a"));
+}
+# the same with types that the library makes in the call, which no sandbox governs either
+auto sub trusted_library_types() {
+    return map plain(TrustedTypeCalls::convertAs($1[0], $1[1])), (("int", 1), ("softint", "12"), ("string", "a"),
+        ("auto", Color::Red), ("hash", {"a": 1}), ("list", (1, "a")));
+}
+auto sub trusted_state() { return TrustedTypeCalls::state(); }
 
 # the parsed document is kept while its schema is used
 auto sub withSchema(string doc, code<auto(object)> use) {
@@ -214,9 +281,13 @@ hash<auto> sub own_types() {
     }
 
     constructor() : Test("DataTypesWithoutReflection", "1.0", \ARGV) {
-        addTestCase("questions about types", sub () { compare("q_", 14); });
-        addTestCase("values of every kind", sub () { compare("v_", 19); });
+        addTestCase("questions about types", sub () { compare("q_", 16); });
+        addTestCase("values of every kind", sub () { compare("v_", 25); });
         addTestCase("a value that a type refuses", sub () { compare("e_", 7, "TYPE-VALUE-ERROR"); });
+        addTestCase("enum values and code that a type refuses", sub () {
+            compare("x_", 3, "TYPE-VALUE-ERROR", False);
+        });
+        addTestCase("a trusted call for a restricted Program", \trustedCallTest());
         addTestCase("the types of a REST schema", sub () { compare("s_", 3); });
         addTestCase("the Program's own reflection stays refused", \ownReflectionTest());
         addTestCase("a type of the user's own converts the value", \ownTypeTest());
@@ -228,15 +299,20 @@ hash<auto> sub own_types() {
     /** @param po the restrictions of the Program, which then also has a sandbox; if not given, it has none of both
     */
     private Program makeProgram(*int po, string code_str = Code) {
-        Program p(PO_NEW_STYLE);
-        map p.loadModule($1), ("DataProvider", "RestSchemaValidator", "OpenApi3");
-        if (po) {
-            p.setParseOptions(po);
-        }
-        p.parse(code_str, "types");
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po);
         if (exists po) {
-            p.setSandboxManager(new SandboxManager());
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            sm.setFilesystemDefaultPolicy(False);
+            p.setSandboxManager(sm);
         }
+        map p.loadModule($1), ("DataProvider", "RestSchemaValidator", "OpenApi3",
+            "TrustedTypeCallFixture");
+        if (po) {
+            p.setParseOptions(PO_NO_MODULES);
+        }
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(code_str, "types");
         return p;
     }
 
@@ -262,8 +338,9 @@ hash<auto> sub own_types() {
     /** @param group the prefix of the functions' names
         @param count the number of functions in the group
         @param err the error code that every function must raise; if not given, every function must return a value
+        @param same_text if the text of the error must be the same
     */
-    private compare(string group, int count, *string err) {
+    private compare(string group, int count, *string err, bool same_text = True) {
         list<string> funcs = map $1.substr(9, $1.find("(") - 9), Code.split("\n"),
             $1.find("auto sub " + group) == 0;
         assertEq(count, funcs.size());
@@ -273,7 +350,15 @@ hash<auto> sub own_types() {
             foreach string func in (funcs) {
                 hash<auto> expected = outcome(free, func);
                 assertEq(err, expected.err, sprintf("%s: %y", func, expected.desc));
-                assertEq(expected, outcome(p, func), sprintf("%s: %s", i.key, func));
+                hash<auto> got = outcome(p, func);
+                if (!same_text) {
+                    # both name the type that was expected
+                    string expected_type = (expected.desc =~ x/(expects type '[^']+')/)[0];
+                    assertRegex(expected_type, got.desc, sprintf("%s: %s", i.key, func));
+                    remove expected.desc;
+                    remove got.desc;
+                }
+                assertEq(expected, got, sprintf("%s: %s", i.key, func));
             }
         }
     }
@@ -289,6 +374,18 @@ hash<auto> sub own_types() {
             Program parser(PO_NEW_STYLE | i.value);
             assertThrows("ILLEGAL-CLASS-INSTANTIATION", "REFLECTION", \parser.parse(),
                 ("%modern\n%requires reflection\nauto sub own_type() { return new Type(\"string\"); }", "own"), i.key);
+        }
+    }
+
+    private trustedCallTest() {
+        auto expected = makeProgram().callFunction("trusted");
+        assertEq((1, "a", ("enum<Color>", 1), {"a": "x", "n": 2}, (1, "a"), ("a",)), expected);
+        foreach hash<auto> i in (Restrictions.pairIterator()) {
+            Program p = makeProgram(i.value);
+            assertEq((False, i.key != "sandbox only"), p.callFunction("trusted_state"), i.key);
+            assertEq(expected, p.callFunction("trusted"), i.key);
+            assertEq((1, 12, "a", ("enum<Color>", 1), {"a": 1}, (1, "a")), p.callFunction("trusted_library_types"),
+                i.key);
         }
     }
 

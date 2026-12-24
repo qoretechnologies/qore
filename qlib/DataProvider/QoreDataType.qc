@@ -595,10 +595,10 @@ public class QoreDataType inherits AbstractDataProviderType {
 # Private namespace
 namespace Priv {
 #! Returns the value as the Qore type converts it
-/** For code that a sandbox governs, the value is given to the type in a variable with a type of its own, so that the
-    call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type or
-    for a type that may be missing, is checked with the restrictions of the calling code as well, so it is refused if
-    that code is sandboxed and cannot use reflection (qore#9939).
+/** For code that cannot use reflection, the value is given to the type in a variable with a type of its own, so that
+    the call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type
+    or for a type that may be missing, is checked with the restrictions of the calling code as well, so it is refused
+    if that code is governed by a sandbox and cannot use reflection (qore#9939).
 
     @param type the type
     @param value the value to assign to the type
@@ -608,7 +608,9 @@ namespace Priv {
     @throw RUNTIME-TYPE-ERROR value cannot be assigned to type
 */
 auto sub assign_type_value(Type type, auto value) {
-    if (!SandboxManager::isSandboxed()) {
+    # the restrictions that a call resolved at run time is checked with; whether a sandbox governs the code does not
+    # tell: they also apply to a trusted call made for a restricted Program, which no sandbox governs
+    if (!(get_parse_options() & PO_NO_REFLECTION)) {
         return type.acceptsValue(value);
     }
     # first, and with a function: the class of an object can have methods with the names of those used below
@@ -661,8 +663,12 @@ auto sub assign_type_value(Type type, auto value) {
         case NT_NULL:
             return type.acceptsValue(NULL);
     }
-    # enum values and code have no single type that a variable can declare
-    return type.acceptsValue(value);
+    # enum values and code have no type that a variable can declare for such a call: the value is converted as the
+    # member of a hash with this type
+    TypedHash holder = TypedHash::create(({"name": "value", "type": type},), "value");
+    hash<auto> given = {"value": value};
+    hash<auto> converted = holder.doCast(given);
+    return converted.value;
 }
 
 # checks the text that a soft numeric or date type converts, so that text that is no number or date is refused
