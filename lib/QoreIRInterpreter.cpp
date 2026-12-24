@@ -1473,11 +1473,12 @@ public:
         return slot_owned ? slot_owned->size() : 0;
     }
 
-private:
-
+    //! returns true if the slot owns its value until it gets another one; see the class description
     bool isSlotOwned(uint32_t id) const {
         return slot_owned && id < slot_owned->size() && ((*slot_owned)[id] & QORE_IR_SLOT_OWNED);
     }
+
+private:
 
     void eraseEntry(uint32_t id) {
         if (isSlotOwned(id)) {
@@ -3255,6 +3256,16 @@ static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
     return cleanup.contains(id);
 }
 
+//! Returns true if the frame holds a reference to the value in the slot that the release of a temporary gives up
+/** ReleaseOwnedTemp and the releases of an iterator's values end the life of an expression's temporary before its
+    statement ends.  A native number is not a temporary (see IRCleanupSlots): the optimization can have put the value
+    that was assigned in place of the read that the release names, and later code reads it too (int s = b; foreach auto
+    x in (s) {}).  Its slot releases it when it gets another value, or with the frame.
+*/
+static bool hasReleasableTemp(const IRCleanupSlots& cleanup, uint32_t id) {
+    return hasCleanupEntry(cleanup, id) && !cleanup.isSlotOwned(id);
+}
+
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 //! Releases the active iterators of one kind created from \a first on (IRActiveIterator::seq), last created first
 /** The iterators of the functional operators of the expressions that an exception leaves (\a foreach false, from 0):
@@ -3296,7 +3307,7 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFram
     });
     // returns true if the frame holds a reference to the value in its slot that ReleaseOwnedTemp would release here
     auto releasable = [&](uint32_t id) -> bool {
-        return id < values.size() && values[id].needsRef() && hasCleanupEntry(f.cleanup, id)
+        return id < values.size() && values[id].needsRef() && hasReleasableTemp(f.cleanup, id)
             && !f.weak_load_temp_slots.count(id)
             && !(id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0);
     };
@@ -5203,6 +5214,7 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                                 && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure
                                 && def_block[inc.value.id] == inc.block))))
                     && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
+                    && (def_block[inc.value.id] == inc.block || !native_number(inc.value.id))
                     && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
             }
@@ -5226,6 +5238,11 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                     if (!inc.value.isValid() || id >= counts.size() || phi_takes_incoming[id] || phi_uses[id] != 1
                             || !used_elsewhere[id] || !def_inst[id] || !def_block[id]
                             || qore_ir_phi_released_with_element(def_inst[id], phi->result.id)) {
+                        continue;
+                    }
+                    // a native number only from the block of its incoming edge, as above: the Phi's block can run
+                    // again without a new definition, and the number stays in its slot (qore#9947)
+                    if (def_block[id] != inc.block && native_number(id)) {
                         continue;
                     }
                     // the result container of map and hash map: a new list or hash (issue #6262)
@@ -22315,7 +22332,7 @@ load_local_done:
                     bool raised = false;
                     for (const QoreIRValue& rv : iter_inst->release_values) {
                         uint32_t id = rv.id;
-                        if (id >= values.size() || !values[id].needsRef() || !hasCleanupEntry(cleanup, id)
+                        if (id >= values.size() || !values[id].needsRef() || !hasReleasableTemp(cleanup, id)
                                 || (!weak_load_temp_slots.empty() && weak_load_temp_slots.count(id))
                                 || (id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
                             continue;
@@ -22835,7 +22852,7 @@ load_local_done:
                     bool same = toBits(values[id]) == toBits(getIRValue(values, inst->operands[1]));
                     release = inst->opcode == QoreIROpcode::ReleaseCallArgSource ? same : !same;
                 }
-                if (release && id < values.size() && values[id].needsRef() && hasCleanupEntry(cleanup, id)
+                if (release && id < values.size() && values[id].needsRef() && hasReleasableTemp(cleanup, id)
                         && (!inst->element_type || qore_return_release_observable(values[id]))
                         && (weak_load_temp_slots.empty() || !weak_load_temp_slots.count(id))
                         && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {

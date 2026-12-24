@@ -27,11 +27,13 @@
     (a variable, a member, an element, a list or hash literal, a closure-bound variable) and compares what the target
     has in every round with the number computed here: once with the store as the only use of the source, which is the
     fault, and once with the source read after the loop as well.  The further cases delete or remove the target, give
-    the source another value in each round of an outer loop, give the value to the variable of an inner loop, read the
-    value in the loop from a hash key or a list element of a container made before it, delete, remove or leave a copy
-    of a float or a bool, and note the destructor calls of objects that a loop creates and stores and that a fold over
-    a map or a select gives: they must run at the store, the delete or the end of the statement that releases them, as
-    in the AST interpreter.
+    the source another value in each round of an outer loop, give the value to the variable of an inner loop or to a
+    conditional expression (a Phi, which takes values over too), read the value in the loop from a hash key or a list
+    element of a container made before it, delete, remove or leave a copy of a float or a bool, give a conditional
+    expression in a loop a call's result or the element of an outer loop that another block reads too, and note the
+    destructor calls of objects that a loop
+    creates and stores and that a fold over a map or a select gives: they must run at the store, the delete or the end
+    of the statement that releases them, as in the AST interpreter.
 
     No function that computes the value before a loop with an operation may call a function there: the value is then
     not given directly to the store, and the case would not test anything.
@@ -70,6 +72,8 @@ class LoopStoredValueTest inherits ExecModeOutputTest {
             "hash": ("", "hash<auto> h = {\"a\": x, \"b\": i};", "h.a", False),
             "bound": ("auto q; code c = auto sub () { return q; };", "q = x;", "c()", False),
             "nested": ("auto q;", "if (i != 1) { auto z = x; q = z; } else { q = x; }", "q", False),
+            # a guard: right without the repair as well (the value of a plain sum before the loop, chosen by ?:)
+            "chosen": ("auto q;", "q = i ? x : x;", "q", False),
         };
 
         #! the loops
@@ -90,6 +94,10 @@ class LoopStoredValueTest inherits ExecModeOutputTest {
             "inner-loop-unread": "int x = v + 1; int t = 0; for (int i = 0; i < 3; ++i) { int y = x; for (int j = 0; j < 2; ++j) { y = y + 1; } t += y - v; } return t == 9;",
             "round-value": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { for (int j = 0; j < 3; ++j) { q = x; } if (q === (i ? v + i + 1 : e)) { ++n; } x = v + i + 2; } return n == 3;",
             "round-value-do": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { int j = 0; do { q = x; if (q) { ++n; } } while (++j < 3); x = v + i + 2; } return n == 9 && q === e + 2;",
+            "phi": "int x = v + 1; if (v > 5) { x = x + 2; } auto q; for (int i = 0; i < 3; ++i) { q = i >= 0 ? x : 1; } return q === e + 2;",
+            # a value that a loop computes with an operator and a parameter, chosen by ?? in a later loop (the second
+            # way in which a Phi takes a value over)
+            "phi-sum": "int x = 0; for (int z = 0; z < 2; ++z) { x = x + v; } auto o; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = o ?? x; if (q === 2 * v) { ++n; } } return n == 3;",
             "inner-store": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 2; ++i) { for (int j = 0; j < 2; ++j) { q = x; if (q === e) { ++n; } } } return n == 4;",
             # a value read in the loop from a hash key or a list element that a container made before the loop holds
             "key-auto": "hash<auto> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h.k; if (a === e) { ++n; } } return n == 3;",
@@ -123,7 +131,8 @@ class LoopStoredValueTest inherits ExecModeOutputTest {
             "remove-float-declared": "float x = v * 1.5; float q = x; remove q; return x === v * 1.5;",
             # guards: rows that are right without the repair as well, which keep the forms that it must not
             # change: a remove of an auto target, a target changed after the store, an inner loop, a source changed in
-            # the loop, a try block in the loop, the remove or the end of a block of a float or a bool, a float key
+            # the loop, a try block in the loop, the remove or the end of a block of a float or a bool, a float key, and
+            # a Phi of ?? in a loop that takes a call's result or an outer loop's element that another block reads
             "remove": "int x = v + 1; auto q = x; auto r = remove q; return r === e && x === e;",
             "remove-loop": "int x = v + 1; auto q; int n = 0; foreach int i in (1, 2, 3) { q = x; auto r = remove q; if (r === e) { ++n; } } return n == 3 && x === e;",
             "changed": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = x; q += i; if (q === e + i) { ++n; } } return n == 3 && x === e;",
@@ -136,6 +145,9 @@ class LoopStoredValueTest inherits ExecModeOutputTest {
             "block-float": "float x = v * -1.5; if (v) { auto q = x; } return x === v * -1.5;",
             "remove-bool": "bool x = v > 1; auto q = x; auto r = remove q; return r === (v > 1) && x === (v > 1);",
             "block-bool": "bool x = v > 1; if (v) { auto q = x; } return x === (v > 1);",
+            "phi-call": "int x = plus(v); string g = \"\"; if (v > 5) { g += x; } *int o = none(); int n = 0; for (int i = 0; i < 3; ++i) { auto q = o ?? x; if (q === e) { ++n; } } return n == 3 && x === e;",
+            "phi-call-float": "float x = plusf(v); string g = \"\"; if (v > 5) { g += x; } *float o = nonef(); int n = 0; for (int i = 0; i < 3; ++i) { auto q = o ?? x; if (q === v * 1.25) { ++n; } } return n == 3;",
+            "phi-element": "int n = 0; foreach int x in ((v + 1,)) { string g = \"\"; if (v > 5) { g += x; } *int o = none(); for (int i = 0; i < 3; ++i) { auto q = o ?? x; if (q === e) { ++n; } } } return n == 3;",
         };
 
         #! the calls of the destructor: the numbers of the objects destroyed, with a letter for each step reached
@@ -280,7 +292,10 @@ string sub obj_copy(int n) {
         hash<string, string> functions = LoopStoredValueTest::getFunctions();
         string rv = "#!/usr/bin/env qore\n%modern\n%no-child-restrictions\n%disable-warning unreferenced-variable\nour auto G;\nour string T = \"\";\n"
             "class O { private { int n; } constructor(int n) { self.n = n; } destructor() { T += n; } }\n"
-            "int sub plus(int v) { return v + 1; }\n";
+            "int sub plus(int v) { return v + 1; }\n"
+            "float sub plusf(int v) { return v * 1.25; }\n"
+            "*int sub none() { return NOTHING; }\n"
+            "*float sub nonef() { return NOTHING; }\n";
         rv += foldl $1 + "\n" + $2, functions.iterator();
         rv += "\n" + Objects;
         rv += "sub check(string name, code c, int v, auto e) {\n"
