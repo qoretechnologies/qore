@@ -1,12 +1,14 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# test-platform: macos - loopback HTTP and TLS, async REST clients and polling connections
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../TestCertificates.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -237,6 +239,7 @@ public class Main inherits QUnit::Test {
         addTestCase("data provider tests", \dataProviderTest());
         addTestCase("connection tests", \connectionTest());
         addTestCase("poll tests", \pollTest());
+        addTestCase("live poll tests", \livePollTest());
         addTestCase("login tests", \loginTest());
         addTestCase("refresh token tests", \refreshTokenTest());
         addTestCase("concurrent token tests", \concurrentTokenTest());
@@ -305,7 +308,7 @@ public class Main inherits QUnit::Test {
             EmpathicBuildingRestConnection rc({
                 "name": "test",
                 "desc": "test",
-                "url": "https://localhost",
+                "url": "https://127.0.0.1",
             });
             assertEq(True, rc instanceof EmpathicBuildingRestConnection);
 
@@ -316,7 +319,7 @@ public class Main inherits QUnit::Test {
         }
     }
 
-    pollTest() {
+    livePollTest() {
         checkModule();
         if (!ebrc) {
             testSkip("no connection");
@@ -349,11 +352,16 @@ public class Main inherits QUnit::Test {
     }
 
     #! Starts a local Haltian server and returns the handler
-    private FakeHaltianHandler startServer(reference<HttpServer> server, reference<int> port) {
+    private FakeHaltianHandler startServer(reference<HttpServer> server, reference<int> port, bool tls = False) {
         server = new HttpServer(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
-        port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        port = server.addListener(opts).port;
         FakeHaltianHandler handler();
         server.setHandler("haltian", "", NOTHING, handler);
         server.setDefaultHandler("haltian", handler);
@@ -369,7 +377,7 @@ public class Main inherits QUnit::Test {
 
         # the client logs in when it is created; the credentials are not sent with Basic authentication
         EmpathicBuildingRestClientIo rest({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "username": "user@example.com",
             "password": "pass",
         });
@@ -399,14 +407,14 @@ public class Main inherits QUnit::Test {
 
         # the credentials can also be given in the URL
         EmpathicBuildingRestClientIo rest2({
-            "url": "http://user%40example.com:pass@localhost:" + port,
+            "url": "http://user%40example.com:pass@127.0.0.1:" + port,
         });
         assertEq(3, handler.logins);
         assertEq("token-3", rest2.getToken());
-        assertEq("http://localhost:" + port, rest2.getUrl());
+        assertEq("http://127.0.0.1:" + port, rest2.getUrl());
 
         # a copy of the client keeps the credentials and the token
-        RestClientIo copy = cast<RestClientIo>(rest2.copyWithUrl("http://localhost:" + port + "/"));
+        RestClientIo copy = cast<RestClientIo>(rest2.copyWithUrl("http://127.0.0.1:" + port + "/"));
         assertTrue(copy instanceof EmpathicBuildingRestClientIo);
         assertEq("token-3", copy.getToken());
         handler.expireToken();
@@ -415,7 +423,7 @@ public class Main inherits QUnit::Test {
 
         # a client created with skip_login logs in before its first request
         EmpathicBuildingRestClientIo rest3({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "username": "user@example.com",
             "password": "pass",
             "skip_login": True,
@@ -427,7 +435,7 @@ public class Main inherits QUnit::Test {
         # a failed login is raised with the response
         try {
             new EmpathicBuildingRestClientIo({
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "username": "user@example.com",
                 "password": "wrong",
             });
@@ -440,7 +448,7 @@ public class Main inherits QUnit::Test {
 
         # the info of a request that fails because its login fails describes the login request
         EmpathicBuildingRestClient rest5({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "username": "user@example.com",
             "password": "wrong",
             "skip_login": True,
@@ -458,7 +466,7 @@ public class Main inherits QUnit::Test {
 
         # without credentials, a 401 response is raised
         EmpathicBuildingRestClientIo rest4({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "token": "unknown",
         });
         try {
@@ -479,7 +487,7 @@ public class Main inherits QUnit::Test {
 
         # a client with a token and a refresh token does not log in when it is created
         EmpathicBuildingRestClientIo rest({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "token": "expired",
             "refresh_token": "refresh-1",
         });
@@ -498,7 +506,7 @@ public class Main inherits QUnit::Test {
 
         # a client with only a refresh token acquires a token when it is created
         EmpathicBuildingRestClientIo rest2({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "refresh_token": "refresh-1",
         });
         assertEq(2, handler.refreshes);
@@ -507,7 +515,7 @@ public class Main inherits QUnit::Test {
         # an invalid refresh token without credentials is raised with the response
         try {
             new EmpathicBuildingRestClientIo({
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "refresh_token": "invalid",
             });
             assertTrue(False, "no exception");
@@ -542,7 +550,7 @@ public class Main inherits QUnit::Test {
             "username": "user@example.com",
             "password": "pass",
         };
-        EmpathicBuildingRestClientIo rest(auth + {"url": "http://localhost:" + port});
+        EmpathicBuildingRestClientIo rest(auth + {"url": "http://127.0.0.1:" + port});
         assertEq(mode == "refresh" ? 0 : 1, handler.logins);
 
         handler.expireToken();
@@ -593,14 +601,14 @@ public class Main inherits QUnit::Test {
         EmpathicBuildingRestConnection conn({
             "name": "eb-local",
             "desc": "eb-local",
-            "url": "ebrests://localhost:" + port,
+            "url": "ebrests://127.0.0.1:" + port,
             "opts": {
                 "username": "user@example.com",
                 "password": "pass",
             },
         });
         # the connection URL uses the https scheme; a copy of the options for the local http server is used
-        hash<auto> opts = conn.getConnectionOptions() + {"url": "http://localhost:" + port};
+        hash<auto> opts = conn.getConnectionOptions() + {"url": "http://127.0.0.1:" + port};
         EmpathicBuildingRestClientIo rest(opts);
         assertEq(1, handler.logins);
 
@@ -643,7 +651,7 @@ public class Main inherits QUnit::Test {
 
         # a synchronous Haltian client is converted to an async one with the same credentials
         EmpathicBuildingRestClient sync_rest({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "username": "user@example.com",
             "password": "pass",
         }, True);
@@ -655,10 +663,10 @@ public class Main inherits QUnit::Test {
         assertEq("Bearer " + handler.valid_token, handler.getRequests("v1/organizations")[0].authorization);
 
         # a plain synchronous client with a gateway token set as a default header
-        RestClient plain({"url": "http://localhost:" + port}, True);
+        RestClient plain({"url": "http://127.0.0.1:" + port}, True);
         plain.addDefaultHeaders({"Authorization": "Bearer " + handler.valid_token});
         # the default URL option is replaced with the URL of the local server
-        EmpathicBuildingDataProvider prov2({"restclient": plain, "url": "http://localhost:" + port});
+        EmpathicBuildingDataProvider prov2({"restclient": plain, "url": "http://127.0.0.1:" + port});
         assertTrue(prov2.getRestClient() instanceof RestClientIo);
         assertFalse(prov2.getRestClient() instanceof EmpathicBuildingRestClientIo);
         assertEq(("239",), prov2.getChildProvider("organizations").getChildProviderNames());
@@ -666,7 +674,7 @@ public class Main inherits QUnit::Test {
 
         # the gateway token option is sent with an async client created from options
         EmpathicBuildingDataProvider prov3({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "token": handler.valid_token,
         });
         assertEq(("239",), prov3.getChildProvider("organizations").getChildProviderNames());
@@ -678,9 +686,13 @@ public class Main inherits QUnit::Test {
     }
 
     private setupConnection() {
-        *string conn_name = LiveProvider::get("hue", "HUE_CONNECTION", m_options.conn);
+        # Creating the provider and checking the connection already contact the service.
+        if (!LiveProvider::enabled("empathicbuilding")) {
+            return;
+        }
+        *string conn_name = LiveProvider::get("empathicbuilding", "HUE_CONNECTION", m_options.conn);
         if (conn_name.val()) {
-            AbstractConnection conn = LiveProvider::connection("hue", "HUE_CONNECTION", m_options.conn);
+            AbstractConnection conn = LiveProvider::connection("empathicbuilding", "HUE_CONNECTION", m_options.conn);
             if (!(conn instanceof EmpathicBuildingRestConnection)) {
                 error("connection %y is type %y; expecting \"EmpathicBuildingRestConnection\"", conn_name,
                     conn.className());
@@ -713,7 +725,7 @@ public class Main inherits QUnit::Test {
         Logger logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
         EmpathicBuildingRestClient rest({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "username": "user@example.com",
             "password": "wrong-pass-6504",
             "skip_login": True,
@@ -724,7 +736,7 @@ public class Main inherits QUnit::Test {
         # a client with only a refresh token refreshes its token before its first request
         assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
             EmpathicBuildingRestClient rest2({
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "refresh_token": "refresh-6504-invalid",
                 "logger": logger,
             }, True);
@@ -744,6 +756,32 @@ public class Main inherits QUnit::Test {
                 assertEq(-1, msg.find(secret), sprintf("no credential in a log message: %y", msg));
             }
         }
+    }
+
+    #! Always exercise the provider's HTTPS ping path, including the polling monitor, on loopback.
+    pollTest() {
+        HttpServer server;
+        int port;
+        FakeHaltianHandler handler = startServer(\server, \port, True);
+        on_exit server.stop();
+
+        EmpathicBuildingRestConnection conn({
+            "name": "eb-poll",
+            "desc": "local ping",
+            "url": "ebrests://127.0.0.1:" + port,
+            "opts": {"ssl_verify_cert": False},
+        });
+        hash<PingInfo> ping = conn.ping(True);
+        assertTrue(ping.ok);
+        assertEq("OK", ping.info);
+        assertEq(("GET",), map $1.method, handler.getRequests("v1/current_time"));
+
+        TestPollingConnectionMonitor monitor(logger);
+        on_exit delete monitor;
+        monitor.add(conn);
+        hash<auto> info = monitor.waitForResult();
+        assertEq("OK", info.result);
+        assertEq(("GET", "GET"), map $1.method, handler.getRequests("v1/current_time"));
     }
 }
 
