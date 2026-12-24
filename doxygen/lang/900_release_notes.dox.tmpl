@@ -5175,6 +5175,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - With @ref Qore::SQL::DBI_CAP_SERVER_AUTOCOMMIT, a prepared statement in autocommit mode leaves
+      @ref Qore::SQL::Datasource::inTransaction() "Datasource::inTransaction()" false, sends mutation observers
+      one outcome per execution without a transaction start and raises no rollback warning on close (#9797).
+
     - @ref Qore::Socket::connect() "Socket::connect()" and @ref Qore::Socket::startPollConnect() "Socket::startPollConnect()"
       no longer fail with \c SOCKET-CONNECT-ERROR (<tt>Broken pipe</tt>) when the server accepts and closes the
       connection before the non-blocking connect confirmation runs; the connect now succeeds and the next I/O
