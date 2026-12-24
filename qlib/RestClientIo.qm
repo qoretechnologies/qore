@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.29";
+    version = "1.30";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,10 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_30 Version 1.30
+    - an asynchronous request that fails with an exception whose error code or description is not a string raises it
+      with the same values (<a href="https://github.com/qoretechnologies/qore/issues/9945">issue 9945</a>)
 
     @subsection restclientio_v1_29 Version 1.29
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
@@ -10803,7 +10807,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return;
         }
         promise_done = True;
-        promise.set(resp);
+        try {
+            promise.set(resp);
+        } catch (hash<ExceptionInfo> ex) {
+            # a response that cannot be stored is replaced by the reason, as the Future is settled in any case
+            promise.setError(ex.err, ex.desc);
+        }
         if (completion_notifier) {
             completion_notifier.notify();
         }
@@ -10833,7 +10842,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return;
         }
         promise_done = True;
-        promise.setError(ex.err, ex.desc, ex.arg);
+        try {
+            promise.setError(ex.err, ex.desc, ex.arg);
+        } catch (hash<ExceptionInfo> ex2) {
+            # an error that cannot be stored is replaced by the reason, as the operation ends with an error in any case
+            promise.setError(ex2.err, ex2.desc);
+        }
         if (completion_notifier) {
             completion_notifier.notify();
         }

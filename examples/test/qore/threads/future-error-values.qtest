@@ -1,0 +1,282 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class FutureErrorValuesTest
+
+#! an object that asks a Future when it is destroyed, which waits forever if the lock of the Future is held
+class AsksFuture {
+    private {
+        Future f;
+        Queue q;
+    }
+
+    constructor(Future f, Queue q) {
+        self.f = f;
+        self.q = q;
+    }
+
+    destructor() {
+        q.push(f.isDone());
+    }
+}
+
+enum Code { Red = 1 }
+enum TextCode { Blue = "BLUE" }
+
+#! A Future raises an error with the code and the description that it was given, whatever their types are (qore#9945)
+class FutureErrorValuesTest inherits QUnit::Test {
+    private {
+        # code, description, argument; NOTHING is given as a value as well
+        const Errors = (
+            ("TEXT", "text", NOTHING),
+            ("TEXT", "text", {"a": 1}),
+            ("", "", 0),
+            ({"a": 1}, "text", 7),
+            ((1, "b"), "text", 7),
+            (42, "text", 7),
+            (1.5, "text", NOTHING),
+            (True, "text", NOTHING),
+            (2026-12-24Z, "text", NOTHING),
+            (<abcd>, "text", NOTHING),
+            (NOTHING, "text", 7),
+            (NULL, "text", 7),
+            (Code::Red, "text", 7),
+            ("TEXT", {"d": 1}, 7),
+            ("TEXT", ("d", 1), 7),
+            ("TEXT", 42, 7),
+            ("TEXT", NOTHING, 7),
+            ({"a": ({"b": 1},)}, {"d": 1}, {"e": 1}),
+            (NOTHING, NOTHING, NOTHING),
+        );
+    }
+
+    constructor() : Test("FutureErrorValues", "1.0", \ARGV) {
+        addTestCase("setError() with values of every type", \setErrorTest());
+        addTestCase("setError() with named arguments", \namedTest());
+        addTestCase("call_async() with values of every type", \callAsyncTest());
+        addTestCase("text is raised as before", \textTest());
+        addTestCase("objects and code are the ones that were given", \sameTest());
+        addTestCase("each call of get() raises the same error", \repeatedTest());
+        addTestCase("values are released without the lock of the Future", \releaseTest());
+        addTestCase("an error after the Promise was settled is refused", \settledTest());
+        addTestCase("the values of sandboxed code", \sandboxTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns the exception that the code raises, without the location
+    private static hash<auto> caught(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return {
+                "err": ex.err, "err_type": ex.err.fullType(),
+                "desc": ex.desc, "desc_type": ex.desc.fullType(),
+                "arg": ex.arg, "arg_type": ex.arg.fullType(),
+            };
+        }
+        return {"none": True};
+    }
+
+    #! What a throw statement with the values raises
+    private static hash<auto> direct(list<auto> e) {
+        return caught(sub () { throw e[0], e[1], e[2]; });
+    }
+
+    setErrorTest() {
+        foreach list<auto> e in (Errors) {
+            Promise<auto> p();
+            Future<auto> f = p.getFuture();
+            p.setError(e[0], e[1], e[2]);
+            assertTrue(f.isDone());
+            assertTrue(f.isError());
+            assertEq(direct(e), caught(sub () { f.get(10s); }), sprintf("%y", e));
+        }
+        # without a description and an argument
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        p.setError({"a": 1});
+        assertEq(direct(({"a": 1}, NOTHING, NOTHING)), caught(sub () { f.get(10s); }));
+    }
+
+    namedTest() {
+        Promise<int> p();
+        Future<int> f = p.getFuture();
+        p.setError(argument: 7, description: "text", error: "TEXT");
+        assertEq(direct(("TEXT", "text", 7)), caught(sub () { f.get(timeout_ms: 10s); }));
+        p = new Promise<int>();
+        f = p.getFuture();
+        p.setError(description: ("d",), error: {"a": 1}, argument: NOTHING);
+        assertEq(direct(({"a": 1}, ("d",), NOTHING)), caught(sub () { f.get(timeout_ms: 10s); }));
+    }
+
+    callAsyncTest() {
+        foreach list<auto> e in (Errors) {
+            Future<auto> f = call_async(sub () { throw e[0], e[1], e[2]; });
+            assertEq(direct(e), caught(sub () { f.get(10s); }), sprintf("%y", e));
+        }
+        # more than one argument is given as a list
+        Future<auto> f = call_async(sub () { throw 1, 2, 3, 4; });
+        assertEq({"err": 1, "err_type": "integer", "desc": 2, "desc_type": "integer", "arg": (3, 4),
+            "arg_type": "list<int>"},
+            caught(sub () { f.get(10s); }));
+    }
+
+    textTest() {
+        foreach list<auto> e in (("A%sB", "100% %d %s", NOTHING), ("\xc3\xa4", "\xe2\x82\xac", "\xc3\xa4")) {
+            Promise<auto> p();
+            Future<auto> f = p.getFuture();
+            p.setError(e[0], e[1], e[2]);
+            assertEq(direct(e), caught(sub () { f.get(10s); }), sprintf("%y", e));
+        }
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        p.setError(TextCode::Blue, "text");
+        assertEq("BLUE", caught(sub () { f.get(10s); }).err.toString());
+        # the errors of the library itself
+        {
+            Promise<auto> p2();
+            f = p2.getFuture();
+        }
+        assertEq("PROMISE-ERROR", caught(sub () { f.get(10s); }).err);
+    }
+
+    sameTest() {
+        Mutex m();
+        code c = int sub () { return 5; };
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        p.setError(m, c, m);
+        Future<auto> f2 = call_async(sub () { throw m, c, m; });
+        foreach Future<auto> i in ((f, f2)) {
+            hash<auto> ex = caught(sub () { i.get(10s); });
+            assertTrue(ex.err === m);
+            assertTrue(ex.arg === m);
+            assertEq(5, call_function(ex.desc));
+        }
+    }
+
+    repeatedTest() {
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        hash<auto> h = {"a": (1, 2)};
+        p.setError(h, h, h);
+        # what one receiver changes, the next one does not see
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> ex = caught(sub () { f.get(10s); });
+            assertEq((h, h, h), (ex.err, ex.desc, ex.arg));
+            ex.err.a += 3;
+            assertEq((1, 2, 3), ex.err.a);
+        }
+        # receivers on several threads
+        Queue q();
+        for (int i = 0; i < 4; ++i) {
+            background sub () { q.push(caught(sub () { f.get(10s); }).err); }();
+        }
+        for (int i = 0; i < 4; ++i) {
+            assertEq(h, q.get(30s));
+        }
+    }
+
+    releaseTest() {
+        Queue q();
+        # refused by a Promise that is settled already
+        foreach int i in ((0, 1, 2)) {
+            Promise<auto> p();
+            Future<auto> f = p.getFuture();
+            p.set(1);
+            background sub () {
+                # not a list, whose elements would have a common type
+                AsksFuture v(f, q);
+                try {
+                    p.setError(i == 0 ? v : "CODE", i == 1 ? v : "text", i == 2 ? v : NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            assertEq("PROMISE-ERROR", q.get(30s), sprintf("value %d", i));
+            assertEq(True, q.get(30s), sprintf("value %d", i));
+        }
+        # an exception that arrives after the Future was cancelled is released by the library
+        foreach int i in ((0, 1, 2)) {
+            Counter started(1);
+            Counter go(1);
+            Future<auto> f = call_async(sub () {
+                started.dec();
+                go.waitForZero();
+                # the Future that is settled: its lock must not be held when the object is released
+                AsksFuture v(remove other, q);
+                q.push("thrown");
+                throw i == 0 ? v : "CODE", i == 1 ? v : "text", i == 2 ? v : NOTHING;
+            });
+            other = f;
+            started.waitForZero();
+            assertTrue(f.cancel());
+            go.dec();
+            assertEq("thrown", q.get(30s));
+            assertEq(True, q.get(30s), sprintf("value %d of an exception", i));
+            assertEq("FUTURE-CANCELLED", caught(sub () { f.get(10s); }).err);
+        }
+    }
+
+    settledTest() {
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        p.setError({"a": 1}, NOTHING, NOTHING);
+        assertThrows("PROMISE-ERROR", "rejected", sub () { p.setError({"b": 1}, "text"); });
+        assertThrows("PROMISE-ERROR", "rejected", sub () { p.set(1); });
+        assertEq({"a": 1}, caught(sub () { f.get(10s); }).err);
+        assertFalse(f.cancel());
+    }
+
+    #! The values of an error of sandboxed code reach the host as with a call that the host makes itself
+    sandboxTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse('%modern
+class Own { public { int i = 5; } }
+auto sub value(string k) {
+    switch (k) {
+        case "hash": return {"a": 1};
+        case "object": return new Own();
+        case "closure": return int sub () { return 5; };
+        case "reference": return \value();
+        case "nested": return {"o": new Own()};
+    }
+}
+sub raise(string k, int n) {
+    # not a list, whose elements would have a common type
+    auto v = value(k);
+    throw n == 0 ? v : "CODE", n == 1 ? v : "text", n == 2 ? v : NOTHING;
+}
+', "tenant");
+        p.setSandboxManager(new SandboxManager());
+        code describe = hash<auto> sub (code c) {
+            hash<auto> ex = caught(c);
+            return map {$1: ex{$1}}, keys ex, $1 =~ /_type$/;
+        };
+        foreach hash<auto> i in ({"hash": "hash<string, int>", "object": "object<Own>", "closure": "closure",
+            "reference": "call reference", "nested": "hash<string, object<Own>>"}.pairIterator()) {
+            string k = i.key;
+            foreach int n in ((0, 1, 2)) {
+                # the value itself was thrown
+                hash<auto> h = caught(sub () { p.callFunction("raise", k, n); });
+                assertEq(i.value, h{("err_type", "desc_type", "arg_type")[n]},
+                    sprintf("%s in place %d of a call", k, n));
+                Future<auto> f = call_async(sub () { p.callFunction("raise", k, n); });
+                assertEq(describe(sub () { p.callFunction("raise", k, n); }), describe(sub () { f.get(10s); }),
+                    sprintf("%s in place %d", k, n));
+            }
+        }
+    }
+}
+
+# the Future that the next exception asks when it is released
+our *Future<auto> other;

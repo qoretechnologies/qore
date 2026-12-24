@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.40";
+    version = "1.42";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_42 Version 1.42
+    - an asynchronous request that fails with an exception whose error code or description is not a string raises it
+      with the same values (<a href="https://github.com/qoretechnologies/qore/issues/9945">issue 9945</a>)
 
     @subsection httpclientio_v1_40 Version 1.40
     - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and

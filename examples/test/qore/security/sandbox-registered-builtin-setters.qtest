@@ -73,6 +73,25 @@ string sub promise_set_error_code(string key) {
     return run(sub () { host_promise(key).setError('ERR', 'desc', sub () {}); return 'set'; });
 }
 
+#! gives code as the code (0) or as the description (1) of an error (qore#9945)
+string sub promise_set_error_value(string key, int place) {
+    return run(sub () {
+        auto v = sub () {};
+        host_promise(key).setError(place == 0 ? v : 'ERR', place == 1 ? v : 'desc');
+        return 'set';
+    });
+}
+
+string sub promise_set_error_data(string key) {
+    return run(sub () { host_promise(key).setError({'a': 1}, (1, 2), 'arg'); return 'set'; });
+}
+
+#! throws code as the code (0), the description (1) or the argument (2) of an exception (qore#9945)
+sub throw_code(int place) {
+    auto v = sub () {};
+    throw place == 0 ? v : 'ERR', place == 1 ? v : 'desc', place == 2 ? v : NOTHING;
+}
+
 string sub future_cancel(string key) {
     return run(sub () { Future f = host_registry_get(key); return f.cancel(); });
 }
@@ -171,6 +190,7 @@ string sub program_set_global_own(string key) {
 
     constructor() : Test("SandboxRegisteredBuiltinSettersTest", "1.0") {
         addTestCase("the stores of a Promise whose Future is registered", \promiseTest());
+        addTestCase("values of an error of a registered Future", \futureErrorValuesTest());
         addTestCase("the cancellation of a registered Future", \futureCancelTest());
         addTestCase("the event queue of a registered Socket", \socketQueueTest());
         addTestCase("the event queue and default headers of a registered HTTPClient", \httpClientTest());
@@ -263,6 +283,77 @@ string sub program_set_global_own(string key) {
         Future f4 = pr4.getFuture();
         pr4.set(tenantCode(p));
         assertTrue(f4.isDone());
+    }
+
+    #! The code and the description of an error are checked as its argument is (qore#9945)
+    futureErrorValuesTest() {
+        Program p = tenant();
+        Promise pr();
+        Future f = pr.getFuture();
+        string k = register("future-error", f);
+        lent_promises{k} = pr;
+        on_exit remove lent_promises{k};
+        foreach int place in ((0, 1)) {
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("promise_set_error_value", k, place),
+                sprintf("code in place %d", place));
+            assertFalse(f.isDone());
+        }
+        # plain data: allowed
+        assertEq("\"set\"", p.callFunction("promise_set_error_data", k));
+        hash<ExceptionInfo> ex = getError(f);
+        assertEq(({"a": 1}, (1, 2), "arg"), (ex.err, ex.desc, ex.arg));
+
+        # the host gives its own objects: they are marked
+        Promise pr2();
+        Future f2 = pr2.getFuture();
+        register("future-error2", f2);
+        HostBox b();
+        HostBox b2();
+        pr2.setError(b, b2);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        assertTrue(SandboxManager::isRegisteredObject(b2));
+
+        # the host gives a closure of the tenant: refused
+        Promise pr3();
+        Future f3 = pr3.getFuture();
+        register("future-error3", f3);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pr3.setError(), (tenantCode(p), "desc"));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pr3.setError(), ("ERR", tenantCode(p)));
+        assertFalse(f3.isDone());
+
+        # an exception of the tenant with code in it: the Future is rejected with the refusal in its place
+        foreach int place in ((0, 1, 2)) {
+            Counter go(1);
+            Future f4 = call_async(sub () {
+                go.waitForZero();
+                p.callFunction("throw_code", place);
+            });
+            register(sprintf("future-error4-%d", place), f4);
+            go.dec();
+            ex = getError(f4);
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, sprintf("exception with code in place %d", place));
+            assertEq(Type::String, ex.desc.type());
+            assertNothing(ex.arg);
+        }
+
+        # a Future that holds code of the tenant in an error cannot be registered
+        foreach int place in ((0, 1)) {
+            Promise pr5();
+            Future f5 = pr5.getFuture();
+            code c = tenantCode(p);
+            pr5.setError(place == 0 ? c : "ERR", place == 1 ? c : "desc");
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(pr5), sprintf("Promise, place %d", place));
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(f5), sprintf("Future, place %d", place));
+        }
+    }
+
+    private static hash<ExceptionInfo> getError(Future f) {
+        try {
+            f.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "the Future was not rejected";
     }
 
     futureCancelTest() {

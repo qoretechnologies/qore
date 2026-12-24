@@ -1,0 +1,163 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class AsyncOperationAlwaysSettledTest
+
+#! A Promise that refuses the first value or error that it is given
+class RefusesOncePromise inherits Promise<auto> {
+    public {
+        int refused = 0;
+    }
+
+    nothing set(auto value) {
+        refuse();
+        Promise::set(value);
+    }
+
+    nothing setError(auto error, auto description, auto argument) {
+        refuse();
+        Promise::setError(error.toString(), description.toString(), argument);
+    }
+
+    private refuse() {
+        if (!refused++) {
+            throw "REFUSED", "the value cannot be stored", {"value": "refused"};
+        }
+    }
+}
+
+class TestHttpOperation inherits HttpClientRequestPollOperation {
+    constructor(HttpClientConnectionManager mgr, Promise p)
+            : HttpClientRequestPollOperation(mgr, "http://localhost:1/") {
+        promise = p;
+    }
+
+    testReject(hash<ExceptionInfo> ex) {
+        {
+            AutoLock al(m);
+            rejectIntern(ex);
+        }
+        settle(settlement.take());
+    }
+
+    testResolve(hash<ExceptionInfo> ex, auto output) {
+        auto s;
+        {
+            AutoLock al(m);
+            rejectIntern(ex);
+            s = settlement.take();
+        }
+        s.error = NOTHING;
+        s.output = output;
+        settle(s);
+    }
+}
+
+class TestRestOperation inherits RestClientIoAsyncRequestOperation {
+    constructor(RestClientIo rcio, Promise p)
+            : RestClientIoAsyncRequestOperation(rcio, p, "GET", "/", NOTHING, NOTHING, False) {
+    }
+
+    testReject(hash<ExceptionInfo> ex) {
+        reject(ex);
+    }
+
+    testResolve(hash<auto> resp) {
+        resolve(resp);
+    }
+}
+
+#! The Future of an asynchronous request is settled also if its Promise refuses the response or the error (qore#9945)
+class AsyncOperationAlwaysSettledTest inherits QUnit::Test {
+    constructor() : Test("AsyncOperationAlwaysSettled", "1.0", \ARGV) {
+        addTestCase("HTTP request: error", \httpErrorTest());
+        addTestCase("HTTP request: output", \httpOutputTest());
+        addTestCase("REST request: error", \restErrorTest());
+        addTestCase("REST request: response", \restResponseTest());
+
+        set_return_value(main());
+    }
+
+    private static hash<ExceptionInfo> getException() {
+        try {
+            throw "REQUEST-ERROR", "the request failed", {"a": 1};
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private checkRefused(Future f, RefusesOncePromise p) {
+        assertTrue(f.isDone());
+        assertThrows("REFUSED", "the value cannot be stored", sub () { f.get(1ms); });
+        assertEq(2, p.refused);
+    }
+
+    httpErrorTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        RefusesOncePromise p();
+        Future f = p.getFuture();
+        new TestHttpOperation(mgr, p).testReject(getException());
+        checkRefused(f, p);
+
+        # an error that is not refused is given as it is
+        p = new RefusesOncePromise();
+        p.refused = 1;
+        f = p.getFuture();
+        new TestHttpOperation(mgr, p).testReject(getException());
+        assertThrows("REQUEST-ERROR", "the request failed", sub () { f.get(1ms); });
+    }
+
+    httpOutputTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        RefusesOncePromise p();
+        Future f = p.getFuture();
+        new TestHttpOperation(mgr, p).testResolve(getException(), {"a": 1});
+        checkRefused(f, p);
+
+        p = new RefusesOncePromise();
+        p.refused = 1;
+        f = p.getFuture();
+        new TestHttpOperation(mgr, p).testResolve(getException(), {"a": 1});
+        assertEq({"a": 1}, f.get(1ms));
+    }
+
+    restErrorTest() {
+        RestClientIo rest({"url": "http://localhost:1"});
+        RefusesOncePromise p();
+        Future f = p.getFuture();
+        new TestRestOperation(rest, p).testReject(getException());
+        checkRefused(f, p);
+
+        p = new RefusesOncePromise();
+        p.refused = 1;
+        f = p.getFuture();
+        new TestRestOperation(rest, p).testReject(getException());
+        assertThrows("REQUEST-ERROR", "the request failed", sub () { f.get(1ms); });
+    }
+
+    restResponseTest() {
+        RestClientIo rest({"url": "http://localhost:1"});
+        RefusesOncePromise p();
+        Future f = p.getFuture();
+        new TestRestOperation(rest, p).testResolve({"a": 1});
+        checkRefused(f, p);
+
+        p = new RefusesOncePromise();
+        p.refused = 1;
+        f = p.getFuture();
+        new TestRestOperation(rest, p).testResolve({"a": 1});
+        assertEq({"a": 1}, f.get(1ms));
+    }
+}

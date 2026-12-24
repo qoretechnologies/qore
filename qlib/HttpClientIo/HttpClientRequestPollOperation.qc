@@ -1181,9 +1181,20 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             return;
         }
         if (s.error) {
-            s.promise.setError(s.error.err, s.error.desc, s.error.arg);
+            try {
+                s.promise.setError(s.error.err, s.error.desc, s.error.arg);
+            } catch (hash<ExceptionInfo> ex) {
+                # an error that cannot be stored is replaced by the reason, as the operation ends with an error in any
+                # case
+                s.promise.setError(ex.err, ex.desc);
+            }
         } else {
-            s.promise.set(s.output);
+            try {
+                s.promise.set(s.output);
+            } catch (hash<ExceptionInfo> ex) {
+                # an output that cannot be stored is replaced by the reason, as the Future is settled in any case
+                s.promise.setError(ex.err, ex.desc);
+            }
         }
     }
 

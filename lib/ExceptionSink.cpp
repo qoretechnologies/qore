@@ -847,6 +847,15 @@ void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool host_origin)
     e->host_origin = host_origin;
 }
 
+void qore_raise_exception_values(ExceptionSink& xsink, QoreValue err, QoreValue desc, QoreValue arg) {
+    QoreExceptionValueHolder err_holder(err);
+    // the constructor releases the description and the argument if it fails
+    QoreException* e = new QoreException("", desc, arg);
+    e->err.discard(nullptr);
+    e->err = err_holder.release();
+    qore_exception_sink_ops(xsink).raiseException(e);
+}
+
 QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink) {
     QoreException* except = qore_exception_sink_ops(xsink).catchException();
     if (!except) {
