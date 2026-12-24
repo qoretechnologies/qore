@@ -3811,6 +3811,8 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/lib/QoreCastOperatorNode.cpp
     # Argument hint boundaries affect inferred types embedded in compiled modules.
     ${CMAKE_SOURCE_DIR}/lib/QoreParseListNode.cpp
+    # The declared type of a fold and of $1 in its expression decides which calls and conversions are compiled.
+    ${CMAKE_SOURCE_DIR}/lib/QoreFoldlOperatorNode.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp
