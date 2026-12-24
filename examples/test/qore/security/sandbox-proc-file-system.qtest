@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxProcFileSystemTest
+
+#! The file-system policy of a sandbox decides access to the proc file system separately; the host can grant it
+public class SandboxProcFileSystemTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+
+        #! the names of files of the proc file system that code can use
+        list<string> names;
+
+        const Denied = "FILESYSTEM-ACCESS-DENIED";
+
+        #! code of a sandboxed Program: each function returns "allowed" or the error code, and never the data
+        const Code = "
+string sub t(code c) { try { c(); return 'allowed'; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub read(string p) { return t(sub () { ReadOnlyFile::readBinaryFile(p); }); }
+string sub open(string p) { return t(sub () { File f(); f.open2(p); }); }
+string sub get_stat(string p) { return t(sub () { hstat(p); }); }
+string sub dir(string p) { return t(sub () { Dir d(); d.chdir(p); d.list(); }); }
+string sub write(string p) { return t(sub () { File f(); f.open2(p, O_WRONLY); }); }
+string sub create(string p) { return t(sub () { File f(); f.open2(p, O_CREAT | O_WRONLY); f.write('x'); }); }
+string sub mode(string p) { return t(sub () { File f(); f.open2(p, O_RDWR); f.chmod(0600); }); }
+string sub unnamed(string d, string p) {
+    return t(sub () { File f(); f.openUnnamed(d); f.write('x'); f.linkUnnamed(p); });
+}
+";
+    }
+
+    constructor() : Test("SandboxProcFileSystemTest", "1.0", \ARGV) {
+        if (Qore::PlatformOS != "Linux" || !is_file("/proc/self/status")) {
+            addTestCase("no proc file system", sub () { testSkip("this platform has no proc file system"); });
+            set_return_value(main());
+            return;
+        }
+        tmp = new TmpDir();
+        symlink("/proc/self/status", tmp.path + "/link");
+        symlink("/proc", tmp.path + "/dirlink");
+        names = (
+            "/proc/self/status", "/proc/thread-self/status", "/proc/" + getpid() + "/status",
+            "/proc/self/task/" + getpid() + "/status", tmp.path + "/../../../../../../../../proc/self/status",
+            "/proc/./self/../self/status", "//proc//self//status", "/proc/version", tmp.path + "/link",
+            tmp.path + "/dirlink/self/status",
+        );
+        addTestCase("the default policy", \defaultPolicyTest());
+        addTestCase("rules above the file system", \rulesAboveTest());
+        addTestCase("the host grants it", \grantTest());
+        addTestCase("denied paths and the default policy of denial", \denialTest());
+        addTestCase("a change of a policy in use", \liveTest());
+        addTestCase("a check of the host", \queryTest());
+        addTestCase("files of other file systems", \otherFilesTest());
+        addTestCase("code without a sandbox", \noSandboxTest());
+        set_return_value(main());
+    }
+
+    private Program getProgram(SandboxManager sm) {
+        Program p(PO_MODERN);
+        p.setSandboxManager(sm);
+        p.parse(Code, "code");
+        return p;
+    }
+
+    private checkNames(Program p, string expected, string what) {
+        foreach string name in (names) {
+            foreach string f in ("read", "open", "get_stat") {
+                assertEq(expected, p.callFunction(f, name), sprintf("%s: %s of %s", what, f, name));
+            }
+        }
+    }
+
+    defaultPolicyTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program p = getProgram(sm);
+        checkNames(p, Denied, "default policy");
+        foreach string d in ("/proc", "/proc/", "/proc/self", "/proc/self/fd", tmp.path + "/dirlink") {
+            assertEq(Denied, p.callFunction("dir", d), "directory " + d);
+        }
+        assertEq(Denied, p.callFunction("write", "/proc/self/comm"), "write");
+        # a name that does not exist gives no other answer
+        assertEq(Denied, p.callFunction("get_stat", "/proc/self/none"), "no such file");
+        assertEq(Denied, p.callFunction("get_stat", "/proc/none/none"), "no such directory");
+    }
+
+    rulesAboveTest() {
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath("/", QSEC_ALL);
+        checkNames(getProgram(sm), Denied, "allowed path /");
+        SandboxManager sm1();
+        sm1.setFilesystemSandboxRoot("/");
+        checkNames(getProgram(sm1), Denied, "sandbox root /");
+    }
+
+    grantTest() {
+        foreach bool allow in (True, False) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(allow);
+            sm.addFilesystemAllowedPath("/proc", QSEC_READ);
+            sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+            Program p = getProgram(sm);
+            checkNames(p, "allowed", "granted, default policy " + allow);
+            assertEq(Denied, p.callFunction("write", "/proc/self/comm"), "only the modes of the rule are granted");
+        }
+        SandboxManager one();
+        one.setFilesystemDefaultPolicy(True);
+        one.addFilesystemAllowedPath("/proc/version", QSEC_READ);
+        Program p = getProgram(one);
+        assertEq("allowed", p.callFunction("read", "/proc/version"), "the one file");
+        assertEq(Denied, p.callFunction("read", "/proc/self/status"), "another file");
+        assertEq(Denied, p.callFunction("dir", "/proc"), "the directory of the file");
+    }
+
+    denialTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.addFilesystemAllowedPath("/proc", QSEC_READ);
+        sm.addFilesystemDeniedPath("/proc");
+        checkNames(getProgram(sm), Denied, "denied path");
+        SandboxManager sm1();
+        checkNames(getProgram(sm1), Denied, "denied by default");
+    }
+
+    liveTest() {
+        SandboxManager sm();
+        Program p = getProgram(sm);
+        sm.setFilesystemDefaultPolicy(True);
+        assertEq(Denied, p.callFunction("read", "/proc/self/status"), "default policy changed in use");
+        sm.addFilesystemAllowedPath("/proc", QSEC_READ);
+        assertEq("allowed", p.callFunction("read", "/proc/self/status"), "granted in use");
+        # a Program with a manager that is a composition: each member decides
+        SandboxManager other();
+        other.setFilesystemDefaultPolicy(True);
+        Program p1 = getProgram(other);
+        assertEq(Denied, p1.callFunction("read", "/proc/self/status"), "the grant is one of the manager");
+    }
+
+    queryTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_MODERN);
+        p.setSandboxManager(sm);
+        p.parse("bool sub ok(string p) { return SandboxManager::isFilesystemAccessAllowed(p, QSEC_READ); }", "q");
+        assertFalse(p.callFunction("ok", "/proc/self/status"), "the answer is the one of the access");
+        assertTrue(p.callFunction("ok", tmp.path), "another file system");
+        sm.addFilesystemAllowedPath("/proc", QSEC_READ);
+        assertTrue(p.callFunction("ok", "/proc/self/status"), "granted");
+    }
+
+    otherFilesTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program p = getProgram(sm);
+        string file = tmp.path + "/file";
+        assertEq("allowed", p.callFunction("create", file), "create");
+        assertEq("allowed", p.callFunction("read", file), "read");
+        # these use the proc file system in the library
+        assertEq("allowed", p.callFunction("mode", file), "chmod() of an open file");
+        string rc = p.callFunction("unnamed", tmp.path, tmp.path + "/named");
+        if (rc != "UNNAMED-FILE-UNSUPPORTED") {
+            assertEq("allowed", rc, "an unnamed file gets a name");
+        }
+        # a link in the proc file system to a file of another one is checked as that file
+        File f();
+        f.open2(file);
+        assertEq("allowed", p.callFunction("read", sprintf("/proc/%d/fd/%d", getpid(), f.getPollableDescriptor())),
+            "the file of a descriptor");
+        assertEq("allowed", p.callFunction("get_stat", "/proc/self/cwd"), "the current directory");
+        # a name that only looks like one of the proc file system
+        mkdir(tmp.path + "/proc");
+        assertEq("allowed", p.callFunction("create", tmp.path + "/proc/version"), "another directory named proc");
+        SandboxManager deny();
+        deny.addFilesystemAllowedPath("/proc", QSEC_READ);
+        assertEq(Denied, getProgram(deny).callFunction("read", sprintf("/proc/%d/fd/%d", getpid(),
+            f.getPollableDescriptor())), "a grant of the proc file system gives no file of another one");
+    }
+
+    noSandboxTest() {
+        Program p(PO_MODERN);
+        p.parse(Code, "code");
+        checkNames(p, "allowed", "no sandbox");
+    }
+}

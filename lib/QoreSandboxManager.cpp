@@ -107,8 +107,10 @@
 struct PathRule {
     std::string path;
     int mode;
+    //! true if the path is on a procfs file system: only such a rule allows files of procfs
+    bool procfs;
 
-    PathRule(const std::string& p, int m) : path(p), mode(m) {}
+    PathRule(const std::string& p, int m, bool procfs) : path(p), mode(m), procfs(procfs) {}
 };
 
 //! the maximum number of symbolic links resolved when canonicalizing a path that does not exist
@@ -395,10 +397,13 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
-    // Check if path is in allowed list with required mode
-    bool isAllowed(const std::string& canon_path, int mode) const {
+    // Check if path is in allowed list with required mode; a path on procfs is allowed only by a rule for procfs
+    bool isAllowed(const std::string& canon_path, int mode, bool procfs) const {
         readCheck();
         for (const auto& rule : allowed_paths) {
+            if (procfs && !rule.procfs) {
+                continue;
+            }
             if (pathStartsWith(canon_path, rule.path)) {
                 // Check if all required modes are allowed
                 if ((rule.mode & mode) == mode) {
@@ -455,14 +460,18 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         OUTSIDE_ROOT,
         //! the access is not allowed
         NOT_PERMITTED,
+        //! the path is on procfs, and only the default policy or a rule for a directory above procfs covers it
+        PROCFS_NOT_ALLOWED,
     };
 
     //! applies the rules of the policy to a canonical path
-    /** @param root set to the sandbox root for @ref OUTSIDE_ROOT
+    /** @param procfs true if the canonical path is on a procfs file system (see
+        qore_fs_security_private::is_on_procfs()), which is found before the read
+        @param root set to the sandbox root for @ref OUTSIDE_ROOT
 
         The exception is raised by applyDecision() after the read (see QoreSandboxRulesRead)
     */
-    Decision checkRules(const std::string& canon, int mode, std::string& root) const {
+    Decision checkRules(const std::string& canon, int mode, bool procfs, std::string& root) const {
         readCheck();
         // denied paths always take precedence
         if (isDenied(canon)) {
@@ -472,10 +481,13 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
             root = sandbox_root;
             return OUTSIDE_ROOT;
         }
-        if (isAllowed(canon, mode) || default_allow) {
+        if (isAllowed(canon, mode, procfs)) {
             return ALLOWED;
         }
-        return NOT_PERMITTED;
+        if (procfs) {
+            return default_allow || isAllowed(canon, mode, false) ? PROCFS_NOT_ALLOWED : NOT_PERMITTED;
+        }
+        return default_allow ? ALLOWED : NOT_PERMITTED;
     }
 
     //! raises the exception of a decision of checkRules() other than @ref ALLOWED; errors name the path as given
@@ -503,6 +515,12 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                         "Access to '%s' denied: path is outside sandbox root '%s'",
                         qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
+                return false;
+
+            case PROCFS_NOT_ALLOWED:
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    "Access to '%s' denied: files of the proc file system must be allowed with a path in it",
+                    qore_msg_path(path).c_str());
                 return false;
 
             case NOT_PERMITTED:
@@ -689,6 +707,34 @@ struct DLLLOCAL qore_fs_security_private {
         xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s", qore_msg_path(path).c_str(),
             strerror(err));
         return "";
+    }
+
+    //! Returns true if a canonical path is on a procfs file system, wherever it is mounted
+    /** The file system of the path itself decides, so that the mount point and a single file of procfs that is mounted
+        elsewhere are found too; for a path that does not exist, the one of its deepest existing ancestor decides
+    */
+    static bool is_on_procfs(std::string path) {
+#ifdef __linux__
+        while (true) {
+            struct statfs sfs;
+            int rc;
+            do {
+                rc = statfs(path.c_str(), &sfs);
+            } while (rc && errno == EINTR);
+            if (!rc) {
+                return static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC;
+            }
+            if (path.size() <= 1) {
+                return false;
+            }
+            // the parent directory; that of a path directly below the root is the root itself
+            size_t pos = path.rfind('/');
+            assert(pos != std::string::npos);
+            path.resize(pos ? pos : 1);
+        }
+#else
+        return false;
+#endif
     }
 
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
@@ -953,6 +999,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
     std::string canon = priv->canonicalize(path, xsink);
     if (*xsink) return -1;
 
+    bool procfs = qore_fs_security_private::is_on_procfs(canon);
     // the root that the path is outside of, if it is; the error is raised after the change, outside its lock
     std::string outside_root;
     int rc = priv->change([&](QoreFilesystemRules& rules) -> int {
@@ -961,7 +1008,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
             outside_root = rules.sandbox_root;
             return -1;
         }
-        rules.allowed_paths.emplace_back(canon, mode);
+        rules.allowed_paths.emplace_back(canon, mode, procfs);
         return 0;
     });
     if (rc) {
@@ -1006,12 +1053,13 @@ int QoreFilesystemSecurityManager::setSandboxRoot(const char* path, ExceptionSin
     std::string canon = priv->canonicalize(path, xsink);
     if (*xsink) return -1;
 
+    bool procfs = qore_fs_security_private::is_on_procfs(canon);
     // the root and its rule are replaced in one change, so a check sees both or neither (qore#8727); a failure (an
     // exception while the rules are copied) leaves the old root and the old rules
     return priv->change([&](QoreFilesystemRules& rules) -> int {
         // replacing a root removes the rule of the previous one; the rule implicitly allows the root with all access
         remove_sandbox_root_rule(rules.allowed_paths, rules.sandbox_root);
-        rules.allowed_paths.emplace_back(canon, QSEC_ALL);
+        rules.allowed_paths.emplace_back(canon, QSEC_ALL, procfs);
         rules.sandbox_root = canon;
         return 0;
     });
@@ -1189,8 +1237,9 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
 #endif
 
     // decided in the read, raised after it (see QoreSandboxRulesRead)
+    bool procfs = qore_fs_security_private::is_on_procfs(canon);
     std::string root;
-    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, root);
+    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, procfs, root);
     return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
 }
 
@@ -1208,8 +1257,9 @@ bool QoreSandboxComposition::checkCanonicalAccess(QoreFilesystemSecurityManager&
         }
         return true;
     }
+    bool procfs = qore_fs_security_private::is_on_procfs(canon);
     std::string root;
-    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, root);
+    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, procfs, root);
     return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
 }
 

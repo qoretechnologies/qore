@@ -1776,7 +1776,8 @@ nothing SandboxManager::clearFilesystemSandboxRoot() {
 /** @param allow If @ref Qore::True "True", unlisted paths are allowed; if @ref Qore::False "False" (default), denied
 
     @note The default policy is "deny" for maximum security. Setting this
-    to @ref Qore::True "True" means only explicitly denied paths will be blocked.
+    to @ref Qore::True "True" means only explicitly denied paths will be blocked, and files of the \c proc file system,
+    which only an allowed path in that file system allows (see @ref sandbox_fs_policy).
 
     @note The change governs the next check of everything that the manager governs, also when the manager is in
     use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use

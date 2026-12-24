@@ -194,7 +194,8 @@ public:
     /** @param allow If true, unlisted paths are allowed; if false (default), denied
 
         @note The default policy is "deny" for maximum security. Setting this
-        to "allow" means only explicitly denied paths will be blocked.
+        to "allow" means only explicitly denied paths will be blocked, and files of procfs, which only an allowed path
+        on procfs allows.
     */
     DLLEXPORT void setDefaultPolicy(bool allow);
 
