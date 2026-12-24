@@ -454,16 +454,24 @@ public class HttpClientPollStreamEndTest inherits QUnit::Test {
         bool check = version == "3" && path == "/open" && Option::HAVE_LIBRARY_DEBUGGING;
         on_exit if (check) {
             call_function("dbg_http_hold_clear");
+            call_function("dbg_quic_client_stream_calls", False);
         }
         *Counter closed;
         if (check) {
             # the server does not end the stream
             closed = report("client-stream-closed");
+            call_function("dbg_quic_client_stream_calls", True);
         }
         end_op(hc, \op);
         if (check) {
             assertEq(0, closed.waitForZero(closed_guard),
                 label + ": the answer to the reset closes the stream in time");
+            # the stream is released once, after its cancel; both were made before the operation ended, and the stream
+            # is closed, so the session has no record of it (qore#9829)
+            list<auto> calls = call_function("dbg_quic_client_stream_calls", False);
+            assertEq(("cancel", "release"), (map $1.call, calls), label + ": the calls for the stream");
+            assertEq(calls[0].stream_id, calls[1].stream_id, label + ": one stream");
+            assertEq((0, 0), (map $1.records, calls), label + ": the session has no record of the stream");
         }
         handler.go.push(True);
         assertEq(id, results.get(Guard), label + ": the other request is answered");
