@@ -53,6 +53,12 @@ class RestServerExampleTest inherits QUnit::Test {
 %endif
     }
 
+    #! Requests a list of names; the program gives them in the order of the file system, so they are sorted here
+    private list<auto> callNames(string path) {
+        list<auto> rv = call("GET", path);
+        return (rv[0], rv[1].typeCode() == NT_LIST ? sort(rv[1]) : rv[1]);
+    }
+
     testRequests() {
 %ifdef NoJson
         testSkip("the json module is not available");
@@ -119,8 +125,8 @@ class RestServerExampleTest inherits QUnit::Test {
             return;
         }
 
-        assertEq((200, ("temp.txt",)), call("GET", "/files"));
-        assertEq((200, ("sub",)), call("GET", "/dirs"));
+        assertEq((200, ("temp.txt",)), callNames("/files"));
+        assertEq((200, ("sub",)), callNames("/dirs"));
         list<auto> l = call("GET", "/files/temp.txt");
         assertEq(200, l[0]);
         assertEq(5, l[1].size);
@@ -129,20 +135,20 @@ class RestServerExampleTest inherits QUnit::Test {
 
         # files are renamed, created and removed in the directory that is served
         assertEq((200, "OK"), call("PUT", "/files/temp.txt", {"action": "rename", "newPath": "temp1.txt"}));
-        assertEq((200, ("temp1.txt",)), call("GET", "/files"));
+        assertEq((200, ("temp1.txt",)), callNames("/files"));
         assertEq((200, "OK"), call("POST", "/files/",
             {"name": "newfile.txt", "mode": 0644, "contents": "text for the new file"}));
         assertEq("text for the new file", File::readTextFile(data + "/newfile.txt"));
         assertEq((200, "OK"), call("POST", "/files", {"name": "empty.txt"}));
         assertEq(0, hstat(data + "/empty.txt").size);
         assertEq((200, "OK"), call("DELETE", "/files/temp1.txt"));
-        assertEq((200, ("empty.txt", "newfile.txt")), call("GET", "/files"));
+        assertEq((200, ("empty.txt", "newfile.txt")), callNames("/files"));
 
         # and so are directories
         assertEq((200, "OK"), call("POST", "/dirs/", {"name": "subdir", "mode": 0755}));
-        assertEq((200, ("sub", "subdir")), call("GET", "/dirs"));
+        assertEq((200, ("sub", "subdir")), callNames("/dirs"));
         assertEq((200, "OK"), call("DELETE", "/dirs/subdir"));
-        assertEq((200, ("sub",)), call("GET", "/dirs"));
+        assertEq((200, ("sub",)), callNames("/dirs"));
 
         # a name cannot lead out of the directory
         foreach string name in ("../out.txt", "/out.txt", "..", ".", "a/b") {
@@ -153,7 +159,7 @@ class RestServerExampleTest inherits QUnit::Test {
         assertEq(409, call("GET", "/files/..%2Fsecret.txt")[0]);
         assertEq(409, call("DELETE", "/files/..%2Fsecret.txt")[0]);
         assertTrue(is_file(tmp.path + "/secret.txt"));
-        assertEq((200, ("empty.txt", "newfile.txt")), call("GET", "/files"));
+        assertEq((200, ("empty.txt", "newfile.txt")), callNames("/files"));
 
         # what is not there, or is of the other kind
         assertEq(404, call("GET", "/files/none")[0]);

@@ -1052,6 +1052,10 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! of a debug build holds the retry's acquisition until the deadline of the
     #! connect has passed, so the timeout is raised by the client, not by the manager (qore#8309, qore#8827)
     webSocketAttemptTimeoutTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the test hooks of HttpClientConnectionManager");
+            return;
+        }
         skipWithoutDns();
         list<string> urls = (
             "wss://u:" + Secret + ":%d/",
@@ -1083,8 +1087,9 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
                     c.wait(m, left_us / 1000 + 1);
                 }
             };
-            HttpClientConnectionManager::dbgSetBeforeAcquireHook(hook);
-            on_exit HttpClientConnectionManager::dbgSetBeforeAcquireHook();
+            # called by name: the method exists only in debug builds
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
+            on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
 
             HostMaskCaptureLogger logger();
             WebSocketClient ws(sub (*data msg) {}, {
