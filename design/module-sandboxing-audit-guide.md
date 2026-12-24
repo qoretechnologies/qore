@@ -1336,7 +1336,18 @@ Further rules of the generic path:
   below).  A weak reference to a list or a hash is not followed by any walk: the storage that it designates is not
   part of the graph, and whoever else holds that storage can change it.  Governed code cannot store either (the
   registration check and the change check refuse "a reference"); host code must not give a registered graph a weak
-  list or hash reference to storage that governed code can reach.  This includes a hash or a
+  list or hash reference to storage that governed code can reach.  The walk of host code (`checkWeakTargets()`) refuses
+  a weak reference to a list or a hash that the value registered or written does not also hold through a strong
+  reference, except one to what another member of the object written holds (`acceptWeakTargetsOfLockedObject()`) and
+  one that the value replaced held already (`acceptWeakTargetsOfOriginal()`), which an assignment to the member must
+  not drop; a write of an element counts as one that replaces the whole member.  A merge of members and a store of
+  builtin code, which mark the values before they take the lock of the object, have the same rules
+  (`qore_registered_mark_before_store()` with the object, `acceptWeakTargetsOfStore()`); the values are walked as they
+  are stored, with the containers that weak references designate copied (`prepareMergeOperand()`).  A merge
+  accepts the weak references that any of the members it replaces held, not only those of the member that gets the
+  value.  The mark of a
+  registered graph on the target is never an argument to accept it, as it stays when the target leaves the graph; the
+  walk does not look for other registered values that hold the target (qore#9599).  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
   variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a weak reference to
   that context in a registered graph exposes what the reference designates to changes that no registration check

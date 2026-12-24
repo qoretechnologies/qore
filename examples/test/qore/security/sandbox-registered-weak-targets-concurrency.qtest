@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - a thread changes the containers of a registered graph while another one registers values
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredWeakTargetsConcurrencyTest
+
+#! a host object
+class HostRec {
+    public {
+        auto v;
+    }
+}
+
+#! the registered object whose member one thread changes through a weak reference
+our HostRec g_used;
+
+#! True when the thread that makes the changes has to end
+our bool g_stop;
+
+#! the changes made
+our int g_writes;
+
+#! the number of nested containers of a changed container
+const Size = 300;
+
+#! the number of registrations beside the changes
+const Registrations = 2000;
+
+#! registers a value; returns False if the registration is refused for its weak reference
+bool sub reg(auto v) {
+    try {
+        SandboxManager::checkProcessWideRegistrationOf("q9599-conc", v);
+        return True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "SANDBOX-REGISTRATION-ERROR" || ex.desc !~ /weak reference/) {
+            rethrow;
+        }
+        return False;
+    }
+}
+
+#! an entry that only the changed container holds: it is freed when the entry is replaced
+auto sub entry(int n) {
+    return (n, {"a": n, "b": "x"}, "x" + n);
+}
+
+list<auto> sub new_list() {
+    list<auto> l = (0, "s");
+    for (int i = 0; i < Size; ++i) {
+        push l, entry(i);
+    }
+    return l;
+}
+
+#! a closure that changes the list that it captured through a weak reference to it
+code sub new_cell(Counter started) {
+    list<auto> l = new_list();
+    return sub () {
+        list<auto> w := l;
+        for (int n = 0; !g_stop; ++n) {
+            w[2 + (n % Size)] = entry(n);
+            if (++g_writes == 1) {
+                started.dec();
+            }
+        }
+    };
+}
+
+#! A registration reads no container of another registered value (qore#9599)
+/** One thread changes a list or a hash of a registered object, or of a variable that a registered closure captured,
+    through a weak reference, as the program may without a lock; another thread registers values with weak references
+    to a list that no other thread uses.  The registration must not read what the first thread changes.
+*/
+class SandboxRegisteredWeakTargetsConcurrencyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SandboxRegisteredWeakTargetsConcurrency", "1.0") {
+        addTestCase("changes of a list", \concurrentTest(), "list");
+        addTestCase("changes of a hash", \concurrentTest(), "hash");
+        addTestCase("changes of a captured variable", \concurrentTest(), "variable");
+        set_return_value(main());
+    }
+
+    private code getWriter(string kind, Counter started) {
+        if (kind == "variable") {
+            code cell = new_cell(started);
+            reg(cell);
+            return cell;
+        }
+        g_used = new HostRec();
+        g_used.v = kind == "list" ? new_list() : (map {"k" + $1: entry($1)}, xrange(Size - 1)) + {"a": 1};
+        reg(g_used);
+        if (kind == "list") {
+            return sub () {
+                list<auto> w := g_used.v;
+                for (int n = 0; !g_stop; ++n) {
+                    w[2 + (n % Size)] = entry(n);
+                    if (++g_writes == 1) {
+                        started.dec();
+                    }
+                }
+            };
+        }
+        return sub () {
+            hash<auto> w := g_used.v;
+            for (int n = 0; !g_stop; ++n) {
+                w{"k" + (n % Size)} = entry(n);
+                remove w{"k" + ((n * 7) % Size)};
+                if (++g_writes == 1) {
+                    started.dec();
+                }
+            }
+        };
+    }
+
+    concurrentTest(string kind) {
+        g_stop = False;
+        g_writes = 0;
+        Counter started(1);
+        Counter ended(1);
+        code writer = getWriter(kind, started);
+
+        # a list that left a registered object
+        HostRec left();
+        left.v = (1, "s");
+        reg(left);
+        list<auto> alias := left.v;
+        list<auto> kept = remove left.v;
+        assertEq((1, "s"), alias, "the list that was removed");
+
+        *hash<ExceptionInfo> err;
+        background sub () {
+            on_exit ended.dec();
+            try {
+                writer();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+                # not reached by the first change: the test must not wait for it
+                if (!g_writes) {
+                    started.dec();
+                }
+            }
+        }();
+        started.waitForZero();
+        {
+            on_exit {
+                g_stop = True;
+                ended.waitForZero();
+            }
+            int accepted = 0;
+            int held = 0;
+            for (int i = 0; i < Registrations; ++i) {
+                HostRec o();
+                o.v := kept;
+                if (reg(o)) {
+                    ++accepted;
+                }
+                # a value that also holds the list of its weak reference is accepted
+                HostRec holder();
+                holder.v = (i, "s");
+                HostRec p();
+                p.v := holder.v;
+                if (reg((p, holder))) {
+                    ++held;
+                }
+            }
+            assertEq(0, accepted, "registrations with only a weak reference to the list");
+            assertEq(Registrations, held, "registrations with a weak reference and the list");
+        }
+        assertNothing(err, "the changes: " + (err ? err.err + ": " + err.desc : "no error"));
+        assertGt(0, g_writes, "changes were made beside the registrations");
+    }
+}

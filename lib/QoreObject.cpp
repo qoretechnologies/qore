@@ -1407,9 +1407,24 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
                     qore_registered_raise_mark_error(fail, "merge members into", theclass->getName(), xsink);
                     return;
                 }
+                // the values are walked as they are stored, not the originals, which the object does not hold
+                // (qore#9599)
+                for (ReferenceHolder<QoreHashNode>* rh : {&new_data, &new_internal_data}) {
+                    const QoreHashNode* nh = **rh;
+                    if (!nh) {
+                        continue;
+                    }
+                    if (prepareMergeOperand(nh, sdh, xsink)) {
+                        bound.release(xsink);
+                        return;
+                    }
+                    if (nh != **rh) {
+                        *rh = nh->hashRefSelf();
+                    }
+                }
                 QoreValue vals[2] = {QoreValue(*new_data), QoreValue(*new_internal_data)};
                 if (qore_registered_mark_before_store(vals, 2, false, "merge members into", theclass->getName(),
-                        xsink)) {
+                        xsink, QoreRegisteredStoreTarget(this))) {
                     bound.release(xsink);
                     return;
                 }
@@ -1541,7 +1556,6 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         takeAccessorMembersForMerge(*rest, ext);
         h = *rest;
     }
-
     // the reference elements of the values, bound before the object's lock is taken (qore#7391)
     QoreReferenceBindPairList bound;
     if (!h->empty()) {
@@ -1590,8 +1604,15 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                     qore_registered_raise_mark_error(fail, "merge members into", theclass->getName(), xsink);
                     return;
                 }
+                // the values are walked as they are stored (qore#9599); merge() prepared them already, if the object
+                // was registered then
+                if (prepareMergeOperand(h, sdh, xsink)) {
+                    bound.release(xsink);
+                    return;
+                }
                 QoreValue v(const_cast<QoreHashNode*>(h));
-                if (qore_registered_mark_before_store(&v, 1, false, "merge members into", theclass->getName(), xsink)) {
+                if (qore_registered_mark_before_store(&v, 1, false, "merge members into", theclass->getName(), xsink,
+                        QoreRegisteredStoreTarget(this))) {
                     bound.release(xsink);
                     return;
                 }
@@ -3215,7 +3236,7 @@ static int registered_object_mark_store(const QoreObject* parent, const QoreValu
         // code that no sandbox governs, or the object's own class code in an update scope for it: the whole graph of
         // the value is marked before the caller stores it, each object before what it holds is read (qore#7882)
         return qore_registered_mark_before_store(&value, 1, false, "store a value in", parent->getClassName(), xsink,
-            false, submit && decision == 2);
+            {}, false, submit && decision == 2);
     }
     if (decision < 0) {
         ppriv->raiseRegisteredChangeError("store a value in", nullptr, xsink);
@@ -6496,6 +6517,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
     ValueHolder unused_val(xsink);
     // true once the graph of the value is marked (code that no sandbox governs, for a registered object)
     bool walked = false;
+    // true if a registration accepted the object after the test above: the value is copied before it is walked
+    bool registered_late = false;
     for (;;) {
         // what host code stores in a registered object: the whole graph of the value is marked before the object's lock
         // is taken, with no lock of an object held, waiting for the locks of the objects that it reads; the change is
@@ -6509,10 +6532,18 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
                 val.discard(xsink);
                 return;
             }
+            if (registered_late && qore_weak_container_holders.load(std::memory_order_relaxed)) {
+                if (qore_weak_target_detach(val, weak_targets, xsink)) {
+                    val.discard(xsink);
+                    return;
+                }
+                after = needs_scan(val);
+            }
             std::string what = "change member '";
             what += key;
             what += "' of";
-            if (qore_registered_mark_before_store(&val, 1, false, what.c_str(), theclass->getName(), xsink)) {
+            if (qore_registered_mark_before_store(&val, 1, false, what.c_str(), theclass->getName(), xsink,
+                    QoreRegisteredStoreTarget(this, key))) {
                 val.discard(xsink);
                 return;
             }
@@ -6561,6 +6592,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
                 return;
             } else if (!registered) {
                 // marked with the lock released, and decided again
+                registered_late = true;
                 continue;
             }
         }

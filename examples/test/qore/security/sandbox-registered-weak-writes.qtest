@@ -121,6 +121,20 @@ string sub write_hash() {
     }
 }
 
+# a value that the host made is stored in a registered holder of the host by an assignment or by a merge
+string sub store_value(HostHolder6948w h, auto v, bool merge) {
+    try {
+        if (merge) {
+            h += {'v': v};
+        } else {
+            h.v = v;
+        }
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 string sub write_hash_nested() {
     try {
         tw.sub.c = tenant_code();
@@ -215,6 +229,7 @@ string sub write_own() {
 
         addTestCase("a weak reference that the value also holds (A)", \shapeATest());
         addTestCase("a weak reference that only the tenant holds (B)", \shapeBTest());
+        addTestCase("a value of the host that the tenant stores", \storeTest());
         addTestCase("a weak reference taken after the registration", \lateTest());
         addTestCase("a weak reference taken through a registered hash", \nestedTest());
         addTestCase("a weak list reference", \listTest());
@@ -255,6 +270,24 @@ string sub write_own() {
         set_app_registry(k, h);
         assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
         assertNothing(get_app_registry(k).v.c);
+    }
+
+    storeTest() {
+        foreach bool merge in ((False, True)) {
+            HostHolder6948w h();
+            h.v = {"l": (1, "s"), "n": 1};
+            string k = "store-" + (merge ? "merge" : "assignment");
+            set_app_registry(k, h);
+            reg_keys{k} = True;
+            # code that a sandbox governs stores no weak reference to a list, also if the value holds the list
+            hash<auto> v = {"l": (1, "s"), "n": 2};
+            v.w := v.l;
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .* with a reference:",
+                pgm.callFunction("store_value", h, v, merge), k);
+            assertEq(1, h.v.n, k + ": unchanged");
+            assertEq("written", pgm.callFunction("store_value", h, {"l": (1, "s"), "n": 3}, merge), k);
+            assertEq(3, h.v.n, k);
+        }
     }
 
     lateTest() {

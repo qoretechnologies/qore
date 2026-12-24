@@ -1,0 +1,493 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class SandboxRegisteredWeakTargetsTest
+
+#! The lists and hashes that the weak references of a registered value can designate (qore#9599)
+/** A registration, and a later change of the registered value by code that no sandbox governs, accepts a weak reference
+    to a list or a hash only if the value also holds it through a strong reference.  A list or a hash that only another
+    registered value holds, or held before, is refused.  A weak reference that the value held before a change stays.
+*/
+
+#! the reason that the error of a refusal names
+const REFUSED = "does not also hold";
+
+#! a host object
+class HostRec {
+    public {
+        auto v;
+        auto u;
+        auto r;
+    }
+}
+
+#! a host object with one of the members
+class HostPart {
+    public {
+        auto v;
+    }
+}
+
+#! a host object with a member that only its own class can access
+class HostInternal {
+    public {
+        auto w;
+    }
+
+    private:internal {
+        auto x = (1, "s");
+    }
+
+    #! stores a weak reference to the internal member's list in a member of another object
+    giveTo(HostRec o) {
+        o.v := x;
+    }
+
+    #! stores a weak reference to the internal member's list in another member of the object
+    keep() {
+        w := x;
+    }
+}
+
+#! a list that no registered value holds
+our hash<auto> g_top;
+
+#! registers a value
+sub reg(auto v) {
+    SandboxManager::checkProcessWideRegistrationOf("q9599", v);
+}
+
+#! returns an object that holds a hash and an object that holds a list
+HostRec sub new_rec() {
+    HostRec r();
+    r.v = (1, "s");
+    HostRec o();
+    o.r = r;
+    o.u = (3, "u");
+    o.v = {"n": 1, "e": {"m": 1, "x": "y"}, "l": (1, "s")};
+    return o;
+}
+
+#! a hash in a variable, with a weak reference to the list of another variable: the reader, the writer of an element,
+#! the reader of the list, and the writer of a weak reference to the list of an object
+list<code> sub new_cell() {
+    list<auto> s = (1, "s");
+    hash<auto> v = {"n": 1, "x": "y"};
+    v.w := s;
+    return (
+        hash<auto> sub () { return v; },
+        sub (int i) { v.n = i; },
+        list<auto> sub () { return s; },
+        sub (HostRec o) { v.z := o.v; },
+    );
+}
+
+class SandboxRegisteredWeakTargetsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SandboxRegisteredWeakTargets", "1.0") {
+        addTestCase("a list that another registered value holds", \foreignHolderTest());
+        addTestCase("a list that left a registered value", \leftValueTest());
+        addTestCase("a list that the same value holds", \sameValueTest());
+        addTestCase("a write of a member", \memberWriteTest());
+        addTestCase("a write through a weak reference", \aliasWriteTest());
+        addTestCase("a write of a captured variable", \cellWriteTest());
+        addTestCase("a change that replaces the holder of a weak reference that the member had", \replacedOwnTest());
+        addTestCase("a merge into a registered object", \objectMergeTest());
+        addTestCase("a merge of a value with a weak reference to its own list", \ownListMergeTest());
+        addTestCase("a store of builtin code in a registered object", \memberStoreTest());
+        set_return_value(main());
+    }
+
+    #! the registration of \a v is refused
+    private refused(string what, auto v) {
+        assertThrows("SANDBOX-REGISTRATION-ERROR", REFUSED, \reg(), v, what);
+    }
+
+    #! the change is refused
+    private changeRefused(string what, code change, *softlist<auto> args) {
+        assertThrows("SANDBOX-REGISTRATION-ERROR", REFUSED, change, args, what);
+    }
+
+    foreignHolderTest() {
+        {
+            HostRec r();
+            r.v = (1, "s");
+            reg(r);
+            HostRec o();
+            o.v := r.v;
+            refused("a member", o);
+            # the object that holds the list was registered before: a registration does not enter it again
+            HostRec both();
+            both.v = (o, r);
+            refused("a member of an object registered before", both);
+        }
+        {
+            HostRec r();
+            r.v = {"a": ({"b": (1, "s")},)};
+            reg(r);
+            HostRec o();
+            o.v := r.v.a[0].b;
+            refused("a nested list", o);
+        }
+        {
+            HostInternal r();
+            reg(r);
+            HostRec o();
+            r.giveTo(o);
+            refused("a private:internal member", o);
+        }
+        {
+            list<auto> l = (1, "s");
+            code c = list<auto> sub (*HostRec o) {
+                if (o) {
+                    o.v := l;
+                }
+                return l;
+            };
+            reg(c);
+            HostRec o();
+            c(o);
+            refused("a captured variable", o);
+        }
+        {
+            HostRec r();
+            r.v = (1, "s");
+            SandboxManager::shareObject(r);
+            HostRec o();
+            o.v := r.v;
+            refused("a member of a shared object", o);
+        }
+        {
+            g_top = {"l": (1, "s")};
+            HostRec o();
+            o.v := g_top.l;
+            refused("a global variable", o);
+        }
+    }
+
+    leftValueTest() {
+        HostRec r();
+        r.v = (1, "s");
+        reg(r);
+        # the alias keeps the list from being copied as it is removed
+        list<auto> alias := r.v;
+        list<auto> kept = remove r.v;
+        push kept, 2;
+        assertEq(3, alias.size(), "the list that was removed");
+        HostRec o();
+        o.v := kept;
+        refused("a list that left the registered object", o);
+        assertFalse(SandboxManager::isRegisteredObject(o));
+        # the same as a strong reference is accepted
+        HostRec p();
+        p.v = kept;
+        reg(p);
+        assertTrue(SandboxManager::isRegisteredObject(p));
+    }
+
+    sameValueTest() {
+        # an object that holds the list is registered with the object that holds the weak reference, in either order
+        foreach bool first in (True, False) {
+            HostRec r();
+            r.v = (1, "s");
+            HostRec o();
+            o.v := r.v;
+            HostRec both();
+            both.v = first ? (r, o) : (o, r);
+            reg(both);
+            assertTrue(SandboxManager::isRegisteredObject(o), "holder first: " + first);
+            assertEq((1, "s"), o.v);
+            # another value that holds the object with the weak reference must hold the list too
+            HostRec again();
+            again.v = o;
+            refused("an object registered before, without the holder", again);
+        }
+        {
+            HostRec o = new_rec();
+            o.v.w := o.v.l;
+            reg(o);
+            assertEq((1, "s"), o.v.w, "a list of the same member");
+        }
+        {
+            HostInternal o();
+            o.keep();
+            reg(o);
+            assertEq((1, "s"), o.w, "a list of a private:internal member");
+        }
+        {
+            list<code> c = new_cell();
+            refused("the variable that holds the list is not in the value", c[0]);
+            list<code> c2 = new_cell();
+            reg((c2[0], c2[2]));
+            assertEq((1, "s"), c2[0]().w, "a list of another captured variable");
+        }
+    }
+
+    memberWriteTest() {
+        # a weak reference that the member holds already stays, wherever the object holds the list
+        {
+            HostRec o = new_rec();
+            o.v.w := o.r.v;
+            o.v.e.w := o.u;
+            reg(o);
+            o.v.n = 2;
+            assertEq(2, o.v.n, "an element beside the reference");
+            o.v.e.m = 3;
+            assertEq(3, o.v.e.m, "an element of the hash that holds a reference");
+            o.v += {"k": 4};
+            assertEq(4, o.v.k, "a merge");
+        }
+        # a new weak reference to a list of the object itself
+        {
+            HostRec o = new_rec();
+            reg(o);
+            o.v.w := o.u;
+            assertEq((3, "u"), o.v.w, "a list of another member");
+            # the write stores a copy of a list of the same member, which the weak reference would not designate
+            changeRefused("a list of the same member", sub () { o.v.z := o.v.l; });
+            hash<auto> h = {"l": (1, "s"), "n": 1, "x": "y"};
+            h.w := h.l;
+            changeRefused("a new value with a weak reference to its own list", sub () { o.v = h; });
+            assertEq(("n", "e", "l", "w"), keys o.v, "the member is unchanged");
+        }
+        # a new weak reference to a list that another registered object holds
+        {
+            HostRec other();
+            other.v = (1, "s");
+            reg(other);
+            HostRec o = new_rec();
+            o.v.w := o.u;
+            reg(o);
+            changeRefused("an element", sub () { o.v.z := other.v; });
+            changeRefused("a member", sub () { o.v := other.v; });
+            changeRefused("a member whose value holds it", sub () {
+                hash<auto> h = {"n": 1, "x": "y"};
+                h.w := other.v;
+                o.v = h;
+            });
+            assertEq(("n", "e", "l", "w"), keys o.v, "the member is unchanged");
+            assertEq(1, o.v.n);
+        }
+        # the new value holds only a weak reference to the list of the value that it replaces, which other code keeps
+        {
+            HostRec o();
+            o.v = {"l": (1, "s"), "n": 1};
+            reg(o);
+            hash<auto> h = {"n": 1, "x": "y"};
+            h.w := o.v.l;
+            hash<auto> kept = o.v;
+            changeRefused("the holder is replaced", sub () { o.v = h; });
+            push kept.l, 9;
+            assertEq((1, "s"), o.v.l, "the member keeps its list");
+            assertFalse(o.v.hasKey("w"));
+        }
+    }
+
+    aliasWriteTest() {
+        {
+            HostRec o = new_rec();
+            o.v.w := o.r.v;
+            o.v.e.w := o.u;
+            reg(o);
+            hash<auto> h := o.v;
+            h.n = 2;
+            assertEq(2, o.v.n, "an element beside the reference");
+            h.e.m = 3;
+            assertEq(3, o.v.e.m, "an element of the hash that holds a reference");
+        }
+        # the weak reference designates a hash that the change itself copies
+        {
+            HostRec o = new_rec();
+            o.v.w := o.v.e;
+            reg(o);
+            hash<auto> h := o.v;
+            h.e.m = 2;
+            assertEq(2, o.v.e.m, "the hash that the weak reference designates is changed");
+            assertEq(2, o.v.w.m, "the weak reference still designates it");
+            # the list moves in one write
+            h.f = {"moved": h.e};
+            assertEq(2, o.v.f.moved.m);
+        }
+        # a new weak reference is refused if the changed hash does not hold the list itself
+        {
+            HostRec other();
+            other.v = (1, "s");
+            reg(other);
+            HostRec o = new_rec();
+            o.v.w := o.u;
+            reg(o);
+            hash<auto> h := o.v;
+            changeRefused("a list of another registered object", sub () { h.z := other.v; });
+            changeRefused("the changed hash itself", sub () { h.z := o.v; });
+            assertEq(("n", "e", "l", "w"), keys o.v, "the member is unchanged");
+        }
+    }
+
+    cellWriteTest() {
+        list<code> c = new_cell();
+        reg((c[0], c[2]));
+        c[1](2);
+        assertEq(2, c[0]().n, "an element beside the reference");
+        HostRec other();
+        other.v = (1, "s");
+        reg(other);
+        changeRefused("a list of a registered object", c[3], other);
+        assertFalse(c[0]().hasKey("z"), "the variable is unchanged");
+        # the reference that the variable held is still accepted
+        c[1](3);
+        assertEq(3, c[0]().n);
+    }
+
+    #! the new value holds only a weak reference to the list of the value that it replaces, as the member did before
+    replacedOwnTest() {
+        HostRec o();
+        o.v = {"l": (1, "s"), "o": 1};
+        o.v.w := o.v.l;
+        reg(o);
+        hash<auto> h = {"n": 1, "x": "y"};
+        h.w := o.v.l;
+        hash<auto> kept = o.v;
+        changeRefused("a member", sub () { o.v = h; });
+        push kept.l, 99;
+        assertEq({"l": (1, "s"), "o": 1}, o.v - "w", "the member is unchanged");
+        assertEq((1, "s", 1), (o.v.w[0], o.v.w[1], o.v.o), "the weak reference is unchanged");
+    }
+
+    #! host code merges members into a registered object: the members that the merge does not replace hold the target
+    objectMergeTest() {
+        HostRec o();
+        o.u = (1, "s");
+        o.v = {"m": 1, "x": "y"};
+        o.v.w := o.u;
+        reg(o);
+        # the weak reference that the member had
+        o += {"v": o.v + {"n": 2}};
+        assertEq((2, 1), (o.v.n, o.v.w[0]), "the weak reference that the member had is kept");
+        # a new weak reference to a list of another member
+        hash<auto> h = {"n": 3, "x": "y"};
+        h.z := o.u;
+        o += {"v": h};
+        assertEq((3, 1), (o.v.n, o.v.z[0]), "a weak reference to a list of another member is accepted");
+        # and with the members of another object
+        HostPart src();
+        src.v = {"n": 4, "x": "y"};
+        src.v.z := o.u;
+        o += src;
+        assertEq((4, 1), (o.v.n, o.v.z[0]), "a merge of an object");
+        # all members of an object are merged: also one without a value, which replaces the list
+        HostRec all();
+        all.v = src.v;
+        changeRefused("a merge of an object that replaces the holder", sub () { o += all; });
+        # the merge replaces the member that holds the list
+        h = {"n": 5, "x": "y"};
+        h.z := o.u;
+        list<auto> kept = o.u;
+        changeRefused("a merge that replaces the holder", sub () { o += {"u": (2, "s"), "v": h}; });
+        push kept, 99;
+        assertEq((4, (1, "s")), (o.v.n, o.u), "the members are unchanged");
+        # both members with the list itself
+        o += {"u": kept, "v": {"n": 6, "x": "y"}};
+        assertEq(6, o.v.n);
+        # a list that the object does not hold
+        list<auto> other = (3, "s");
+        h = {"n": 7, "x": "y"};
+        h.z := other;
+        changeRefused("a merge with a weak reference to a foreign list", sub () { o += {"v": h}; });
+        assertEq(6, o.v.n, "the member is unchanged");
+        # weak references that the members had to what another object of the registered value holds
+        {
+            HostRec p = new_rec();
+            p.v.w := p.r.v;
+            p.u := p.r.v;
+            reg(p);
+            h = {"n": 8, "x": "y"};
+            h.w := p.r.v;
+            p += {"v": h};
+            assertEq((8, 1), (p.v.n, p.v.w[0]), "a weak reference in the member");
+            h = {};
+            h.u := p.r.v;
+            p += h;
+            assertEq(1, p.u[0], "a member that is a weak reference");
+        }
+    }
+
+    #! a merge stores copies of the lists that weak references designate: the values are checked as they are stored
+    ownListMergeTest() {
+        HostRec o = new_rec();
+        reg(o);
+        hash<auto> v = {"l": (1, "s"), "n": 1, "x": "y"};
+        v.w := v.l;
+        changeRefused("an assignment", sub () { o.v = v; });
+        changeRefused("a merge of a member with a weak reference to its own list", sub () { o += {"v": v}; });
+        list<auto> l = (1, "s");
+        hash<auto> w = {"n": 1, "x": "y"};
+        w.w := l;
+        changeRefused("a merge with the list in another member", sub () { o += {"u": l, "v": w}; });
+        changeRefused("a merge with the list in another member, first", sub () { o += {"v": w, "u": l}; });
+        # both in a hash that is not a literal, which would copy the list
+        hash<auto> both = {"u": (1, "s"), "v": {"n": 1, "x": "y"}};
+        both.v.w := both.u;
+        changeRefused("a merge of a hash with the list in another member", sub () { o += both; });
+        # a weak reference to the hash merged, which the object does not store
+        hash<auto> all = {"v": {"n": 1, "x": "y"}, "u": 1};
+        all.v.w := all;
+        changeRefused("a merge with a weak reference to the hash merged", sub () { o += all; });
+        HostPart part();
+        part.v = {"l": (1, "s"), "n": 1, "x": "y"};
+        part.v.w := part.v.l;
+        changeRefused("a merge of an object", sub () { o += part; });
+        assertEq(("n", "e", "l"), keys o.v, "the member is unchanged");
+        # the members of the object itself
+        HostRec s = new_rec();
+        s.v.w := s.u;
+        reg(s);
+        changeRefused("a merge of an object into itself", sub () { s += s; });
+        assertEq(3, s.v.w[0], "the weak reference still has its list");
+        # values without a weak reference to what they hold are merged, also if a weak reference designates a list
+        list<auto> k = (5, "s");
+        hash<auto> outside = {"n": 1, "x": "y"};
+        outside.w := k;
+        o += {"u": k};
+        k[0] = 6;
+        assertEq((5, 6), (o.u[0], outside.w[0]), "the object holds a copy");
+    }
+
+    #! builtin code stores a member of a registered object: as an assignment
+    memberStoreTest() {
+        HostRec o();
+        o.u = (1, "s");
+        o.v = {"m": 1, "x": "y"};
+        o.v.w := o.u;
+        reg(o);
+        Reflection::NormalMember m = Reflection::Class::forName("HostRec").getNormalMember("v");
+        # the weak reference that the member had
+        m.setValue(o, o.v + {"n": 2});
+        assertEq((2, 1), (o.v.n, o.v.w[0]), "the weak reference that the member had is kept");
+        # a new weak reference to a list of another member
+        hash<auto> h = {"n": 3, "x": "y"};
+        h.z := o.u;
+        m.setValue(o, h);
+        assertEq((3, 1), (o.v.n, o.v.z[0]), "a weak reference to a list of another member is accepted");
+        # a list that the object does not hold
+        list<auto> other = (3, "s");
+        h = {"n": 4, "x": "y"};
+        h.z := other;
+        changeRefused("a store with a weak reference to a foreign list", sub () { m.setValue(o, h); });
+        assertEq(3, o.v.n, "the member is unchanged");
+        # a list that only the member replaced holds
+        m.setValue(o, {"l": (4, "s")});
+        list<auto> kept = o.v.l;
+        h = {"n": 5, "x": "y"};
+        h.z := kept;
+        changeRefused("a store that replaces the holder", sub () { m.setValue(o, h); });
+        assertEq({"l": (4, "s")}, o.v, "the member is unchanged");
+    }
+}

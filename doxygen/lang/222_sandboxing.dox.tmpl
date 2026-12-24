@@ -2472,7 +2472,20 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     the whole object registered); a registration of a value that holds a reference to any other storage (a global,
     thread-local or static class variable), which cannot be registered, is refused with
     \c SANDBOX-REGISTRATION-ERROR.  A weak list or hash reference is not followed: what it designates is not part of
-    the registered value; a weak list or hash reference that
+    the registered value.  A registration of code that no sandbox governs, and a later change of a registered value by
+    such code, is refused with \c SANDBOX-REGISTRATION-ERROR if the value holds a weak reference to a list or a hash
+    that the value does not also hold through a strong reference:
+    - it is not enough that another registered value holds the list or hash: register both in one value (a list of the
+      two objects, for example), before either is registered on its own; a value registered later that holds the object
+      with the weak reference must hold the list or hash too;
+    - a change of a member can store a weak reference to a list or a hash that another member of the object holds, but
+      not to one in the member itself, as the change stores a copy of it: make such a weak reference before the
+      registration; a change made through a weak reference to a list or a hash (\c :=) can store only one to what that
+      list or hash holds itself after the change: write the member instead;
+    - a weak reference that the value held before a change stays accepted, but an assignment to a member cannot replace
+      the list or hash that a weak reference of the member designates.
+
+    The rule is checked for the value that is registered or assigned.  A weak list or hash reference that
     code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
     reach it, gives the code that reads it a path to change the target container in place, which no check of the
     registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
@@ -2514,7 +2527,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     designates (at any depth), is stored as a copy of it (with a copy of each container on the path to it), so that no
     weak reference made outside the graph reaches what the graph holds.  Code that stores a value in a registered
     object with the C++ API (qore_registered_object_mark_store()) must copy such a container itself.  This mark also
-    stays when the container leaves the graph.  The lists and hashes that a registration or a publication reaches
+    stays when the container leaves the graph, and does not make a registration that holds only a weak reference to the
+    container accepted.  The lists and hashes that a registration or a publication reaches
     carry a mark of their own, and code that a sandbox governs cannot change one through a weak reference, also one
     that it took before the registration or that designates a copy that it holds of such a container (qore#6948).  The
     marks are never cleared
