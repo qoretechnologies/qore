@@ -149,7 +149,7 @@ foreach hash<RetrievalHit> hit in (hits) {
 
     @section QoreRagUtilsRelnotes Release Notes
 
-    @subsection QoreRagUtilsv1_4_1 QoreRagUtils v1.4.1
+    @subsection QoreRagUtilsv1_4_0 QoreRagUtils v1.4.0
     - what \c HttpGatewayReranker, \c SGLangReranker, \c LocalOnnxEmbedder and \c LocalOnnxReranker make for the first
       request belongs to the code that created the object, so that an object that was lent to sandboxed code keeps
       working after that code was stopped
