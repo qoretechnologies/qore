@@ -8,6 +8,7 @@
 %requires yaml >= 0.5
 %requires json
 %requires DebugCmdLine
+%requires DebugUtil >= 0.3
 %requires DebugLinenoiseCmdLine
 %requires ConnectionProvider
 %requires Logger

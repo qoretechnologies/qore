@@ -10,7 +10,7 @@
 %requires qore >= 3.0
 %requires HttpServer
 %requires DebugMcpServer
-%requires DebugUtil
+%requires DebugUtil >= 0.3
 %requires Logger
 %requires Util
 

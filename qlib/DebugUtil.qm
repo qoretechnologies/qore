@@ -32,7 +32,7 @@
 %no-debugging
 
 module DebugUtil {
-    version = "0.2";
+    version = "0.3";
     desc = "user module providing common debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -46,6 +46,16 @@ module DebugUtil {
     @section debugutilintro Introduction to the DebugUtil Module
 
     The %DebugUtil module provides common functionality for implementing debugger utilities
+
+    @subsection du_v0_3 v0.3
+    - added @ref DebugUtil::get_display_url() "get_display_url()", @ref DebugUtil::get_display_text() "get_display_text()",
+      @ref DebugUtil::get_display_options() "get_display_options()" and
+      @ref DebugUtil::get_display_option_error() "get_display_option_error()", which give the short forms of the
+      options of debugger clients, and @ref DebugUtil::parse_header_options() "parse_header_options()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
+    - added @ref DebugUtil::get_debug_token() "get_debug_token()", which gives the token of a debug server from a file
+      or an environment variable, and @ref DebugUtil::get_client_headers() "get_client_headers()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
 
     @subsection du_v0_2 v0.2
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint", @ref DebugUtil::DebugDataBreakpointChange
@@ -73,14 +83,6 @@ module DebugUtil {
     - added @ref DebugUtil::AbstractDebugControl::getRuntimeDiagnostic() "AbstractDebugControl::getRuntimeDiagnostic()"
       and @ref DebugUtil::AbstractDebugControl::formatRuntimeDiagnostic() "AbstractDebugControl::formatRuntimeDiagnostic()",
       which give the hint of an exception that matches a common pitfall of %Qore
-    - added @ref DebugUtil::get_display_url() "get_display_url()", @ref DebugUtil::get_display_text() "get_display_text()",
-      @ref DebugUtil::get_display_options() "get_display_options()" and
-      @ref DebugUtil::get_display_option_error() "get_display_option_error()", which give the short forms of the
-      options of debugger clients, and @ref DebugUtil::parse_header_options() "parse_header_options()"
-      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
-    - added @ref DebugUtil::get_debug_token() "get_debug_token()", which gives the token of a debug server from a file
-      or an environment variable, and @ref DebugUtil::get_client_headers() "get_client_headers()"
-      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
     - added @ref DebugUtil::DebugOutputCapture "DebugOutputCapture", which captures the standard output and standard
       error of the process, so that the output of debugged programs can be sent to debugger clients, and the
       @ref DebugUtil::DebugEventCmd::Output "output" event
@@ -328,7 +330,7 @@ public namespace DebugUtil {
     public const QoreDebugProtocolVersion = "0.1";
 
     #! the environment variable with the token of the debug server for \c qdbg-remote and \c qdbg-vsc-adapter
-    /** @since %DebugUtil 0.2
+    /** @since %DebugUtil 0.3
     */
     public const DebugClientTokenVariable = "QDBG_CLIENT_TOKEN";
 
@@ -337,7 +339,7 @@ public namespace DebugUtil {
         \c ENV of a program that the debugged program creates still has the ones that were set when the process
         started
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public const DebugTokenVariables = (DebugClientTokenVariable, "QDBG_SERVER_TOKEN", "QDBG_MCP_TOKEN");
 
@@ -356,7 +358,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         @return the URL with \c "<masked>" for the text before the last \c "@", as user information can have any
         character, and for the values that @ref Logger::log_mask_url() "log_mask_url()" masks
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public string sub get_display_url(string url) {
         string scheme = (url =~ x/^([A-Za-z][A-Za-z0-9+.\-]*:\/\/)/)[0] ?? "";
@@ -375,7 +377,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         @return the message with \c "<masked>" for the user information of URLs, also if only the password was masked,
         and for the values that @ref Logger::log_mask_url() "log_mask_url()" masks
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public string sub get_display_text(string text) {
         # user information with its password masked, as Qore::get_masked_url() gives it
@@ -389,7 +391,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         @return the options with the names of the headers (\c header) and parse defines (\c define) only, and the URLs
         (\c url and \c proxy) as given by get_display_url()
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public hash<auto> sub get_display_options(*hash<auto> opts) {
         hash<auto> rv = opts ?? {};
@@ -413,7 +415,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
 
         @return the description; an unknown option is named only if it can be the name of an option
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public string sub get_display_option_error(string desc) {
         return desc =~ /^unknown long option/ && desc !~ /^unknown long option '--[a-z][a-z\-]{0,30}'$/
@@ -426,7 +428,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
 
         @throw GETOPT-ERROR a header does not have this form; the message has its number only
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public *hash<auto> sub parse_header_options(*softlist<string> headers) {
         *hash<auto> rv;
@@ -451,7 +453,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         @throw err the file cannot be read or has more than 64 KiB, or the token is empty or has characters other than
         visible ASCII characters, which a header cannot have; the message does not have the token
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public *string sub get_debug_token(*string token_file, *string env_value, string err = "DEBUG-TOKEN-ERROR") {
         if (!exists token_file && !exists env_value) {
@@ -495,7 +497,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         @throw GETOPT-ERROR both \a token_file and an \c Authorization header are given
         @throw DEBUG-TOKEN-ERROR see get_debug_token()
 
-        @since %DebugUtil 0.2
+        @since %DebugUtil 0.3
     */
     public *hash<auto> sub get_client_headers(*hash<auto> headers, *string token_file, *string env_value) {
         if (headers && (select keys headers, $1.lwr() == "authorization")) {
