@@ -1366,6 +1366,12 @@
     it the @ref implicit_index "implicit index" (<tt>$#</tt>) \c 0, as for a list of one element, instead of leaving
     the enclosing index.
 
+    @par An Iterator That Is an Element of a List Is Iterated
+    A @ref map "map", @ref select "select", @ref foldl "foldl" or @ref foreach "foreach" whose source is a list element
+    that is an iterator (<tt>map $1, l[0]</tt>) iterates it, as an iterator from any other source, instead of
+    processing the object as a single value; see @ref op_functional, also for a @ref map "map" over a source
+    declared as @ref object "object" or as a class.
+
     @par Accepted Sockets Do Not Resolve the Peer's Hostname by Default
     Socket::accept() and Socket::acceptSSL() no longer look up the peer's hostname, so the accepted Socket's
     \c source_host member is @ref nothing unless the listening socket was set with Socket::setSourceHostLookup(); the

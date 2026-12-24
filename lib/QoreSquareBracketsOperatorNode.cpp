@@ -896,6 +896,9 @@ FunctionalOperatorInterface* QoreSquareBracketsOperatorNode::getResultIterator(V
     } else if (res->getType() == NT_LIST) {
         value_type = list;
         return new QoreFunctionalListOperator(true, res.releaseAs<QoreListNode>(), xsink);
+    } else if (res->getType() == NT_OBJECT) {
+        // an element that is an iterator is iterated, as an iterator from any other source (qore#9904)
+        return FunctionalOperatorInterface::getFunctionalIteratorForValue(value_type, *res, true, "[] operator", xsink);
     }
     value_type = single;
     return new QoreFunctionalSingleValueOperator(res.release(), xsink);

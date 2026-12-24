@@ -124,6 +124,8 @@
     - @ref streaming_take "take", @ref streaming_drop "drop", @ref streaming_takewhile "takewhile", and @ref streaming_takeuntil "takeuntil": support lazy evaluation in the @ref expressions "iterator expression" when feeding another consumer
     - @ref foreach "foreach": supports lazy evaluation in the @ref expressions "iterator expression"
 
+    An object inheriting @ref Qore::AbstractIterator "AbstractIterator" is iterated by these operators and by @ref foreach "foreach" also if it is read from an element of a list with the @ref list_element_operator "[]" operator (<tt>map $1, l[0]</tt>); @ref foldr "foldr" iterates only objects inheriting @ref Qore::AbstractBidirectionalIterator "AbstractBidirectionalIterator". If the operator gives a list (<tt>l[0, 1]</tt>), the list is iterated, and an iterator in it is one element. A @ref map "map" without a select expression over an iterator still differs between the @ref execution_modes "execution modes" if its source is declared as @ref object "object" or as a class, directly or as the type of the elements of a list, of the values of a hash or of the bound of a type parameter (ex: an element of a <tt>list<object></tt>); a source declared directly as an iterator class is iterated in every mode.
+
     @note IR, JIT, and AOT execution lower streaming operators to native iterator loops. Nested streaming stages are fused so terminal consumers such as @ref streaming_first "first" and @ref streaming_count "count" do not materialize intermediate lists. The @ref no-stream-fusion "%no-stream-fusion" parse directive disables this optimization while leaving the operators available.
 
     @par Example
