@@ -447,7 +447,7 @@ public:
     QoreIRValue lowerContainerElement(const QoreValue& expr, std::string& error);
     QoreIRValue lowerParseHash(const QoreValue& expr, std::string& error);
     //! Returns true if a value can be NOTHING although its parse type does not accept NOTHING: a read of an lvalue
-    //! that may have no value, or +, - or * of two such values (qore#5937)
+    //! that may have no value, +, - or * of two such values (qore#5937), or ?: with such a value (qore#9961)
     DLLLOCAL bool valueMayBeNothingDespiteType(const QoreValue& value) const;
 
     //! Returns true if the typed operation (given by its int opcode) of the operands does not give the result of the
@@ -682,6 +682,8 @@ private:
         LVBinaryMutOp binary_mut_op = LVBinaryMutOp::Push,
         const QoreValue& pattern_expr = QoreValue(), bool ref_rv = true);
     bool getAnalysis(const QoreValue& expr, QoreParseAnalysis& analysis) const;
+    //! Returns true if the type that getAnalysis() gives for an operand of a ?: operator includes NOTHING (qore#9961)
+    DLLLOCAL bool ternaryOperandMayBeNothing(const QoreValue& operand) const;
     bool isNeverNothingInt(const QoreParseAnalysis& analysis) const;
     bool isNeverNothingFloat(const QoreParseAnalysis& analysis) const;
     /** Returns true if the value of the right operand of += on a float local is a float, an int or a bool whatever

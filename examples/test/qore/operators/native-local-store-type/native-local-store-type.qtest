@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class NativeLocalStoreTypeTest
+
+#! Tests that a value of another type assigned to a local int, float or bool is refused in compiled code
+/** The native code of a local variable of type int, float or bool holds the value as a native one.  A value that
+    another variable or a call gives as a native value of another type was converted when it was stored, where the
+    interpreter raises RUNTIME-TYPE-ERROR (qore#9894).
+*/
+class NativeLocalStoreTypeTest inherits QUnit::Test {
+    public {
+        #! the lines that the program prints
+        const Expected = (
+            "init_int_int: integer 7",
+            "store_int_int: integer 7",
+            "call_int_int: integer 7",
+            "call_store_int_int: integer 7",
+            "init_int_bool: RUNTIME-TYPE-ERROR",
+            "store_int_bool: RUNTIME-TYPE-ERROR",
+            "call_int_bool: RUNTIME-TYPE-ERROR",
+            "call_store_int_bool: RUNTIME-TYPE-ERROR",
+            "init_int_float: float 7.0",
+            "store_int_float: float 7.0",
+            "call_int_float: float 7.0",
+            "call_store_int_float: float 7.0",
+            "init_bool_int: RUNTIME-TYPE-ERROR",
+            "store_bool_int: RUNTIME-TYPE-ERROR",
+            "call_bool_int: RUNTIME-TYPE-ERROR",
+            "call_store_bool_int: RUNTIME-TYPE-ERROR",
+            "init_bool_bool: bool True",
+            "store_bool_bool: bool True",
+            "call_bool_bool: bool True",
+            "call_store_bool_bool: bool True",
+            "init_bool_float: RUNTIME-TYPE-ERROR",
+            "store_bool_float: RUNTIME-TYPE-ERROR",
+            "call_bool_float: RUNTIME-TYPE-ERROR",
+            "call_store_bool_float: RUNTIME-TYPE-ERROR",
+            "init_float_int: RUNTIME-TYPE-ERROR",
+            "store_float_int: RUNTIME-TYPE-ERROR",
+            "call_float_int: RUNTIME-TYPE-ERROR",
+            "call_store_float_int: RUNTIME-TYPE-ERROR",
+            "init_float_bool: RUNTIME-TYPE-ERROR",
+            "store_float_bool: RUNTIME-TYPE-ERROR",
+            "call_float_bool: RUNTIME-TYPE-ERROR",
+            "call_store_float_bool: RUNTIME-TYPE-ERROR",
+            "init_float_float: float 2.5",
+            "store_float_float: float 2.5",
+            "call_float_float: float 2.5",
+            "call_store_float_float: float 2.5",
+            'refused: string "RUNTIME-TYPE-ERROR 1"',
+            "soft_int: integer 2",
+            "soft_float: float 1.0",
+            "soft_bool: bool True",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("NativeLocalStoreType", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "native-local-store-type-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-native-local-store-type-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                checkOutput("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                    libqore_dir, exe)));
+            }
+        }
+    }
+
+    private checkOutput(string label, string out) {
+        assertEq(Expected, (select out.split("\n"), $1), label);
+    }
+}

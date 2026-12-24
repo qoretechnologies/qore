@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class BoxedIntOperandLeakTest
+
+#! Tests that native code releases the node of a large integer that an operator borrows
+/** An integer outside of the inline (48-bit) range of a value is held in a node.  Native code that gives such an
+    integer to an operator that takes a reference of its own did not release the node that it had made for the operand
+    (qore#9946).
+*/
+class BoxedIntOperandLeakTest inherits QUnit::Test {
+    public {
+        #! the lines that the program prints
+        const Expected = (
+            "select: 0",
+            "map_select: 0",
+            "map: 0",
+            "map_of_select: 0",
+            "foldl: 0",
+            "foldr: 0",
+            "first: 0",
+            "any: 0",
+            "all: 0",
+            "takewhile: 0",
+            "hash_map: 0",
+            "hash_map_native: 0",
+            "foreach_auto: 0",
+            "foreach_int: 0",
+            "foreach_break: 0",
+            "foreach_reference: 0",
+            "assign_global: 0",
+            "exception: 0",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("BoxedIntOperandLeak", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "boxed-int-operand-leak-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_live_bigint_count() requires library debugging");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_live_bigint_count() requires library debugging");
+        }
+        TmpDir tmp("qore-boxed-int-operand-leak-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                checkOutput("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                    libqore_dir, exe)));
+            }
+        }
+    }
+
+    private checkOutput(string label, string out) {
+        assertEq(Expected, (select out.split("\n"), $1), label);
+    }
+}
