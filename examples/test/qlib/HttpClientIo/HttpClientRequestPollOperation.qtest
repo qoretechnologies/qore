@@ -491,7 +491,7 @@ public class HttpClientRequestPollOperationTest inherits QUnit::Test {
                 "ftp://user:12#secret@proxy": ("HTTPCLIENT-URL-ERROR", "URL has an ambiguous authority"),
                 "ftp://user:@#secret@proxy:3128": ("HTTPCLIENT-URL-ERROR", "URL has an ambiguous authority"),
                 "ftp://user:a/b@secret@proxy/x": ("HTTPCLIENT-URL-ERROR", "URL has an ambiguous authority"),
-                "http://#:12#secret@proxy": ("HTTPCLIENT-URL-ERROR", "URL \"http://#:<masked>@proxy\" has no host"),
+                "http://#:12#secret@proxy": ("HTTPCLIENT-URL-ERROR", "URL \"http://#<masked>\" has no host"),
             }.pairIterator()) {
             string url = i.key;
             assertThrows(i.value[0], i.value[1], sub () { new HttpClientRequestPollOperation(mgr, url); }, NOTHING,
