@@ -371,6 +371,8 @@ public:
     //! module's, and the Programs of the thread's stack, such as the application's that it runs for), whose classes
     //! the names of the data must not name in the target Program as classes of sandboxed code (qore#7146)
     std::vector<QoreProgram*> caller_pgms;
+    //! false if the data was read from a stream: no code of the program can reach it
+    bool program_data = true;
 
     DLLLOCAL QoreInternalDeserializationContext(ExceptionSink* xsink, int64 flags) : oimap(xsink), flags(flags) {
     }
@@ -416,7 +418,8 @@ public:
 
     DLLLOCAL static QoreValue deserialize(ExceptionSink* xsink, InputStream& stream, int64 flags = 0);
 
-    DLLLOCAL static QoreValue deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags = 0);
+    DLLLOCAL static QoreValue deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags = 0,
+            bool program_data = true);
 
     //! Deserializes \a h for trusted code into the context of \a pgm (Program::deserialize(), qore#7146)
     /** Classes and type declarations are resolved in \a pgm, the objects get the Program of their class (or \a pgm),
@@ -424,7 +427,7 @@ public:
         calling code; the code of the classes (deserializeMembers(), transient member initializers) runs in \a pgm
     */
     DLLLOCAL static QoreValue deserializeForProgram(ExceptionSink* xsink, QoreProgram* pgm, const QoreHashNode& h,
-            int64 flags = 0);
+            int64 flags = 0, bool program_data = true);
 
     //! as deserializeForProgram(), reading the data from \a stream
     DLLLOCAL static QoreValue deserializeForProgram(ExceptionSink* xsink, QoreProgram* pgm, InputStream& stream,

@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - each child loads the module in an explicit execution mode
+# test-platform: macos - qcc module generation, native module loading and concurrent threads
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class ModuleInitDetailTest
+
+class ModuleInitDetailTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ModuleInitDetailTest", "1.0", \ARGV) {
+        addTestCase("source module", \sourceTest());
+        addTestCase("compiled module", \compiledTest());
+        addTestCase("bounded UTF-8 description", \longTest());
+        addTestCase("native module retries initialization", \nativeTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private checkLoads(string dir, list<string> cases) {
+        string env = "QORE_MODULE_DIR=" + quote(dir + ":" + (ENV.QORE_MODULE_DIR ?? ""));
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            foreach string kind in (cases) {
+                hash<auto> r = ExecModeHarness::run_command(quote(TestInterpreter::qore_interpreter())
+                    + " -b --enable-debug --exec-mode=" + mode + " " + quote(get_script_dir() + "/retry.q")
+                    + " " + kind, NOTHING, env);
+                assertEq(0, r.rc, mode + " " + kind + ": " + r.out);
+                assertEq("OK\n", r.stdout);
+            }
+        }
+    }
+
+    sourceTest() {
+        checkLoads(get_script_dir(), ("plain", "threads", "masked", "restricted", "nested"));
+    }
+
+    compiledTest() {
+        TmpDir tmp("qore-init-detail-");
+        hash<auto> r = ExecModeHarness::run_command(quote(TestInterpreter::require_qcc_compiler())
+            + " -O0 -m -o " + quote(tmp.path + "/InitDetail.qmod") + " " + quote(get_script_dir() + "/InitDetail.qm"));
+        assertEq(0, r.rc, r.out);
+        checkLoads(tmp.path, ("plain", "threads", "masked", "restricted"));
+    }
+
+    longTest() {
+        TmpDir tmp("qore-init-desc-");
+        {
+            File f();
+            f.open2(tmp.path + "/InitDetail.qm", O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(replace(ReadOnlyFile::readTextFile(get_script_dir() + "/InitDetail.qm"),
+                "fixture failed", "detail-" + strmul("ž", 5000) + "-end"));
+        }
+        checkLoads(tmp.path, ("long",));
+    }
+
+    nativeTest() {
+        foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(":")) {
+            if (dir && glob(dir + "/aotv1fail-api-*.qmod")) {
+                checkLoads(get_script_dir(), ("native",));
+                return;
+            }
+        }
+        testSkip("aotv1fail test module is not built");
+    }
+}

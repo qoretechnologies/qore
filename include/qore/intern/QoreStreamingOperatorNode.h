@@ -121,6 +121,11 @@ public:
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
+    //! The value of first, any, all or count is the result of the operator; see FunctionalOperator::singleIsResult()
+    DLLLOCAL virtual bool singleIsResult() const {
+        return isTerminal();
+    }
+
 protected:
     template <bool StrictBoolean>
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue evalCommon(bool& needs_deref, ExceptionSink* xsink) const;
@@ -139,6 +144,22 @@ protected:
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
         return returnTypeInfo;
     }
+
+public:
+    //! Returns the iterator of the elements of the single value that \a f gives, or nullptr if there is none
+    /** @param f the iterator of the value, which is deleted
+        @param value_type set to the type of the result
+        @param element_type the declared type of the elements or nullptr
+        @param who the name of the operator for exceptions
+        @param xsink for exceptions
+    */
+    DLLLOCAL static FunctionalOperatorInterface* getResultElements(std::unique_ptr<FunctionalOperatorInterface> f,
+            FunctionalValueType& value_type, const QoreTypeInfo* element_type, const char* who, ExceptionSink* xsink);
+
+protected:
+    //! Returns the iterator of the elements of the source, or nullptr for NOTHING or an exception
+    DLLLOCAL FunctionalOperatorInterface* getSourceElements(FunctionalValueType& value_type,
+            ExceptionSink* xsink) const;
 
     DLLLOCAL const char* getOperatorName() const;
     DLLLOCAL bool isTerminal() const;

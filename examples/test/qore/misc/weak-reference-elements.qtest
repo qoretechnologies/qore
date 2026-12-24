@@ -1,0 +1,473 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  weak-reference-elements.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    qore#9759: builtin functions that read an element of a list or a member of a hash given by the caller: with
+    %allow-weak-references such a value can be a weak reference, which is used like the value that it refers to
+*/
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class WeakReferenceElementsTest
+
+class SerializableObject inherits Serializable {
+    public {
+        int a = 1;
+    }
+}
+
+#! called by each object that is deserialized
+our *code deserialize_callback;
+
+class CallbackObject inherits Serializable {
+    public {
+        int a = 1;
+    }
+
+    private:internal hash<auto> serializeMembers(hash<auto> m) {
+        return m;
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        a = m.a;
+        if (deserialize_callback) {
+            deserialize_callback();
+        }
+    }
+}
+
+#! runs the callback for a member that is missing in the data
+int sub init_member() {
+    if (deserialize_callback) {
+        deserialize_callback();
+    }
+    return 7;
+}
+
+hashdecl CallbackHash {
+    int a = 1;
+    int b = init_member();
+}
+
+class CallbackHashObject inherits Serializable {
+    public {
+        hash<CallbackHash> h();
+        hash<auto> z = {"k1": "a string that is stored in a node", "k2": "another string stored in a node"};
+    }
+}
+
+#! runs the callback when the object is destroyed
+class CallbackDestructor {
+    destructor() {
+        if (deserialize_callback) {
+            deserialize_callback();
+        }
+    }
+}
+
+class StaticObject inherits Serializable {
+    public {
+        static auto x;
+        static auto y;
+    }
+}
+
+#! has no descriptor; its code runs when Socket::poll() asks for the descriptor
+class CallbackPollable inherits AbstractPollableIoObject {
+    public {
+        *code callback;
+    }
+
+    int getPollableDescriptor() {
+        if (callback) {
+            callback();
+        }
+        return -1;
+    }
+}
+
+#! gives its socket in a poll info after it was deleted
+class DeletedSocketOp inherits AbstractPollOperation {
+    public {
+        Socket s;
+        bool weak;
+        int calls = 0;
+    }
+
+    constructor(Socket s, bool weak) {
+        self.s = s;
+        self.weak = weak;
+    }
+
+    string getGoal() {
+        return "poll";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        ++calls;
+        hash<SocketPollInfo> rv = <SocketPollInfo>{"events": SOCK_POLLIN, "socket": s};
+        if (weak) {
+            rv.socket := s;
+        }
+        delete s;
+        return rv;
+    }
+}
+
+public class WeakReferenceElementsTest inherits QUnit::Test {
+    constructor() : Test("weak-reference-elements", "1.0") {
+        addTestCase("poll: element", \pollElementTest());
+        addTestCase("poll: socket", \pollSocketTest());
+        addTestCase("poll: extra descriptors", \pollExtraTest());
+        addTestCase("poll: timeout removed by the object's code", \pollTimeoutTest());
+        addTestCase("certificate options", \certificateTest());
+        addTestCase("certificate issuer", \issuerTest());
+        addTestCase("deserialization", \deserializeTest());
+        addTestCase("deserialization: data changed by deserializeMembers()", \deserializeChangeTest());
+        addTestCase("deserialization: data changed by an initializer", \deserializeInitializerTest());
+        addTestCase("deserialization: data changed by a destructor", \deserializeDestructorTest());
+        addTestCase("controller: deleted socket", \deletedSocketTest());
+
+        set_return_value(main());
+    }
+
+    private Socket getListener() {
+        Socket s();
+        s.bindINET("127.0.0.1", 0);
+        s.listen();
+        return s;
+    }
+
+    private Socket connectTo(Socket s) {
+        Socket c();
+        c.connect("127.0.0.1:" + s.getSocketInfo().port);
+        return c;
+    }
+
+    pollElementTest() {
+        Socket s = getListener();
+        Socket c = connectTo(s);
+        hash<SocketPollInfo> i = <SocketPollInfo>{"events": SOCK_POLLIN, "socket": s};
+        list<hash<SocketPollInfo>> l = (i, i);
+        l[1] := i;
+        list<hash<SocketPollInfo>> rv = Socket::poll(l, 20s);
+        assertEq(2, rv.size());
+        map assertEq(SOCK_POLLIN, $1.events), rv;
+        map assertTrue($1.socket == s), rv;
+        c.close();
+    }
+
+    pollSocketTest() {
+        Socket s = getListener();
+        Socket c = connectTo(s);
+        hash<SocketPollInfo> i = <SocketPollInfo>{"events": SOCK_POLLIN, "socket": s};
+        i.socket := s;
+        list<hash<SocketPollInfo>> rv = Socket::poll((i,), 20s);
+        assertEq(1, rv.size());
+        assertEq(SOCK_POLLIN, rv[0].events);
+        assertTrue(rv[0].socket == s);
+
+        # an object that was deleted is no value
+        delete s;
+        assertThrows("SOCKET-POLL-ERROR", "missing the 'socket' value", sub () { Socket::poll((i,), 10ms); });
+        # neither is no value at all
+        assertThrows("SOCKET-POLL-ERROR", "missing the 'socket' value",
+            sub () { Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN},), 10ms); });
+        c.close();
+    }
+
+    #! the code of an element's object removes the poll timeout, which only the element holds, while it is polled
+    pollTimeoutTest() {
+        # the second value is too large to be stored in place: it is a value of its own, which the removal frees
+        foreach int base in ((500, 500000000000000000)) {
+            CallbackPollable p();
+            list<hash<SocketPollInfo>> l = WeakReferenceElementsTest::getTimeoutList(p, base);
+            auto w := l[0];
+            p.callback = sub () { remove w.poll_timeout_ms; };
+            on_exit { remove p.callback; }
+            # an object without a descriptor is polled if its element had a poll timeout when the call started
+            assertEq(0, Socket::poll(l, 10ms).size(), sprintf("poll timeout %d", base * 2));
+            assertNothing(l[0].poll_timeout_ms, "the timeout was removed");
+            assertThrows("SOCKET-NOT-OPEN", "no extra descriptors or poll timeout", \Socket::poll(), (l, 10ms));
+        }
+    }
+
+    #! returns a list whose poll timeout is a computed value that nothing else holds
+    static list<hash<SocketPollInfo>> getTimeoutList(CallbackPollable p, int base) {
+        return (<SocketPollInfo>{"events": SOCK_POLLIN, "socket": p, "poll_timeout_ms": base * 2},);
+    }
+
+    pollExtraTest() {
+        Socket idle = getListener();
+        Socket s = getListener();
+        Socket c = connectTo(s);
+        hash<ExtraPollFdInfo> e = <ExtraPollFdInfo>{"events": SOCK_POLLIN, "pollable": s};
+        list<hash<ExtraPollFdInfo>> el = (e,);
+        hash<SocketPollInfo> i = <SocketPollInfo>{"events": SOCK_POLLIN, "socket": idle, "extra_fds": el};
+        assertEq(1, Socket::poll((i,), 20s).size(), "strong references");
+
+        e.pollable := s;
+        el[0] := e;
+        i.extra_fds := el;
+        assertEq(1, Socket::poll((i,), 20s).size(), "weak references on every level");
+        c.close();
+    }
+
+    certificateTest() {
+        SSLPrivateKey k = SSLPrivateKey::generate();
+        hash<string, string> subject = {"CN": "a.example.com"};
+        list<string> dns = ("a.example.com", "b.example.com");
+        list<string> ip = ("127.0.0.1",);
+        list<string> usage = ("digitalSignature",);
+        list<string> extended = ("serverAuth",);
+        hash<SSLCertificateOptions> o = <SSLCertificateOptions>{
+            "subject": subject, "validity_days": 5, "dns": dns, "ip": ip, "key_usage": usage,
+            "extended_key_usage": extended,
+        };
+        hash<auto> strong = SSLCertificate::createSelfSigned(k, o).getInfo();
+        o.subject := subject;
+        o.dns := dns;
+        o.ip := ip;
+        o.key_usage := usage;
+        o.extended_key_usage := extended;
+        SSLCertificate cert = SSLCertificate::createSelfSigned(k, o);
+        hash<auto> weak = cert.getInfo();
+        assertEq({"commonName": "a.example.com"}, weak.subject);
+        assertEq(strong.subject, weak.subject);
+        assertEq(keys strong, keys weak);
+        # the key usages
+        assertEq(strong.purposes, weak.purposes);
+        assertTrue(weak.purposes.SSLserver);
+        assertFalse(weak.purposes.SSLclient);
+        # the names: "dns" and "ip" (context tag 7, 4 bytes) in the DER data
+        string der = cert.getDER().toHex();
+        assertGe(0, der.find(binary("b.example.com").toHex()));
+        assertGe(0, der.find("87047f000001"));
+
+        # the hash of the subject was freed: a weak reference then gives an empty hash
+        remove subject;
+        assertThrows("SSLCERTIFICATE-CREATE-ERROR", "nonempty", sub () { SSLCertificate::createSelfSigned(k, o); });
+    }
+
+    issuerTest() {
+        SSLPrivateKey ck = SSLPrivateKey::generate();
+        SSLCertificate ca = SSLCertificate::createSelfSigned(ck, <SSLCertificateOptions>{
+            "subject": {"CN": "ca"}, "validity_days": 5, "ca": True,
+        });
+        SSLPrivateKey k = SSLPrivateKey::generate();
+        hash<SSLCertificateOptions> o = <SSLCertificateOptions>{
+            "subject": {"CN": "leaf"}, "validity_days": 5, "issuer_key": ck, "issuer_cert": ca,
+        };
+        o.issuer_key := ck;
+        o.issuer_cert := ca;
+        assertEq({"commonName": "ca"}, SSLCertificate::createSelfSigned(k, o).getInfo().issuer);
+    }
+
+    deserializeTest() {
+        hash<auto> x = {"a": 1, "b": "a string that is stored in a node"};
+        hash<auto> data = {"k": x, "l": (x, x)};
+        hash<SerializationInfo> si = Serializable::serializeToData(data);
+        assertGt(0, si._index.size());
+        # the entries stay in the other hash: a weak reference to a value of an expression or of a variable that is
+        # held elsewhere would designate a copy that is freed at once
+        hash<auto> keep = si._index;
+        foreach string key in (keys keep) {
+            remove si._index{key};
+            si._index{key} := keep{key};
+        }
+        assertEq(data, Serializable::deserialize(si));
+
+        # an entry of another kind
+        hash<auto> plain = {"a": 1};
+        si = <SerializationInfo>{"_data": 1, "_index": {"1": plain}};
+        si._index."1" := plain;
+        assertThrows("DESERIALIZATION-ERROR", sub () { Serializable::deserialize(si); });
+
+        # an entry of an object without its class
+        si = Serializable::serializeToData(new SerializableObject());
+        string key = si._index.firstKey();
+        assertEq("SerializableObject", si._index{key}._class);
+        remove si._index{key}._class;
+        assertThrows("DESERIALIZATION-ERROR", "_class", sub () { Serializable::deserialize(si); });
+
+        # the members of a class by a weak reference, of another type, and without a value
+        si = Serializable::serializeToData(new SerializableObject());
+        hash<string, hash<auto>> members = {"SerializableObject": {"a": 7}};
+        si._index{key}._class_data := members;
+        assertEq(7, Serializable::deserialize(si).a);
+        remove si._index{key}._class_data;
+        assertTrue(Serializable::deserialize(si) instanceof SerializableObject);
+
+        # the members of one class by a weak reference
+        si._index{key}._class_data = {"SerializableObject": {"a": 1}};
+        hash<auto> class_members = {"a": 8};
+        si._index{key}._class_data.SerializableObject := class_members;
+        assertEq(8, Serializable::deserialize(si).a);
+    }
+
+    #! the index can be changed in place through a weak reference while its objects are deserialized
+    deserializeChangeTest() {
+        on_exit remove deserialize_callback;
+        foreach string how in ("add", "remove", "replace") {
+            CallbackObject o(); o.a = 5;
+            CallbackObject o2(); o2.a = 6;
+            hash<SerializationInfo> si = Serializable::serializeToData({"o": o, "o2": o2});
+            # the objects and the hash that holds them
+            assertEq(3, si._index.size());
+            auto index := si._index;
+            int calls = 0;
+            deserialize_callback = sub () {
+                ++calls;
+                list<string> l = keys index;
+                switch (how) {
+                    case "add": index{"zzz" + calls} = index{l[0]}; break;
+                    case "remove": map remove index{$1}, l; break;
+                    case "replace": map index{$1} = {"x": 1}, l; break;
+                }
+            };
+            hash<auto> h = Serializable::deserialize(si);
+            assertEq(2, calls, how);
+            assertEq((5, 6), (h.o.a, h.o2.a), how);
+        }
+    }
+
+    #! the members of a hash or object can be changed while they are deserialized, by the initializer of another member
+    deserializeInitializerTest() {
+        on_exit remove deserialize_callback;
+        # the member "b" is missing
+        hash<HashSerializationInfo> inner = <HashSerializationInfo>{"_hash": "CallbackHash", "_members": {"a": 5}};
+        int calls = 0;
+        auto weak;
+        code clear = sub () {
+            ++calls;
+            list<string> l = keys weak;
+            map remove weak{$1}, l;
+        };
+
+        # a hash
+        hash<SerializationInfo> si = Serializable::serializeToData({"y": 1});
+        si._data = <HashSerializationInfo>{
+            "_hash": "^hash^",
+            "_members": {"x": inner, "y": "a string that is stored in a node", "z": 3},
+        };
+        weak := si._data._members;
+        deserialize_callback = clear;
+        hash<auto> h = Serializable::deserialize(si);
+        remove deserialize_callback;
+        assertEq(1, calls);
+        assertEq({"a": 5, "b": 7}, {} + h.x);
+        assertEq(("a string that is stored in a node", 3), (h.y, h.z));
+        assertEq((), keys weak, "the data was changed");
+
+        # the hash itself, with its type
+        si._data = <HashSerializationInfo>{"_hash": "^hash<auto>^", "_members": {"x": inner, "y": "abcdefghijklm"}};
+        weak := si._data;
+        deserialize_callback = clear;
+        h = Serializable::deserialize(si);
+        remove deserialize_callback;
+        assertEq(2, calls);
+        assertEq("abcdefghijklm", h.y);
+
+        # a list
+        si._data = <ListSerializationInfo>{"_list": "auto", "_elements": (inner, "abcdefghijklm", 3)};
+        weak := si._data._elements;
+        deserialize_callback = sub () {
+            ++calls;
+            splice weak, 0;
+        };
+        list<auto> l = Serializable::deserialize(si);
+        remove deserialize_callback;
+        assertEq(3, calls);
+        assertEq(("abcdefghijklm", 3), l[1..2]);
+
+        # the members of a class, and the data of all classes
+        foreach string how in ("members", "classes") {
+            si = Serializable::serializeToData(new CallbackHashObject());
+            string key = (select keys si._index, si._index{$1} instanceof hash<ObjectSerializationInfo>)[0];
+            string cls = si._index{key}._class_data.firstKey();
+            si._index{key}._class_data{cls}.h = inner;
+            if (how == "members") {
+                weak := si._index{key}._class_data{cls};
+            } else {
+                weak := si._index{key}._class_data;
+            }
+            calls = 0;
+            # also called for the members of the new object
+            deserialize_callback = clear;
+            CallbackHashObject o = Serializable::deserialize(si);
+            remove deserialize_callback;
+            assertGt(0, calls, how);
+            assertEq(7, o.h.b, how);
+            assertEq("another string stored in a node", o.z.k2, how);
+        }
+    }
+
+    #! the static variables can be changed while they are set, by the destructor of an old value
+    deserializeDestructorTest() {
+        on_exit {
+            remove deserialize_callback;
+            StaticObject::x = NOTHING;
+            StaticObject::y = NOTHING;
+        }
+        foreach string how in ("variables", "classes") {
+            StaticObject::x = 1;
+            StaticObject::y = "a string that is stored in a node";
+            hash<SerializationInfo> si = Serializable::serializeToData(new StaticObject(),
+                QSF_INCLUDE_STATIC_CLASS_VARS);
+            string cls = si._sdata.firstKey();
+            auto weak;
+            if (how == "variables") {
+                weak := si._sdata{cls};
+            } else {
+                weak := si._sdata;
+            }
+            StaticObject::x = new CallbackDestructor();
+            StaticObject::y = new CallbackDestructor();
+            int calls = 0;
+            deserialize_callback = sub () {
+                ++calls;
+                list<string> l = keys weak;
+                map remove weak{$1}, l;
+            };
+            Serializable::deserialize(si, QDF_STATIC_CLASS_VARS);
+            remove deserialize_callback;
+            assertEq(2, calls, how);
+            assertEq((1, "a string that is stored in a node"), (StaticObject::x, StaticObject::y), how);
+        }
+    }
+
+    #! an operation whose socket was deleted ends with an error, also if it gives a weak reference to it
+    deletedSocketTest() {
+        Socket ls = getListener();
+        foreach bool weak in ((False, True)) {
+            Socket c = connectTo(ls);
+            # not the operation's socket
+            EventNotifier n();
+            DeletedSocketOp op(c, weak);
+            Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": n, "spop": op, "owner": "weak-reference-elements", "to": 20s,
+            });
+            hash<auto> res = q.get(60000);
+            assertEq(1, op.calls);
+            if (weak) {
+                assertEq("SOCKET-POLL-ERROR", res.ex.err);
+                assertRegex("deleted", res.ex.desc);
+            } else {
+                assertEq("OBJECT-ALREADY-DELETED", res.ex.err);
+            }
+        }
+    }
+}

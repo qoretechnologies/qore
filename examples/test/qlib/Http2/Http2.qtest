@@ -3145,9 +3145,9 @@ public class Http2Test inherits QUnit::Test {
             client_done.dec();
         }();
 
-        server_done.waitForZero(10000ms);
         client_done.waitForZero(10000ms);
         server_sock.close();
+        server_done.waitForZero(10000ms);
 
         # Verify timeout behavior: the operation times out without reaching its goal
         if (test_results.server_alpn == "h2") {

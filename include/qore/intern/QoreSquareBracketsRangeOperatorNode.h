@@ -98,6 +98,11 @@ protected:
 
     DLLLOCAL static QoreValue doSquareBrackets(QoreValue v0, QoreValue v1, QoreValue v2, ExceptionSink* xsink);
 
+    //! A selected value is the result of the operator; see FunctionalOperator::singleIsResult()
+    DLLLOCAL virtual bool singleIsResult() const {
+        return true;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
     DLLLOCAL FunctionalOperatorInterface* getFunctionalIteratorImpl(RuntimeConfig& rc, FunctionalValueType& value_type,

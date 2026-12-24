@@ -52,9 +52,9 @@ import tempfile
 import unittest
 
 
-# Only the CI matrix has a dedicated job for this module. Local discovery runs every cell.
+# The CI matrix runs this module in a separate suite. Local discovery runs every cell.
 if os.environ.get("QORE_CI_CMAKE_SUITE") == "runner":
-    raise unittest.SkipTest("the companion call-allocations CI job runs this module")
+    raise unittest.SkipTest("the call-allocations CI suite runs this module")
 
 
 ROOT = Path(__file__).resolve().parents[3]

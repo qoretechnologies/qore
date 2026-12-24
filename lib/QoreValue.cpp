@@ -426,6 +426,34 @@ QoreValue QoreValue::resolveIndirectRef() const {
     return refSelf();
 }
 
+int QoreCheckedValueHolder::check(const QoreValue val, qore_type_t type, bool or_nothing, const char* err,
+        const char* fmt, ...) {
+    // the value given can be reached only through the value held now: it is referenced before that is released
+    QoreValue nv = val.resolveIndirectRef();
+    v.discard(xsink);
+    v = nv;
+    if (v.getType() == type || (or_nothing && v.isNullOrNothing())) {
+        return 0;
+    }
+
+    QoreString desc;
+    va_list args;
+    while (true) {
+        va_start(args, fmt);
+        int rc = desc.vsprintf(fmt, args);
+        va_end(args);
+        if (!rc) {
+            break;
+        }
+    }
+    const char* name = getBuiltinTypeName(type);
+    xsink->raiseException(err, "%s must be %s %s; got type '%s' instead", desc.c_str(),
+        *name && strchr("aeiou", *name) ? "an" : "a", name, v.getFullTypeName());
+    v.discard(xsink);
+    v.clear();
+    return -1;
+}
+
 void QoreValue::getShortString(char* buf) const {
     assert(isShortString());
     size_t len = shortStringLen();

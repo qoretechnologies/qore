@@ -1,0 +1,3216 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class StreamingOperatorElementsTest
+
+#! qore#9904: the streaming operators process the elements of a selected value (l[i], a slice, a list of selectors)
+/** Each row must give what the same operator gives for the same value in a variable; a row that does not says so in its
+    output.  A closure is called 101 times, as it is compiled after 100 calls, and must give the same in every call.
+*/
+class StreamingOperatorElementsTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Item {
+    public { int a = 5; }
+}
+class ItemIterator inherits AbstractIterator {
+    private { int i = 0; }
+    bool next() { if (++i > 2) { i = 0; } return i > 0; }
+    auto getValue() { return "value " + i; }
+    bool valid() { return i > 0; }
+}
+our int calls = 0;
+auto sub act(auto v) { ++calls; return v; }
+string sub str(auto v) {
+    switch (v.typeCode()) {
+        case NT_OBJECT: return "<" + v.className() + ">";
+        case NT_LIST: return "[" + (foldl $1 + " " + $2, (map str($1), v)) + "]";
+        case NT_HASH: return "{" + (foldl $1 + " " + $2, (map $1.key + "=" + str($1.value), v.pairIterator())) + "}";
+    }
+    return sprintf("%y", v);
+}
+string sub run(code c, auto v) {
+    calls = 0;
+    try {
+        return str(c(v)) + (calls ? sprintf(", %d calls", calls) : "");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the direct form must give what the form with a variable gives, also in a closure, which is compiled after 100 calls
+sub show(string name, code direct, code variable, code closure, code make) {
+    string d = run(direct, make());
+    string v = run(variable, make());
+    list<int> other = ();
+    for (int i = 1; i <= 101; ++i) {
+        string r = run(closure, make());
+        if (r != d) {
+            other += i;
+        }
+    }
+    printf("%s: %s%s%s\n", name, d, d == v ? "" : " BUT " + v + " from a variable",
+        other
+            ? sprintf(" BUT ANOTHER RESULT in %d calls of a closure, up to call %d", other.size(), other.last())
+            : "");
+}
+
+auto sub d0(list<auto> l) {
+    return first l[0];
+}
+auto sub v0(list<auto> l) {
+    auto y = l[0]; return first y;
+}
+auto sub d1(list<auto> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v1(list<auto> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d2(list<auto> l) {
+    return any (l[0]);
+}
+auto sub v2(list<auto> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d3(list<auto> l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v3(list<auto> l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d4(list<auto> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v4(list<auto> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d5(list<auto> l) {
+    return count l[0];
+}
+auto sub v5(list<auto> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d6(list<auto> l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v6(list<auto> l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d7(list<auto> l) {
+    return take 1, l[0];
+}
+auto sub v7(list<auto> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d8(list<auto> l) {
+    return drop 1, l[0];
+}
+auto sub v8(list<auto> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d9(list<auto> l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v9(list<auto> l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d10(list<auto> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v10(list<auto> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d11(list<auto> l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v11(list<auto> l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d12(list<auto> l) {
+    return count (drop 1, l[0]);
+}
+auto sub v12(list<auto> l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d13(list<auto> l) {
+    return first (take 2, l[0]);
+}
+auto sub v13(list<auto> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d14(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v14(list<auto> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d15(list<auto> l) {
+    return first l[0];
+}
+auto sub v15(list<auto> l) {
+    auto y = l[0]; return first y;
+}
+auto sub d16(list<auto> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v16(list<auto> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d17(list<auto> l) {
+    return any (l[0]);
+}
+auto sub v17(list<auto> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d18(list<auto> l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v18(list<auto> l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d19(list<auto> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v19(list<auto> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d20(list<auto> l) {
+    return count l[0];
+}
+auto sub v20(list<auto> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d21(list<auto> l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v21(list<auto> l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d22(list<auto> l) {
+    return take 1, l[0];
+}
+auto sub v22(list<auto> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d23(list<auto> l) {
+    return drop 1, l[0];
+}
+auto sub v23(list<auto> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d24(list<auto> l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v24(list<auto> l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d25(list<auto> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v25(list<auto> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d26(list<auto> l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v26(list<auto> l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d27(list<auto> l) {
+    return count (drop 1, l[0]);
+}
+auto sub v27(list<auto> l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d28(list<auto> l) {
+    return first (take 2, l[0]);
+}
+auto sub v28(list<auto> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d29(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v29(list<auto> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d30(list<auto> l) {
+    return first l[0];
+}
+auto sub v30(list<auto> l) {
+    auto y = l[0]; return first y;
+}
+auto sub d31(list<auto> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v31(list<auto> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d32(list<auto> l) {
+    return any (l[0]);
+}
+auto sub v32(list<auto> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d33(list<auto> l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v33(list<auto> l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d34(list<auto> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v34(list<auto> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d35(list<auto> l) {
+    return count l[0];
+}
+auto sub v35(list<auto> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d36(list<auto> l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v36(list<auto> l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d37(list<auto> l) {
+    return take 1, l[0];
+}
+auto sub v37(list<auto> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d38(list<auto> l) {
+    return drop 1, l[0];
+}
+auto sub v38(list<auto> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d39(list<auto> l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v39(list<auto> l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d40(list<auto> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v40(list<auto> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d41(list<auto> l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v41(list<auto> l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d42(list<auto> l) {
+    return count (drop 1, l[0]);
+}
+auto sub v42(list<auto> l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d43(list<auto> l) {
+    return first (take 2, l[0]);
+}
+auto sub v43(list<auto> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d44(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v44(list<auto> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d45(list<auto> l) {
+    return first l[0];
+}
+auto sub v45(list<auto> l) {
+    auto y = l[0]; return first y;
+}
+auto sub d46(list<auto> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v46(list<auto> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d47(list<auto> l) {
+    return any (l[0]);
+}
+auto sub v47(list<auto> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d48(list<auto> l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v48(list<auto> l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d49(list<auto> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v49(list<auto> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d50(list<auto> l) {
+    return count l[0];
+}
+auto sub v50(list<auto> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d51(list<auto> l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v51(list<auto> l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d52(list<auto> l) {
+    return take 1, l[0];
+}
+auto sub v52(list<auto> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d53(list<auto> l) {
+    return drop 1, l[0];
+}
+auto sub v53(list<auto> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d54(list<auto> l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v54(list<auto> l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d55(list<auto> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v55(list<auto> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d56(list<auto> l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v56(list<auto> l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d57(list<auto> l) {
+    return count (drop 1, l[0]);
+}
+auto sub v57(list<auto> l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d58(list<auto> l) {
+    return first (take 2, l[0]);
+}
+auto sub v58(list<auto> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d59(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v59(list<auto> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d60(list<auto> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v60(list<auto> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d61(list<auto> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v61(list<auto> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d62(list<auto> l) {
+    return take 1, l[0];
+}
+auto sub v62(list<auto> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d63(list<auto> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v63(list<auto> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d64(list<auto> l) {
+    return first (take 2, l[0]);
+}
+auto sub v64(list<auto> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d65(list<auto> l) {
+    return any (l[0]);
+}
+auto sub v65(list<auto> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d66(list<auto> l) {
+    return count l[0];
+}
+auto sub v66(list<auto> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d67(list<auto> l) {
+    return drop 1, l[0];
+}
+auto sub v67(list<auto> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d68(list<auto> l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v68(list<auto> l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d69(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v69(list<auto> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d70(list<auto> l) {
+    return first l[0];
+}
+auto sub v70(list<auto> l) {
+    auto y = l[0]; return first y;
+}
+auto sub d71(list<auto> l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v71(list<auto> l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d72(list<auto> l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v72(list<auto> l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d73(list<auto> l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v73(list<auto> l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d74(list<auto> l) {
+    return count (drop 1, l[0]);
+}
+auto sub v74(list<auto> l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d75(list<auto> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v75(list<auto> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d76(list<auto> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v76(list<auto> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d77(list<auto> l) {
+    return take 1, l[0];
+}
+auto sub v77(list<auto> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d78(list<auto> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v78(list<auto> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d79(list<auto> l) {
+    return first (take 2, l[0]);
+}
+auto sub v79(list<auto> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d80(list<auto> l) {
+    return any (l[0]);
+}
+auto sub v80(list<auto> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d81(list<auto> l) {
+    return count l[0];
+}
+auto sub v81(list<auto> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d82(list<auto> l) {
+    return drop 1, l[0];
+}
+auto sub v82(list<auto> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d83(list<auto> l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v83(list<auto> l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d84(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v84(list<auto> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d85(string l) {
+    return first act($#) == 1, l[0..1];
+}
+auto sub v85(string l) {
+    auto y = l[0..1]; return first act($#) == 1, y;
+}
+auto sub d86(string l) {
+    return any (l[0..1]);
+}
+auto sub v86(string l) {
+    auto y = l[0..1]; return any (y);
+}
+auto sub d87(string l) {
+    return any act($#) == 1, l[0..1];
+}
+auto sub v87(string l) {
+    auto y = l[0..1]; return any act($#) == 1, y;
+}
+auto sub d88(string l) {
+    return all act($#) < 1, l[0..1];
+}
+auto sub v88(string l) {
+    auto y = l[0..1]; return all act($#) < 1, y;
+}
+auto sub d89(string l) {
+    return count l[0..1];
+}
+auto sub v89(string l) {
+    auto y = l[0..1]; return count y;
+}
+auto sub d90(string l) {
+    return count act($#) > 0, l[0..1];
+}
+auto sub v90(string l) {
+    auto y = l[0..1]; return count act($#) > 0, y;
+}
+auto sub d91(string l) {
+    return take 1, l[0..1];
+}
+auto sub v91(string l) {
+    auto y = l[0..1]; return take 1, y;
+}
+auto sub d92(string l) {
+    return drop 1, l[0..1];
+}
+auto sub v92(string l) {
+    auto y = l[0..1]; return drop 1, y;
+}
+auto sub d93(string l) {
+    return takewhile act($#) < 1, l[0..1];
+}
+auto sub v93(string l) {
+    auto y = l[0..1]; return takewhile act($#) < 1, y;
+}
+auto sub d94(string l) {
+    return takeuntil act($#) == 1, l[0..1];
+}
+auto sub v94(string l) {
+    auto y = l[0..1]; return takeuntil act($#) == 1, y;
+}
+auto sub d95(string l) {
+    return map $1, (take 1, l[0..1]);
+}
+auto sub v95(string l) {
+    auto y = l[0..1]; return map $1, (take 1, y);
+}
+auto sub d96(string l) {
+    return count (drop 1, l[0..1]);
+}
+auto sub v96(string l) {
+    auto y = l[0..1]; return count (drop 1, y);
+}
+auto sub d97(string l) {
+    return first (take 2, l[0..1]);
+}
+auto sub v97(string l) {
+    auto y = l[0..1]; return first (take 2, y);
+}
+auto sub d98(string l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0..1]) { r += str(x); } return r;
+}
+auto sub v98(string l) {
+    auto y = l[0..1]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d99(string l) {
+    return first act($#) == 1, l[1..1, 2];
+}
+auto sub v99(string l) {
+    auto y = l[1..1, 2]; return first act($#) == 1, y;
+}
+auto sub d100(string l) {
+    return any (l[1..1, 2]);
+}
+auto sub v100(string l) {
+    auto y = l[1..1, 2]; return any (y);
+}
+auto sub d101(string l) {
+    return any act($#) == 1, l[1..1, 2];
+}
+auto sub v101(string l) {
+    auto y = l[1..1, 2]; return any act($#) == 1, y;
+}
+auto sub d102(string l) {
+    return all act($#) < 1, l[1..1, 2];
+}
+auto sub v102(string l) {
+    auto y = l[1..1, 2]; return all act($#) < 1, y;
+}
+auto sub d103(string l) {
+    return count l[1..1, 2];
+}
+auto sub v103(string l) {
+    auto y = l[1..1, 2]; return count y;
+}
+auto sub d104(string l) {
+    return count act($#) > 0, l[1..1, 2];
+}
+auto sub v104(string l) {
+    auto y = l[1..1, 2]; return count act($#) > 0, y;
+}
+auto sub d105(string l) {
+    return take 1, l[1..1, 2];
+}
+auto sub v105(string l) {
+    auto y = l[1..1, 2]; return take 1, y;
+}
+auto sub d106(string l) {
+    return drop 1, l[1..1, 2];
+}
+auto sub v106(string l) {
+    auto y = l[1..1, 2]; return drop 1, y;
+}
+auto sub d107(string l) {
+    return takewhile act($#) < 1, l[1..1, 2];
+}
+auto sub v107(string l) {
+    auto y = l[1..1, 2]; return takewhile act($#) < 1, y;
+}
+auto sub d108(string l) {
+    return takeuntil act($#) == 1, l[1..1, 2];
+}
+auto sub v108(string l) {
+    auto y = l[1..1, 2]; return takeuntil act($#) == 1, y;
+}
+auto sub d109(string l) {
+    return map $1, (take 1, l[1..1, 2]);
+}
+auto sub v109(string l) {
+    auto y = l[1..1, 2]; return map $1, (take 1, y);
+}
+auto sub d110(string l) {
+    return count (drop 1, l[1..1, 2]);
+}
+auto sub v110(string l) {
+    auto y = l[1..1, 2]; return count (drop 1, y);
+}
+auto sub d111(string l) {
+    return first (take 2, l[1..1, 2]);
+}
+auto sub v111(string l) {
+    auto y = l[1..1, 2]; return first (take 2, y);
+}
+auto sub d112(string l) {
+    list<auto> r = (); foreach auto x in (take 1, l[1..1, 2]) { r += str(x); } return r;
+}
+auto sub v112(string l) {
+    auto y = l[1..1, 2]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d113(binary l) {
+    return first act($#) == 1, l[0..1];
+}
+auto sub v113(binary l) {
+    auto y = l[0..1]; return first act($#) == 1, y;
+}
+auto sub d114(binary l) {
+    return any (l[0..1]);
+}
+auto sub v114(binary l) {
+    auto y = l[0..1]; return any (y);
+}
+auto sub d115(binary l) {
+    return any act($#) == 1, l[0..1];
+}
+auto sub v115(binary l) {
+    auto y = l[0..1]; return any act($#) == 1, y;
+}
+auto sub d116(binary l) {
+    return all act($#) < 1, l[0..1];
+}
+auto sub v116(binary l) {
+    auto y = l[0..1]; return all act($#) < 1, y;
+}
+auto sub d117(binary l) {
+    return count l[0..1];
+}
+auto sub v117(binary l) {
+    auto y = l[0..1]; return count y;
+}
+auto sub d118(binary l) {
+    return count act($#) > 0, l[0..1];
+}
+auto sub v118(binary l) {
+    auto y = l[0..1]; return count act($#) > 0, y;
+}
+auto sub d119(binary l) {
+    return take 1, l[0..1];
+}
+auto sub v119(binary l) {
+    auto y = l[0..1]; return take 1, y;
+}
+auto sub d120(binary l) {
+    return drop 1, l[0..1];
+}
+auto sub v120(binary l) {
+    auto y = l[0..1]; return drop 1, y;
+}
+auto sub d121(binary l) {
+    return takewhile act($#) < 1, l[0..1];
+}
+auto sub v121(binary l) {
+    auto y = l[0..1]; return takewhile act($#) < 1, y;
+}
+auto sub d122(binary l) {
+    return takeuntil act($#) == 1, l[0..1];
+}
+auto sub v122(binary l) {
+    auto y = l[0..1]; return takeuntil act($#) == 1, y;
+}
+auto sub d123(binary l) {
+    return map $1, (take 1, l[0..1]);
+}
+auto sub v123(binary l) {
+    auto y = l[0..1]; return map $1, (take 1, y);
+}
+auto sub d124(binary l) {
+    return count (drop 1, l[0..1]);
+}
+auto sub v124(binary l) {
+    auto y = l[0..1]; return count (drop 1, y);
+}
+auto sub d125(binary l) {
+    return first (take 2, l[0..1]);
+}
+auto sub v125(binary l) {
+    auto y = l[0..1]; return first (take 2, y);
+}
+auto sub d126(binary l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0..1]) { r += str(x); } return r;
+}
+auto sub v126(binary l) {
+    auto y = l[0..1]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d127(list<int> l) {
+    return first act($#) == 1, l[1..];
+}
+auto sub v127(list<int> l) {
+    auto y = l[1..]; return first act($#) == 1, y;
+}
+auto sub d128(list<int> l) {
+    return any (l[1..]);
+}
+auto sub v128(list<int> l) {
+    auto y = l[1..]; return any (y);
+}
+auto sub d129(list<int> l) {
+    return any act($#) == 1, l[1..];
+}
+auto sub v129(list<int> l) {
+    auto y = l[1..]; return any act($#) == 1, y;
+}
+auto sub d130(list<int> l) {
+    return all act($#) < 1, l[1..];
+}
+auto sub v130(list<int> l) {
+    auto y = l[1..]; return all act($#) < 1, y;
+}
+auto sub d131(list<int> l) {
+    return count l[1..];
+}
+auto sub v131(list<int> l) {
+    auto y = l[1..]; return count y;
+}
+auto sub d132(list<int> l) {
+    return count act($#) > 0, l[1..];
+}
+auto sub v132(list<int> l) {
+    auto y = l[1..]; return count act($#) > 0, y;
+}
+auto sub d133(list<int> l) {
+    return take 1, l[1..];
+}
+auto sub v133(list<int> l) {
+    auto y = l[1..]; return take 1, y;
+}
+auto sub d134(list<int> l) {
+    return drop 1, l[1..];
+}
+auto sub v134(list<int> l) {
+    auto y = l[1..]; return drop 1, y;
+}
+auto sub d135(list<int> l) {
+    return takewhile act($#) < 1, l[1..];
+}
+auto sub v135(list<int> l) {
+    auto y = l[1..]; return takewhile act($#) < 1, y;
+}
+auto sub d136(list<int> l) {
+    return takeuntil act($#) == 1, l[1..];
+}
+auto sub v136(list<int> l) {
+    auto y = l[1..]; return takeuntil act($#) == 1, y;
+}
+auto sub d137(list<int> l) {
+    return map $1, (take 1, l[1..]);
+}
+auto sub v137(list<int> l) {
+    auto y = l[1..]; return map $1, (take 1, y);
+}
+auto sub d138(list<int> l) {
+    return count (drop 1, l[1..]);
+}
+auto sub v138(list<int> l) {
+    auto y = l[1..]; return count (drop 1, y);
+}
+auto sub d139(list<int> l) {
+    return first (take 2, l[1..]);
+}
+auto sub v139(list<int> l) {
+    auto y = l[1..]; return first (take 2, y);
+}
+auto sub d140(list<int> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[1..]) { r += str(x); } return r;
+}
+auto sub v140(list<int> l) {
+    auto y = l[1..]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d141(list<string> l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v141(list<string> l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d142(list<string> l) {
+    return any (l[0]);
+}
+auto sub v142(list<string> l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d143(list<string> l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v143(list<string> l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d144(list<string> l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v144(list<string> l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d145(list<string> l) {
+    return count l[0];
+}
+auto sub v145(list<string> l) {
+    auto y = l[0]; return count y;
+}
+auto sub d146(list<string> l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v146(list<string> l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d147(list<string> l) {
+    return take 1, l[0];
+}
+auto sub v147(list<string> l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d148(list<string> l) {
+    return drop 1, l[0];
+}
+auto sub v148(list<string> l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d149(list<string> l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v149(list<string> l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d150(list<string> l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v150(list<string> l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d151(list<string> l) {
+    return first (take 2, l[0]);
+}
+auto sub v151(list<string> l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d152(list<string> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v152(list<string> l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d153(list<auto> l) {
+    return first act($#) == 1, l[7];
+}
+auto sub v153(list<auto> l) {
+    auto y = l[7]; return first act($#) == 1, y;
+}
+auto sub d154(list<auto> l) {
+    return any (l[7]);
+}
+auto sub v154(list<auto> l) {
+    auto y = l[7]; return any (y);
+}
+auto sub d155(list<auto> l) {
+    return any act($#) == 1, l[7];
+}
+auto sub v155(list<auto> l) {
+    auto y = l[7]; return any act($#) == 1, y;
+}
+auto sub d156(list<auto> l) {
+    return all act($#) < 1, l[7];
+}
+auto sub v156(list<auto> l) {
+    auto y = l[7]; return all act($#) < 1, y;
+}
+auto sub d157(list<auto> l) {
+    return count l[7];
+}
+auto sub v157(list<auto> l) {
+    auto y = l[7]; return count y;
+}
+auto sub d158(list<auto> l) {
+    return count act($#) > 0, l[7];
+}
+auto sub v158(list<auto> l) {
+    auto y = l[7]; return count act($#) > 0, y;
+}
+auto sub d159(list<auto> l) {
+    return take 1, l[7];
+}
+auto sub v159(list<auto> l) {
+    auto y = l[7]; return take 1, y;
+}
+auto sub d160(list<auto> l) {
+    return drop 1, l[7];
+}
+auto sub v160(list<auto> l) {
+    auto y = l[7]; return drop 1, y;
+}
+auto sub d161(list<auto> l) {
+    return takewhile act($#) < 1, l[7];
+}
+auto sub v161(list<auto> l) {
+    auto y = l[7]; return takewhile act($#) < 1, y;
+}
+auto sub d162(list<auto> l) {
+    return takeuntil act($#) == 1, l[7];
+}
+auto sub v162(list<auto> l) {
+    auto y = l[7]; return takeuntil act($#) == 1, y;
+}
+auto sub d163(list<auto> l) {
+    return map $1, (take 1, l[7]);
+}
+auto sub v163(list<auto> l) {
+    auto y = l[7]; return map $1, (take 1, y);
+}
+auto sub d164(list<auto> l) {
+    return count (drop 1, l[7]);
+}
+auto sub v164(list<auto> l) {
+    auto y = l[7]; return count (drop 1, y);
+}
+auto sub d165(list<auto> l) {
+    return first (take 2, l[7]);
+}
+auto sub v165(list<auto> l) {
+    auto y = l[7]; return first (take 2, y);
+}
+auto sub d166(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[7]) { r += str(x); } return r;
+}
+auto sub v166(list<auto> l) {
+    auto y = l[7]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d167(string l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v167(string l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d168(string l) {
+    return any (l[0]);
+}
+auto sub v168(string l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d169(string l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v169(string l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d170(string l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v170(string l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d171(string l) {
+    return count l[0];
+}
+auto sub v171(string l) {
+    auto y = l[0]; return count y;
+}
+auto sub d172(string l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v172(string l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d173(string l) {
+    return take 1, l[0];
+}
+auto sub v173(string l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d174(string l) {
+    return drop 1, l[0];
+}
+auto sub v174(string l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d175(string l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v175(string l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d176(string l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v176(string l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d177(string l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v177(string l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d178(string l) {
+    return count (drop 1, l[0]);
+}
+auto sub v178(string l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d179(string l) {
+    return first (take 2, l[0]);
+}
+auto sub v179(string l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d180(string l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v180(string l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d181(list<auto> l) {
+    return first act($#) == 1, l[0..0][0];
+}
+auto sub v181(list<auto> l) {
+    auto y = l[0..0][0]; return first act($#) == 1, y;
+}
+auto sub d182(list<auto> l) {
+    return any (l[0..0][0]);
+}
+auto sub v182(list<auto> l) {
+    auto y = l[0..0][0]; return any (y);
+}
+auto sub d183(list<auto> l) {
+    return any act($#) == 1, l[0..0][0];
+}
+auto sub v183(list<auto> l) {
+    auto y = l[0..0][0]; return any act($#) == 1, y;
+}
+auto sub d184(list<auto> l) {
+    return all act($#) < 1, l[0..0][0];
+}
+auto sub v184(list<auto> l) {
+    auto y = l[0..0][0]; return all act($#) < 1, y;
+}
+auto sub d185(list<auto> l) {
+    return count l[0..0][0];
+}
+auto sub v185(list<auto> l) {
+    auto y = l[0..0][0]; return count y;
+}
+auto sub d186(list<auto> l) {
+    return count act($#) > 0, l[0..0][0];
+}
+auto sub v186(list<auto> l) {
+    auto y = l[0..0][0]; return count act($#) > 0, y;
+}
+auto sub d187(list<auto> l) {
+    return take 1, l[0..0][0];
+}
+auto sub v187(list<auto> l) {
+    auto y = l[0..0][0]; return take 1, y;
+}
+auto sub d188(list<auto> l) {
+    return drop 1, l[0..0][0];
+}
+auto sub v188(list<auto> l) {
+    auto y = l[0..0][0]; return drop 1, y;
+}
+auto sub d189(list<auto> l) {
+    return takewhile act($#) < 1, l[0..0][0];
+}
+auto sub v189(list<auto> l) {
+    auto y = l[0..0][0]; return takewhile act($#) < 1, y;
+}
+auto sub d190(list<auto> l) {
+    return takeuntil act($#) == 1, l[0..0][0];
+}
+auto sub v190(list<auto> l) {
+    auto y = l[0..0][0]; return takeuntil act($#) == 1, y;
+}
+auto sub d191(list<auto> l) {
+    return map $1, (take 1, l[0..0][0]);
+}
+auto sub v191(list<auto> l) {
+    auto y = l[0..0][0]; return map $1, (take 1, y);
+}
+auto sub d192(list<auto> l) {
+    return count (drop 1, l[0..0][0]);
+}
+auto sub v192(list<auto> l) {
+    auto y = l[0..0][0]; return count (drop 1, y);
+}
+auto sub d193(list<auto> l) {
+    return first (take 2, l[0..0][0]);
+}
+auto sub v193(list<auto> l) {
+    auto y = l[0..0][0]; return first (take 2, y);
+}
+auto sub d194(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0..0][0]) { r += str(x); } return r;
+}
+auto sub v194(list<auto> l) {
+    auto y = l[0..0][0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d195(auto l) {
+    return first act($#) == 1, l[0..1];
+}
+auto sub v195(auto l) {
+    auto y = l[0..1]; return first act($#) == 1, y;
+}
+auto sub d196(auto l) {
+    return any (l[0..1]);
+}
+auto sub v196(auto l) {
+    auto y = l[0..1]; return any (y);
+}
+auto sub d197(auto l) {
+    return any act($#) == 1, l[0..1];
+}
+auto sub v197(auto l) {
+    auto y = l[0..1]; return any act($#) == 1, y;
+}
+auto sub d198(auto l) {
+    return all act($#) < 1, l[0..1];
+}
+auto sub v198(auto l) {
+    auto y = l[0..1]; return all act($#) < 1, y;
+}
+auto sub d199(auto l) {
+    return count l[0..1];
+}
+auto sub v199(auto l) {
+    auto y = l[0..1]; return count y;
+}
+auto sub d200(auto l) {
+    return count act($#) > 0, l[0..1];
+}
+auto sub v200(auto l) {
+    auto y = l[0..1]; return count act($#) > 0, y;
+}
+auto sub d201(auto l) {
+    return take 1, l[0..1];
+}
+auto sub v201(auto l) {
+    auto y = l[0..1]; return take 1, y;
+}
+auto sub d202(auto l) {
+    return drop 1, l[0..1];
+}
+auto sub v202(auto l) {
+    auto y = l[0..1]; return drop 1, y;
+}
+auto sub d203(auto l) {
+    return takewhile act($#) < 1, l[0..1];
+}
+auto sub v203(auto l) {
+    auto y = l[0..1]; return takewhile act($#) < 1, y;
+}
+auto sub d204(auto l) {
+    return takeuntil act($#) == 1, l[0..1];
+}
+auto sub v204(auto l) {
+    auto y = l[0..1]; return takeuntil act($#) == 1, y;
+}
+auto sub d205(auto l) {
+    return map $1, (take 1, l[0..1]);
+}
+auto sub v205(auto l) {
+    auto y = l[0..1]; return map $1, (take 1, y);
+}
+auto sub d206(auto l) {
+    return count (drop 1, l[0..1]);
+}
+auto sub v206(auto l) {
+    auto y = l[0..1]; return count (drop 1, y);
+}
+auto sub d207(auto l) {
+    return first (take 2, l[0..1]);
+}
+auto sub v207(auto l) {
+    auto y = l[0..1]; return first (take 2, y);
+}
+auto sub d208(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0..1]) { r += str(x); } return r;
+}
+auto sub v208(auto l) {
+    auto y = l[0..1]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d209(auto l) {
+    return first act($#) == 1, l[1..1, 2];
+}
+auto sub v209(auto l) {
+    auto y = l[1..1, 2]; return first act($#) == 1, y;
+}
+auto sub d210(auto l) {
+    return any (l[1..1, 2]);
+}
+auto sub v210(auto l) {
+    auto y = l[1..1, 2]; return any (y);
+}
+auto sub d211(auto l) {
+    return any act($#) == 1, l[1..1, 2];
+}
+auto sub v211(auto l) {
+    auto y = l[1..1, 2]; return any act($#) == 1, y;
+}
+auto sub d212(auto l) {
+    return all act($#) < 1, l[1..1, 2];
+}
+auto sub v212(auto l) {
+    auto y = l[1..1, 2]; return all act($#) < 1, y;
+}
+auto sub d213(auto l) {
+    return count l[1..1, 2];
+}
+auto sub v213(auto l) {
+    auto y = l[1..1, 2]; return count y;
+}
+auto sub d214(auto l) {
+    return count act($#) > 0, l[1..1, 2];
+}
+auto sub v214(auto l) {
+    auto y = l[1..1, 2]; return count act($#) > 0, y;
+}
+auto sub d215(auto l) {
+    return take 1, l[1..1, 2];
+}
+auto sub v215(auto l) {
+    auto y = l[1..1, 2]; return take 1, y;
+}
+auto sub d216(auto l) {
+    return drop 1, l[1..1, 2];
+}
+auto sub v216(auto l) {
+    auto y = l[1..1, 2]; return drop 1, y;
+}
+auto sub d217(auto l) {
+    return takewhile act($#) < 1, l[1..1, 2];
+}
+auto sub v217(auto l) {
+    auto y = l[1..1, 2]; return takewhile act($#) < 1, y;
+}
+auto sub d218(auto l) {
+    return takeuntil act($#) == 1, l[1..1, 2];
+}
+auto sub v218(auto l) {
+    auto y = l[1..1, 2]; return takeuntil act($#) == 1, y;
+}
+auto sub d219(auto l) {
+    return map $1, (take 1, l[1..1, 2]);
+}
+auto sub v219(auto l) {
+    auto y = l[1..1, 2]; return map $1, (take 1, y);
+}
+auto sub d220(auto l) {
+    return count (drop 1, l[1..1, 2]);
+}
+auto sub v220(auto l) {
+    auto y = l[1..1, 2]; return count (drop 1, y);
+}
+auto sub d221(auto l) {
+    return first (take 2, l[1..1, 2]);
+}
+auto sub v221(auto l) {
+    auto y = l[1..1, 2]; return first (take 2, y);
+}
+auto sub d222(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[1..1, 2]) { r += str(x); } return r;
+}
+auto sub v222(auto l) {
+    auto y = l[1..1, 2]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d223(auto l) {
+    return first act($#) == 1, l[act(1)..act(1), 2];
+}
+auto sub v223(auto l) {
+    auto y = l[act(1)..act(1), 2]; return first act($#) == 1, y;
+}
+auto sub d224(auto l) {
+    return any (l[act(1)..act(1), 2]);
+}
+auto sub v224(auto l) {
+    auto y = l[act(1)..act(1), 2]; return any (y);
+}
+auto sub d225(auto l) {
+    return any act($#) == 1, l[act(1)..act(1), 2];
+}
+auto sub v225(auto l) {
+    auto y = l[act(1)..act(1), 2]; return any act($#) == 1, y;
+}
+auto sub d226(auto l) {
+    return all act($#) < 1, l[act(1)..act(1), 2];
+}
+auto sub v226(auto l) {
+    auto y = l[act(1)..act(1), 2]; return all act($#) < 1, y;
+}
+auto sub d227(auto l) {
+    return count l[act(1)..act(1), 2];
+}
+auto sub v227(auto l) {
+    auto y = l[act(1)..act(1), 2]; return count y;
+}
+auto sub d228(auto l) {
+    return count act($#) > 0, l[act(1)..act(1), 2];
+}
+auto sub v228(auto l) {
+    auto y = l[act(1)..act(1), 2]; return count act($#) > 0, y;
+}
+auto sub d229(auto l) {
+    return take 1, l[act(1)..act(1), 2];
+}
+auto sub v229(auto l) {
+    auto y = l[act(1)..act(1), 2]; return take 1, y;
+}
+auto sub d230(auto l) {
+    return drop 1, l[act(1)..act(1), 2];
+}
+auto sub v230(auto l) {
+    auto y = l[act(1)..act(1), 2]; return drop 1, y;
+}
+auto sub d231(auto l) {
+    return takewhile act($#) < 1, l[act(1)..act(1), 2];
+}
+auto sub v231(auto l) {
+    auto y = l[act(1)..act(1), 2]; return takewhile act($#) < 1, y;
+}
+auto sub d232(auto l) {
+    return takeuntil act($#) == 1, l[act(1)..act(1), 2];
+}
+auto sub v232(auto l) {
+    auto y = l[act(1)..act(1), 2]; return takeuntil act($#) == 1, y;
+}
+auto sub d233(auto l) {
+    return map $1, (take 1, l[act(1)..act(1), 2]);
+}
+auto sub v233(auto l) {
+    auto y = l[act(1)..act(1), 2]; return map $1, (take 1, y);
+}
+auto sub d234(auto l) {
+    return count (drop 1, l[act(1)..act(1), 2]);
+}
+auto sub v234(auto l) {
+    auto y = l[act(1)..act(1), 2]; return count (drop 1, y);
+}
+auto sub d235(auto l) {
+    return first (take 2, l[act(1)..act(1), 2]);
+}
+auto sub v235(auto l) {
+    auto y = l[act(1)..act(1), 2]; return first (take 2, y);
+}
+auto sub d236(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[act(1)..act(1), 2]) { r += str(x); } return r;
+}
+auto sub v236(auto l) {
+    auto y = l[act(1)..act(1), 2]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d237(auto l) {
+    return first act($#) == 1, l[act(0)..act(1)];
+}
+auto sub v237(auto l) {
+    auto y = l[act(0)..act(1)]; return first act($#) == 1, y;
+}
+auto sub d238(auto l) {
+    return any (l[act(0)..act(1)]);
+}
+auto sub v238(auto l) {
+    auto y = l[act(0)..act(1)]; return any (y);
+}
+auto sub d239(auto l) {
+    return any act($#) == 1, l[act(0)..act(1)];
+}
+auto sub v239(auto l) {
+    auto y = l[act(0)..act(1)]; return any act($#) == 1, y;
+}
+auto sub d240(auto l) {
+    return all act($#) < 1, l[act(0)..act(1)];
+}
+auto sub v240(auto l) {
+    auto y = l[act(0)..act(1)]; return all act($#) < 1, y;
+}
+auto sub d241(auto l) {
+    return count l[act(0)..act(1)];
+}
+auto sub v241(auto l) {
+    auto y = l[act(0)..act(1)]; return count y;
+}
+auto sub d242(auto l) {
+    return count act($#) > 0, l[act(0)..act(1)];
+}
+auto sub v242(auto l) {
+    auto y = l[act(0)..act(1)]; return count act($#) > 0, y;
+}
+auto sub d243(auto l) {
+    return take 1, l[act(0)..act(1)];
+}
+auto sub v243(auto l) {
+    auto y = l[act(0)..act(1)]; return take 1, y;
+}
+auto sub d244(auto l) {
+    return drop 1, l[act(0)..act(1)];
+}
+auto sub v244(auto l) {
+    auto y = l[act(0)..act(1)]; return drop 1, y;
+}
+auto sub d245(auto l) {
+    return takewhile act($#) < 1, l[act(0)..act(1)];
+}
+auto sub v245(auto l) {
+    auto y = l[act(0)..act(1)]; return takewhile act($#) < 1, y;
+}
+auto sub d246(auto l) {
+    return takeuntil act($#) == 1, l[act(0)..act(1)];
+}
+auto sub v246(auto l) {
+    auto y = l[act(0)..act(1)]; return takeuntil act($#) == 1, y;
+}
+auto sub d247(auto l) {
+    return map $1, (take 1, l[act(0)..act(1)]);
+}
+auto sub v247(auto l) {
+    auto y = l[act(0)..act(1)]; return map $1, (take 1, y);
+}
+auto sub d248(auto l) {
+    return count (drop 1, l[act(0)..act(1)]);
+}
+auto sub v248(auto l) {
+    auto y = l[act(0)..act(1)]; return count (drop 1, y);
+}
+auto sub d249(auto l) {
+    return first (take 2, l[act(0)..act(1)]);
+}
+auto sub v249(auto l) {
+    auto y = l[act(0)..act(1)]; return first (take 2, y);
+}
+auto sub d250(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[act(0)..act(1)]) { r += str(x); } return r;
+}
+auto sub v250(auto l) {
+    auto y = l[act(0)..act(1)]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d251(auto l) {
+    return first act($#) == 1, l[0];
+}
+auto sub v251(auto l) {
+    auto y = l[0]; return first act($#) == 1, y;
+}
+auto sub d252(auto l) {
+    return any (l[0]);
+}
+auto sub v252(auto l) {
+    auto y = l[0]; return any (y);
+}
+auto sub d253(auto l) {
+    return any act($#) == 1, l[0];
+}
+auto sub v253(auto l) {
+    auto y = l[0]; return any act($#) == 1, y;
+}
+auto sub d254(auto l) {
+    return all act($#) < 1, l[0];
+}
+auto sub v254(auto l) {
+    auto y = l[0]; return all act($#) < 1, y;
+}
+auto sub d255(auto l) {
+    return count l[0];
+}
+auto sub v255(auto l) {
+    auto y = l[0]; return count y;
+}
+auto sub d256(auto l) {
+    return count act($#) > 0, l[0];
+}
+auto sub v256(auto l) {
+    auto y = l[0]; return count act($#) > 0, y;
+}
+auto sub d257(auto l) {
+    return take 1, l[0];
+}
+auto sub v257(auto l) {
+    auto y = l[0]; return take 1, y;
+}
+auto sub d258(auto l) {
+    return drop 1, l[0];
+}
+auto sub v258(auto l) {
+    auto y = l[0]; return drop 1, y;
+}
+auto sub d259(auto l) {
+    return takewhile act($#) < 1, l[0];
+}
+auto sub v259(auto l) {
+    auto y = l[0]; return takewhile act($#) < 1, y;
+}
+auto sub d260(auto l) {
+    return takeuntil act($#) == 1, l[0];
+}
+auto sub v260(auto l) {
+    auto y = l[0]; return takeuntil act($#) == 1, y;
+}
+auto sub d261(auto l) {
+    return map $1, (take 1, l[0]);
+}
+auto sub v261(auto l) {
+    auto y = l[0]; return map $1, (take 1, y);
+}
+auto sub d262(auto l) {
+    return count (drop 1, l[0]);
+}
+auto sub v262(auto l) {
+    auto y = l[0]; return count (drop 1, y);
+}
+auto sub d263(auto l) {
+    return first (take 2, l[0]);
+}
+auto sub v263(auto l) {
+    auto y = l[0]; return first (take 2, y);
+}
+auto sub d264(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+}
+auto sub v264(auto l) {
+    auto y = l[0]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d265(auto l) {
+    return first act($#) == 1, l[1, 2];
+}
+auto sub v265(auto l) {
+    auto y = l[1, 2]; return first act($#) == 1, y;
+}
+auto sub d266(auto l) {
+    return any (l[1, 2]);
+}
+auto sub v266(auto l) {
+    auto y = l[1, 2]; return any (y);
+}
+auto sub d267(auto l) {
+    return any act($#) == 1, l[1, 2];
+}
+auto sub v267(auto l) {
+    auto y = l[1, 2]; return any act($#) == 1, y;
+}
+auto sub d268(auto l) {
+    return all act($#) < 1, l[1, 2];
+}
+auto sub v268(auto l) {
+    auto y = l[1, 2]; return all act($#) < 1, y;
+}
+auto sub d269(auto l) {
+    return count l[1, 2];
+}
+auto sub v269(auto l) {
+    auto y = l[1, 2]; return count y;
+}
+auto sub d270(auto l) {
+    return count act($#) > 0, l[1, 2];
+}
+auto sub v270(auto l) {
+    auto y = l[1, 2]; return count act($#) > 0, y;
+}
+auto sub d271(auto l) {
+    return take 1, l[1, 2];
+}
+auto sub v271(auto l) {
+    auto y = l[1, 2]; return take 1, y;
+}
+auto sub d272(auto l) {
+    return drop 1, l[1, 2];
+}
+auto sub v272(auto l) {
+    auto y = l[1, 2]; return drop 1, y;
+}
+auto sub d273(auto l) {
+    return takewhile act($#) < 1, l[1, 2];
+}
+auto sub v273(auto l) {
+    auto y = l[1, 2]; return takewhile act($#) < 1, y;
+}
+auto sub d274(auto l) {
+    return takeuntil act($#) == 1, l[1, 2];
+}
+auto sub v274(auto l) {
+    auto y = l[1, 2]; return takeuntil act($#) == 1, y;
+}
+auto sub d275(auto l) {
+    return map $1, (take 1, l[1, 2]);
+}
+auto sub v275(auto l) {
+    auto y = l[1, 2]; return map $1, (take 1, y);
+}
+auto sub d276(auto l) {
+    return count (drop 1, l[1, 2]);
+}
+auto sub v276(auto l) {
+    auto y = l[1, 2]; return count (drop 1, y);
+}
+auto sub d277(auto l) {
+    return first (take 2, l[1, 2]);
+}
+auto sub v277(auto l) {
+    auto y = l[1, 2]; return first (take 2, y);
+}
+auto sub d278(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[1, 2]) { r += str(x); } return r;
+}
+auto sub v278(auto l) {
+    auto y = l[1, 2]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d279(list<auto> l) {
+    return first act($#) == 1, l[1, 2];
+}
+auto sub v279(list<auto> l) {
+    auto y = l[1, 2]; return first act($#) == 1, y;
+}
+auto sub d280(list<auto> l) {
+    return any (l[1, 2]);
+}
+auto sub v280(list<auto> l) {
+    auto y = l[1, 2]; return any (y);
+}
+auto sub d281(list<auto> l) {
+    return any act($#) == 1, l[1, 2];
+}
+auto sub v281(list<auto> l) {
+    auto y = l[1, 2]; return any act($#) == 1, y;
+}
+auto sub d282(list<auto> l) {
+    return all act($#) < 1, l[1, 2];
+}
+auto sub v282(list<auto> l) {
+    auto y = l[1, 2]; return all act($#) < 1, y;
+}
+auto sub d283(list<auto> l) {
+    return count l[1, 2];
+}
+auto sub v283(list<auto> l) {
+    auto y = l[1, 2]; return count y;
+}
+auto sub d284(list<auto> l) {
+    return count act($#) > 0, l[1, 2];
+}
+auto sub v284(list<auto> l) {
+    auto y = l[1, 2]; return count act($#) > 0, y;
+}
+auto sub d285(list<auto> l) {
+    return take 1, l[1, 2];
+}
+auto sub v285(list<auto> l) {
+    auto y = l[1, 2]; return take 1, y;
+}
+auto sub d286(list<auto> l) {
+    return drop 1, l[1, 2];
+}
+auto sub v286(list<auto> l) {
+    auto y = l[1, 2]; return drop 1, y;
+}
+auto sub d287(list<auto> l) {
+    return takewhile act($#) < 1, l[1, 2];
+}
+auto sub v287(list<auto> l) {
+    auto y = l[1, 2]; return takewhile act($#) < 1, y;
+}
+auto sub d288(list<auto> l) {
+    return takeuntil act($#) == 1, l[1, 2];
+}
+auto sub v288(list<auto> l) {
+    auto y = l[1, 2]; return takeuntil act($#) == 1, y;
+}
+auto sub d289(list<auto> l) {
+    return map $1, (take 1, l[1, 2]);
+}
+auto sub v289(list<auto> l) {
+    auto y = l[1, 2]; return map $1, (take 1, y);
+}
+auto sub d290(list<auto> l) {
+    return count (drop 1, l[1, 2]);
+}
+auto sub v290(list<auto> l) {
+    auto y = l[1, 2]; return count (drop 1, y);
+}
+auto sub d291(list<auto> l) {
+    return first (take 2, l[1, 2]);
+}
+auto sub v291(list<auto> l) {
+    auto y = l[1, 2]; return first (take 2, y);
+}
+auto sub d292(list<auto> l) {
+    list<auto> r = (); foreach auto x in (take 1, l[1, 2]) { r += str(x); } return r;
+}
+auto sub v292(list<auto> l) {
+    auto y = l[1, 2]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+auto sub d293(auto l) {
+    return first act($#) == 1, l[1..1, 2];
+}
+auto sub v293(auto l) {
+    auto y = l[1..1, 2]; return first act($#) == 1, y;
+}
+auto sub d294(auto l) {
+    return any (l[1..1, 2]);
+}
+auto sub v294(auto l) {
+    auto y = l[1..1, 2]; return any (y);
+}
+auto sub d295(auto l) {
+    return any act($#) == 1, l[1..1, 2];
+}
+auto sub v295(auto l) {
+    auto y = l[1..1, 2]; return any act($#) == 1, y;
+}
+auto sub d296(auto l) {
+    return all act($#) < 1, l[1..1, 2];
+}
+auto sub v296(auto l) {
+    auto y = l[1..1, 2]; return all act($#) < 1, y;
+}
+auto sub d297(auto l) {
+    return count l[1..1, 2];
+}
+auto sub v297(auto l) {
+    auto y = l[1..1, 2]; return count y;
+}
+auto sub d298(auto l) {
+    return count act($#) > 0, l[1..1, 2];
+}
+auto sub v298(auto l) {
+    auto y = l[1..1, 2]; return count act($#) > 0, y;
+}
+auto sub d299(auto l) {
+    return take 1, l[1..1, 2];
+}
+auto sub v299(auto l) {
+    auto y = l[1..1, 2]; return take 1, y;
+}
+auto sub d300(auto l) {
+    return drop 1, l[1..1, 2];
+}
+auto sub v300(auto l) {
+    auto y = l[1..1, 2]; return drop 1, y;
+}
+auto sub d301(auto l) {
+    return takewhile act($#) < 1, l[1..1, 2];
+}
+auto sub v301(auto l) {
+    auto y = l[1..1, 2]; return takewhile act($#) < 1, y;
+}
+auto sub d302(auto l) {
+    return takeuntil act($#) == 1, l[1..1, 2];
+}
+auto sub v302(auto l) {
+    auto y = l[1..1, 2]; return takeuntil act($#) == 1, y;
+}
+auto sub d303(auto l) {
+    return map $1, (take 1, l[1..1, 2]);
+}
+auto sub v303(auto l) {
+    auto y = l[1..1, 2]; return map $1, (take 1, y);
+}
+auto sub d304(auto l) {
+    return count (drop 1, l[1..1, 2]);
+}
+auto sub v304(auto l) {
+    auto y = l[1..1, 2]; return count (drop 1, y);
+}
+auto sub d305(auto l) {
+    return first (take 2, l[1..1, 2]);
+}
+auto sub v305(auto l) {
+    auto y = l[1..1, 2]; return first (take 2, y);
+}
+auto sub d306(auto l) {
+    list<auto> r = (); foreach auto x in (take 1, l[1..1, 2]) { r += str(x); } return r;
+}
+auto sub v306(auto l) {
+    auto y = l[1..1, 2]; list<auto> r = (); foreach auto x in (take 1, y) { r += str(x); } return r;
+}
+sub run0() {
+    show("first over an element, a string", \d0(), \v0(), auto sub (list<auto> l) {
+        return first l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("first with a predicate over an element, a string", \d1(), \v1(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("any over an element, a string", \d2(), \v2(), auto sub (list<auto> l) {
+        return any (l[0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("any with a predicate over an element, a string", \d3(), \v3(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("all over an element, a string", \d4(), \v4(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("count over an element, a string", \d5(), \v5(), auto sub (list<auto> l) {
+        return count l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("count with a predicate over an element, a string", \d6(), \v6(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("take over an element, a string", \d7(), \v7(), auto sub (list<auto> l) {
+        return take 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("drop over an element, a string", \d8(), \v8(), auto sub (list<auto> l) {
+        return drop 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("takewhile over an element, a string", \d9(), \v9(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("takeuntil over an element, a string", \d10(), \v10(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return ("xyz", 1); });
+    show("map of take over an element, a string", \d11(), \v11(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("count of drop over an element, a string", \d12(), \v12(), auto sub (list<auto> l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("first of take over an element, a string", \d13(), \v13(), auto sub (list<auto> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("foreach over take over an element, a string", \d14(), \v14(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return ("xyz", 1); });
+    show("first over an element, a hash", \d15(), \v15(), auto sub (list<auto> l) {
+        return first l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("first with a predicate over an element, a hash", \d16(), \v16(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("any over an element, a hash", \d17(), \v17(), auto sub (list<auto> l) {
+        return any (l[0]);
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("any with a predicate over an element, a hash", \d18(), \v18(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("all over an element, a hash", \d19(), \v19(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("count over an element, a hash", \d20(), \v20(), auto sub (list<auto> l) {
+        return count l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("count with a predicate over an element, a hash", \d21(), \v21(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("take over an element, a hash", \d22(), \v22(), auto sub (list<auto> l) {
+        return take 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("drop over an element, a hash", \d23(), \v23(), auto sub (list<auto> l) {
+        return drop 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("takewhile over an element, a hash", \d24(), \v24(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("takeuntil over an element, a hash", \d25(), \v25(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("map of take over an element, a hash", \d26(), \v26(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("count of drop over an element, a hash", \d27(), \v27(), auto sub (list<auto> l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("first of take over an element, a hash", \d28(), \v28(), auto sub (list<auto> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("foreach over take over an element, a hash", \d29(), \v29(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return ({"a": 1, "b": 2}, 1); });
+    show("first over an element, an int", \d30(), \v30(), auto sub (list<auto> l) {
+        return first l[0];
+    }, auto sub () { return (3, 1); });
+    show("first with a predicate over an element, an int", \d31(), \v31(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return (3, 1); });
+    show("any over an element, an int", \d32(), \v32(), auto sub (list<auto> l) {
+        return any (l[0]);
+    }, auto sub () { return (3, 1); });
+    show("any with a predicate over an element, an int", \d33(), \v33(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return (3, 1); });
+    show("all over an element, an int", \d34(), \v34(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return (3, 1); });
+    show("count over an element, an int", \d35(), \v35(), auto sub (list<auto> l) {
+        return count l[0];
+    }, auto sub () { return (3, 1); });
+    show("count with a predicate over an element, an int", \d36(), \v36(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return (3, 1); });
+    show("take over an element, an int", \d37(), \v37(), auto sub (list<auto> l) {
+        return take 1, l[0];
+    }, auto sub () { return (3, 1); });
+    show("drop over an element, an int", \d38(), \v38(), auto sub (list<auto> l) {
+        return drop 1, l[0];
+    }, auto sub () { return (3, 1); });
+    show("takewhile over an element, an int", \d39(), \v39(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return (3, 1); });
+}
+sub run40() {
+    show("takeuntil over an element, an int", \d40(), \v40(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return (3, 1); });
+    show("map of take over an element, an int", \d41(), \v41(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return (3, 1); });
+    show("count of drop over an element, an int", \d42(), \v42(), auto sub (list<auto> l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return (3, 1); });
+    show("first of take over an element, an int", \d43(), \v43(), auto sub (list<auto> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return (3, 1); });
+    show("foreach over take over an element, an int", \d44(), \v44(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return (3, 1); });
+    show("first over an element, an iterator", \d45(), \v45(), auto sub (list<auto> l) {
+        return first l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("first with a predicate over an element, an iterator", \d46(), \v46(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("any over an element, an iterator", \d47(), \v47(), auto sub (list<auto> l) {
+        return any (l[0]);
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("any with a predicate over an element, an iterator", \d48(), \v48(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("all over an element, an iterator", \d49(), \v49(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("count over an element, an iterator", \d50(), \v50(), auto sub (list<auto> l) {
+        return count l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("count with a predicate over an element, an iterator", \d51(), \v51(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("take over an element, an iterator", \d52(), \v52(), auto sub (list<auto> l) {
+        return take 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("drop over an element, an iterator", \d53(), \v53(), auto sub (list<auto> l) {
+        return drop 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("takewhile over an element, an iterator", \d54(), \v54(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("takeuntil over an element, an iterator", \d55(), \v55(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("map of take over an element, an iterator", \d56(), \v56(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("count of drop over an element, an iterator", \d57(), \v57(), auto sub (list<auto> l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("first of take over an element, an iterator", \d58(), \v58(), auto sub (list<auto> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("foreach over take over an element, an iterator", \d59(), \v59(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return (new ItemIterator(), 1); });
+    show("first with a predicate over an element, an object", \d60(), \v60(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return (new Item(), 1); });
+    show("all over an element, an object", \d61(), \v61(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return (new Item(), 1); });
+    show("take over an element, an object", \d62(), \v62(), auto sub (list<auto> l) {
+        return take 1, l[0];
+    }, auto sub () { return (new Item(), 1); });
+    show("takeuntil over an element, an object", \d63(), \v63(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return (new Item(), 1); });
+    show("first of take over an element, an object", \d64(), \v64(), auto sub (list<auto> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return (new Item(), 1); });
+    show("any over an element, a list", \d65(), \v65(), auto sub (list<auto> l) {
+        return any (l[0]);
+    }, auto sub () { return ((7, 8), 1); });
+    show("count over an element, a list", \d66(), \v66(), auto sub (list<auto> l) {
+        return count l[0];
+    }, auto sub () { return ((7, 8), 1); });
+    show("drop over an element, a list", \d67(), \v67(), auto sub (list<auto> l) {
+        return drop 1, l[0];
+    }, auto sub () { return ((7, 8), 1); });
+    show("map of take over an element, a list", \d68(), \v68(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return ((7, 8), 1); });
+    show("foreach over take over an element, a list", \d69(), \v69(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return ((7, 8), 1); });
+    show("first over an element, a binary", \d70(), \v70(), auto sub (list<auto> l) {
+        return first l[0];
+    }, auto sub () { return (<0102>, 1); });
+    show("any with a predicate over an element, a binary", \d71(), \v71(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return (<0102>, 1); });
+    show("count with a predicate over an element, a binary", \d72(), \v72(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return (<0102>, 1); });
+    show("takewhile over an element, a binary", \d73(), \v73(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return (<0102>, 1); });
+    show("count of drop over an element, a binary", \d74(), \v74(), auto sub (list<auto> l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return (<0102>, 1); });
+    show("first with a predicate over an element, no value", \d75(), \v75(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return (NOTHING, 1); });
+    show("all over an element, no value", \d76(), \v76(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return (NOTHING, 1); });
+    show("take over an element, no value", \d77(), \v77(), auto sub (list<auto> l) {
+        return take 1, l[0];
+    }, auto sub () { return (NOTHING, 1); });
+    show("takeuntil over an element, no value", \d78(), \v78(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return (NOTHING, 1); });
+    show("first of take over an element, no value", \d79(), \v79(), auto sub (list<auto> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return (NOTHING, 1); });
+}
+sub run80() {
+    show("any over an element, a float", \d80(), \v80(), auto sub (list<auto> l) {
+        return any (l[0]);
+    }, auto sub () { return (2.5, 1); });
+    show("count over an element, a float", \d81(), \v81(), auto sub (list<auto> l) {
+        return count l[0];
+    }, auto sub () { return (2.5, 1); });
+    show("drop over an element, a float", \d82(), \v82(), auto sub (list<auto> l) {
+        return drop 1, l[0];
+    }, auto sub () { return (2.5, 1); });
+    show("map of take over an element, a float", \d83(), \v83(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return (2.5, 1); });
+    show("foreach over take over an element, a float", \d84(), \v84(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return (2.5, 1); });
+    show("first with a predicate over l[0..1] of a string", \d85(), \v85(), auto sub (string l) {
+        return first act($#) == 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[0..1] of a string", \d86(), \v86(), auto sub (string l) {
+        return any (l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[0..1] of a string", \d87(), \v87(), auto sub (string l) {
+        return any act($#) == 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[0..1] of a string", \d88(), \v88(), auto sub (string l) {
+        return all act($#) < 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[0..1] of a string", \d89(), \v89(), auto sub (string l) {
+        return count l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[0..1] of a string", \d90(), \v90(), auto sub (string l) {
+        return count act($#) > 0, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[0..1] of a string", \d91(), \v91(), auto sub (string l) {
+        return take 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[0..1] of a string", \d92(), \v92(), auto sub (string l) {
+        return drop 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[0..1] of a string", \d93(), \v93(), auto sub (string l) {
+        return takewhile act($#) < 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[0..1] of a string", \d94(), \v94(), auto sub (string l) {
+        return takeuntil act($#) == 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[0..1] of a string", \d95(), \v95(), auto sub (string l) {
+        return map $1, (take 1, l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[0..1] of a string", \d96(), \v96(), auto sub (string l) {
+        return count (drop 1, l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[0..1] of a string", \d97(), \v97(), auto sub (string l) {
+        return first (take 2, l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[0..1] of a string", \d98(), \v98(), auto sub (string l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0..1]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[1..1, 2] of a string", \d99(), \v99(), auto sub (string l) {
+        return first act($#) == 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[1..1, 2] of a string", \d100(), \v100(), auto sub (string l) {
+        return any (l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[1..1, 2] of a string", \d101(), \v101(), auto sub (string l) {
+        return any act($#) == 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[1..1, 2] of a string", \d102(), \v102(), auto sub (string l) {
+        return all act($#) < 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[1..1, 2] of a string", \d103(), \v103(), auto sub (string l) {
+        return count l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[1..1, 2] of a string", \d104(), \v104(), auto sub (string l) {
+        return count act($#) > 0, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[1..1, 2] of a string", \d105(), \v105(), auto sub (string l) {
+        return take 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[1..1, 2] of a string", \d106(), \v106(), auto sub (string l) {
+        return drop 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[1..1, 2] of a string", \d107(), \v107(), auto sub (string l) {
+        return takewhile act($#) < 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[1..1, 2] of a string", \d108(), \v108(), auto sub (string l) {
+        return takeuntil act($#) == 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[1..1, 2] of a string", \d109(), \v109(), auto sub (string l) {
+        return map $1, (take 1, l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[1..1, 2] of a string", \d110(), \v110(), auto sub (string l) {
+        return count (drop 1, l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[1..1, 2] of a string", \d111(), \v111(), auto sub (string l) {
+        return first (take 2, l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[1..1, 2] of a string", \d112(), \v112(), auto sub (string l) {
+        list<auto> r = (); foreach auto x in (take 1, l[1..1, 2]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[0..1] of a binary", \d113(), \v113(), auto sub (binary l) {
+        return first act($#) == 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("any over l[0..1] of a binary", \d114(), \v114(), auto sub (binary l) {
+        return any (l[0..1]);
+    }, auto sub () { return <01020304>; });
+    show("any with a predicate over l[0..1] of a binary", \d115(), \v115(), auto sub (binary l) {
+        return any act($#) == 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("all over l[0..1] of a binary", \d116(), \v116(), auto sub (binary l) {
+        return all act($#) < 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("count over l[0..1] of a binary", \d117(), \v117(), auto sub (binary l) {
+        return count l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("count with a predicate over l[0..1] of a binary", \d118(), \v118(), auto sub (binary l) {
+        return count act($#) > 0, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("take over l[0..1] of a binary", \d119(), \v119(), auto sub (binary l) {
+        return take 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+}
+sub run120() {
+    show("drop over l[0..1] of a binary", \d120(), \v120(), auto sub (binary l) {
+        return drop 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("takewhile over l[0..1] of a binary", \d121(), \v121(), auto sub (binary l) {
+        return takewhile act($#) < 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("takeuntil over l[0..1] of a binary", \d122(), \v122(), auto sub (binary l) {
+        return takeuntil act($#) == 1, l[0..1];
+    }, auto sub () { return <01020304>; });
+    show("map of take over l[0..1] of a binary", \d123(), \v123(), auto sub (binary l) {
+        return map $1, (take 1, l[0..1]);
+    }, auto sub () { return <01020304>; });
+    show("count of drop over l[0..1] of a binary", \d124(), \v124(), auto sub (binary l) {
+        return count (drop 1, l[0..1]);
+    }, auto sub () { return <01020304>; });
+    show("first of take over l[0..1] of a binary", \d125(), \v125(), auto sub (binary l) {
+        return first (take 2, l[0..1]);
+    }, auto sub () { return <01020304>; });
+    show("foreach over take over l[0..1] of a binary", \d126(), \v126(), auto sub (binary l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0..1]) { r += str(x); } return r;
+    }, auto sub () { return <01020304>; });
+    show("first with a predicate over l[1..] of a list<int>", \d127(), \v127(), auto sub (list<int> l) {
+        return first act($#) == 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("any over l[1..] of a list<int>", \d128(), \v128(), auto sub (list<int> l) {
+        return any (l[1..]);
+    }, auto sub () { return (4, 5, 6); });
+    show("any with a predicate over l[1..] of a list<int>", \d129(), \v129(), auto sub (list<int> l) {
+        return any act($#) == 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("all over l[1..] of a list<int>", \d130(), \v130(), auto sub (list<int> l) {
+        return all act($#) < 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("count over l[1..] of a list<int>", \d131(), \v131(), auto sub (list<int> l) {
+        return count l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("count with a predicate over l[1..] of a list<int>", \d132(), \v132(), auto sub (list<int> l) {
+        return count act($#) > 0, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("take over l[1..] of a list<int>", \d133(), \v133(), auto sub (list<int> l) {
+        return take 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("drop over l[1..] of a list<int>", \d134(), \v134(), auto sub (list<int> l) {
+        return drop 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("takewhile over l[1..] of a list<int>", \d135(), \v135(), auto sub (list<int> l) {
+        return takewhile act($#) < 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("takeuntil over l[1..] of a list<int>", \d136(), \v136(), auto sub (list<int> l) {
+        return takeuntil act($#) == 1, l[1..];
+    }, auto sub () { return (4, 5, 6); });
+    show("map of take over l[1..] of a list<int>", \d137(), \v137(), auto sub (list<int> l) {
+        return map $1, (take 1, l[1..]);
+    }, auto sub () { return (4, 5, 6); });
+    show("count of drop over l[1..] of a list<int>", \d138(), \v138(), auto sub (list<int> l) {
+        return count (drop 1, l[1..]);
+    }, auto sub () { return (4, 5, 6); });
+    show("first of take over l[1..] of a list<int>", \d139(), \v139(), auto sub (list<int> l) {
+        return first (take 2, l[1..]);
+    }, auto sub () { return (4, 5, 6); });
+    show("foreach over take over l[1..] of a list<int>", \d140(), \v140(), auto sub (list<int> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[1..]) { r += str(x); } return r;
+    }, auto sub () { return (4, 5, 6); });
+    show("first with a predicate over l[0] of a list<string>", \d141(), \v141(), auto sub (list<string> l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("any over l[0] of a list<string>", \d142(), \v142(), auto sub (list<string> l) {
+        return any (l[0]);
+    }, auto sub () { return ("xyz", "a"); });
+    show("any with a predicate over l[0] of a list<string>", \d143(), \v143(), auto sub (list<string> l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("all over l[0] of a list<string>", \d144(), \v144(), auto sub (list<string> l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("count over l[0] of a list<string>", \d145(), \v145(), auto sub (list<string> l) {
+        return count l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("count with a predicate over l[0] of a list<string>", \d146(), \v146(), auto sub (list<string> l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("take over l[0] of a list<string>", \d147(), \v147(), auto sub (list<string> l) {
+        return take 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("drop over l[0] of a list<string>", \d148(), \v148(), auto sub (list<string> l) {
+        return drop 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("takewhile over l[0] of a list<string>", \d149(), \v149(), auto sub (list<string> l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("takeuntil over l[0] of a list<string>", \d150(), \v150(), auto sub (list<string> l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return ("xyz", "a"); });
+    show("first of take over l[0] of a list<string>", \d151(), \v151(), auto sub (list<string> l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return ("xyz", "a"); });
+    show("foreach over take over l[0] of a list<string>", \d152(), \v152(), auto sub (list<string> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return ("xyz", "a"); });
+    show("first with a predicate over l[7] of a list<auto>", \d153(), \v153(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[7];
+    }, auto sub () { return (1, 2); });
+    show("any over l[7] of a list<auto>", \d154(), \v154(), auto sub (list<auto> l) {
+        return any (l[7]);
+    }, auto sub () { return (1, 2); });
+    show("any with a predicate over l[7] of a list<auto>", \d155(), \v155(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[7];
+    }, auto sub () { return (1, 2); });
+    show("all over l[7] of a list<auto>", \d156(), \v156(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[7];
+    }, auto sub () { return (1, 2); });
+    show("count over l[7] of a list<auto>", \d157(), \v157(), auto sub (list<auto> l) {
+        return count l[7];
+    }, auto sub () { return (1, 2); });
+    show("count with a predicate over l[7] of a list<auto>", \d158(), \v158(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[7];
+    }, auto sub () { return (1, 2); });
+    show("take over l[7] of a list<auto>", \d159(), \v159(), auto sub (list<auto> l) {
+        return take 1, l[7];
+    }, auto sub () { return (1, 2); });
+}
+sub run160() {
+    show("drop over l[7] of a list<auto>", \d160(), \v160(), auto sub (list<auto> l) {
+        return drop 1, l[7];
+    }, auto sub () { return (1, 2); });
+    show("takewhile over l[7] of a list<auto>", \d161(), \v161(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[7];
+    }, auto sub () { return (1, 2); });
+    show("takeuntil over l[7] of a list<auto>", \d162(), \v162(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[7];
+    }, auto sub () { return (1, 2); });
+    show("map of take over l[7] of a list<auto>", \d163(), \v163(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[7]);
+    }, auto sub () { return (1, 2); });
+    show("count of drop over l[7] of a list<auto>", \d164(), \v164(), auto sub (list<auto> l) {
+        return count (drop 1, l[7]);
+    }, auto sub () { return (1, 2); });
+    show("first of take over l[7] of a list<auto>", \d165(), \v165(), auto sub (list<auto> l) {
+        return first (take 2, l[7]);
+    }, auto sub () { return (1, 2); });
+    show("foreach over take over l[7] of a list<auto>", \d166(), \v166(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[7]) { r += str(x); } return r;
+    }, auto sub () { return (1, 2); });
+    show("first with a predicate over l[0] of a string", \d167(), \v167(), auto sub (string l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("any over l[0] of a string", \d168(), \v168(), auto sub (string l) {
+        return any (l[0]);
+    }, auto sub () { return "xyz"; });
+    show("any with a predicate over l[0] of a string", \d169(), \v169(), auto sub (string l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("all over l[0] of a string", \d170(), \v170(), auto sub (string l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("count over l[0] of a string", \d171(), \v171(), auto sub (string l) {
+        return count l[0];
+    }, auto sub () { return "xyz"; });
+    show("count with a predicate over l[0] of a string", \d172(), \v172(), auto sub (string l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return "xyz"; });
+    show("take over l[0] of a string", \d173(), \v173(), auto sub (string l) {
+        return take 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("drop over l[0] of a string", \d174(), \v174(), auto sub (string l) {
+        return drop 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("takewhile over l[0] of a string", \d175(), \v175(), auto sub (string l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("takeuntil over l[0] of a string", \d176(), \v176(), auto sub (string l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return "xyz"; });
+    show("map of take over l[0] of a string", \d177(), \v177(), auto sub (string l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return "xyz"; });
+    show("count of drop over l[0] of a string", \d178(), \v178(), auto sub (string l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return "xyz"; });
+    show("first of take over l[0] of a string", \d179(), \v179(), auto sub (string l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return "xyz"; });
+    show("foreach over take over l[0] of a string", \d180(), \v180(), auto sub (string l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return "xyz"; });
+    show("first with a predicate over l[0..0][0] of a list<auto>", \d181(), \v181(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("any over l[0..0][0] of a list<auto>", \d182(), \v182(), auto sub (list<auto> l) {
+        return any (l[0..0][0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("any with a predicate over l[0..0][0] of a list<auto>", \d183(), \v183(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("all over l[0..0][0] of a list<auto>", \d184(), \v184(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("count over l[0..0][0] of a list<auto>", \d185(), \v185(), auto sub (list<auto> l) {
+        return count l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("count with a predicate over l[0..0][0] of a list<auto>", \d186(), \v186(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("take over l[0..0][0] of a list<auto>", \d187(), \v187(), auto sub (list<auto> l) {
+        return take 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("drop over l[0..0][0] of a list<auto>", \d188(), \v188(), auto sub (list<auto> l) {
+        return drop 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("takewhile over l[0..0][0] of a list<auto>", \d189(), \v189(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("takeuntil over l[0..0][0] of a list<auto>", \d190(), \v190(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[0..0][0];
+    }, auto sub () { return ("xyz", 1); });
+    show("map of take over l[0..0][0] of a list<auto>", \d191(), \v191(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[0..0][0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("count of drop over l[0..0][0] of a list<auto>", \d192(), \v192(), auto sub (list<auto> l) {
+        return count (drop 1, l[0..0][0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("first of take over l[0..0][0] of a list<auto>", \d193(), \v193(), auto sub (list<auto> l) {
+        return first (take 2, l[0..0][0]);
+    }, auto sub () { return ("xyz", 1); });
+    show("foreach over take over l[0..0][0] of a list<auto>", \d194(), \v194(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0..0][0]) { r += str(x); } return r;
+    }, auto sub () { return ("xyz", 1); });
+    show("first with a predicate over l[0..1] of a auto", \d195(), \v195(), auto sub (auto l) {
+        return first act($#) == 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[0..1] of a auto", \d196(), \v196(), auto sub (auto l) {
+        return any (l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[0..1] of a auto", \d197(), \v197(), auto sub (auto l) {
+        return any act($#) == 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[0..1] of a auto", \d198(), \v198(), auto sub (auto l) {
+        return all act($#) < 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[0..1] of a auto", \d199(), \v199(), auto sub (auto l) {
+        return count l[0..1];
+    }, auto sub () { return "wxyz"; });
+}
+sub run200() {
+    show("count with a predicate over l[0..1] of a auto", \d200(), \v200(), auto sub (auto l) {
+        return count act($#) > 0, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[0..1] of a auto", \d201(), \v201(), auto sub (auto l) {
+        return take 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[0..1] of a auto", \d202(), \v202(), auto sub (auto l) {
+        return drop 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[0..1] of a auto", \d203(), \v203(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[0..1] of a auto", \d204(), \v204(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[0..1];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[0..1] of a auto", \d205(), \v205(), auto sub (auto l) {
+        return map $1, (take 1, l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[0..1] of a auto", \d206(), \v206(), auto sub (auto l) {
+        return count (drop 1, l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[0..1] of a auto", \d207(), \v207(), auto sub (auto l) {
+        return first (take 2, l[0..1]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[0..1] of a auto", \d208(), \v208(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0..1]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[1..1, 2] of a auto", \d209(), \v209(), auto sub (auto l) {
+        return first act($#) == 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[1..1, 2] of a auto", \d210(), \v210(), auto sub (auto l) {
+        return any (l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[1..1, 2] of a auto", \d211(), \v211(), auto sub (auto l) {
+        return any act($#) == 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[1..1, 2] of a auto", \d212(), \v212(), auto sub (auto l) {
+        return all act($#) < 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[1..1, 2] of a auto", \d213(), \v213(), auto sub (auto l) {
+        return count l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[1..1, 2] of a auto", \d214(), \v214(), auto sub (auto l) {
+        return count act($#) > 0, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[1..1, 2] of a auto", \d215(), \v215(), auto sub (auto l) {
+        return take 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[1..1, 2] of a auto", \d216(), \v216(), auto sub (auto l) {
+        return drop 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[1..1, 2] of a auto", \d217(), \v217(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[1..1, 2] of a auto", \d218(), \v218(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[1..1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[1..1, 2] of a auto", \d219(), \v219(), auto sub (auto l) {
+        return map $1, (take 1, l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[1..1, 2] of a auto", \d220(), \v220(), auto sub (auto l) {
+        return count (drop 1, l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[1..1, 2] of a auto", \d221(), \v221(), auto sub (auto l) {
+        return first (take 2, l[1..1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[1..1, 2] of a auto", \d222(), \v222(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[1..1, 2]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[act(1)..act(1), 2] of a auto", \d223(), \v223(), auto sub (auto l) {
+        return first act($#) == 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[act(1)..act(1), 2] of a auto", \d224(), \v224(), auto sub (auto l) {
+        return any (l[act(1)..act(1), 2]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[act(1)..act(1), 2] of a auto", \d225(), \v225(), auto sub (auto l) {
+        return any act($#) == 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[act(1)..act(1), 2] of a auto", \d226(), \v226(), auto sub (auto l) {
+        return all act($#) < 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[act(1)..act(1), 2] of a auto", \d227(), \v227(), auto sub (auto l) {
+        return count l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[act(1)..act(1), 2] of a auto", \d228(), \v228(), auto sub (auto l) {
+        return count act($#) > 0, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[act(1)..act(1), 2] of a auto", \d229(), \v229(), auto sub (auto l) {
+        return take 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[act(1)..act(1), 2] of a auto", \d230(), \v230(), auto sub (auto l) {
+        return drop 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[act(1)..act(1), 2] of a auto", \d231(), \v231(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[act(1)..act(1), 2] of a auto", \d232(), \v232(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[act(1)..act(1), 2];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[act(1)..act(1), 2] of a auto", \d233(), \v233(), auto sub (auto l) {
+        return map $1, (take 1, l[act(1)..act(1), 2]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[act(1)..act(1), 2] of a auto", \d234(), \v234(), auto sub (auto l) {
+        return count (drop 1, l[act(1)..act(1), 2]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[act(1)..act(1), 2] of a auto", \d235(), \v235(), auto sub (auto l) {
+        return first (take 2, l[act(1)..act(1), 2]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[act(1)..act(1), 2] of a auto", \d236(), \v236(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[act(1)..act(1), 2]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[act(0)..act(1)] of a auto", \d237(), \v237(), auto sub (auto l) {
+        return first act($#) == 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[act(0)..act(1)] of a auto", \d238(), \v238(), auto sub (auto l) {
+        return any (l[act(0)..act(1)]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[act(0)..act(1)] of a auto", \d239(), \v239(), auto sub (auto l) {
+        return any act($#) == 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+}
+sub run240() {
+    show("all over l[act(0)..act(1)] of a auto", \d240(), \v240(), auto sub (auto l) {
+        return all act($#) < 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[act(0)..act(1)] of a auto", \d241(), \v241(), auto sub (auto l) {
+        return count l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[act(0)..act(1)] of a auto", \d242(), \v242(), auto sub (auto l) {
+        return count act($#) > 0, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[act(0)..act(1)] of a auto", \d243(), \v243(), auto sub (auto l) {
+        return take 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[act(0)..act(1)] of a auto", \d244(), \v244(), auto sub (auto l) {
+        return drop 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[act(0)..act(1)] of a auto", \d245(), \v245(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[act(0)..act(1)] of a auto", \d246(), \v246(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[act(0)..act(1)];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[act(0)..act(1)] of a auto", \d247(), \v247(), auto sub (auto l) {
+        return map $1, (take 1, l[act(0)..act(1)]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[act(0)..act(1)] of a auto", \d248(), \v248(), auto sub (auto l) {
+        return count (drop 1, l[act(0)..act(1)]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[act(0)..act(1)] of a auto", \d249(), \v249(), auto sub (auto l) {
+        return first (take 2, l[act(0)..act(1)]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[act(0)..act(1)] of a auto", \d250(), \v250(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[act(0)..act(1)]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[0] of a auto", \d251(), \v251(), auto sub (auto l) {
+        return first act($#) == 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[0] of a auto", \d252(), \v252(), auto sub (auto l) {
+        return any (l[0]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[0] of a auto", \d253(), \v253(), auto sub (auto l) {
+        return any act($#) == 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[0] of a auto", \d254(), \v254(), auto sub (auto l) {
+        return all act($#) < 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[0] of a auto", \d255(), \v255(), auto sub (auto l) {
+        return count l[0];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[0] of a auto", \d256(), \v256(), auto sub (auto l) {
+        return count act($#) > 0, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[0] of a auto", \d257(), \v257(), auto sub (auto l) {
+        return take 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[0] of a auto", \d258(), \v258(), auto sub (auto l) {
+        return drop 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[0] of a auto", \d259(), \v259(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[0] of a auto", \d260(), \v260(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[0];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[0] of a auto", \d261(), \v261(), auto sub (auto l) {
+        return map $1, (take 1, l[0]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[0] of a auto", \d262(), \v262(), auto sub (auto l) {
+        return count (drop 1, l[0]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[0] of a auto", \d263(), \v263(), auto sub (auto l) {
+        return first (take 2, l[0]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[0] of a auto", \d264(), \v264(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[0]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[1, 2] of a auto", \d265(), \v265(), auto sub (auto l) {
+        return first act($#) == 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("any over l[1, 2] of a auto", \d266(), \v266(), auto sub (auto l) {
+        return any (l[1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("any with a predicate over l[1, 2] of a auto", \d267(), \v267(), auto sub (auto l) {
+        return any act($#) == 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("all over l[1, 2] of a auto", \d268(), \v268(), auto sub (auto l) {
+        return all act($#) < 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("count over l[1, 2] of a auto", \d269(), \v269(), auto sub (auto l) {
+        return count l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("count with a predicate over l[1, 2] of a auto", \d270(), \v270(), auto sub (auto l) {
+        return count act($#) > 0, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("take over l[1, 2] of a auto", \d271(), \v271(), auto sub (auto l) {
+        return take 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("drop over l[1, 2] of a auto", \d272(), \v272(), auto sub (auto l) {
+        return drop 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("takewhile over l[1, 2] of a auto", \d273(), \v273(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("takeuntil over l[1, 2] of a auto", \d274(), \v274(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[1, 2];
+    }, auto sub () { return "wxyz"; });
+    show("map of take over l[1, 2] of a auto", \d275(), \v275(), auto sub (auto l) {
+        return map $1, (take 1, l[1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("count of drop over l[1, 2] of a auto", \d276(), \v276(), auto sub (auto l) {
+        return count (drop 1, l[1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("first of take over l[1, 2] of a auto", \d277(), \v277(), auto sub (auto l) {
+        return first (take 2, l[1, 2]);
+    }, auto sub () { return "wxyz"; });
+    show("foreach over take over l[1, 2] of a auto", \d278(), \v278(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[1, 2]) { r += str(x); } return r;
+    }, auto sub () { return "wxyz"; });
+    show("first with a predicate over l[1, 2] of a list<auto>", \d279(), \v279(), auto sub (list<auto> l) {
+        return first act($#) == 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+}
+sub run280() {
+    show("any over l[1, 2] of a list<auto>", \d280(), \v280(), auto sub (list<auto> l) {
+        return any (l[1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("any with a predicate over l[1, 2] of a list<auto>", \d281(), \v281(), auto sub (list<auto> l) {
+        return any act($#) == 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("all over l[1, 2] of a list<auto>", \d282(), \v282(), auto sub (list<auto> l) {
+        return all act($#) < 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("count over l[1, 2] of a list<auto>", \d283(), \v283(), auto sub (list<auto> l) {
+        return count l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("count with a predicate over l[1, 2] of a list<auto>", \d284(), \v284(), auto sub (list<auto> l) {
+        return count act($#) > 0, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("take over l[1, 2] of a list<auto>", \d285(), \v285(), auto sub (list<auto> l) {
+        return take 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("drop over l[1, 2] of a list<auto>", \d286(), \v286(), auto sub (list<auto> l) {
+        return drop 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("takewhile over l[1, 2] of a list<auto>", \d287(), \v287(), auto sub (list<auto> l) {
+        return takewhile act($#) < 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("takeuntil over l[1, 2] of a list<auto>", \d288(), \v288(), auto sub (list<auto> l) {
+        return takeuntil act($#) == 1, l[1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("map of take over l[1, 2] of a list<auto>", \d289(), \v289(), auto sub (list<auto> l) {
+        return map $1, (take 1, l[1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("count of drop over l[1, 2] of a list<auto>", \d290(), \v290(), auto sub (list<auto> l) {
+        return count (drop 1, l[1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("first of take over l[1, 2] of a list<auto>", \d291(), \v291(), auto sub (list<auto> l) {
+        return first (take 2, l[1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("foreach over take over l[1, 2] of a list<auto>", \d292(), \v292(), auto sub (list<auto> l) {
+        list<auto> r = (); foreach auto x in (take 1, l[1, 2]) { r += str(x); } return r;
+    }, auto sub () { return (1, "xyz", 2); });
+    show("first with a predicate over l[1..1, 2] of a auto", \d293(), \v293(), auto sub (auto l) {
+        return first act($#) == 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("any over l[1..1, 2] of a auto", \d294(), \v294(), auto sub (auto l) {
+        return any (l[1..1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("any with a predicate over l[1..1, 2] of a auto", \d295(), \v295(), auto sub (auto l) {
+        return any act($#) == 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("all over l[1..1, 2] of a auto", \d296(), \v296(), auto sub (auto l) {
+        return all act($#) < 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("count over l[1..1, 2] of a auto", \d297(), \v297(), auto sub (auto l) {
+        return count l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("count with a predicate over l[1..1, 2] of a auto", \d298(), \v298(), auto sub (auto l) {
+        return count act($#) > 0, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("take over l[1..1, 2] of a auto", \d299(), \v299(), auto sub (auto l) {
+        return take 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("drop over l[1..1, 2] of a auto", \d300(), \v300(), auto sub (auto l) {
+        return drop 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("takewhile over l[1..1, 2] of a auto", \d301(), \v301(), auto sub (auto l) {
+        return takewhile act($#) < 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("takeuntil over l[1..1, 2] of a auto", \d302(), \v302(), auto sub (auto l) {
+        return takeuntil act($#) == 1, l[1..1, 2];
+    }, auto sub () { return (1, "xyz", 2); });
+    show("map of take over l[1..1, 2] of a auto", \d303(), \v303(), auto sub (auto l) {
+        return map $1, (take 1, l[1..1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("count of drop over l[1..1, 2] of a auto", \d304(), \v304(), auto sub (auto l) {
+        return count (drop 1, l[1..1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("first of take over l[1..1, 2] of a auto", \d305(), \v305(), auto sub (auto l) {
+        return first (take 2, l[1..1, 2]);
+    }, auto sub () { return (1, "xyz", 2); });
+    show("foreach over take over l[1..1, 2] of a auto", \d306(), \v306(), auto sub (auto l) {
+        list<auto> r = (); foreach auto x in (take 1, l[1..1, 2]) { r += str(x); } return r;
+    }, auto sub () { return (1, "xyz", 2); });
+}
+run0();
+run40();
+run80();
+run120();
+run160();
+run200();
+run240();
+run280();
+';
+
+        const Expected = "first over an element, a string: c'x'
+first with a predicate over an element, a string: c'y', 2 calls
+any over an element, a string: True
+any with a predicate over an element, a string: True, 2 calls
+all over an element, a string: False, 2 calls
+count over an element, a string: 3
+count with a predicate over an element, a string: 2, 3 calls
+take over an element, a string: [c'x']
+drop over an element, a string: [c'y' c'z']
+takewhile over an element, a string: [c'x'], 2 calls
+takeuntil over an element, a string: [c'x'], 2 calls
+map of take over an element, a string: [c'x']
+count of drop over an element, a string: 2
+first of take over an element, a string: c'x'
+foreach over take over an element, a string: [\"c'x'\"]
+first over an element, a hash: {key=\"a\" value=1}
+first with a predicate over an element, a hash: {key=\"b\" value=2}, 2 calls
+any over an element, a hash: True
+any with a predicate over an element, a hash: True, 2 calls
+all over an element, a hash: False, 2 calls
+count over an element, a hash: 2
+count with a predicate over an element, a hash: 1, 2 calls
+take over an element, a hash: [{key=\"a\" value=1}]
+drop over an element, a hash: [{key=\"b\" value=2}]
+takewhile over an element, a hash: [{key=\"a\" value=1}], 2 calls
+takeuntil over an element, a hash: [{key=\"a\" value=1}], 2 calls
+map of take over an element, a hash: [{key=\"a\" value=1}]
+count of drop over an element, a hash: 1
+first of take over an element, a hash: {key=\"a\" value=1}
+foreach over take over an element, a hash: [\"{key=\\\"a\\\" value=1}\"]
+first over an element, an int: 0
+first with a predicate over an element, an int: 1, 2 calls
+any over an element, an int: True
+any with a predicate over an element, an int: True, 2 calls
+all over an element, an int: False, 2 calls
+count over an element, an int: 3
+count with a predicate over an element, an int: 2, 3 calls
+take over an element, an int: [0]
+drop over an element, an int: [1 2]
+takewhile over an element, an int: [0], 2 calls
+takeuntil over an element, an int: [0], 2 calls
+map of take over an element, an int: [0]
+count of drop over an element, an int: 2
+first of take over an element, an int: 0
+foreach over take over an element, an int: [\"0\"]
+first over an element, an iterator: \"value 1\"
+first with a predicate over an element, an iterator: \"value 2\", 2 calls
+any over an element, an iterator: True
+any with a predicate over an element, an iterator: True, 2 calls
+all over an element, an iterator: False, 2 calls
+count over an element, an iterator: 2
+count with a predicate over an element, an iterator: 1, 2 calls
+take over an element, an iterator: [\"value 1\"]
+drop over an element, an iterator: [\"value 2\"]
+takewhile over an element, an iterator: [\"value 1\"], 2 calls
+takeuntil over an element, an iterator: [\"value 1\"], 2 calls
+map of take over an element, an iterator: [\"value 1\"]
+count of drop over an element, an iterator: 1
+first of take over an element, an iterator: \"value 1\"
+foreach over take over an element, an iterator: [\"\\\"value 1\\\"\"]
+first with a predicate over an element, an object: null, 1 calls
+all over an element, an object: True, 1 calls
+take over an element, an object: [<Item>]
+takeuntil over an element, an object: [<Item>], 1 calls
+first of take over an element, an object: <Item>
+any over an element, a list: True
+count over an element, a list: 2
+drop over an element, a list: [8]
+map of take over an element, a list: [7]
+foreach over take over an element, a list: [\"7\"]
+first over an element, a binary: 1
+any with a predicate over an element, a binary: True, 2 calls
+count with a predicate over an element, a binary: 1, 2 calls
+takewhile over an element, a binary: [1], 2 calls
+count of drop over an element, a binary: 1
+first with a predicate over an element, no value: null
+all over an element, no value: True
+take over an element, no value: null
+takeuntil over an element, no value: null
+first of take over an element, no value: null
+any over an element, a float: True
+count over an element, a float: 1
+drop over an element, a float: []
+map of take over an element, a float: [2.5]
+foreach over take over an element, a float: [\"2.5\"]
+first with a predicate over l[0..1] of a string: c'x', 2 calls
+any over l[0..1] of a string: True
+any with a predicate over l[0..1] of a string: True, 2 calls
+all over l[0..1] of a string: False, 2 calls
+count over l[0..1] of a string: 2
+count with a predicate over l[0..1] of a string: 1, 2 calls
+take over l[0..1] of a string: [c'w']
+drop over l[0..1] of a string: [c'x']
+takewhile over l[0..1] of a string: [c'w'], 2 calls
+takeuntil over l[0..1] of a string: [c'w'], 2 calls
+map of take over l[0..1] of a string: [c'w']
+count of drop over l[0..1] of a string: 1
+first of take over l[0..1] of a string: c'w'
+foreach over take over l[0..1] of a string: [\"c'w'\"]
+first with a predicate over l[1..1, 2] of a string: c'y', 2 calls
+any over l[1..1, 2] of a string: True
+any with a predicate over l[1..1, 2] of a string: True, 2 calls
+all over l[1..1, 2] of a string: False, 2 calls
+count over l[1..1, 2] of a string: 2
+count with a predicate over l[1..1, 2] of a string: 1, 2 calls
+take over l[1..1, 2] of a string: [c'x']
+drop over l[1..1, 2] of a string: [c'y']
+takewhile over l[1..1, 2] of a string: [c'x'], 2 calls
+takeuntil over l[1..1, 2] of a string: [c'x'], 2 calls
+map of take over l[1..1, 2] of a string: [c'x']
+count of drop over l[1..1, 2] of a string: 1
+first of take over l[1..1, 2] of a string: c'x'
+foreach over take over l[1..1, 2] of a string: [\"c'x'\"]
+first with a predicate over l[0..1] of a binary: 2, 2 calls
+any over l[0..1] of a binary: True
+any with a predicate over l[0..1] of a binary: True, 2 calls
+all over l[0..1] of a binary: False, 2 calls
+count over l[0..1] of a binary: 2
+count with a predicate over l[0..1] of a binary: 1, 2 calls
+take over l[0..1] of a binary: [1]
+drop over l[0..1] of a binary: [2]
+takewhile over l[0..1] of a binary: [1], 2 calls
+takeuntil over l[0..1] of a binary: [1], 2 calls
+map of take over l[0..1] of a binary: [1]
+count of drop over l[0..1] of a binary: 1
+first of take over l[0..1] of a binary: 1
+foreach over take over l[0..1] of a binary: [\"1\"]
+first with a predicate over l[1..] of a list<int>: 6, 2 calls
+any over l[1..] of a list<int>: True
+any with a predicate over l[1..] of a list<int>: True, 2 calls
+all over l[1..] of a list<int>: False, 2 calls
+count over l[1..] of a list<int>: 2
+count with a predicate over l[1..] of a list<int>: 1, 2 calls
+take over l[1..] of a list<int>: [5]
+drop over l[1..] of a list<int>: [6]
+takewhile over l[1..] of a list<int>: [5], 2 calls
+takeuntil over l[1..] of a list<int>: [5], 2 calls
+map of take over l[1..] of a list<int>: [5]
+count of drop over l[1..] of a list<int>: 1
+first of take over l[1..] of a list<int>: 5
+foreach over take over l[1..] of a list<int>: [\"5\"]
+first with a predicate over l[0] of a list<string>: c'y', 2 calls
+any over l[0] of a list<string>: True
+any with a predicate over l[0] of a list<string>: True, 2 calls
+all over l[0] of a list<string>: False, 2 calls
+count over l[0] of a list<string>: 3
+count with a predicate over l[0] of a list<string>: 2, 3 calls
+take over l[0] of a list<string>: [c'x']
+drop over l[0] of a list<string>: [c'y' c'z']
+takewhile over l[0] of a list<string>: [c'x'], 2 calls
+takeuntil over l[0] of a list<string>: [c'x'], 2 calls
+first of take over l[0] of a list<string>: c'x'
+foreach over take over l[0] of a list<string>: [\"c'x'\"]
+first with a predicate over l[7] of a list<auto>: null
+any over l[7] of a list<auto>: False
+any with a predicate over l[7] of a list<auto>: False
+all over l[7] of a list<auto>: True
+count over l[7] of a list<auto>: 0
+count with a predicate over l[7] of a list<auto>: 0
+take over l[7] of a list<auto>: null
+drop over l[7] of a list<auto>: null
+takewhile over l[7] of a list<auto>: null
+takeuntil over l[7] of a list<auto>: null
+map of take over l[7] of a list<auto>: null
+count of drop over l[7] of a list<auto>: 0
+first of take over l[7] of a list<auto>: null
+foreach over take over l[7] of a list<auto>: []
+first with a predicate over l[0] of a string: null, 1 calls
+any over l[0] of a string: True
+any with a predicate over l[0] of a string: False, 1 calls
+all over l[0] of a string: True, 1 calls
+count over l[0] of a string: 1
+count with a predicate over l[0] of a string: 0, 1 calls
+take over l[0] of a string: [c'x']
+drop over l[0] of a string: []
+takewhile over l[0] of a string: [c'x'], 1 calls
+takeuntil over l[0] of a string: [c'x'], 1 calls
+map of take over l[0] of a string: [c'x']
+count of drop over l[0] of a string: 0
+first of take over l[0] of a string: c'x'
+foreach over take over l[0] of a string: [\"c'x'\"]
+first with a predicate over l[0..0][0] of a list<auto>: c'y', 2 calls
+any over l[0..0][0] of a list<auto>: True
+any with a predicate over l[0..0][0] of a list<auto>: True, 2 calls
+all over l[0..0][0] of a list<auto>: False, 2 calls
+count over l[0..0][0] of a list<auto>: 3
+count with a predicate over l[0..0][0] of a list<auto>: 2, 3 calls
+take over l[0..0][0] of a list<auto>: [c'x']
+drop over l[0..0][0] of a list<auto>: [c'y' c'z']
+takewhile over l[0..0][0] of a list<auto>: [c'x'], 2 calls
+takeuntil over l[0..0][0] of a list<auto>: [c'x'], 2 calls
+map of take over l[0..0][0] of a list<auto>: [c'x']
+count of drop over l[0..0][0] of a list<auto>: 2
+first of take over l[0..0][0] of a list<auto>: c'x'
+foreach over take over l[0..0][0] of a list<auto>: [\"c'x'\"]
+first with a predicate over l[0..1] of a auto: c'x', 2 calls
+any over l[0..1] of a auto: True
+any with a predicate over l[0..1] of a auto: True, 2 calls
+all over l[0..1] of a auto: False, 2 calls
+count over l[0..1] of a auto: 2
+count with a predicate over l[0..1] of a auto: 1, 2 calls
+take over l[0..1] of a auto: [c'w']
+drop over l[0..1] of a auto: [c'x']
+takewhile over l[0..1] of a auto: [c'w'], 2 calls
+takeuntil over l[0..1] of a auto: [c'w'], 2 calls
+map of take over l[0..1] of a auto: [c'w']
+count of drop over l[0..1] of a auto: 1
+first of take over l[0..1] of a auto: c'w'
+foreach over take over l[0..1] of a auto: [\"c'w'\"]
+first with a predicate over l[1..1, 2] of a auto: c'y', 2 calls
+any over l[1..1, 2] of a auto: True
+any with a predicate over l[1..1, 2] of a auto: True, 2 calls
+all over l[1..1, 2] of a auto: False, 2 calls
+count over l[1..1, 2] of a auto: 2
+count with a predicate over l[1..1, 2] of a auto: 1, 2 calls
+take over l[1..1, 2] of a auto: [c'x']
+drop over l[1..1, 2] of a auto: [c'y']
+takewhile over l[1..1, 2] of a auto: [c'x'], 2 calls
+takeuntil over l[1..1, 2] of a auto: [c'x'], 2 calls
+map of take over l[1..1, 2] of a auto: [c'x']
+count of drop over l[1..1, 2] of a auto: 1
+first of take over l[1..1, 2] of a auto: c'x'
+foreach over take over l[1..1, 2] of a auto: [\"c'x'\"]
+first with a predicate over l[act(1)..act(1), 2] of a auto: c'y', 4 calls
+any over l[act(1)..act(1), 2] of a auto: True, 2 calls
+any with a predicate over l[act(1)..act(1), 2] of a auto: True, 4 calls
+all over l[act(1)..act(1), 2] of a auto: False, 4 calls
+count over l[act(1)..act(1), 2] of a auto: 2, 2 calls
+count with a predicate over l[act(1)..act(1), 2] of a auto: 1, 4 calls
+take over l[act(1)..act(1), 2] of a auto: [c'x'], 2 calls
+drop over l[act(1)..act(1), 2] of a auto: [c'y'], 2 calls
+takewhile over l[act(1)..act(1), 2] of a auto: [c'x'], 4 calls
+takeuntil over l[act(1)..act(1), 2] of a auto: [c'x'], 4 calls
+map of take over l[act(1)..act(1), 2] of a auto: [c'x'], 2 calls
+count of drop over l[act(1)..act(1), 2] of a auto: 1, 2 calls
+first of take over l[act(1)..act(1), 2] of a auto: c'x', 2 calls
+foreach over take over l[act(1)..act(1), 2] of a auto: [\"c'x'\"], 2 calls
+first with a predicate over l[act(0)..act(1)] of a auto: c'x', 4 calls
+any over l[act(0)..act(1)] of a auto: True, 2 calls
+any with a predicate over l[act(0)..act(1)] of a auto: True, 4 calls
+all over l[act(0)..act(1)] of a auto: False, 4 calls
+count over l[act(0)..act(1)] of a auto: 2, 2 calls
+count with a predicate over l[act(0)..act(1)] of a auto: 1, 4 calls
+take over l[act(0)..act(1)] of a auto: [c'w'], 2 calls
+drop over l[act(0)..act(1)] of a auto: [c'x'], 2 calls
+takewhile over l[act(0)..act(1)] of a auto: [c'w'], 4 calls
+takeuntil over l[act(0)..act(1)] of a auto: [c'w'], 4 calls
+map of take over l[act(0)..act(1)] of a auto: [c'w'], 2 calls
+count of drop over l[act(0)..act(1)] of a auto: 1, 2 calls
+first of take over l[act(0)..act(1)] of a auto: c'w', 2 calls
+foreach over take over l[act(0)..act(1)] of a auto: [\"c'w'\"], 2 calls
+first with a predicate over l[0] of a auto: null, 1 calls
+any over l[0] of a auto: True
+any with a predicate over l[0] of a auto: False, 1 calls
+all over l[0] of a auto: True, 1 calls
+count over l[0] of a auto: 1
+count with a predicate over l[0] of a auto: 0, 1 calls
+take over l[0] of a auto: [c'w']
+drop over l[0] of a auto: []
+takewhile over l[0] of a auto: [c'w'], 1 calls
+takeuntil over l[0] of a auto: [c'w'], 1 calls
+map of take over l[0] of a auto: [c'w']
+count of drop over l[0] of a auto: 0
+first of take over l[0] of a auto: c'w'
+foreach over take over l[0] of a auto: [\"c'w'\"]
+first with a predicate over l[1, 2] of a auto: c'y', 2 calls
+any over l[1, 2] of a auto: True
+any with a predicate over l[1, 2] of a auto: True, 2 calls
+all over l[1, 2] of a auto: False, 2 calls
+count over l[1, 2] of a auto: 2
+count with a predicate over l[1, 2] of a auto: 1, 2 calls
+take over l[1, 2] of a auto: [c'x']
+drop over l[1, 2] of a auto: [c'y']
+takewhile over l[1, 2] of a auto: [c'x'], 2 calls
+takeuntil over l[1, 2] of a auto: [c'x'], 2 calls
+map of take over l[1, 2] of a auto: [c'x']
+count of drop over l[1, 2] of a auto: 1
+first of take over l[1, 2] of a auto: c'x'
+foreach over take over l[1, 2] of a auto: [\"c'x'\"]
+first with a predicate over l[1, 2] of a list<auto>: 2, 2 calls
+any over l[1, 2] of a list<auto>: True
+any with a predicate over l[1, 2] of a list<auto>: True, 2 calls
+all over l[1, 2] of a list<auto>: False, 2 calls
+count over l[1, 2] of a list<auto>: 2
+count with a predicate over l[1, 2] of a list<auto>: 1, 2 calls
+take over l[1, 2] of a list<auto>: [\"xyz\"]
+drop over l[1, 2] of a list<auto>: [2]
+takewhile over l[1, 2] of a list<auto>: [\"xyz\"], 2 calls
+takeuntil over l[1, 2] of a list<auto>: [\"xyz\"], 2 calls
+map of take over l[1, 2] of a list<auto>: [\"xyz\"]
+count of drop over l[1, 2] of a list<auto>: 1
+first of take over l[1, 2] of a list<auto>: \"xyz\"
+foreach over take over l[1, 2] of a list<auto>: [\"\\\"xyz\\\"\"]
+first with a predicate over l[1..1, 2] of a auto: 2, 2 calls
+any over l[1..1, 2] of a auto: True
+any with a predicate over l[1..1, 2] of a auto: True, 2 calls
+all over l[1..1, 2] of a auto: False, 2 calls
+count over l[1..1, 2] of a auto: 2
+count with a predicate over l[1..1, 2] of a auto: 1, 2 calls
+take over l[1..1, 2] of a auto: [\"xyz\"]
+drop over l[1..1, 2] of a auto: [2]
+takewhile over l[1..1, 2] of a auto: [\"xyz\"], 2 calls
+takeuntil over l[1..1, 2] of a auto: [\"xyz\"], 2 calls
+map of take over l[1..1, 2] of a auto: [\"xyz\"]
+count of drop over l[1..1, 2] of a auto: 1
+first of take over l[1..1, 2] of a auto: \"xyz\"
+foreach over take over l[1..1, 2] of a auto: [\"\\\"xyz\\\"\"]
+";
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("streaming-operator-elements-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("StreamingOperatorElementsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/streaming-operator-elements.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/streaming-operator-elements-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

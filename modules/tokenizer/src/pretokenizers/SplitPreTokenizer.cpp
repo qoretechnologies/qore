@@ -14,6 +14,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <string_view>
 
 namespace QoreTokenizer {
 
@@ -113,13 +114,31 @@ SplitPreTokenizer::SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* 
     // falls back to the interpreter when no JIT code is present.  This is not just a speed-up:
     // PCRE2's interpreter disables its required-code-unit start-of-match optimization once the
     // remaining subject reaches 5,000,000 code units (REQ_CU_MAX * 1000 in pcre2_match.c), after
-    // which an unanchored pattern is retried at every offset -- quadratic in the text length.  The
-    // JIT has no such cutoff.  pcre2_jit_compile() modifies the pcre2_code block, so it must run
+    // which an unanchored pattern is retried at every offset -- quadratic in the text length.  With
+    // the JIT most patterns stay linear there.  pcre2_jit_compile() modifies the pcre2_code block, so it must run
     // here, before the pretokenizer is visible to other threads.  No JIT code is made when PCRE2 JIT is disabled
     // for the process (automatically under any Valgrind tool, or explicitly with QORE_PCRE2_NO_JIT=1; set
     // QORE_PCRE2_NO_JIT=0 to force JIT on under Valgrind); the interpreter is then used, with the cost above on very
     // large texts.
-    if (qore_pcre2_jit_enabled()) {
+    // Also skip JIT for patterns with backtracking control verbs, with which the JIT gives wrong results before PCRE2
+    // 10.50 and takes quadratic time on texts over 500,000 bytes from 10.50 on (qore#9660); such patterns then use
+    // PCRE2's interpreter and share the large-text (>= 5,000,000 bytes) cost noted above.
+    // Keep in sync with pattern_has_backtracking_control_verb() in lib/QoreRegexBase.cpp.
+    auto has_control_verb = [](const std::string& s) -> bool {
+        size_t pos = 0;
+        while ((pos = s.find("(*", pos)) != std::string::npos) {
+            pos += 2;
+            std::string_view rest(s.data() + pos, s.size() - pos);
+            if (rest.starts_with("SKIP") || rest.starts_with("PRUNE") || rest.starts_with("COMMIT")
+                    || rest.starts_with("THEN") || rest.starts_with("ACCEPT") || rest.starts_with("FAIL")
+                    || rest.starts_with("MARK") || rest.starts_with(":")
+                    || rest.starts_with("F)") || rest.starts_with("F:")) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (qore_pcre2_jit_enabled() && !has_control_verb(pat)) {
         pcre2_jit_compile(re, PCRE2_JIT_COMPLETE);
     }
 

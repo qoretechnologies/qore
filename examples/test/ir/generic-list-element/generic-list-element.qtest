@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class GenericListElementTest
+
+#! qore#9861: the assignment of an element of a local list<T> with no value creates a list of the type argument
+/** In the ir, jit and tiered modes, the list had the element type T itself, which no value has, so that the assignment raised
+    RUNTIME-TYPE-ERROR for a value of the right type, and the error for a value of another type named T. The whole output
+    of the program must be that of the AST interpreter in every execution mode.
+*/
+class GenericListElementTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! lines that the output must have, and the start of the error for a value of another type
+        const Lines = (
+            "int large, no value, first, each: [integer 1766550000000000]",
+            "Cls, no value, first, return: [[Cls 1], string \"list<object<Cls>>\"]",
+            "union<int, string>, no value, first, return: [[integer 7], string \"list<union<int, string>>\"]",
+        );
+        const WrongLine = "int, no value, wrong, return: RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type "
+            "'string' instead";
+
+        #! the lines of the program with the compiled module, each printed three times, and the start of its error line
+        const ModuleLines = (
+            'function: [[1766550000000000], "list<int>", [2], "list<int>"]',
+            'method: ["list<string>", [["a"], "list<string>"]]',
+            'static method: [[1.5], "list<float>"]',
+        );
+        const ModuleWrongLine = "function, wrong: RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' "
+            "instead";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter for the program of the current case
+        string expected;
+    }
+
+    constructor() : QUnit::Test("elements of a local list with a type parameter", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        addTestCase("every execution mode", \programTest());
+        addTestCase("a compiled module", \moduleTest());
+        set_return_value(main());
+    }
+
+    programTest() {
+        string script = get_script_dir() + "/generic-list-element.q";
+        expected = run(script, "ast");
+        list<string> expected_lines = expected.split("\n");
+        foreach string line in (Lines) {
+            assertTrue(inlist(line, expected_lines), "the AST interpreter prints: " + line);
+        }
+        assertEq(1, (select expected_lines, $1.equalPartial(WrongLine)).size(), "a value of another type is refused");
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode), mode);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+        aotTest(script);
+    }
+
+    #! the native code of a compiled module, which runs in every execution mode, also in the ast mode
+    moduleTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("generic-list-element-mod-");
+        string src = get_script_dir() + "/GenericListElementMod.qm";
+        string qmod = dir.path + "/GenericListElementMod.qmod";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -m -o %s %s", env, qcc_bin,
+            qmod, src));
+        assertTrue(is_file(qmod), "qcc -m compiles the module: " + r.out);
+        string script = get_script_dir() + "/generic-list-element-module.q";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=%s %s", env, dir.path, qore_bin,
+                mode, script), NOTHING, DefaultEnv);
+            list<string> lines = r.out.split("\n");
+            foreach string line in (ModuleLines) {
+                assertEq(3, (select lines, $1 == line).size(), sprintf("module, %s: %s", mode, line));
+            }
+            assertEq(3, (select lines, $1.equalPartial(ModuleWrongLine)).size(), sprintf("module, %s: %s", mode,
+                ModuleWrongLine));
+        }
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("generic-list-element-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
+    }
+
+    private string run(string script, string mode) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, DefaultEnv).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

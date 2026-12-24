@@ -151,6 +151,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(sorted(sizes, reverse=True), sizes)
         self.assertEqual(max(int(line.split("\t")[0]) for line in lines), sizes[0])
 
+    def test_parallel_release_needs_verified_headroom(self):
+        for limit in (None, 16 * GIB, 24 * GIB - 1, 24 * GIB, 32 * GIB):
+            with self.subTest(limit=limit), mock.patch.object(ccm, "cgroup_values", return_value=(0, limit)):
+                self.assertEqual(0 if limit and limit >= 24 * GIB else 1, ccm.main(["parallel-release"]))
+
     def test_unknown_cgroup(self):
         self.log.write_text(f"{5 * GIB}\t60.00\tbuild/lib/libqore.cpp.o\n")
         mem = self.report((None, None))
@@ -291,6 +296,25 @@ class CheckTest(unittest.TestCase):
 
 
 class CiConfigTest(unittest.TestCase):
+    def test_only_alpine_arm64_requests_parallel_release(self):
+        jobs = re.split(r"(?m)^(?=[a-zA-Z.][^ \n]*:$)", CI.read_text())
+        enabled = [job.splitlines()[0] for job in jobs if 'QORE_CI_PARALLEL_RELEASE: "1"' in job]
+        self.assertEqual(["build-alpine-arm64:"], enabled)
+        script = BUILD_SH.read_text()
+        self.assertIn('"${COMPILE_MEMORY_TOOL}" parallel-release', script)
+        self.assertIn('-DSINGLE_COMPILATION_UNIT_SPLIT_PARALLEL=', script)
+
+    def test_build_sh_serial_fallback(self):
+        text = BUILD_SH.read_text()
+        decision = text[text.index("parallel_release=OFF"):text.index("cmake .. -DCMAKE_BUILD_TYPE")]
+        for flag, config, status, expected in (("1", "Release", 0, "ON"), ("1", "Release", 1, "OFF"),
+                                               ("0", "Release", 0, "OFF"), ("1", "Debug", 0, "OFF")):
+            with self.subTest(flag=flag, config=config, status=status):
+                code = ('set -e\npython3() { return ' + str(status) + '; }\n' + decision
+                        + '\necho "$parallel_release"')
+                env = dict(os.environ, QORE_CI_PARALLEL_RELEASE=flag, CMAKE_BUILD_TYPE=config)
+                self.assertEqual(expected, subprocess.check_output(["sh", "-c", code], env=env, text=True).strip())
+
     def test_build_sh_uses_the_launcher(self):
         text = BUILD_SH.read_text()
         self.assertIn('COMPILE_MEMORY_TOOL="${QORE_SRC_DIR}/test/docker_test/ci-compile-memory.py"', text)

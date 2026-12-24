@@ -47,13 +47,15 @@ fi
 
 # the tests take the build's tools from these variables (a qpp in the PATH would be the image's)
 cd ${QORE_SRC_DIR}
-# Local runs discover all runner tests, including allocations. CI runs allocations alongside the CMake checks.
+# Local runs discover all runner tests, including allocations. CI assigns allocations to one job per image.
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 set -- "${QORE_CI_CMAKE_SUITE:-all}"
 if [ "$1" = all ]; then
     set -- cmake runner
 elif [ "$1" = cmake-allocations ]; then
     set -- cmake call-allocations
+elif [ "$1" = runner-allocations ]; then
+    set -- runner-parallel call-allocations
 fi
 for suite do
     case "$suite" in

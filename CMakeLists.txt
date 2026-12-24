@@ -91,6 +91,10 @@ if (SINGLE_COMPILATION_UNIT_SPLIT AND (NOT SINGLE_COMPILATION_UNIT OR SINGLE_COM
     set(SINGLE_COMPILATION_UNIT_SPLIT OFF)
 endif ()
 
+option(SINGLE_COMPILATION_UNIT_SPLIT_PARALLEL
+       "Allow both split Release units to compile together on a high-memory builder"
+       OFF)
+
 option(QORE_COMPILE_RACE_GUARD
        "Compile libqore through tools/compile-race-guard.py, so that a source edited while its object compiles (minutes for a single compilation unit) is compiled again by the next build (see design/compile-race-guard.md)"
        ON)
@@ -2897,7 +2901,7 @@ if (SINGLE_COMPILATION_UNIT)
         set_source_files_properties(${_scu_file} PROPERTIES OBJECT_DEPENDS "${_scu_object_deps}")
     endforeach ()
     if (SINGLE_COMPILATION_UNIT_SPLIT)
-        # Serialize just these large objects, including the Debug-only unit (qore#7780, #9850).
+        # Keep the large objects serialized by default, including the Debug-only unit (qore#7780, #9850).
         qore_scu_compile_after(libqore ${LIBQORE_SCU_SRC})
     endif ()
 

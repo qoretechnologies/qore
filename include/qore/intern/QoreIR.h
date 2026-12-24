@@ -1047,7 +1047,8 @@ enum class QoreIROpcode : uint16_t {
     //! evaluates every selector first and iterates the result as a single value, and for any other sequence it
     //! evaluates no selector and iterates nothing.  The lowering evaluates each selector in the loop when
     //! IteratorNextSelectors has no value and SelectorIteratorPending asks for it, and gives it to the iterator with
-    //! SelectorIteratorFeed (qore#5675).
+    //! SelectorIteratorFeed (qore#5675).  With QoreIRListSelectorFlag::Elements, the source of a streaming operator, the
+    //! elements of that single value are iterated (qore#9904).
     //!
     //! With QoreIRListSelectorFlag::Segment, native code iterates the list with the selector-segment loop: the
     //! iterator only keeps the sequence, SelectorIteratorFeed computes the first index, the number of indices and the
@@ -1105,7 +1106,8 @@ enum class QoreIROpcode : uint16_t {
     //!
     //! A QoreIRIteratorCreateInstruction whose iterable is the evaluated operand of the operator: the hash or object
     //! of keys, or the sequence of a slice or of a list of indices.  operands[0] = the QoreIRIteratorSourceKind
-    //! (native int); operands[1] = the QoreIRListSelectorFlag flags (native int: StringIndexChar, NegativeOffsets);
+    //! (native int); operands[1] = the QoreIRListSelectorFlag flags (native int: StringIndexChar, NegativeOffsets, and
+    //! Elements for the source of a streaming operator, which iterates the elements of a single value, qore#9904);
     //! operands[2] and operands[3] = the start and the end of a slice, or the list of indices and NOTHING.  The
     //! iterator is the one that the AST interpreter's ForEachStatement gets from the operator, and it keeps what the
     //! AST's keeps: the hash, or a list or binary sequence, for the whole loop, while the other temporaries of the
@@ -1393,6 +1395,9 @@ enum class QoreIRListSelectorFlag : int64_t {
     //! the sequence is a list whose values hold no reference (int, float or bool values); IteratorCreateSelectors
     //! only: native code iterates it with the selector-segment loop (qore#5711)
     Segment = 1 << 5,
+    //! the source is that of a streaming operator, which processes the elements of a single value that is selected (a
+    //! part of a string, for one); IteratorCreateSelectors and IteratorCreateSource only (qore#9904)
+    Elements = 1 << 6,
 };
 
 //! The operator of QoreIROpcode::IteratorCreateSource (operands[0])

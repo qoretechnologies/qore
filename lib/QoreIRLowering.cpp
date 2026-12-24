@@ -345,14 +345,51 @@ static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
     return val.getTypeInfo();
 }
 
-//! Returns true if a value of the type is an object of a class that is an AbstractIterator
+//! Returns true if a value of the type is a list, an object of an AbstractIterator class, or no value
 /** A functional operator (map, select, map-select) iterates a list or an AbstractIterator object and gives any other
     value as a single value, as the AST interpreter does (QoreMapOperatorNode::parseInitImpl()); an object of another
-    class is a single value
+    class is a single value.  Every type that a union gives counts: a source of type union<list<int>, int> can be a
+    single value (qore#9871), which QoreIROpcode::IsCollectionType finds out when the code runs.
+
+    Only the first type decides for a type that names a buffer, or that has a type parameter or a wildcard, which can be
+    a buffer: with a list first, such a source, or a slice of it, is iterated, whether it is a list or a buffer
 */
-static bool qore_ir_type_is_iterator_class(const QoreTypeInfo* ti) {
-    const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(ti);
-    return qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
+static bool qore_ir_type_is_collection(const QoreTypeInfo* ti) {
+    if (!QoreTypeInfo::hasType(ti)) {
+        return false;
+    }
+    auto is_iterator = [](const QoreClass* qc) {
+        return qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
+    };
+    bool can_be_buffer = false;
+    bool can_be_single = false;
+    for (const QoreReturnSpec& ret : ti->return_vec) {
+        switch (ret.spec.getTypeSpec()) {
+            case QTS_TYPEPARAM:
+            case QTS_WILDCARD:
+            case QTS_INITIALIZER_FILTER:
+                can_be_buffer = true;
+                continue;
+            default:
+                break;
+        }
+        switch (ret.spec.getType()) {
+            case NT_LIST:
+            case NT_NOTHING:
+                break;
+            case NT_BUFFER:
+                can_be_buffer = true;
+                break;
+            case NT_OBJECT:
+                can_be_single = can_be_single || !is_iterator(ret.spec.getClass());
+                break;
+            default:
+                can_be_single = true;
+                break;
+        }
+    }
+    return can_be_buffer ? QoreTypeInfo::isListType(ti) || is_iterator(QoreTypeInfo::getUniqueReturnClass(ti))
+        : !can_be_single;
 }
 
 static bool qore_expr_is_call(const AbstractQoreNode* node) {
@@ -14646,30 +14683,38 @@ QoreIRValue QoreIRLowering::lowerSquareBrackets(const QoreValue& expr, std::stri
     return lowerExprOpOrInvoke(QoreIROpcode::ListIndexDynamic, expr, operands, op->loc, error);
 }
 
-bool QoreIRLowering::listSelectorSeqAlwaysApplies(const QoreValue& expr) const {
-    // a local variable of the function, definitely assigned where it is read, whose declared type is a list, a
-    // string or a binary object; a local variable that other code can reach (a closure-bound or top-level local, or
-    // one passed by reference) can be deleted by it, and getAnalysis() then reports it as not definitely assigned.
-    // A variable of such a type is without a value only before it is assigned and after it is the operand of delete
-    // or remove; the definite-assignment state is from a single forward pass of the parse, which does not see a
-    // delete or remove later in a loop body that leaves the variable without a value in the next iteration, so a
-    // variable that is ever deleted or removed does not qualify (qore#5665).  This step relies on the proof: it
-    // evaluates the selectors before it applies them to the sequence.  The other uses of the definite-assignment
-    // state (in-place append and push, compound assignment, the hoisted size) check the value at run time and fall
-    // back for no value, so they keep using it for a variable that is deleted elsewhere
-    // (examples/test/qore/security/sandbox-limits.qtest)
+bool QoreIRLowering::localAlwaysHasValue(const QoreValue& expr) const {
     const VarRefNode* var = dynamic_cast<const VarRefNode*>(expr.getInternalNode());
     if (!var || var->getType() != VT_LOCAL || !var->ref.id || var->ref.id->everDeleted()) {
         return false;
     }
-    QoreParseAnalysis analysis;
-    if (!getAnalysis(expr, analysis) || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
-        return false;
-    }
+    // operators that change a variable without a value and leave it without one (trim, chomp, =~ s///, pop, -= ...) set
+    // the state "definitely assigned" too, so only a parameter or a variable declared with an initial value qualifies
+    // (qore#9903)
     const QoreTypeInfo* type = var->ref.id->getTypeInfo();
-    if (QoreTypeInfo::parseReturns(type, NT_NOTHING) != QTI_NOT_EQUAL) {
+    QoreParseAnalysis analysis;
+    return var->ref.id->hasInitialValue() && !QoreTypeInfo::isReference(type)
+        && QoreTypeInfo::parseReturns(type, NT_NOTHING) == QTI_NOT_EQUAL
+        && getAnalysis(expr, analysis) && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
+}
+
+bool QoreIRLowering::listSelectorSeqAlwaysApplies(const QoreValue& expr) const {
+    // a parameter or a local variable of the function declared with an initial value, definitely assigned where it is
+    // read, whose declared type is a list, a string or a binary object; a local variable that other code can reach (a
+    // closure-bound or top-level local, or one passed by reference) can be deleted by it, and getAnalysis() then
+    // reports it as not definitely assigned.
+    // A variable of such a type is without a value only before it is assigned and after it is the operand of delete
+    // or remove; the definite-assignment state is from a single forward pass of the parse, which does not see a
+    // delete or remove later in a loop body that leaves the variable without a value in the next iteration, so a
+    // variable that is ever deleted or removed does not qualify (qore#5665; see localAlwaysHasValue()).  This step
+    // relies on the proof: it evaluates the selectors before it applies them to the sequence.  The other uses of the
+    // definite-assignment state (in-place append and push, compound assignment, the hoisted size) check the value at
+    // run time and fall back for no value, so they keep using it for a variable that is deleted elsewhere
+    // (examples/test/qore/security/sandbox-limits.qtest)
+    if (!localAlwaysHasValue(expr)) {
         return false;
     }
+    const QoreTypeInfo* type = static_cast<const VarRefNode*>(expr.getInternalNode())->ref.id->getTypeInfo();
     // a complex list type (list<int>) is not identical to the plain list type, so it is checked by its kind
     return QoreTypeInfo::isListType(type)
         || QoreTypeInfo::parseReturns(type, NT_STRING) == QTI_IDENT
@@ -15200,6 +15245,9 @@ QoreIRValue QoreIRLowering::lowerSourceIterator(const QoreValue& expr, const Laz
             return QoreIRValue();
         }
         int64_t flags = selectorIteratorFlags(src);
+        if (iterate) {
+            flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Elements);
+        }
         if (useSelectorSegmentLoop(src)) {
             flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Segment);
         }
@@ -23242,7 +23290,8 @@ QoreIRValue QoreIRLowering::lowerFoldlImpl(const QoreValue& expr, std::string& e
                 foldl->getRight().getInternalNode());
             if (inner_map) {
                 const QoreTypeInfo* source_type = getExprTypeInfo(inner_map->getRight());
-                bool exact_list_source = source_type && QoreTypeInfo::isListType(source_type);
+                bool exact_list_source = QoreTypeInfo::isListType(source_type)
+                    && qore_ir_type_is_collection(source_type);
                 const QoreTypeInfo* fold_type = nullptr;
                 const QoreTypeInfo* list_type = qore_ir_fold_source_type(foldl->getRight());
                 QoreIROpcode fold_opcode = analyzeFoldPattern(
@@ -24790,9 +24839,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     // If the source type is unknown (for example an auto-typed local), runtime
     // scalar inputs must preserve AST semantics: map returns the mapped scalar,
     // not a single-element list. Lists and iterator objects still return lists.
-    bool is_known_collection = list_type
-        && (QoreTypeInfo::isListType(list_type)
-            || qore_ir_type_is_iterator_class(list_type));
+    bool is_known_collection = qore_ir_type_is_collection(list_type);
     bool needs_runtime_unwrap_check = need_result && !is_known_collection;
 
     QoreIRValue is_collection_val;
@@ -25361,9 +25408,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Check at compile time if we know whether the input is a collection (list/object)
     // or a scalar.  For unknown (auto) types, we need a runtime check.
-    bool is_known_collection = list_type
-        && (QoreTypeInfo::isListType(list_type)
-            || qore_ir_type_is_iterator_class(list_type));
+    bool is_known_collection = qore_ir_type_is_collection(list_type);
     bool needs_runtime_unwrap_check = !is_known_collection;
 
     // For runtime unwrap check: determine if input is a collection before creating
@@ -26642,9 +26687,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     // Match AST semantics for scalar sources with unknown static type: a
     // map-select over a scalar returns the mapped scalar when selected, or
     // NOTHING when filtered out. Collections still return lists.
-    bool is_known_collection = list_type
-        && (QoreTypeInfo::isListType(list_type)
-            || qore_ir_type_is_iterator_class(list_type));
+    bool is_known_collection = qore_ir_type_is_collection(list_type);
     bool needs_runtime_unwrap_check = need_result && !is_known_collection;
 
     QoreIRValue is_collection_val;
@@ -28145,9 +28188,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     if (selector_source) {
         base_source_type = getExprTypeInfo(selector_source.op->getLeft());
     }
-    bool base_source_known_collection = base_source_type
-        && (QoreTypeInfo::isListType(base_source_type)
-            || qore_ir_type_is_iterator_class(base_source_type));
+    bool base_source_known_collection = qore_ir_type_is_collection(base_source_type);
     bool functional_stages_only = true;
     for (size_t i = 0; i < stages.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "typed pipeline sink analysis")) {
@@ -28169,9 +28210,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     bool use_typed_list_sink = build_result_list && functional_stages_only
         && QoreTypeInfo::getUniqueReturnComplexList(base_source_type)
         && (result_is_int || result_is_float);
+    // take, drop, takewhile and takeuntil give a list, also in a chain that begins with a map or select over a single value
+    // (qore#9904)
     bool needs_runtime_unwrap_check = root.kind == LazyPipelineRoot::List
         && need_result
-        && !source_uses_iterate
+        && functional_stages_only
         && !base_source_known_collection;
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
@@ -28180,6 +28223,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     QoreIRIteratorCreateInstruction* iter_inst;
     if (selector_source) {
         int64_t flags = selectorIteratorFlags(selector_source);
+        // a streaming operator that uses the source itself processes the elements of a selected value (qore#9904)
+        if (source_uses_iterate || (root_streaming && stages.empty())) {
+            flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Elements);
+        }
         if (useSelectorSegmentLoop(selector_source)) {
             flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Segment);
         }
@@ -29827,10 +29874,14 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     getLazySelectorSource(base_source, selector_source);
     // keys, a slice or a list of indices is iterated with the AST interpreter's iterator of the operator, which keeps
     // the hash or the sequence (qore#5770); the source then has no value of its own.  A streaming operator iterates
-    // such a source with its iterator too (QoreStreamingOperatorNode), not with the semantics of iterate
+    // such a source with its iterator too (QoreStreamingOperatorNode), but processes the elements of a selected value
+    // (qore#9904)
     ForeachSourceOperator source_op;
     if (!selector_source) {
         getForeachSource(base_source, source_op);
+        if (source_op && source_uses_iterate) {
+            source_op.flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Elements);
+        }
     }
     QoreIRValue source;
     QoreIRValue iter_val = source_op

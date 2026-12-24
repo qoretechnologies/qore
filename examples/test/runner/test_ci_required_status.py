@@ -65,8 +65,6 @@ def split_flow(items):
 def cmake_suites(blocks, job):
     """The matrix values in dispatch order."""
     block = blocks[job]
-    if "  parallel:" not in block and "  extends: .cmake-test-suites" in block:
-        block = blocks[".cmake-test-suites"]
     match = re.search(r"parallel:\s+matrix:\s+- QORE_CI_CMAKE_SUITE: \[([^\]]+)\]", block)
     return split_flow(match.group(1)) if match else []
 
@@ -169,8 +167,9 @@ class CiRequiredStatusConfigTest(unittest.TestCase):
             with self.subTest(job=job):
                 block = self.blocks[job]
                 self.assertIn("  timeout: 30 minutes\n", block)
-                self.assertCountEqual(["runner-parallel", "cmake-allocations"],
-                                      cmake_suites(self.blocks, job))
+                expected = (["runner-allocations", "cmake"] if job == "test-cmake-ubuntu-amd64"
+                            else ["runner-parallel", "cmake-allocations"])
+                self.assertCountEqual(expected, cmake_suites(self.blocks, job))
 
     def test_pipeline_passed_needs_every_job(self):
         self.assertIn(PASSED, self.jobs)

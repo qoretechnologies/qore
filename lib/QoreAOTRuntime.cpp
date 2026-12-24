@@ -12381,7 +12381,7 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
             // the module's init closure raised an exception: the module stays registered but cannot be used, as a
             // source module whose initialization failed (qore#6217); it is a hard error, so its initialization is not
             // retried, which would run the closure again
-            QMM.setModuleInitFailed(mod_name.c_str());
+            QMM.setModuleInitFailed(mod_name.c_str(), xsink);
             {
                 AutoLocker aot_state_al(get_aot_module_state_lock());
                 auto it = aot_module_map.find(mod_name);

@@ -126,6 +126,11 @@ protected:
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
+    //! A selected value is the result of the operator; see FunctionalOperator::singleIsResult()
+    DLLLOCAL virtual bool singleIsResult() const {
+        return true;
+    }
+
     DLLLOCAL static int doString(SimpleRefHolder<QoreStringNode>& ret, const QoreValue l, const QoreValue r,
             bool list_ok, bool string_index_char, bool negative_offsets, ExceptionSink* xsink);
     DLLLOCAL static int doBinary(SimpleRefHolder<BinaryNode>& ret, const QoreValue l, const QoreValue r, bool list_ok,

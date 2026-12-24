@@ -624,7 +624,8 @@ public:
     //! QoreIROpcode::IteratorCreateSource
     /** @param operand the evaluated operand: the operand of keys, or the sequence
         @param kind the operator
-        @param flags the QoreIRListSelectorFlag flags of a list of indices (StringIndexChar, NegativeOffsets)
+        @param flags the QoreIRListSelectorFlag flags: of a list of indices (StringIndexChar, NegativeOffsets), and
+        Elements for the source of a streaming operator
         @param first the start of a slice, or the list of indices; invalid for keys
         @param second the end of a slice; invalid otherwise
     */
@@ -632,7 +633,7 @@ public:
         int64_t flags, QoreIRValue first, QoreIRValue second, const QoreProgramLocation* loc = nullptr);
     //! Creates the iterator of a list of selectors with ranges; see QoreIROpcode::IteratorCreateSelectors
     /** @param seq the sequence
-        @param flags the QoreIRListSelectorFlag flags (StringIndexChar)
+        @param flags the QoreIRListSelectorFlag flags (StringIndexChar, NegativeOffsets, Segment, Elements)
     */
     QoreIRIteratorCreateInstruction* createIteratorCreateSelectors(QoreIRValue seq, int64_t flags, int64_t count,
         const QoreProgramLocation* loc = nullptr);

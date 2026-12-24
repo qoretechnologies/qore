@@ -18,6 +18,8 @@ class RegexSplitParityTest inherits QUnit::Test {
         addTestCase("backtracking verb and recursion-loop parity between short and long splitRegex",
             \backtrackingVerbAndRecursionParity());
         addTestCase("anchored verbs, captures, substitutions, and embedded NUL", \anchoredVerbsAndSemantics());
+        addTestCase("large subject linear scan with backtracking control verbs (#9660)",
+            \largeSubjectControlVerbLinearScan());
         addTestCase("lazy and eager split agree across patterns and options", \corpus());
         set_return_value(main());
     }
@@ -162,8 +164,10 @@ class RegexSplitParityTest inherits QUnit::Test {
                 "limit == 1 splitRegex skips upfront JIT");
             assertEq(0, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False, 1); }),
                 "limit == 1 splitRegex with (*SKIP skips upfront JIT");
-            assertEq(expect_jit, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False); }),
-                "short unanchored (*SKIP splitRegex compiles JIT upfront (B1)");
+            # Backtracking control verbs stay on the interpreter with every PCRE2 version (qore#9660).
+            # Non-control-verb (*...) options like (*LIMIT_DEPTH=1) always compile JIT upfront when JIT is enabled.
+            assertEq(0, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False); }),
+                "short unanchored (*SKIP splitRegex compiles no JIT (B1, #9660)");
             assertEq(expect_jit, jit_delta(sub () { strmul("a", 256).splitRegex("a", RE_Anchored, False); }),
                 "long anchored splitRegex (256 bytes) compiles JIT upfront");
             assertEq(expect_jit, jit_delta(sub () { strmul("abc12345", 128).splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
@@ -197,7 +201,8 @@ class RegexSplitParityTest inherits QUnit::Test {
             assertEq(want_jit, iter_engine, "ordinary anchored StringRegexSplitIterator");
         }
 
-        # Other backtracking verbs without (*SKIP keep JIT under RE_Anchored.
+        # Backtracking control verbs stay on the interpreter with every PCRE2 version (qore#9660): the JIT gives wrong
+        # results before PCRE2 10.50 (PCRE2 #1039/#1050) and takes quadratic time on large subjects from 10.50 on.
         foreach hash<auto> row in ((
             {"name": "PRUNE", "pat": "(?:a(*PRUNE)(*FAIL)|a)"},
             {"name": "PRUNE:A", "pat": "(?:a(*PRUNE:A)(*FAIL)|a)"},
@@ -207,13 +212,23 @@ class RegexSplitParityTest inherits QUnit::Test {
             {"name": "MARK", "pat": "(?:(*MARK:M)a)"},
             {"name": "F", "pat": "(?:a(*F)|a)"},
         )) {
-            assertEq(want_jit, regexEngine(row.pat, RE_Anchored), "anchored Regex " + row.name);
-            assertEq(want_jit, substEngine(row.pat, RE_Anchored), "anchored RegexSubst " + row.name);
+            assertEq("interpreter", regexEngine(row.pat, RE_Anchored), "anchored Regex " + row.name);
+            assertEq("interpreter", substEngine(row.pat, RE_Anchored), "anchored RegexSubst " + row.name);
         }
 
-        # Unanchored (*SKIP patterns keep JIT.
-        assertEq(want_jit, regexEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP Regex");
-        assertEq(want_jit, substEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP RegexSubst");
+        # Unanchored (*SKIP patterns use the interpreter as those with the other control verbs.
+        assertEq("interpreter", regexEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP Regex");
+        assertEq("interpreter", substEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP RegexSubst");
+
+        # Non-backtracking (*...) constructs keep JIT on every PCRE2 version when JIT is enabled (qore#9660).
+        foreach hash<auto> row in ((
+            {"name": "UTF", "pat": "(*UTF)a"},
+            {"name": "CRLF", "pat": "(*CRLF)a"},
+            {"name": "atomic", "pat": "(*atomic:a+)b", "subj": "ab"},
+        )) {
+            assertEq(want_jit, regexEngine(row.pat, 0, row.subj ?? "a"), "non-verb (*...) Regex " + row.name);
+            assertEq(want_jit, substEngine(row.pat, 0, row.subj ?? "a"), "non-verb (*...) RegexSubst " + row.name);
+        }
 
         # Anchored patterns containing (*SKIP (unnamed, named, empty-name, conservative literal/comment/class)
         # always fall back to the PCRE2 interpreter.
@@ -344,33 +359,48 @@ class RegexSplitParityTest inherits QUnit::Test {
     #! Verifies that short one-shot splitRegex() agrees with StringRegexSplitIterator, regex(), and >= 256-byte
     #! subjects for backtracking control verbs (B1) and recursion-loop error codes (L1) (qore#9534).
     backtrackingVerbAndRecursionParity() {
-        # Exact B1 reproducer: "abc".splitRegex("a*(*SKIP)(*FAIL)|b") must match iterator and 256+ byte subjects.
+        # Exact #9660 / B1 reproducer: "abc".splitRegex("a*(*SKIP)(*FAIL)|b") must ALWAYS give the correct
+        # (interpreter) result ("abc",), never ("a", "c"), across all regex APIs on every PCRE2
+        # version (qore#9660).
         {
             string pat = "a*(*SKIP)(*FAIL)|b";
-            # Which result is right depends on the engine, not only on whether JIT is active: the interpreter, and the
-            # JIT of PCRE2 10.50 and later, find no match (`a*` reaches (*SKIP) at every start position, and
-            # backtracking onto it fails the attempt before the `|b` alternative is tried), while the JIT of earlier
-            # versions matches "b" (PCRE2 10.50 ChangeLog item 50, #1039/#1050).  A Regex object compiles its pattern
-            # with JIT up front, so its result is the one every split path must agree with.
-            bool engine_matches_b = (new Regex(pat)).match("abc");
-            if (regexEngine(pat, 0, "abc") != "jit") {
-                # without JIT the result is the same with every PCRE2 version
-                assertFalse(engine_matches_b, "B1 interpreter finds no match");
-            }
-            list<string> want_short = engine_matches_b ? ("a", "c") : ("abc",);
-            assertEq(want_short, "abc".splitRegex(pat, False), "B1 3-arg splitRegex on short subject");
-            assertEq(want_short, "abc".splitRegex(pat, 0, False), "B1 4-arg splitRegex on short subject");
-            assertEq(want_short, collect("abc".splitLinesRegex(pat, 0)), "B1 iterator on short subject");
+            assertFalse((new Regex(pat)).match("abc"), "#9660 Regex::match finds no match");
+            assertFalse(regex("abc", pat), "#9660 regex() finds no match");
+            assertEq(NOTHING, regex_extract("abc", "a*(*SKIP)(*FAIL)|(b)"), "#9660 regex_extract() finds no match");
+            assertEq("abc", regex_subst("abc", pat, "X"), "#9660 regex_subst() does not replace b");
+            assertEq(("abc",), "abc".splitRegex(pat, False), "#9660 3-arg splitRegex on short subject");
+            assertEq(("abc",), "abc".splitRegex(pat, 0, False), "#9660 4-arg splitRegex on short subject");
+            assertEq(("abc",), collect("abc".splitLinesRegex(pat, 0)), "#9660 iterator on short subject");
             string padded = strmul("x", 260) + "abc";
-            list<string> want_long = engine_matches_b ? (strmul("x", 260) + "a", "c") : (padded,);
-            assertEq(want_long, padded.splitRegex(pat, False), "B1 3-arg splitRegex on long subject");
-            assertEq(want_long, collect(padded.splitLinesRegex(pat, 0)), "B1 iterator on long subject");
+            assertEq((padded,), padded.splitRegex(pat, False), "#9660 3-arg splitRegex on long subject");
+            assertEq((padded,), collect(padded.splitLinesRegex(pat, 0)), "#9660 iterator on long subject");
             # Non-UTF-8 pattern encodings (UTF-16, ISO-8859-1) must still detect (* after UTF-8 conversion.
             string pat_utf16 = convert_encoding(pat, "UTF-16");
             string pat_latin1 = convert_encoding(pat, "ISO-8859-1");
-            assertEq(want_short, "abc".splitRegex(pat_utf16, False), "B1 UTF-16 pattern encoding");
-            assertEq(want_short, "abc".splitRegex(pat_latin1, False), "B1 ISO-8859-1 pattern encoding");
+            assertEq(("abc",), "abc".splitRegex(pat_utf16, False), "#9660 UTF-16 pattern encoding");
+            assertEq(("abc",), "abc".splitRegex(pat_latin1, False), "#9660 ISO-8859-1 pattern encoding");
         }
+        # Additional backtracking control verbs affected by PCRE2 < 10.50 JIT single-char optimization (#9660):
+        # (*PRUNE)/(*COMMIT)/(*SKIP) prevent matching "b" on "abc" across regex(), regex_extract(), regex_subst(),
+        # splitRegex(), and iterator; (*THEN) advances to the |b alternation branch and matches "b".
+        foreach string pat in ((
+            "a*(*PRUNE)(*FAIL)|b",
+            "a*(*PRUNE)(*F)|b",
+            "a*(*COMMIT)(*FAIL)|b",
+            "a*+(*SKIP)x|b",
+        )) {
+            assertFalse(regex("abc", pat), "#9660 regex() " + pat);
+            assertEq(NOTHING, regex_extract("abc", pat + "()"), "#9660 regex_extract() " + pat);
+            assertEq("abc", regex_subst("abc", pat, "X"), "#9660 regex_subst() " + pat);
+            assertEq(("abc",), "abc".splitRegex(pat, False), "#9660 splitRegex() " + pat);
+            assertEq(("abc",), collect("abc".splitLinesRegex(pat, 0)), "#9660 splitLinesRegex() " + pat);
+        }
+        assertTrue(regex("abc", "a*(*THEN)(*FAIL)|b"), "#9660 regex() (*THEN) advances to |b");
+        assertEq(("a", "c"), "abc".splitRegex("a*(*THEN)(*FAIL)|b", False), "#9660 splitRegex() (*THEN)");
+
+        # Documented behaviour change (#9660): control-verb patterns run on PCRE2's interpreter, which enforces
+        # (*LIMIT_DEPTH=1) (raising REGEX-ERROR), whereas JIT ignores depth limits.
+        assertThrows("REGEX-ERROR", sub () { regex("a", "(*LIMIT_DEPTH=1)(?:a(*PRUNE)(*FAIL)|a)"); });
 
         # Backtracking control verb family across short and >= 256-byte subjects.
         string pad260 = strmul("x", 260);
@@ -473,6 +503,25 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertEq(("ä",), regex_extract("äaβ", "(ä(*ACCEPT)x|a)", RE_Anchored));
         assertTrue((new Regex("", RE_Anchored)).match("abc"));
         assertTrue((new Regex("", RE_Anchored)).match(""));
+    }
+
+    #! Verifies that patterns with backtracking control verbs take linear time on large subjects
+    /** They are compiled for the interpreter with PCRE2_USE_OFFSET_LIMIT for subjects >= 5,000,000 bytes (qore#8508);
+        the JIT of PCRE2 10.50 takes quadratic time from 500,000 bytes on (qore#9660).
+    */
+    largeSubjectControlVerbLinearScan() {
+        string subject = "@" + strmul("a", 5100000);
+        int max_us = 10000000;
+        foreach string pat in (("\\w+(*PRUNE)@", "[a-z]+(*THEN)[0-9]*@")) {
+            int t0 = clock_getmicros_monotonic();
+            assertFalse(regex(subject, pat), "#9660 large-subject regex() " + pat);
+            assertLt(max_us, clock_getmicros_monotonic() - t0, "#9660 large-subject regex() bounded " + pat);
+
+            t0 = clock_getmicros_monotonic();
+            assertEq(subject.size(), regex_subst(subject, pat, "X").size(),
+                "#9660 large-subject regex_subst() " + pat);
+            assertLt(max_us, clock_getmicros_monotonic() - t0, "#9660 large-subject regex_subst() bounded " + pat);
+        }
     }
 
     corpus() {

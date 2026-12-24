@@ -264,7 +264,12 @@ static QoreHashNode* jwt_build_payload_from_claims(const QoreHashNode* claims, E
         payload->setKeyValue("jti", v.refSelf(), xsink);
     }
 
-    QoreHashNode* extra = claims->getKeyValue("extra").get<QoreHashNode>();
+    QoreCheckedValueHolder holder(xsink);
+    const QoreHashNode* extra = holder.resolveOrNothing<const QoreHashNode>(claims->getKeyValue("extra"), "JWT-ERROR",
+        "claim 'extra'");
+    if (*xsink) {
+        return nullptr;
+    }
     if (extra) {
         ConstHashIterator it(extra);
         while (it.next()) {
@@ -301,7 +306,12 @@ static QoreHashNode* jwt_build_header_from_input(const QoreHashNode* header, con
         if (!(v = header->getKeyValue("crit")).isNullOrNothing()) {
             out->setKeyValue("crit", v.refSelf(), xsink);
         }
-        QoreHashNode* extra = header->getKeyValue("extra").get<QoreHashNode>();
+        QoreCheckedValueHolder holder(xsink);
+        const QoreHashNode* extra = holder.resolveOrNothing<const QoreHashNode>(header->getKeyValue("extra"),
+            "JWT-ERROR", "header key 'extra'");
+        if (*xsink) {
+            return nullptr;
+        }
         if (extra) {
             ConstHashIterator it(extra);
             while (it.next()) {

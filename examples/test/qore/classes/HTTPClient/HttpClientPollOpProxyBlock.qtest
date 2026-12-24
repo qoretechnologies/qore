@@ -329,40 +329,73 @@ public class HttpClientPollOpProxyBlockTest inherits QUnit::Test {
         foreach string ver in (("auto", "2.0", "1.1")) {
             foreach bool stream in ((False, True)) {
                 string label = sprintf("silent ver=%s stream=%y", ver, stream);
-                GatedConnectProxy proxy("silent");
-                on_exit proxy.shutdown();
-                HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 500ms);
-                on_exit hc.disconnect();
 
-                # Must return an AbstractPollOperation without blocking or throwing connect_timeout synchronously:
-                # before qore#9703, startPollSendRecv()/startPollSendAndStream() blocked inside createConnection()
-                # until connect_timeout expired and threw synchronously before returning any poll operation.
-                AbstractPollOperation spop = startOp(hc, stream);
-                assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+                # (a) The start call does not block behind a silent proxy: use a long connect_timeout so the
+                # client stays open while TestConnectionCount::acceptOwn() verifies ownership even on a loaded
+                # host (qore#10018). Before qore#9703, startOp() blocked synchronously until connect_timeout
+                # expired and threw before returning any poll operation.
+                {
+                    GatedConnectProxy proxy("silent");
+                    on_exit proxy.shutdown();
+                    HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, HangGuard);
+                    on_exit hc.disconnect();
 
-                hash<SocketPollResultInfo> res = execOp(hc, spop);
-                assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "",
-                    sprintf("%s: poll op failed with connect timeout (got %y: %y)", label, res.ex.err, res.ex.desc));
-                assertFalse(spop.goalReached(), label + ": goal not reached on timeout");
+                    AbstractPollOperation spop = startOp(hc, stream);
+                    assertEq(0, proxy.connect_seen.waitForZero(HangGuard),
+                        label + " (non-blocking): proxy received CONNECT");
+                    assertFalse(spop.goalReached(),
+                        label + " (non-blocking): goal not reached while proxy is silent");
+                }
+
+                # (b) A silent proxy ends in CONNECT-TIMEOUT: do not wait for connect_seen, so the test does not
+                # depend on whether acceptOwn() completes before the short connect_timeout expires (qore#10018).
+                {
+                    GatedConnectProxy proxy("silent");
+                    on_exit proxy.shutdown();
+                    HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 500ms);
+                    on_exit hc.disconnect();
+
+                    AbstractPollOperation spop = startOp(hc, stream);
+                    hash<SocketPollResultInfo> res = execOp(hc, spop);
+                    assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "",
+                        sprintf("%s: poll op failed with connect timeout (got %y: %y)",
+                            label, res.ex.err, res.ex.desc));
+                    assertFalse(spop.goalReached(), label + ": goal not reached on timeout");
+                }
             }
         }
     }
 
     private testStartPollConnectProxy() {
-        # Silent proxy: startPollConnect() must return without blocking or throwing synchronously
+        # Silent proxy: separate non-blocking start (long timeout + connect_seen) from timeout failure (short
+        # timeout without waiting for connect_seen) so the test does not race acceptOwn() (qore#10018)
         foreach string ver in (("auto", "2.0", "1.1")) {
             string label = sprintf("connect silent ver=%s", ver);
-            GatedConnectProxy proxy("silent");
-            on_exit proxy.shutdown();
-            HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 500ms);
-            on_exit hc.disconnect();
+            {
+                GatedConnectProxy proxy("silent");
+                on_exit proxy.shutdown();
+                HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, HangGuard);
+                on_exit hc.disconnect();
 
-            AbstractPollOperation spop = hc.startPollConnect();
-            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
-            hash<SocketPollResultInfo> res = execOp(hc, spop);
-            assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "",
-                sprintf("%s: poll connect failed with connect timeout (got %y: %y)", label, res.ex.err, res.ex.desc));
-            assertFalse(spop.goalReached(), label + ": goal not reached on timeout");
+                AbstractPollOperation spop = hc.startPollConnect();
+                assertEq(0, proxy.connect_seen.waitForZero(HangGuard),
+                    label + " (non-blocking): proxy received CONNECT");
+                assertFalse(spop.goalReached(),
+                    label + " (non-blocking): goal not reached while proxy is silent");
+            }
+            {
+                GatedConnectProxy proxy("silent");
+                on_exit proxy.shutdown();
+                HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 500ms);
+                on_exit hc.disconnect();
+
+                AbstractPollOperation spop = hc.startPollConnect();
+                hash<SocketPollResultInfo> res = execOp(hc, spop);
+                assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "",
+                    sprintf("%s: poll connect failed with connect timeout (got %y: %y)",
+                        label, res.ex.err, res.ex.desc));
+                assertFalse(spop.goalReached(), label + ": goal not reached on timeout");
+            }
         }
         # Late-answering proxy: startPollConnect() warms the finalized H2/H1 tunnel and a follow-up request reuses it
         foreach hash<auto> c in (({"ver": "auto", "origin": h2_port, "expected": "origin-h2"},

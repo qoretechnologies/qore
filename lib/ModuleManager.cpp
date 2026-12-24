@@ -4058,12 +4058,69 @@ void QoreModuleManager::loadModuleForReexport(ExceptionSink& xsink, const char* 
     loadModuleIntern(xsink, xsink, name, pgm);
 }
 
+// the mask of the masked module load in progress in this thread, if any; see QoreModuleManager::runTimeLoadModuleMasked()
+static thread_local const QoreModuleParseOptionMask* thread_load_po_mask = nullptr;
+
+// Check both when recording a failure and when reporting it. A masked load also covers its dependencies.
+static bool module_init_detail_allowed(const QoreAbstractModule& mi) {
+    return !qore_msg_restricted() && !thread_load_po_mask && !mi.isTenantChosen()
+        && mi.getParseOptionMask().empty() && QMM.getParseOptionMask().empty();
+}
+
+// Copy only string fields, without calling user code or letting a conversion error change the original exception.
+static std::string module_init_text(QoreValue value, size_t limit) {
+    if (value.getType() != NT_STRING) {
+        return {};
+    }
+    ExceptionSink tmp;
+    QoreStringValueHelper text(value, QCS_UTF8, &tmp);
+    if (!text || tmp) {
+        tmp.clear();
+        return {};
+    }
+    if (text->length() <= limit) {
+        return text->c_str();
+    }
+    std::unique_ptr<QoreString> prefix(text->substr(0, limit, &tmp));
+    if (!prefix || tmp) {
+        tmp.clear();
+        return {};
+    }
+    return std::string(prefix->c_str()) + "...";
+}
+
+void QoreAbstractModule::setInitFailed(ExceptionSink& xsink) {
+    // Called before registration for a source module and under the module manager mutex for an AOT module.
+    if (isInitFailed()) {
+        return;
+    }
+    qore_program_id_t origin = 0;
+    if (xsink.isException() && module_init_detail_allowed(*this) && !qore_exception_sandboxed_origin(xsink, origin)) {
+        init_failure_detail = module_init_text(xsink.getExceptionErr(), 64);
+        std::string desc = module_init_text(xsink.getExceptionDesc(), 200);
+        if (!desc.empty()) {
+            if (!init_failure_detail.empty()) {
+                init_failure_detail += ": ";
+            }
+            init_failure_detail += desc;
+        }
+        init_failure_host_origin = qore_exception_host_origin(xsink);
+    }
+    init_failed = true;
+}
+
 // A failed init leaves the module registered to keep its declarations alive. Neither a file load nor
 // a static AOT registration may merge its namespace again (qore#9248).
-static void report_module_init_failure(ExceptionSink& xsink, const char* name) {
+void QoreAbstractModule::reportInitFailure(ExceptionSink& xsink, const char* name) const {
     module_load_last_init_failed = true;
     xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name),
         "module '%s' cannot be loaded because its initialization failed on a prior attempt", name);
+    if (!init_failure_detail.empty() && module_init_detail_allowed(*this)) {
+        QoreString text(": ", QCS_UTF8);
+        text.concat(init_failure_detail.c_str());
+        qore_exception_sink_ops(xsink).appendLastDescription(text);
+        qore_set_last_exception_host_origin(xsink, init_failure_host_origin);
+    }
 }
 
 int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreProgram* tpgm,
@@ -4148,7 +4205,7 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         return -1;
     }
     if (mi && mi->isInitFailed()) {
-        report_module_init_failure(xsink, feature);
+        mi->reportInitFailure(xsink, feature);
         return -1;
     }
     if (!mi) {
@@ -5018,7 +5075,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     if (mi && !(load_opt & QMLO_REINJECT)) {
         // module init failed on a prior load — don't try to add it to programs
         if (mi->isInitFailed()) {
-            report_module_init_failure(xsink, name);
+            mi->reportInitFailure(xsink, name);
             return nullptr;
         }
         if (load_opt & QMLO_INJECT) {
@@ -7635,9 +7692,6 @@ void QoreModuleManager::registerUserModuleFromSource(const char* name, const cha
 
 // const char* path, const char* feature, ReferenceHolder<QoreProgram>& pgm
 
-// the mask of the masked module load in progress in this thread, if any; see QoreModuleManager::runTimeLoadModuleMasked()
-static thread_local const QoreModuleParseOptionMask* thread_load_po_mask = nullptr;
-
 static void get_module_load_fail_thread_modifiers(const QoreProgram* ctx_pgm,
         QoreParseOptions& dep_restrictions, int64& relief_dom, bool& has_po_mask) {
     dep_restrictions = qore_module_dependency_restrictions;
@@ -7893,7 +7947,7 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
             // and enum declarations survive.  ImplicitModuleTransaction will clean up the
             // foreign registrations; the module's memory stays valid until process exit.
             mi->set(desc, version, author, url, license_str, qmd.takeDel());
-            mi->setInitFailed();
+            mi->setInitFailed(xsink);
             module_load_last_init_failed = true;
             qore_program_private::get(*mi->getProgram())->addUserFeature(mi->getName());
             omi = mi.release();

@@ -320,13 +320,19 @@ static bool ssl_valid_dns(const std::string& name) {
     return true;
 }
 
-static bool ssl_add_names(X509* cert, const QoreHashNode& opts) {
+static bool ssl_add_names(X509* cert, const QoreHashNode& opts, ExceptionSink* xsink) {
     std::unique_ptr<GENERAL_NAMES, decltype(&GENERAL_NAMES_free)> names(GENERAL_NAMES_new(), GENERAL_NAMES_free);
     if (!names) {
         return false;
     }
     for (bool ip : {false, true}) {
-        auto list = opts.getKeyValue(ip ? "ip" : "dns").get<const QoreListNode>();
+        const char* key = ip ? "ip" : "dns";
+        QoreCheckedValueHolder holder(xsink);
+        auto list = holder.resolveOrNothing<const QoreListNode>(opts.getKeyValue(key), "SSLCERTIFICATE-CREATE-ERROR",
+            "option '%s'", key);
+        if (*xsink) {
+            return false;
+        }
         if (!list) {
             continue;
         }
@@ -423,8 +429,19 @@ X509* qore_create_certificate(EVP_PKEY* key, const QoreHashNode* opts, Exception
     if (lifetime < 1 || lifetime > 3650) {
         return fail("validity_days must be between 1 and 3650");
     }
-    auto ik = opts ? opts->getKeyValue("issuer_key").get<const QoreObject>() : nullptr;
-    auto ic = opts ? opts->getKeyValue("issuer_cert").get<const QoreObject>() : nullptr;
+    // the options come from the caller: a member can be a weak reference (qore#9759)
+    QoreCheckedValueHolder ik_holder(xsink);
+    QoreCheckedValueHolder ic_holder(xsink);
+    auto ik = opts ? ik_holder.resolveOrNothing<const QoreObject>(opts->getKeyValue("issuer_key"),
+        "SSLCERTIFICATE-CREATE-ERROR", "option 'issuer_key'") : nullptr;
+    if (xsink && *xsink) {
+        return nullptr;
+    }
+    auto ic = opts ? ic_holder.resolveOrNothing<const QoreObject>(opts->getKeyValue("issuer_cert"),
+        "SSLCERTIFICATE-CREATE-ERROR", "option 'issuer_cert'") : nullptr;
+    if (xsink && *xsink) {
+        return nullptr;
+    }
     if (!!ik != !!ic || (ca && ik)) {
         return fail("issuer_key and issuer_cert must be supplied together for a leaf");
     }
@@ -458,7 +475,12 @@ X509* qore_create_certificate(EVP_PKEY* key, const QoreHashNode* opts, Exception
         return fail("cannot allocate subject name");
     }
     if (opts) {
-        auto subject = opts->getKeyValue("subject").get<const QoreHashNode>();
+        QoreCheckedValueHolder subject_holder(xsink);
+        auto subject = subject_holder.resolveOrNothing<const QoreHashNode>(opts->getKeyValue("subject"),
+            "SSLCERTIFICATE-CREATE-ERROR", "option 'subject'");
+        if (*xsink) {
+            return nullptr;
+        }
         if (!subject || !subject->size()) {
             return fail("subject must be a nonempty distinguished name");
         }
@@ -472,7 +494,7 @@ X509* qore_create_certificate(EVP_PKEY* key, const QoreHashNode* opts, Exception
                 return fail("invalid subject attribute or value");
             }
         }
-        if (!ssl_add_names(x, *opts)) {
+        if (!ssl_add_names(x, *opts, xsink)) {
             return fail("invalid DNS or IP subject alternative name");
         }
     } else if (!X509_NAME_add_entry_by_NID(name.get(), NID_commonName, MBSTRING_ASC,
@@ -486,11 +508,19 @@ X509* qore_create_certificate(EVP_PKEY* key, const QoreHashNode* opts, Exception
             || !ssl_add_extension(x, NID_basic_constraints, ca ? "critical,CA:TRUE" : "critical,CA:FALSE")) {
         return fail("cannot set issuer or basic constraints");
     }
-    if (opts && (!ssl_add_usage(x, opts->getKeyValue("key_usage").get<const QoreListNode>(), false,
-                ca, EVP_PKEY_is_a(key, "RSA"))
-            || !ssl_add_usage(x, opts->getKeyValue("extended_key_usage").get<const QoreListNode>(), true,
-                ca, false))) {
-        return fail("invalid, duplicate or incompatible key_usage or extended_key_usage");
+    if (opts) {
+        QoreCheckedValueHolder usage_holder(xsink);
+        for (bool extended : {false, true}) {
+            const char* usage_key = extended ? "extended_key_usage" : "key_usage";
+            auto usage = usage_holder.resolveOrNothing<const QoreListNode>(opts->getKeyValue(usage_key),
+                "SSLCERTIFICATE-CREATE-ERROR", "option '%s'", usage_key);
+            if (*xsink) {
+                return nullptr;
+            }
+            if (!ssl_add_usage(x, usage, extended, ca, !extended && EVP_PKEY_is_a(key, "RSA"))) {
+                return fail("invalid, duplicate or incompatible key_usage or extended_key_usage");
+            }
+        }
     }
     // A CA needs a subject key identifier. Select it on issued leaves, falling back to
     // issuer name and serial when an imported CA has no subject key identifier.

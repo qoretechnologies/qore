@@ -896,7 +896,7 @@ public:
             parse_assigned(old.parse_assigned), parse_may_be_assigned(old.parse_may_be_assigned), is_self(old.is_self), is_top_level(old.is_top_level),
             top_level_committed(old.top_level_committed),
             is_auto_type(old.is_auto_type), no_narrowing(old.no_narrowing), read_only(old.read_only),
-            weak_assigned(old.weak_assigned), ever_deleted(old.ever_deleted),
+            weak_assigned(old.weak_assigned), ever_deleted(old.ever_deleted), initial_value(old.initial_value),
             typeInfo(old.typeInfo), refTypeInfo(old.refTypeInfo),
             narrowedTypeInfo(old.narrowedTypeInfo), type_info_needs_substitution(old.type_info_needs_substitution),
             ref_type_info_needs_substitution(old.ref_type_info_needs_substitution),
@@ -1014,6 +1014,20 @@ public:
     //! Returns true if the variable itself is the operand of a \c delete or \c remove anywhere in its scope
     DLLLOCAL bool everDeleted() const {
         return ever_deleted;
+    }
+
+    //! Records that the variable is a parameter, or that the statement that declares it assigns it a value with =
+    /** Unlike the state of parseAssigned(), which operators that change a variable set as well although they can leave
+        it without a value (trim, pop, ...), this tells that the variable has a value from its declaration on, if its
+        type takes no absent value and it is never deleted (qore#9903)
+    */
+    DLLLOCAL void parseInitialValue() {
+        initial_value = true;
+    }
+
+    //! Returns true if the variable is a parameter or is declared with an initial value; see parseInitialValue()
+    DLLLOCAL bool hasInitialValue() const {
+        return initial_value;
     }
 
     //! Records that the variable is assigned with the weak (:=) or the opaque (@=) assignment operator
@@ -1694,7 +1708,9 @@ private:
         //! the source of a weak assignment (w := variable); see parseWeakSource()
         weak_source = false,
         //! the operand of delete or remove; see parseDeleted()
-        ever_deleted = false;
+        ever_deleted = false,
+        //! a parameter, or declared with an initial value; see parseInitialValue()
+        initial_value = false;
     const QoreTypeInfo* typeInfo = nullptr;
     const QoreTypeInfo* refTypeInfo = nullptr;
     const QoreTypeInfo* narrowedTypeInfo = nullptr;  // narrowed type from assignment (parse-time only)

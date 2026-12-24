@@ -47,6 +47,7 @@
 #include "qore/intern/QoreTransliteration.h"
 #include "qore/intern/QoreTransliterationOperatorNode.h"
 #include "qore/intern/QoreIterateOperatorNode.h"
+#include "qore/intern/QoreStreamingOperatorNode.h"
 #include "qore/intern/QoreInstanceOfOperatorNode.h"
 #include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreHashKeyHelper.h"
@@ -5194,6 +5195,11 @@ public:
         setMode();
     }
 
+    //! The result of a string or binary sequence is not one value: its elements are the values (qore#9904)
+    void iterateResult() {
+        iterate_result = true;
+    }
+
     //! Sets the mode from the type of the sequence
     void setMode() {
         switch (seq->getType()) {
@@ -5291,7 +5297,13 @@ public:
             case None:
                 return true;
             case Eager:
-                if (result_given || next_selector < count) {
+                if (next_selector < count) {
+                    return true;
+                }
+                if (iterate_result) {
+                    return getNextElement(val, xs);
+                }
+                if (result_given) {
                     return true;
                 }
                 result_given = true;
@@ -5327,12 +5339,28 @@ public:
         switch (seq->getType()) {
             case NT_LIST: return seq->get<const QoreListNode>()->getValueTypeInfo();
             case NT_STRING: return string_index_char ? charTypeInfo : stringTypeInfo;
-            case NT_BINARY: return binaryTypeInfo;
+            case NT_BINARY: return iterate_result ? bigIntTypeInfo : binaryTypeInfo;
         }
         return nothingTypeInfo;
     }
 
 private:
+    //! Gives the next element of the result of a string or binary sequence; returns true if there is none
+    QORE_INTERN_NOINLINE bool getNextElement(ValueOptionalRefHolder& val, ExceptionSink* xs) {
+        if (!result_given) {
+            result_given = true;
+            ValueHolder value(result, xs);
+            result = QoreValue();
+            FunctionalOperator::FunctionalValueType value_type;
+            elements.reset(QoreIterateOperatorNode::getFunctionalIterator(value_type, *value, nullptr,
+                "streaming operator expression", xs));
+            if (*xs) {
+                return true;
+            }
+        }
+        return !elements || elements->getNext(val, xs);
+    }
+
     enum Mode {
         //! a list: each selector is evaluated when the values of the previous ones have been used
         Lazy,
@@ -5346,6 +5374,8 @@ private:
     ValueHolder seq;
     //! the result of a string or binary sequence
     QoreValue result;
+    //! the iterator of the elements of the result; see iterateResult()
+    std::unique_ptr<FunctionalOperatorInterface> elements;
     //! the index of a single selector of a lazy sequence, while its value has not been given
     QoreValue pending_index;
     //! the number of selectors
@@ -5361,8 +5391,18 @@ private:
     bool has_pending = false;
     bool in_range = false;
     bool result_given = false;
+    bool iterate_result = false;
     ExceptionSink* xsink;
 };
+
+//! Makes the iterator of a list of selectors with the flags of QoreIROpcode::IteratorCreateSelectors
+void* qore_rt_new_selector_iterator(const QoreValue& seq, int64_t flags, int64_t count, ExceptionSink* xsink) {
+    QoreRtSelectorIterator* rv = new QoreRtSelectorIterator(seq, flags, count, xsink);
+    if (flags & static_cast<int64_t>(QoreIRListSelectorFlag::Elements)) {
+        rv->iterateResult();
+    }
+    return rv;
+}
 }
 
 // the IR interpreter keeps the iterator in a value slot (see QoreIRPointerSlot.h)
@@ -5379,7 +5419,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void* qore_rt_iterator_create_selec
         case NT_LIST:
         case NT_STRING:
         case NT_BINARY:
-            return new QoreRtSelectorIterator(*value, flags, count, xsink);
+            return qore_rt_new_selector_iterator(*value, flags, count, xsink);
         default:
             return nullptr;
     }
@@ -5400,7 +5440,7 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_selectors(uint64_t seq_bits, 
         default:
             return nullptr;
     }
-    return new QoreRtSelectorIterator(fromBits(seq_bits), flags, count, xsink);
+    return qore_rt_new_selector_iterator(fromBits(seq_bits), flags, count, xsink);
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_pending(void* iter_ptr) {
@@ -11098,8 +11138,8 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         }
         // Auto-vivify: create new list from NOTHING, set element, assign to variable
         // Use variable's declared type to derive proper element type
-        // (e.g. softlist<bool> → list<bool>, not list<auto>)
-        const QoreTypeInfo* varTI = var->getTypeInfo();
+        // (e.g. softlist<bool> → list<bool>, not list<auto>), with its type parameters resolved (qore#9861)
+        const QoreTypeInfo* varTI = qore_substitute_type_params_if_needed(var->getTypeInfo());
         // an untyped declaration takes an untyped list, as the AST interpreter vivifies it, so that the local's
         // assignment does not convert the list after the store (qore#7589)
         const QoreTypeInfo* elemTI = QoreTypeInfo::getReturnComplexListOrNothing(varTI);
@@ -11235,10 +11275,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
             return toBits(QoreValue());
         }
         // Auto-vivify: create new list from NOTHING, set element, assign to variable
-        // Use variable's declared type to derive proper element type
+        // Use variable's declared type to derive proper element type, with its type parameters resolved (qore#9861)
         assert(local_slot < (uint32_t)ctx->num_locals);
         LocalVar* var = ctx->locals[local_slot];
-        const QoreTypeInfo* varTI = var->getTypeInfo();
+        const QoreTypeInfo* varTI = qore_substitute_type_params_if_needed(var->getTypeInfo());
         // an untyped declaration takes an untyped list, as the AST interpreter vivifies it, so that the local's
         // assignment does not convert the list after the store (qore#7589)
         const QoreTypeInfo* elemTI = QoreTypeInfo::getReturnComplexListOrNothing(varTI);
@@ -11795,22 +11835,24 @@ extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_list_index_store
     return result;
 }
 
-// Runtime type check: returns 1 if value is NT_LIST or NT_OBJECT, 0 otherwise
-// Used by select to determine if the result should be returned as a list or unwrapped
+// Runtime type check: returns 1 if the value is a list or an AbstractIterator object, or a weak reference to one, which
+// a functional operator iterates as well, 0 otherwise
+// Used by map and select to determine if the result should be returned as a list or unwrapped
 // documented in JITRuntime.h
 extern "C" DLLEXPORT int64_t qore_rt_is_collection_type(uint64_t val) {
     QoreValue v = fromBits(val);
     qore_type_t t = v.getType();
-    if (t == NT_LIST) {
+    if (t == NT_LIST || t == NT_WEAKREF_LIST) {
         return 1;
     }
-    if (t != NT_OBJECT) {
+    if (t != NT_OBJECT && t != NT_WEAKREF) {
         return 0;
     }
     // as the AST interpreter's functional operators, which iterate an object only if it is an AbstractIterator
     // (AbstractIteratorHelper) and give any other object as a single value
+    const QoreObject* o = t == NT_OBJECT ? v.get<const QoreObject>() : v.get<const WeakReferenceNode>()->get();
     bool priv;
-    return v.get<const QoreObject>()->getClass()->getClass(*QC_ABSTRACTITERATOR, priv) ? 1 : 0;
+    return o->getClass()->getClass(*QC_ABSTRACTITERATOR, priv) ? 1 : 0;
 }
 
 // Optimized list iteration helpers for foldl/map/select
@@ -13191,9 +13233,13 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         if (element.getType() == NT_HASH) {
             key_value = fromBits(qore_rt_hash_key_access_hash_impl(toBits(element), key,
                 key_hash, prehashed, xsink));
-            if (*xsink) {
-                return toBits(QoreValue());
-            }
+        } else if (element.hasNode()) {
+            // an element of a list of any type can be an object as well: the key is read as
+            // qore_rt_map_hash_key_value() reads it
+            key_value = fromBits(qore_rt_hash_key_access_impl(toBits(element), key, 0, false, xsink, false));
+        }
+        if (*xsink) {
+            return toBits(QoreValue());
         }
 
         qore_type_t key_type = key_value->getType();
@@ -27648,6 +27694,12 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
                 xsink);
             break;
         }
+    }
+    // a streaming operator processes the elements of a selected value (qore#9904)
+    if (value_type == FunctionalOperator::single && !(xsink && *xsink)
+            && (flags & static_cast<int64_t>(QoreIRListSelectorFlag::Elements))) {
+        iter = QoreStreamingOperatorNode::getResultElements(std::unique_ptr<FunctionalOperatorInterface>(iter),
+            value_type, nullptr, "streaming operator expression", xsink);
     }
     if ((xsink && *xsink) || value_type == FunctionalOperator::nothing) {
         delete iter;

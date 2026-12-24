@@ -1444,6 +1444,103 @@ public:
     }
 };
 
+//! Holds an element of a list or a member of a hash that builtin code reads, resolved and checked for its type
+/** The declared type of a list or hash does not say what its elements hold: with \c %allow-weak-references an element of
+    a \c list<hash<auto>>, for example, can be a weak reference to a hash, and QoreValue::get() does not check the type of
+    a value.  Builtin code reads each element or member that comes from its caller with this class before it uses the
+    value as a node of a certain type:
+
+    @code
+    QoreCheckedValueHolder holder(xsink);
+    const QoreHashNode* h = holder.resolve<const QoreHashNode>(l->retrieveEntry(i), "MY-ERROR", "element %zu", i);
+    if (!h) {
+        return QoreValue();   // an exception was raised
+    }
+    // h is valid while holder holds it
+    @endcode
+
+    A weak reference to an object that was deleted gives no value: resolve() raises the exception as for \c NOTHING,
+    and resolveOrNothing() returns \c nullptr without an exception.  A weak reference to a hash or list that was freed
+    gives an empty one.
+
+    The value has a reference of its own until the holder is destroyed or resolves another value, so it stays valid
+    while another thread releases the target of a weak reference.
+
+    @see QoreValue::resolveIndirectRef()
+
+    @since %Qore 3.0; feature macro \c _QORE_HAS_CHECKED_VALUE_HOLDER
+*/
+class QoreCheckedValueHolder : public ValueHolder {
+public:
+    //! creates an empty object
+    DLLLOCAL QoreCheckedValueHolder(ExceptionSink* xs) : ValueHolder(xs) {
+    }
+
+    //! Resolves a value that must have the type given
+    /** @param val the element or member as it is stored; its reference is not used
+        @param err the code of the exception raised if the value does not have the type
+        @param fmt the description of the value for the exception, such as \c "element %zu", as for \c printf()
+
+        @return the node, or \c nullptr if the value has another type or no value; an exception is raised then
+    */
+    template<typename T, typename... Args>
+    DLLLOCAL T* resolve(const QoreValue val, const char* err, const char* fmt, Args... args) {
+        static_assert(FormatArgs<Args...>::value,
+            "an argument of the description must be a number or a pointer, such as a C string");
+        return check(val, typeCode(static_cast<const T*>(nullptr)), false, err, fmt, args...) ? nullptr : v.get<T>();
+    }
+
+    //! Resolves a value that can be missing
+    /** @param val the element or member as it is stored; its reference is not used
+        @param err the code of the exception raised if the value has another type
+        @param fmt the description of the value for the exception, as for \c printf()
+
+        @return the node, or \c nullptr for \c NOTHING and \c NULL without an exception, and for a value of another type
+        with an exception
+    */
+    template<typename T, typename... Args>
+    DLLLOCAL T* resolveOrNothing(const QoreValue val, const char* err, const char* fmt, Args... args) {
+        static_assert(FormatArgs<Args...>::value,
+            "an argument of the description must be a number or a pointer, such as a C string");
+        return check(val, typeCode(static_cast<const T*>(nullptr)), true, err, fmt, args...) || v.isNullOrNothing()
+            ? nullptr : v.get<T>();
+    }
+
+    //! Holds the target of a weak or opaque reference, or the value itself, and checks its type
+    /** @return 0 = OK, -1 = an exception was raised and the holder is empty
+    */
+    DLLEXPORT int check(const QoreValue val, qore_type_t type, bool or_nothing, const char* err, const char* fmt, ...);
+
+private:
+    // not implemented
+    QoreCheckedValueHolder(const QoreCheckedValueHolder&) = delete;
+    QoreCheckedValueHolder& operator=(const QoreCheckedValueHolder&) = delete;
+
+    // public headers compile from C++11 on: no fold expression and no "if constexpr" here
+
+    //! the arguments of the description go to check() as those of a C function with a variable number of arguments
+    template<typename... Args>
+    struct FormatArgs : public std::true_type {
+    };
+
+    template<typename First, typename... Rest>
+    struct FormatArgs<First, Rest...> : public std::integral_constant<bool,
+        (std::is_arithmetic<First>::value || std::is_pointer<First>::value) && FormatArgs<Rest...>::value> {
+    };
+
+    DLLLOCAL static qore_type_t typeCode(const QoreListNode*) {
+        return NT_LIST;
+    }
+
+    template<typename T>
+    DLLLOCAL static qore_type_t typeCode(const T*) {
+        return T::getStaticTypeCode();
+    }
+};
+
+//! defined if QoreCheckedValueHolder is available
+#define _QORE_HAS_CHECKED_VALUE_HOLDER 1
+
 //! allows storing a value and setting a boolean flag that indicates if the value should be dereference in the destructor or not
 class ValueOptionalRefHolder : public ValueHolderBase {
 private:

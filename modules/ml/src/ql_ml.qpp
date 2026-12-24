@@ -878,15 +878,9 @@ hashdecl Qore::ML::HypothesisTestResult {
 // returns the list at an index of a list of vectors, or nullptr if an exception was raised; "holder" holds the list
 // while it is used.  The declared type of the elements does not make every element a list: an element can be a weak
 // reference to a list, and QoreValue::get() does not check the type of the value (qore#9705)
-static const QoreListNode* mlGetVector(const QoreListNode* l, size_t i, ValueHolder& holder, const char* what,
-        ExceptionSink* xsink) {
-    holder = l->retrieveEntry(i).resolveIndirectRef();
-    if (holder->getType() != NT_LIST) {
-        xsink->raiseException("ML-VECTOR-ERROR", "%s at index %zu must be a list; got type '%s' instead", what, i,
-            holder->getFullTypeName());
-        return nullptr;
-    }
-    return holder->get<const QoreListNode>();
+static const QoreListNode* mlGetVector(const QoreListNode* l, size_t i, QoreCheckedValueHolder& holder,
+        const char* what) {
+    return holder.resolve<const QoreListNode>(l->retrieveEntry(i), "ML-VECTOR-ERROR", "%s at index %zu", what, i);
 }
 
 /** @defgroup ml_functions ML Functions
@@ -1883,8 +1877,8 @@ list<float> ml_mean_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFA
     }
 
     // Get embedding dimension from first row
-    ValueHolder holder(xsink);
-    const QoreListNode* first_list = mlGetVector(embeddings, 0, holder, "embedding", xsink);
+    QoreCheckedValueHolder holder(xsink);
+    const QoreListNode* first_list = mlGetVector(embeddings, 0, holder, "embedding");
     if (!first_list) {
         return QoreValue();
     }
@@ -1895,7 +1889,7 @@ list<float> ml_mean_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFA
     for (size_t i = 0; i < embeddings->size(); ++i) {
         // every mask value other than 0 selects the row, also one outside the int range (qore#7852)
         if (mask->retrieveEntry(i).getAsBigInt()) {
-            const QoreListNode* l = mlGetVector(embeddings, i, holder, "embedding", xsink);
+            const QoreListNode* l = mlGetVector(embeddings, i, holder, "embedding");
             if (!l) {
                 return QoreValue();
             }
@@ -1954,8 +1948,8 @@ list<float> ml_max_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFAU
     }
 
     // Get dimension from first row
-    ValueHolder holder(xsink);
-    const QoreListNode* first_list = mlGetVector(embeddings, 0, holder, "embedding", xsink);
+    QoreCheckedValueHolder holder(xsink);
+    const QoreListNode* first_list = mlGetVector(embeddings, 0, holder, "embedding");
     if (!first_list) {
         return QoreValue();
     }
@@ -1968,7 +1962,7 @@ list<float> ml_max_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFAU
     for (size_t i = 0; i < embeddings->size(); ++i) {
         // every mask value other than 0 selects the row, also one outside the int range (qore#7852)
         if (mask->retrieveEntry(i).getAsBigInt()) {
-            const QoreListNode* l = mlGetVector(embeddings, i, holder, "embedding", xsink);
+            const QoreListNode* l = mlGetVector(embeddings, i, holder, "embedding");
             if (!l) {
                 return QoreValue();
             }
@@ -2037,8 +2031,8 @@ list<float> ml_cosine_similarity_batch(list<float> query, list<list<float>> cand
 
     ReferenceHolder<QoreListNode> rv(new QoreListNode(floatTypeInfo), xsink);
     for (size_t i = 0; i < candidates->size(); ++i) {
-        ValueHolder holder(xsink);
-        const QoreListNode* clist = mlGetVector(candidates, i, holder, "candidate", xsink);
+        QoreCheckedValueHolder holder(xsink);
+        const QoreListNode* clist = mlGetVector(candidates, i, holder, "candidate");
         if (!clist) {
             return QoreValue();
         }

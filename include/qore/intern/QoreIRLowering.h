@@ -313,6 +313,12 @@ public:
         const std::vector<QoreValue>& selectors, std::string& error);
     //! Returns true if the sequence of a list of selectors is always a list, a string or a binary object
     bool listSelectorSeqAlwaysApplies(const QoreValue& expr) const;
+
+    //! Returns true if an expression is a local variable of the function that surely has a value where it is read
+    /** It is a parameter or a variable declared with an initial value, its declared type takes no absent value, and it
+        is never deleted or removed: any other variable can be without a value whatever its declared type (qore#9903)
+    */
+    bool localAlwaysHasValue(const QoreValue& expr) const;
     //! Returns true if a bound of a range operator can evaluate to NOTHING
     bool rangeBoundMayBeNothing(const QoreValue& expr) const;
     //! A list of selectors with ranges (seq[a..b, c]) that a foreach statement or a functional or streaming

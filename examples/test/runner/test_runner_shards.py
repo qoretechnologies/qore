@@ -101,17 +101,19 @@ class RunnerShardsTest(unittest.TestCase):
         script = (f'set -e\n. "{DOCKER}/ci-suites.sh"\n'
                   'BUILD_DIR=.\nvalgrind() { :; }\nqore_ci_end_job_processes() { :; }\n'
                   'gosu() { case "$*" in *test_call_allocations.py*) echo ALLOC_RAN; test "$FAIL" != alloc ;; '
+                  '*runner-shard.py*runner-parallel*) echo RUNNER_RAN; test "$FAIL" != runner ;; '
                   '*examples/test/cmake*) echo CMAKE_RAN; test "$FAIL" != cmake ;; *) return 2 ;; esac; }\n'
                   'set -- "${QORE_CI_CMAKE_SUITE' + dispatcher)
         (self.root / "qore").touch(mode=0o755)
-        for failure in ("cmake", "alloc", ""):
-            with self.subTest(failure=failure):
-                run = subprocess.run(["sh", "-c", script], cwd=self.root,
-                                     env=dict(os.environ, QORE_CI_CMAKE_SUITE="cmake-allocations", FAIL=failure),
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
-                self.assertEqual(int(bool(failure)), run.returncode, run.stdout)
-                self.assertEqual(1, run.stdout.count("ALLOC_RAN"), run.stdout)
-                self.assertEqual(1, run.stdout.count("CMAKE_RAN"), run.stdout)
+        for suite, first in (("cmake-allocations", "cmake"), ("runner-allocations", "runner")):
+            for failure in (first, "alloc", ""):
+                with self.subTest(suite=suite, failure=failure):
+                    run = subprocess.run(["sh", "-c", script], cwd=self.root,
+                                         env=dict(os.environ, QORE_CI_CMAKE_SUITE=suite, FAIL=failure),
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                    self.assertEqual(int(bool(failure)), run.returncode, run.stdout)
+                    self.assertEqual(1, run.stdout.count("ALLOC_RAN"), run.stdout)
+                    self.assertEqual(1, run.stdout.count(first.upper() + "_RAN"), run.stdout)
 
     def test_empty_and_unknown_shards_fail(self):
         for shard in ("runner-1", "runner-2", "runner-3", "runner-parallel"):

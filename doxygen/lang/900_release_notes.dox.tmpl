@@ -5170,9 +5170,16 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - regular expressions with PCRE2 backtracking control verbs, such as <tt>(*SKIP)</tt> or <tt>(*PRUNE)</tt>, always
+      use PCRE2's interpreter, as its JIT gives wrong results before 10.50 and is slow on large strings from 10.50 on
+      (<a href="https://github.com/qoretechnologies/qore/issues/9660">issue 9660</a>)
+
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
+    - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
+      error code and description on later unrestricted loads
+      (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)
     - deleting a @ref Qore::DebugProgram "DebugProgram" while a thread in a debugged @ref Qore::Program "Program" is
       about to enter a debugger callback (such as thread-exit detachment) no longer races with the callback and crashes
       the process (<a href="https://github.com/qoretechnologies/qore/issues/9831">issue 9831</a>)
@@ -5203,7 +5210,10 @@
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" no longer raises \c RUNTIME-TYPE-ERROR for a list
       whose first two values are a raw and a quoted string, as in <tt>a'b', 1</tt>, or with a key given twice
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
-
+    - @ref Qore::Socket::poll() "Socket::poll()", @ref Qore::Serializable::deserialize() "Serializable::deserialize()"
+      and the options of @ref Qore::SSLCertificate "SSLCertificate" accept @ref weak_assignment_operator "weak references"
+      in lists and hashes, which crashed the process before, as did an object without its class name in serialized data
+      (<a href="https://github.com/qoretechnologies/qore/issues/9759">issue 9759</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option

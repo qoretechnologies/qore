@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # test-platform: macos - credential caches and principals with the system Kerberos/GSS-API library on macOS
 %modern
+%allow-weak-references
 
 /* Copyright (C) 2026 Qore Technologies, s.r.o. */
 
@@ -2911,6 +2912,13 @@ Krb5Util::createImpersonatedClientContext(\"HTTP/backend.example.com@EXAMPLE.COM
         hash<Qore::Krb5::Krb5InitialCredentialsOptions> opts();
         opts.enctypes = (-1,);
         assertThrows("KRB5-INIT-CREDS-ERROR", "enctypes", sub() {
+            ctx.acquireCredentialsWithPassword(p, "test", opts);
+        });
+
+        # the list can be given by a weak reference (qore#9759)
+        list<int> enctypes = (18, -1);
+        opts.enctypes := enctypes;
+        assertThrows("KRB5-INIT-CREDS-ERROR", "invalid enctype value at index 1", sub() {
             ctx.acquireCredentialsWithPassword(p, "test", opts);
         });
     }

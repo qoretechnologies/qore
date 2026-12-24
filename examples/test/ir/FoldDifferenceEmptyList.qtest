@@ -1,0 +1,235 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class FoldDifferenceEmptyListTest
+
+#! qore#9869: foldl $1 - $2, l and foldr $1 - $2, l over an empty list give no value
+/** Native code gave 0 or 0.0 for an empty list of ints, floats or enum values.  The script also has the folds over
+    lists with elements, the other folds that native code runs in the same loop, and expressions that use the result.
+*/
+class FoldDifferenceEmptyListTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+enum En { A = 1, B = 5 }
+
+auto sub l0(list<int> x) { return foldl $1 - $2, x; }
+auto sub r0(list<int> x) { return foldr $1 - $2, x; }
+auto sub l1(*list<int> x) { return foldl $1 - $2, x; }
+auto sub r1(*list<int> x) { return foldr $1 - $2, x; }
+auto sub l2(list<float> x) { return foldl $1 - $2, x; }
+auto sub r2(list<float> x) { return foldr $1 - $2, x; }
+auto sub l3(list<softint> x) { return foldl $1 - $2, x; }
+auto sub r3(list<softint> x) { return foldr $1 - $2, x; }
+auto sub l4(list<softfloat> x) { return foldl $1 - $2, x; }
+auto sub r4(list<softfloat> x) { return foldr $1 - $2, x; }
+auto sub l5(list<En> x) { return foldl $1 - $2, x; }
+auto sub r5(list<En> x) { return foldr $1 - $2, x; }
+auto sub l6(list<number> x) { return foldl $1 - $2, x; }
+auto sub r6(list<number> x) { return foldr $1 - $2, x; }
+auto sub l7(list<auto> x) { return foldl $1 - $2, x; }
+auto sub r7(list<auto> x) { return foldr $1 - $2, x; }
+# the other folds of the same instructions
+auto sub others(list<int> x) {
+    return ((foldl $1 + $2, x), (foldl $1 * $2, x), (foldl min($1, $2), x), (foldr max($1, $2), x));
+}
+auto sub others_float(list<float> x) {
+    return ((foldl $1 + $2, x), (foldl $1 * $2, x), (foldl min($1, $2), x), (foldr max($1, $2), x));
+}
+# the result in an expression
+auto sub coalesced(list<int> x) { return (foldl $1 - $2, x) ?? -99; }
+auto sub sum(list<int> x) { return (foldr $1 - $2, x) + 10; }
+auto sub declared(list<int> x) { int i = foldl $1 - $2, x; return i; }
+auto sub optional(list<float> x) { *float f = foldl $1 - $2, x; return exists f; }
+auto sub condition(list<int> x) { return (foldl $1 - $2, x) ? "true" : "false"; }
+auto sub selected(list<int> x) { return foldl $1 - $2, (select x, $1 > 3); }
+
+sub show(string label, code c, auto arg) {
+    # more than one call: a function that is not native yet can be so in the next call
+    string rv;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            auto v = c(arg);
+            rv = sprintf("%y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    printf("%s: %s\n", label, rv);
+}
+
+const MININT = -9223372036854775807 - 1;
+show("foldl int ()", \l0(), ());
+show("foldr int ()", \r0(), ());
+show("foldl int (7,)", \l0(), (7,));
+show("foldr int (7,)", \r0(), (7,));
+show("foldl int (10, 4, 1)", \l0(), (10, 4, 1));
+show("foldr int (10, 4, 1)", \r0(), (10, 4, 1));
+show("foldl int (MININT, 1)", \l0(), (MININT, 1));
+show("foldr int (MININT, 1)", \r0(), (MININT, 1));
+show("foldl optional int list NOTHING", \l1(), NOTHING);
+show("foldr optional int list NOTHING", \r1(), NOTHING);
+show("foldl optional int list ()", \l1(), ());
+show("foldr optional int list ()", \r1(), ());
+show("foldl optional int list (10, 4, 1)", \l1(), (10, 4, 1));
+show("foldr optional int list (10, 4, 1)", \r1(), (10, 4, 1));
+show("foldl float ()", \l2(), ());
+show("foldr float ()", \r2(), ());
+show("foldl float (7.5,)", \l2(), (7.5,));
+show("foldr float (7.5,)", \r2(), (7.5,));
+show("foldl float (10.5, 4.0, 1.0)", \l2(), (10.5, 4.0, 1.0));
+show("foldr float (10.5, 4.0, 1.0)", \r2(), (10.5, 4.0, 1.0));
+show("foldl softint ()", \l3(), ());
+show("foldr softint ()", \r3(), ());
+show("foldl softint (10, 4, 1)", \l3(), (10, 4, 1));
+show("foldr softint (10, 4, 1)", \r3(), (10, 4, 1));
+show("foldl softfloat ()", \l4(), ());
+show("foldr softfloat ()", \r4(), ());
+show("foldl softfloat (10.5, 4.0, 1.0)", \l4(), (10.5, 4.0, 1.0));
+show("foldr softfloat (10.5, 4.0, 1.0)", \r4(), (10.5, 4.0, 1.0));
+show("foldl enum ()", \l5(), ());
+show("foldr enum ()", \r5(), ());
+show("foldl enum (En::B, En::A)", \l5(), (En::B, En::A));
+show("foldr enum (En::B, En::A)", \r5(), (En::B, En::A));
+show("foldl number ()", \l6(), ());
+show("foldr number ()", \r6(), ());
+show("foldl number (10n, 4n, 1n)", \l6(), (10n, 4n, 1n));
+show("foldr number (10n, 4n, 1n)", \r6(), (10n, 4n, 1n));
+show("foldl untyped ()", \l7(), ());
+show("foldr untyped ()", \r7(), ());
+show("foldl untyped (10, 4, 1)", \l7(), (10, 4, 1));
+show("foldr untyped (10, 4, 1)", \r7(), (10, 4, 1));
+show("others ()", \others(), ());
+show("others (4, 2, 3)", \others(), (4, 2, 3));
+show("others float ()", \others_float(), ());
+show("others float (4.5, 2.0)", \others_float(), (4.5, 2.0));
+foreach list<auto> x in (((), (3, 1))) {
+    show("coalesced " + x.size(), \coalesced(), x);
+    show("sum " + x.size(), \sum(), x);
+    show("declared " + x.size(), \declared(), x);
+    show("condition " + x.size(), \condition(), x);
+    show("selected " + x.size(), \selected(), x);
+}
+show("optional 0", \optional(), ());
+show("optional 2", \optional(), (3.0, 1.0));
+';
+
+        const Expected = 'foldl int (): null
+foldr int (): null
+foldl int (7,): 7
+foldr int (7,): 7
+foldl int (10, 4, 1): 5
+foldr int (10, 4, 1): -13
+foldl int (MININT, 1): 9223372036854775807
+foldr int (MININT, 1): -9223372036854775807
+foldl optional int list NOTHING: null
+foldr optional int list NOTHING: null
+foldl optional int list (): null
+foldr optional int list (): null
+foldl optional int list (10, 4, 1): 5
+foldr optional int list (10, 4, 1): -13
+foldl float (): null
+foldr float (): null
+foldl float (7.5,): 7.5
+foldr float (7.5,): 7.5
+foldl float (10.5, 4.0, 1.0): 5.5
+foldr float (10.5, 4.0, 1.0): -13.5
+foldl softint (): null
+foldr softint (): null
+foldl softint (10, 4, 1): 5
+foldr softint (10, 4, 1): -13
+foldl softfloat (): null
+foldr softfloat (): null
+foldl softfloat (10.5, 4.0, 1.0): 5.5
+foldr softfloat (10.5, 4.0, 1.0): -13.5
+foldl enum (): null
+foldr enum (): null
+foldl enum (En::B, En::A): 4
+foldr enum (En::B, En::A): -4
+foldl number (): null
+foldr number (): null
+foldl number (10n, 4n, 1n): 5
+foldr number (10n, 4n, 1n): -13
+foldl untyped (): null
+foldr untyped (): null
+foldl untyped (10, 4, 1): 5
+foldr untyped (10, 4, 1): -13
+others (): [null, null, null, null]
+others (4, 2, 3): [9, 24, 2, 4]
+others float (): [null, null, null, null]
+others float (4.5, 2.0): [6.5, 9.0, 2.0, 4.5]
+coalesced 0: -99
+sum 0: 10
+declared 0: RUNTIME-TYPE-ERROR
+condition 0: "false"
+selected 0: null
+coalesced 2: 2
+sum 2: 8
+declared 2: 2
+condition 2: "true"
+selected 2: null
+optional 0: False
+optional 2: True
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("fold-difference-empty-list-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("FoldDifferenceEmptyListTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/fold-difference-empty-list.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/fold-difference-empty-list-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

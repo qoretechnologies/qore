@@ -4,6 +4,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
@@ -116,6 +117,88 @@ class GivenExtraOperation inherits AbstractPollOperation<auto> {
     }
 }
 
+#! Waits for a notifier and gives its extra entry by weak references: the object, the entry and the list (qore#9759)
+class WeakExtraOperation inherits ExtraPollableOperation {
+    private {
+        hash<ExtraPollFdInfo> entry;
+        list<hash<ExtraPollFdInfo>> entries;
+    }
+
+    constructor(EventNotifier notifier, Socket extra, Counter stepped)
+            : ExtraPollableOperation(notifier, extra, stepped) {
+        entry = <ExtraPollFdInfo>{"events": SOCK_POLLIN};
+        entry.pollable := extra;
+        entries = (entry,);
+        entries[0] := entry;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        *hash<SocketPollInfo> rv = ExtraPollableOperation::continuePoll();
+        if (rv.extra_fds) {
+            rv.extra_fds := entries;
+        }
+        return rv;
+    }
+}
+
+#! Gives an extra entry by weak references only after some steps with nothing but its notifier (qore#9759)
+/** Its steps before that return the same object and events, so that the controller only compares the extra entries
+*/
+class LateWeakExtraOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        object extra;
+        hash<ExtraPollFdInfo> entry;
+        list<hash<ExtraPollFdInfo>> entries;
+        Counter stepped;
+        int steps = 0;
+
+        #! the step that gives the extra entry
+        const ExtraStep = 5;
+    }
+
+    constructor(EventNotifier notifier, AbstractPollableIoObject extra, Counter stepped) {
+        self.notifier = notifier;
+        self.extra = extra;
+        self.stepped = stepped;
+        entry = <ExtraPollFdInfo>{"events": SOCK_POLLIN};
+        entry.pollable := extra;
+        entries = (entry,);
+        entries[0] := entry;
+    }
+
+    string getGoal() {
+        return "late-extra";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        ++steps;
+        hash<SocketPollInfo> rv = <SocketPollInfo>{
+            "events": SOCK_POLLIN,
+            "socket": notifier,
+        };
+        if (steps < ExtraStep) {
+            # the next step runs for the event of the notifier
+            notifier.acknowledge();
+            notifier.notify();
+        } else if (steps == ExtraStep) {
+            notifier.acknowledge();
+            rv.extra_fds := entries;
+        } else if (steps == ExtraStep + 1) {
+            stepped.dec();
+        }
+        return rv;
+    }
+}
+
 #! Tests the extra pollable objects of a poll info (ExtraPollFdInfo::pollable)
 /** A poll operation can wait for a pollable object besides its main one without its descriptor: the object is given
     instead of its descriptor number, and the controller (or Socket::poll()) reads and holds its descriptor.
@@ -127,6 +210,9 @@ class AsyncIoExtraPollableTest inherits QUnit::Test {
 
     constructor() : Test("AsyncIoExtraPollableTest", "1.0") {
         addTestCase("an operation runs for the events of an extra pollable object", \testController());
+        addTestCase("extra entries given by weak references", \testWeak());
+        addTestCase("weak references: an extra entry of a later step", \testLateWeak());
+        addTestCase("weak references: an extra pollable object implemented in Qore", \testWeakQorePollable());
         addTestCase("a closed extra pollable object is not waited for", \testClosed());
         addTestCase("Socket::poll() polls an extra pollable object", \testSocketPoll());
         addTestCase("an extra pollable object implemented in Qore", \testQorePollable());
@@ -194,6 +280,74 @@ class AsyncIoExtraPollableTest inherits QUnit::Test {
         assertEq(before.orphan_registrations, after.orphan_registrations, "no registration is left as an orphan");
         # the data was left on the socket
         assertEq("x", a.recv(1, HangGuard));
+    }
+
+    testWeak() {
+        (Socket c, Socket a) = getPair();
+        on_exit {
+            c.close();
+            a.close();
+        }
+        string owner = getName("extra-pollable-weak");
+        EventNotifier notifier();
+        Counter stepped(1);
+        hash<auto> before = getRegistrations();
+        Queue rq = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": notifier,
+            "spop": new WeakExtraOperation(notifier, a, stepped),
+            "owner": owner,
+            "key": owner + "-key",
+            "to": -1s,
+        });
+        c.send("x");
+        assertEq(0, stepped.waitForZero(HangGuard), "the operation runs for the data of its extra pollable object");
+        assertEq(1, AsyncIoController::cancelByOwner(owner), "the operation is canceled");
+        assertTrue(rq.get(HangGuard).canceled);
+        assertEq(before.extra_fds, getRegistrations().extra_fds, "the extra object's registration is removed");
+        assertEq("x", a.recv(1, HangGuard));
+    }
+
+    #! The operation has no extra entry at first: the later one is a change that the controller must see
+    testLateWeak() {
+        (Socket c, Socket a) = getPair();
+        on_exit {
+            c.close();
+            a.close();
+        }
+        string owner = getName("extra-pollable-late-weak");
+        EventNotifier notifier();
+        Counter stepped(1);
+        Queue rq = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": notifier,
+            "spop": new LateWeakExtraOperation(notifier, a, stepped),
+            "owner": owner,
+            "key": owner + "-key",
+            "to": -1s,
+        });
+        c.send("x");
+        assertEq(0, stepped.waitForZero(HangGuard), "the operation runs for the data of its extra pollable object");
+        assertEq(1, AsyncIoController::cancelByOwner(owner), "the operation is canceled");
+        assertTrue(rq.get(HangGuard).canceled);
+    }
+
+    testWeakQorePollable() {
+%ifdef Windows
+        testSkip("skipping because File::getPipe() is not available on Windows");
+%endif
+        hash<PipeInfo> pipe = File::getPipe();
+        QorePipePollable qp(pipe.read);
+        EventNotifier notifier();
+        string owner = getName("extra-pollable-weak-qore");
+        Queue rq = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": notifier,
+            "spop": new LateWeakExtraOperation(notifier, qp, new Counter(1)),
+            "owner": owner,
+            "key": owner + "-key",
+            "to": -1s,
+        });
+        on_exit AsyncIoController::cancelByOwner(owner);
+        assertEq("SOCKET-POLL-ERROR", rq.get(HangGuard).ex.err,
+            "the controller refuses an extra object implemented in Qore");
     }
 
     testClosed() {
