@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - LLVM lowering of exception edges in JIT and AOT code
 
 %modern
 %no-child-restrictions
@@ -59,7 +60,7 @@ class ExceptionEdgeCodeSizeTest inherits QUnit::Test {
     }
 
     #! returns the number of instructions of the LLVM function whose name starts with the given prefix in a dump
-    static int count(string dump, string prefix) {
+    int count(string dump, string prefix) {
         int n = 0;
         bool in_fn = False;
         foreach string line in (dump.split("\n")) {
@@ -72,6 +73,15 @@ class ExceptionEdgeCodeSizeTest inherits QUnit::Test {
                 continue;
             }
             if (in_fn && line =~ /^  / && line !~ /^\s*;/) {
+                # The try scope has no exit handlers. Even one count check per scope would also leave the
+                # cold handler dispatch and its local synchronization in every copy of a try statement (#6392).
+                if (line.find("@qore_rt_get_on_block_exit_count") >= 0) {
+                    fail(prefix + " unexpectedly checks for exit handlers: " + line);
+                }
+                # Save the first catch depth in shared code instead of repeating it at every catch site.
+                if (line.find("@qore_rt_catch_depth") >= 0) {
+                    fail(prefix + " contains inline catch depth bookkeeping: " + line);
+                }
                 ++n;
             }
         }
