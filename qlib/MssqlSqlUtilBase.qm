@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,10 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev15 MssqlSqlUtilBase v1.5
+    - the \c prepend expression gives the same text with two bound values as with columns or literals
+      (<a href="https://github.com/qoretechnologies/qore/issues/9793">issue 9793</a>)
 
     @subsection MssqlSqlUtilBasev14 MssqlSqlUtilBase v1.4
     - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
@@ -2437,9 +2441,10 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             },
             COP_PREPEND: DefaultExpressionMap{COP_PREPEND} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."string");
+                    # the arguments are bound in the order in which the SQL has them
                     string exp1 = info.table.getExpressionArg(\info, role, args[1],
+                        AbstractDataProviderTypeMap."string");
+                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
                         AbstractDataProviderTypeMap."string");
                     return sprintf("concat(%s, %s)", exp1, exp0);
                 },

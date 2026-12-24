@@ -6376,20 +6376,37 @@ upsert(row_hash);
         that every value in \a example_set and \a example_cond is a plain bind value: update operators, field
         references, expressions, and where operators cannot be bound per row, and a @ref NULL or missing
         condition value generates \c "is null" instead of a bind placeholder; in any of these cases the closure
-        falls back to executing one statement per row as for drivers without array bind support.  Because the
-        values are bound by column name, the keys of the set and condition data passed to an array-bind closure
-        must be exactly the keys of \a example_set and \a example_cond, otherwise an \c UPDATE-ERROR exception is
-        thrown.  The values of each list must be of a type that the driver can bind as an array.
+        falls back to executing one statement per row as for drivers without array bind support.  The values of each
+        list must be of a type that the driver can bind as an array.
 
-        Drivers without array bind support execute one statement per row: the statement is generated from the
-        first row passed and executed for the remaining rows with a prepared statement.
+        The columns passed to the closure must be the columns of the example row, in any order: the keys of the set and
+        condition data must be exactly the keys of \a example_set and \a example_cond, and every list must have the
+        same number of elements; otherwise, an \c UPDATE-ERROR exception is thrown before any row is updated.  An empty
+        condition can be passed only if \a example_cond is empty. Empty lists update nothing.
+
+        Drivers without array bind support execute one statement per row, as @ref update() does for the row. Rows with
+        the same SQL as the row before are executed with a prepared statement; a row with an operator, a field reference
+        or an expression where another row has a value has a statement of its own. With array binds, if a row has one of
+        these, all rows of the call are updated in the same way. On Oracle, the rows are also
+        updated in this way if a value compared with a \c DATE or \c TIMESTAMP column is not a date, such as a string,
+        and the value in \a example_cond is a date. A row with an operator that is refused updates no row. If the
+        database rejects the statement of a row, the rows before it have been updated in the current transaction.
+
+        Without array binds, @ref null in a column of the condition means "is null" if the first row has @ref null in
+        that column; otherwise it matches no row. For example, with the condition
+        <tt>{"parent": (NULL, 5, NULL)}</tt>, the first and the third row update the rows where \c parent is null, and
+        with <tt>{"parent": (5, NULL)}</tt>, the second row updates nothing. The same applies to a closure that is made
+        with array binds from an example with @ref null or an operator in the condition, or an operator, a field
+        reference or an expression to set. With every other closure that has array binds, @ref null in the condition
+        matches no row, also if a row has an operator.
 
         A list as the value of one row, which is a list in the list of a column, is refused before any row is updated,
         with every driver (see @ref where_clauses_lists); only the array, \c vector and \c halfvec columns of
         PostgreSQL take a list for each row, with the native \c pgsql driver. The
-        first column of
-        \a set_data tells if lists of rows or a single row is given. If it has a single value and a list, also one with
-        a single element, is given in \a cond_data:
+        first column of \a set_data tells if lists of rows or a single row is given. If it has a list, a value of
+        another column that is not a list, such as a number, a string, @ref null or an operator, is the value of every
+        row, also in \a cond_data. If it has a single value and a list, also one with a single element, is given in
+        \a cond_data:
         - the list is refused in the same way when one statement per row is executed, and with the native \c pgsql
           driver
         - when the \c UPDATE statement binds arrays (Oracle, and other drivers with array binds), the single value is
@@ -6406,14 +6423,15 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
         @param example_set an example single-row hash of SET column values
         @param example_cond an example single-row hash of WHERE condition values
         @return a closure that accepts (hash<auto> set_data, hash<auto> cond_data) and returns the affected row
-        count
+        count: the number of rows of the table that were updated, which can be other than the number of rows given.  A
+        row that is updated by several statements or array elements is counted for each of them; for the single
+        statement of the native \c pgsql driver, see its documentation. With array binds over JDBC, the count is -1 if
+        the JDBC driver does not report it.
 
-        @throw UPDATE-ERROR (thrown by the closure) the keys of the set or condition data passed to an array-bind
-        closure do not match the keys of \a example_set or \a example_cond, or a list is given as one value to set
+        @throw UPDATE-ERROR (thrown by the closure) the keys of the set or condition data do not match the keys of
+        \a example_set or \a example_cond, the lists do not have the same number of elements, or a list is given as one
+        value to set
         @throw WHERE-ERROR (thrown by the closure) a list is given as one compared value
-
-        @note a condition value of @ref NULL in a row bound to a statement generated with a bind placeholder for
-        that column matches no row, as with any SQL comparison with @ref NULL
 
         @see getBulkUpsertClosure()
     */
@@ -6424,7 +6442,7 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
                 return array_update;
             }
         }
-        return getPerRowBulkUpdateClosure();
+        return getPerRowBulkUpdateClosure(False, keys example_set, keys example_cond);
     }
 
     #! Returns a closure executing a bulk update in a single array-bind statement, or NOTHING if the example rows cannot be array-bound
@@ -6447,7 +6465,7 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
             }
         }
 
-        hash<SqlCommandInfo> cmd = getUpdateSql(example_set, example_cond);
+        hash<SqlCommandInfo> cmd = getBulkUpdateSqlImpl(example_set, example_cond);
         # the generated SQL must bind exactly one placeholder per example value
         if (cmd.args.size() != (example_set.size() + example_cond.size())) {
             return;
@@ -6456,16 +6474,26 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
         string sql = cmd.sql;
         list<string> set_keys = keys example_set;
         list<string> cond_keys = keys example_cond;
+        code<int(hash<auto>, hash<auto>)> update_rows = getPerRowBulkUpdateClosure(True);
+        # the columns of the condition whose statement is that of a date
+        *list<string> date_keys = map $1, getBulkDateColumnsImpl(example_cond), example_cond{$1} instanceof date;
 
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
-            checkBulkUpdateKeys("set", set_data, set_keys);
-            checkBulkUpdateKeys("condition", cond_data, cond_keys);
-            checkBulkUpdateLists(set_data, cond_data);
+            hash<BulkUpdateInfo> info = checkBulkUpdateData(set_data, cond_data, set_keys, cond_keys, True);
+            if (info.has_operator) {
+                return update_rows(set_data, cond_data);
+            }
 
             # an empty set of rows updates nothing; the driver cannot bind an empty array
-            auto first = set_data.firstValue();
-            if (first.typeCode() == NT_LIST && !first) {
+            if (info.rows === 0) {
                 return 0;
+            }
+
+            # a value of another type has another statement than a date
+            foreach string key in (date_keys) {
+                if (!(cond_data{key} instanceof list<date>) && !AbstractTable::areBulkDates(cond_data{key})) {
+                    return update_rows(set_data, cond_data);
+                }
             }
 
             # bind by column name in the order the placeholders were generated: set values then condition values
@@ -6474,41 +6502,165 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
         };
     }
 
-    #! Raises an exception if a row of a bulk update has a list as a value to set or as a compared value
+    #! Checks the data passed to a bulk update closure before the first statement
     /** A list given for a column has the values of the rows, so a list in it is the value of one row, which a bulk
-        update does not take
+        update does not take.  A value that is not a list is the value of every row.
+
+        Only the values of a list without an element type are looked at: the other ones have no list and no operator.
 
         @param set_data the values to set as given to the closure
         @param cond_data the values of the condition as given to the closure
+        @param set_keys the columns to set of the example row, or @ref nothing if the columns were checked before
+        @param cond_keys the columns of the condition of the example row
+        @param check_rows if the lists must have the same number of elements also if the first column to set has a
+        single value; the lists are refused later then
+        @param vector_set_keys the columns to set that take a list as the value of a row
+        @param vector_cond_keys the columns of the condition that take a list as the value of a row
 
-        @throw UPDATE-ERROR a value to set of a row is a list
+        @return the number of rows and if a row has an operator; the types of the values only if \a check_rows is
+        @ref False "False"
+
+        @throw UPDATE-ERROR the columns are not those of the example row, a list has another number of elements than
+        the first one, or a value to set of a row is a list
         @throw WHERE-ERROR a compared value of a row is a list
 
-        @since %SqlUtil 3.25.0
+        @since %SqlUtil 3.28.0
     */
-    private checkBulkUpdateLists(hash<auto> set_data, hash<auto> cond_data) {
-        checkBulkUpdateListsIntern("UPDATE-ERROR", ListAssignmentOp, set_data);
-        checkBulkUpdateListsIntern("WHERE-ERROR", OP_EQ, cond_data);
-    }
-
-    private:internal checkBulkUpdateListsIntern(string err, string op, hash<auto> data) {
-        foreach string k in (keys data) {
-            auto rows = data{k};
-            if (!(rows instanceof list<auto>) || ValueListTypes{rows.fullType()}) {
+    private hash<BulkUpdateInfo> checkBulkUpdateData(hash<auto> set_data, hash<auto> cond_data,
+            *list<string> set_keys, *list<string> cond_keys, bool check_rows = False,
+            *list<string> vector_set_keys, *list<string> vector_cond_keys) {
+        checkBulkUpdateColumns(set_data, cond_data, set_keys, cond_keys);
+        hash<BulkUpdateInfo> info();
+        *int size;
+        # only rows that are updated one by one need the types
+        bool need_types = !check_rows;
+        if (!check_rows) {
+            check_rows = set_data.firstValue().typeCode() == NT_LIST;
+        }
+        int set_size = set_data.size();
+        # the lists with a hash or a list, whose values must be looked at, by the number of the column
+        *hash<string, list<auto>> mixed;
+        foreach auto v in (set_data.values() + cond_data.values()) {
+            if (v.typeCode() != NT_LIST) {
+                info.has_single_value = True;
+                if (v.typeCode() == NT_HASH && AbstractTable::isBulkUpdateOperator(v, $# < set_size)) {
+                    info.has_operator = True;
+                }
                 continue;
             }
-            foreach list<auto> v in (map $1, rows, $1 instanceof list<auto>) {
-                hash<QueryInfo> info(<QueryInfo>{
-                    "list_context": <ListValueContext>{"table": self, "op": op, "column": k,
-                        "exact_name": True},
-                });
-                describeIntern();
-                throw err, getListValueErrorDesc(info, k, v.size());
+            if (!exists size) {
+                size = v.size();
+            } else if (check_rows && v.size() != size) {
+                throwBulkUpdateSizeError($# < set_size ? "set" : "condition",
+                    ((keys set_data) + (keys cond_data))[$#], v.size(), size);
             }
+            if (!ValueListTypes{v.fullType()} && (need_types || !AbstractTable::hasOneValueType(v))) {
+                *list<int> types = AbstractTable::getBulkUpdateTypes(v, $# < set_size);
+                if (types) {
+                    if (inlist(NT_HASH, types) || inlist(NT_LIST, types)) {
+                        mixed{$#} = v;
+                    }
+                    if (AbstractTable::hasBulkUpdateShape(types, $# < set_size)) {
+                        info.types{$#} = types;
+                    }
+                }
+            }
+        }
+        info.rows = size;
+        if (!mixed) {
+            return info;
+        }
+        foreach hash<auto> i in (mixed.pairIterator()) {
+            int col = i.key.toInt();
+            bool set = col < set_size;
+            foreach auto v in (i.value) {
+                int t = v.typeCode();
+                if (t == NT_HASH) {
+                    if (!info.has_operator && AbstractTable::isBulkUpdateOperator(v, set)) {
+                        info.has_operator = True;
+                    }
+                } else if (t == NT_LIST) {
+                    string column = ((keys set_data) + (keys cond_data))[col];
+                    checkBulkUpdateRowList(set, column, v,
+                        inlist(column, (set ? vector_set_keys : vector_cond_keys) ?? ()));
+                }
+            }
+        }
+        return info;
+    }
+
+    #! Raises an exception for a list as the value of one row, except the numbers of a vector column
+    private:internal checkBulkUpdateRowList(bool set, string column, list<auto> value, bool vector) {
+        # the value of a vector column has numbers and no lists
+        if (vector) {
+            if (ValueListTypes{value.fullType()}) {
+                return;
+            }
+            *list<auto> v = (map $1, value, $1 instanceof list<auto>)[0];
+            if (!exists v) {
+                return;
+            }
+            value = v;
+        }
+        hash<QueryInfo> info(<QueryInfo>{
+            "list_context": <ListValueContext>{"table": self, "op": set ? ListAssignmentOp : OP_EQ, "column": column,
+                "exact_name": True},
+        });
+        describeIntern();
+        throw set ? "UPDATE-ERROR" : "WHERE-ERROR", getListValueErrorDesc(info, column, value.size());
+    }
+
+    #! Raises the exception for a list with another number of elements than the first one
+    private throwBulkUpdateSizeError(string desc, string column, int rows, int size) {
+        throw "UPDATE-ERROR", sprintf("%s: the %s column %s has a list with %d element%s in the data "
+            "passed to the bulk update closure, but the first list has %d; every list must have one "
+            "element for each row", getDesc(), desc,
+            DataProvider::AbstractDataProvider::getErrorName(column), rows, rows == 1 ? "" : "s", size);
+    }
+
+    #! Returns @ref True "True" if a hash in the data of a bulk update is an operator, a reference or an expression
+    /** @param v the hash; a bind hash is a value and no operator; any other hash as a compared value is handled as an
+        operator, so that it is refused as with @ref update()
+        @param set if it is a value to set: then, a plain hash with a key \c "op" is a value, but a column operator and
+        a where operator are handled as operators, so that they are refused as with @ref update()
+    */
+    private:internal static bool isBulkUpdateOperator(hash<auto> v, bool set) {
+        return v.hasKey("uop") || v.hasKey("cop") || (set ? v instanceof hash<OperatorInfo> : !v.hasKey("^value^"))
+            || v instanceof hash<DataProviderFieldReference> || v instanceof hash<DataProviderExpression>;
+    }
+
+    #! Returns the row of data with lists of one element, or @ref nothing if it has another list
+    private:internal static *hash<auto> getSingleBulkRow(hash<auto> data) {
+        hash<auto> rv = {};
+        foreach string key in (keys data) {
+            auto v = data{key};
+            if (v instanceof list<auto>) {
+                if (v.size() != 1 || v[0] instanceof list<auto>) {
+                    return;
+                }
+                v = v[0];
+            }
+            rv{key} = v;
+        }
+        return rv;
+    }
+
+    #! Checks that the columns passed to a bulk update closure are those of the example row, if they are given
+    private:internal checkBulkUpdateColumns(hash<auto> set_data, hash<auto> cond_data, *list<string> set_keys,
+            *list<string> cond_keys) {
+        if (!exists set_keys) {
+            return;
+        }
+        # the names are compared one by one only if their order is another one
+        if (keys set_data != set_keys) {
+            checkBulkUpdateKeys("set", set_data, set_keys);
+        }
+        if (keys cond_data != cond_keys) {
+            checkBulkUpdateKeys("condition", cond_data, cond_keys);
         }
     }
 
-    #! Verifies that the data passed to an array-bind bulk update closure has exactly the example keys
+    #! Verifies that the data passed to a bulk update closure has exactly the example keys
     private checkBulkUpdateKeys(string desc, hash<auto> data, list<string> expected) {
         if (data.size() == expected.size()) {
             bool ok = True;
@@ -6528,33 +6680,350 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
     }
 
     #! Returns a bulk update closure executing one statement per row
-    private code<int(hash<auto>, hash<auto>)> getPerRowBulkUpdateClosure() {
+    /** Each row is updated as with @ref update().  Rows with the same SQL as the row before are executed with the
+        statement prepared for it.
+
+        @param null_matches_none if @ref True "True", @ref null as a compared value matches no row, as with a statement
+        for all rows; otherwise the first row gives the meaning of @ref null for each column of the condition
+        @param set_keys the columns to set of the example row, if the closure checks the columns and the number of rows
+        @param cond_keys the columns of the condition of the example row
+    */
+    private code<int(hash<auto>, hash<auto>)> getPerRowBulkUpdateClosure(bool null_matches_none = False,
+            *list<string> set_keys, *list<string> cond_keys) {
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
-            # all rows are checked before the first one is updated
-            self.checkBulkUpdateLists(set_data, cond_data);
-            if (set_data.firstValue().typeCode() != NT_LIST) {
-                # single row
-                return self.update(set_data, cond_data);
+            auto first = set_data.firstValue();
+            if (first instanceof list<auto>) {
+                *hash<auto> row;
+                *hash<auto> row_cond;
+                if (first.size() == 1) {
+                    self.checkBulkUpdateColumns(set_data, cond_data, set_keys, cond_keys);
+                    row = AbstractTable::getSingleBulkRow(set_data);
+                    row_cond = AbstractTable::getSingleBulkRow(cond_data);
+                }
+                if (!exists row || !exists row_cond) {
+                    # all rows are checked before the first one is updated
+                    hash<BulkUpdateInfo> info = self.checkBulkUpdateData(set_data, cond_data, set_keys, cond_keys);
+                    return self.updateBulkRows(set_data, cond_data, null_matches_none, info.types ?? {});
+                }
+                # lists with one row are a single row
+                set_data = row;
+                cond_data = row_cond;
+            } else if (inlist(NT_LIST, (map $1.typeCode(), set_data.values() + cond_data.values()))) {
+                # the lists are refused as with more rows
+                self.checkBulkUpdateData(set_data, cond_data, set_keys, cond_keys);
+            } else {
+                # update() checks the values of a single row
+                self.checkBulkUpdateColumns(set_data, cond_data, set_keys, cond_keys);
             }
-            # hash-of-lists: execute the first row to generate the SQL, then prepare it for the remaining rows
-            *AbstractSQLStatement stmt;
-            int uc = 0;
-            foreach hash<auto> row in (set_data.contextIterator()) {
-                int row_idx = $#;
-                hash<auto> row_cond = (map {$1.key: $1.value[row_idx]}, cond_data.pairIterator());
-                if (!stmt) {
-                    string sql;
-                    uc += self.update(row, row_cond, \sql);
-                    # get an unexecuted statement for the datasource; getStatement() would execute a select
-                    stmt = ds.getSQLStatement();
-                    stmt.prepare(sql);
+            if (null_matches_none && (map True, cond_data.iterator(), $1 === NULL || !exists $1)) {
+                # the operators are checked all the same
+                self.getUpdateSql(set_data, cond_data);
+                return 0;
+            }
+            return self.update(set_data, cond_data);
+        };
+    }
+
+    #! Returns @ref True "True" if the values are known to be of one simple type, @ref null or @ref nothing
+    /** The assignment to a typed list takes less time than the type of each value
+
+        @param v the values
+
+        @return @ref False "False" if the values must be looked at
+    */
+    private:internal static bool hasOneValueType(list<auto> v) {
+        int type = NT_NOTHING;
+        foreach auto value in (v) {
+            type = value.typeCode();
+            if (type != NT_NULL && type != NT_NOTHING) {
+                break;
+            }
+        }
+        try {
+            # a value of another type is not converted
+            switch (type) {
+                case NT_INT: {
+                    list<*int> values = v;
+                    return True;
+                }
+                case NT_STRING: {
+                    list<*string> values = v;
+                    return True;
+                }
+                case NT_DATE: {
+                    list<*date> values = v;
+                    return True;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "RUNTIME-TYPE-ERROR") {
+                rethrow;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the types of the values of a column, or @ref nothing if none of them is looked at
+    /** Most lists have plain values only, which is found out in less time than the type of each value
+
+        @param v the values
+        @param set if they are values to set
+
+        @return @ref nothing if the values to set have no hash, object or list, or if the compared values are integers,
+        strings and dates
+    */
+    private:internal static *list<int> getBulkUpdateTypes(list<auto> v, bool set) {
+        if (set) {
+            try {
+                # a hash, an object or a list is no string
+                softlist<*softstring> strings = v;
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "RUNTIME-TYPE-ERROR") {
+                    rethrow;
+                }
+            }
+        } else if (!(map True, v, !($1 instanceof int || $1 instanceof string || $1 instanceof date))) {
+            return;
+        }
+        return map $1.typeCode(), v;
+    }
+
+    #! Returns @ref True "True" if the types of the values of a column can give rows with other SQL
+    /** The SQL of a value to set is the same for each type but a hash or an object; in the condition, @ref null,
+        @ref nothing can have other SQL too; see @ref getBulkDateColumnsImpl() for the values that have other SQL
+        with one driver
+
+        @param types the types of the values
+        @param set if they are values to set
+    */
+    private:internal static bool hasBulkUpdateShape(list<int> types, bool set) {
+        return inlist(NT_HASH, types) || inlist(NT_OBJECT, types)
+            || (!set && (inlist(NT_NULL, types) || inlist(NT_NOTHING, types)));
+    }
+
+    #! Returns the types of the values of each column where they can give other SQL, by the number of the column
+    private:internal static hash<string, list<int>> getBulkUpdateShapeTypes(hash<auto> set_data,
+            hash<auto> cond_data) {
+        hash<string, list<int>> rv = {};
+        int set_size = set_data.size();
+        foreach auto v in (set_data.values() + cond_data.values()) {
+            if (v instanceof list<auto> && !ValueListTypes{v.fullType()}) {
+                *list<int> col_types = AbstractTable::getBulkUpdateTypes(v, $# < set_size);
+                if (col_types && AbstractTable::hasBulkUpdateShape(col_types, $# < set_size)) {
+                    rv{$#} = col_types;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Updates the rows of a bulk update with one statement per row
+    /** The types of the values of a row, its shape, give its SQL.  The SQL of a shape is generated with its first row
+        and kept for the other rows of the call; nothing is kept for the next call or shared with another thread.  A row
+        with an operator has SQL of its own, which is not kept.
+
+        @param set_data the values to set, with a list for the first column
+        @param cond_data the values of the condition
+        @param null_matches_none see @ref getPerRowBulkUpdateClosure()
+        @param types the types of the values of each column where they can give other SQL, as returned by
+        @ref checkBulkUpdateData(); if @ref nothing, they are read from the data
+
+        @return the number of rows updated
+    */
+    private int updateBulkRows(hash<auto> set_data, hash<auto> cond_data, bool null_matches_none,
+            *hash<string, list<int>> types) {
+        int size = set_data.firstValue().size();
+        if (!size) {
+            return 0;
+        }
+        # the values of the columns in the order of the arguments; a value that is not a list is that of every row
+        list<list<auto>> cols;
+        if (!exists types) {
+            types = AbstractTable::getBulkUpdateShapeTypes(set_data, cond_data);
+        }
+        foreach auto v in (set_data.values() + cond_data.values()) {
+            if (v instanceof list<auto>) {
+                push cols, v;
+            } else {
+                push cols, map v, xrange(size);
+            }
+        }
+        # the columns where a date has other SQL than another value with this driver
+        foreach string key in (getBulkDateColumnsImpl(cond_data)) {
+            auto v = cond_data{key};
+            if (v instanceof list<auto> && !AbstractTable::areBulkDates(v)) {
+                types{set_data.size() + (map $#, keys cond_data, $1 == key)[0]} = map $1.typeCode(), v;
+            }
+        }
+        # the shape of a row is only made from the columns whose types can give other SQL
+        list<list<int>> mixed = types ? types.values() : ();
+        *list<int> only_mixed = mixed.size() == 1 ? mixed[0] : NOTHING;
+        *int current_type;
+        # the columns of the condition where NULL is "is null"; in the other ones, it matches no row
+        hash<string, bool> is_null = {};
+        if (!null_matches_none) {
+            is_null = map {$1.key: True}, cond_data.pairIterator(),
+                ($1.value instanceof list<auto> ? $1.value[0] : $1.value) === NULL
+                || !exists ($1.value instanceof list<auto> ? $1.value[0] : $1.value);
+        }
+
+        # a refused operator updates no row
+        *hash<string, hash<BulkUpdateShape>> operator_rows = types
+            ? getBulkUpdateOperatorRows(set_data, cond_data, size, types, is_null)
+            : NOTHING;
+
+        hash<string, hash<BulkUpdateShape>> shapes;
+        *hash<BulkUpdateShape> current;
+        *string current_shape;
+        *AbstractSQLStatement stmt;
+        *string stmt_sql;
+        bool executed;
+        int uc = 0;
+        for (int i = 0; i < size; ++i) {
+            if (!current || (only_mixed && only_mixed[i] != current_type) || mixed.size() > 1) {
+                string shape = only_mixed
+                    ? string(only_mixed[i])
+                    : (mixed ? (foldl $1 + "," + $2, (map string($1[i]), mixed)) : "");
+                if (!current || shape != current_shape) {
+                    current = shapes{shape};
+                    current_shape = shape;
+                    if (!current) {
+                        current = (operator_rows ? operator_rows{string(i)} : NOTHING)
+                            ?? getBulkUpdateShape(set_data, cond_data, i, is_null);
+                        if (current.keep && shapes.size() < MaxBulkUpdateShapes) {
+                            shapes{shape} = current;
+                        }
+                    }
+                }
+                if (only_mixed) {
+                    current_type = only_mixed[i];
+                }
+            }
+            if (!current.no_match) {
+                list<auto> args = current.args
+                    ?? (current.arg_cols ? (map cols[$1][i], current.arg_cols) : (map $1[i], cols));
+                if (!executed) {
+                    uc += execData(NOTHING, current.sql, args);
+                    executed = True;
                 } else {
-                    stmt.execArgs(row.values() + row_cond.values());
+                    if (stmt_sql !== current.sql) {
+                        # get an unexecuted statement for the datasource; getStatement() would execute a select
+                        stmt = ds.getSQLStatement();
+                        stmt.prepare(current.sql);
+                        stmt_sql = current.sql;
+                    }
+                    stmt.execArgs(args);
                     uc += stmt.affectedRows();
                 }
             }
-            return uc;
-        };
+            if (!current.keep) {
+                # the next row has SQL of its own
+                current = NOTHING;
+            }
+        }
+        return uc;
+    }
+
+    #! Returns the SQL of the rows with an operator or another hash, by the number of the row
+    /** @param set_data the values to set
+        @param cond_data the values of the condition
+        @param size the number of rows
+        @param types the types of the values of each column where they can give other SQL
+        @param is_null see @ref getBulkUpdateShape()
+    */
+    private:internal *hash<string, hash<BulkUpdateShape>> getBulkUpdateOperatorRows(hash<auto> set_data,
+            hash<auto> cond_data, int size, hash<string, list<int>> types, hash<string, bool> is_null) {
+        *list<list<int>> cols = map $1, types.iterator(), inlist(NT_HASH, $1) || inlist(NT_OBJECT, $1);
+        if (!cols) {
+            return;
+        }
+        hash<string, hash<BulkUpdateShape>> rv;
+        for (int i = 0; i < size; ++i) {
+            if (map True, cols, $1[i] == NT_HASH || $1[i] == NT_OBJECT) {
+                rv{string(i)} = getBulkUpdateShape(set_data, cond_data, i, is_null);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the SQL of one row of a bulk update
+    /** @param set_data the values to set
+        @param cond_data the values of the condition
+        @param i the number of the row
+        @param is_null the columns of the condition where @ref null gives "is null"; in the other ones, it matches no
+        row
+    */
+    private:internal hash<BulkUpdateShape> getBulkUpdateShape(hash<auto> set_data, hash<auto> cond_data, int i,
+            hash<string, bool> is_null) {
+        hash<auto> row = map {$1.key: $1.value instanceof list<auto> ? $1.value[i] : $1.value},
+            set_data.pairIterator();
+        hash<auto> row_cond = map {$1.key: $1.value instanceof list<auto> ? $1.value[i] : $1.value},
+            cond_data.pairIterator();
+        hash<SqlCommandInfo> cmd = getBulkUpdateSqlImpl(row, row_cond);
+        hash<BulkUpdateShape> rv(<BulkUpdateShape>{
+            "sql": cmd.sql,
+            "no_match": (map True, row_cond.pairIterator(),
+                ($1.value === NULL || !exists $1.value) && !is_null{$1.key}) ? True : False,
+        });
+        # NULL in the condition has no argument, as it gives "is null"
+        list<auto> args = row.values() + (map $1, row_cond.iterator(), $1 !== NULL && exists $1);
+        # an operator has its own SQL and arguments; the comparison of the arguments is a safeguard: no other value is
+        # known to have arguments of its own, and the SQL would not be kept for one
+        if ((map True, row.values() + row_cond.values(), $1.typeCode() == NT_HASH || $1.typeCode() == NT_OBJECT)
+            || cmd.args !== args) {
+            rv.args = cmd.args;
+            return rv;
+        }
+        rv.keep = True;
+        if (args.size() != row.size() + row_cond.size()) {
+            rv.arg_cols = map $#, row.values() + row_cond.values(),
+                $# < row.size() || ($1 !== NULL && exists $1);
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if a compared value or each value of a list is a date, @ref null or @ref nothing
+    private:internal static bool areBulkDates(auto v) {
+        if (!(v instanceof list<auto>)) {
+            return v instanceof date || v === NULL || !exists v;
+        }
+        try {
+            # a value of another type is not converted to a date
+            list<*date> dates = v;
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "RUNTIME-TYPE-ERROR") {
+                rethrow;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the columns of a condition where a date has other SQL than a value of another type
+    /** A driver whose @ref getWhereColumnComparisonIntern() writes other SQL for a date overrides this method and
+        @ref getBulkUpdateSqlImpl()
+
+        @param cond the condition
+
+        @return the keys of \a cond of these columns
+
+        @since %SqlUtil 3.28.0
+    */
+    private *list<string> getBulkDateColumnsImpl(hash<auto> cond) {
+    }
+
+    #! Returns the SQL of an update that is executed with the values of more than one row
+    /** The SQL must be right for each value of the same type, except for @ref null and operators in the condition; the
+        default is the SQL of @ref getUpdateSql()
+
+        @param set the values to set of the row that the SQL is made from
+        @param cond the condition of the row
+
+        @since %SqlUtil 3.28.0
+    */
+    private hash<SqlCommandInfo> getBulkUpdateSqlImpl(hash<auto> set, hash<auto> cond) {
+        return getUpdateSql(set, cond);
     }
 
     #! returns a closure that can be executed given a hash argument representing a single row that will be updated or inserted in the database with the given upsert strategy; the table must have a unique key to do this; the closure returned checks the input hash for validity
@@ -8212,12 +8681,13 @@ string sql = table.getSelectSql(sh, \args);
         # process any additional join conditions
         if (jh.cond) {
             hash<QueryInfo> join_info = <QueryInfo>{
+                "table": t,
                 "pseudo_column_map": info.pseudo_column_map,
                 # include reference data
                 "expression_map": info.expression_map,
 
-                # backwards-compatibility
-                "where_operator_map": info.where_operator_map,
+                # backwards-compatibility; wop_or() is not supported in the conditions of a join
+                "where_operator_map": info.where_operator_map - OP_OR,
                 "column_operator_map": info.column_operator_map,
 
                 "args": info.args,
@@ -10127,7 +10597,7 @@ string sql = table.getSelectSql(sh, \args);
         if (exists ctx && !ListComparisonOps{ctx.op}) {
             return desc;
         }
-        # the query information of a join condition has no table, which op_in() needs
+        # find() and the rows of a bulk update, whose query information has no table, compare with single values
         return desc + (info.table ? "; use op_in() to compare with each value of a list" : "; give one value");
     }
 

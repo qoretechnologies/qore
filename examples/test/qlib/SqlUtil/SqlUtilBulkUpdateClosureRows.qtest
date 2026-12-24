@@ -1,0 +1,1519 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# The closure of AbstractTable::getBulkUpdateClosure() with rows with NULL or an operator in different places
+# (qore#9768): each row is updated as with update().  The statements are recorded for each driver; the tables of the
+# last test cases are in SQLite and, when QORE_DB_CONNSTR_PGSQL is set, in PostgreSQL.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires MysqlSqlUtil
+%requires PgsqlSqlUtilBase
+%requires ./ListValueTables.qm
+%requires ./PgsqlTestIsolation.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class SqlUtilBulkUpdateClosureRowsTest
+
+#! a table that counts how often the SQL of an update is generated
+class CountingTable inherits MysqlTable {
+    public {
+        int generated = 0;
+    }
+
+    constructor(AbstractDatasource ds, string name) : MysqlTable(ds, name) {
+    }
+
+    hash<SqlCommandInfo> getUpdateSql(hash<auto> set, *hash<auto> cond) {
+        ++generated;
+        return MysqlTable::getUpdateSql(set, cond);
+    }
+}
+
+#! records the statements of each thread separately
+class ThreadDatasource inherits ListValueDatasource {
+    private {
+        Mutex m();
+        hash<string, list<hash<auto>>> logs = {};
+    }
+
+    constructor() : ListValueDatasource("mysql", 0, NOTHING, 80000) {
+    }
+
+    record(string method, *string sql, *softlist<auto> args) {
+        hash<auto> h({"method": method, "args": args ?? ()});
+        if (exists sql) {
+            h.sql = sql;
+        }
+        AutoLock al(m);
+        string tid = string(gettid());
+        list<hash<auto>> l = logs{tid} ?? ();
+        push l, h;
+        logs{tid} = l;
+    }
+
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        return (remove logs{string(gettid())}) ?? ();
+    }
+}
+
+class SqlUtilBulkUpdateClosureRowsTest inherits QUnit::Test {
+    private {
+        #! the driver -> its table and datasource
+        hash<string, hash<auto>> tables;
+
+        #! the drivers that bind the lists of all rows with one statement for a plain example
+        const ArrayDrivers = ("pgsql", "pgsql-jdbc", "oracle", "oracle-jdbc");
+
+        #! the value that a DATE column is compared with on Oracle in a statement for more than one row
+        const OracleDateBind = "(select case when cast(v as date) = v then cast(v as date) end "
+            "from (select cast(%v as timestamp) v from dual))";
+
+        #! example rows: with an array statement if the driver has one, and with one statement per row
+        const PlainSet = {"a": 1, "s": "x"};
+        const PlainCond = {"id": 1, "b": 3};
+        const NullCond = {"id": NULL, "b": 3};
+    }
+
+    constructor() : QUnit::Test("SqlUtilBulkUpdateClosureRows", "1.0", \ARGV) {
+        addTestCase("the SQL of each row is that of update()", \sameAsUpdate());
+        addTestCase("NULL in the condition", \nullRule());
+        addTestCase("prepared statements", \prepared());
+        addTestCase("statements for all rows", \arrays());
+        addTestCase("a plain hash and an operator as a value to set", \setHashes());
+        addTestCase("the SQL generated for rows with different types", \generatedSql());
+        addTestCase("lists with one row", \oneRow());
+        addTestCase("many calls of one closure", \manyCalls());
+        addTestCase("one closure in several threads", \threads());
+        addTestCase("a value for every row", \singleValues());
+        addTestCase("missing and unknown columns, and lists of different lengths", \columns());
+        addTestCase("an empty condition", \noCondition());
+        addTestCase("the number of rows updated", \counts());
+        addTestCase("a date in a condition on Oracle", \oracleDate());
+        addTestCase("a closure from an example with a date on Oracle", \oracleDateExample());
+        addTestCase("the columns with a date on Oracle", \oracleDateColumns());
+        addTestCase("the values compared with a date column on Oracle", \oracleDateValues());
+        addTestCase("array columns", \arrayColumns());
+        addTestCase("a hash as a compared value", \comparedHash());
+        addTestCase("vector columns with an operator", \vectors());
+        addTestCase("a column whose type is altered", \alteredType());
+        addTestCase("SQLite", \sqlite());
+        addTestCase("PostgreSQL", \pgsql());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tables = get_list_value_tables();
+    }
+
+    #! returns the row with the given index of a hash of lists
+    private static hash<auto> row(hash<auto> h, int i) {
+        # a value that is not a list is the value of every row
+        return map {$1.key: $1.value instanceof list<auto> ? $1.value[i] : $1.value}, h.pairIterator();
+    }
+
+    #! returns the SQL and the arguments of each execution
+    private static list<hash<auto>> executions(list<hash<auto>> log) {
+        list<hash<auto>> rv = ();
+        *string sql;
+        foreach hash<auto> i in (log) {
+            if (i.method == "prepare") {
+                sql = i.sql;
+            } else {
+                push rv, {"sql": i.sql ?? sql, "args": i.args};
+            }
+        }
+        return rv;
+    }
+
+    #! the values of a column of the condition and of the first column to set that differ from row to row
+    private hash<string, hash<auto>> getCalls() {
+        list<hash<auto>> ops = (op_in(1, 2), op_in(1, 2, 3), op_between(1, 9), op_gt(2), op_ne(3), op_ceq("b"));
+        hash<string, hash<auto>> rv = {};
+        foreach hash<auto> op in (ops) {
+            string n = sprintf("%s %d", op.op, $#);
+            rv{n + " first"} = {"set": {"a": (5, 6), "s": ("x", "y")}, "cond": {"id": (op, 1), "b": (3, 4)}};
+            rv{n + " later"} = {"set": {"a": (5, 6, 7), "s": ("x", "y", "z")},
+                "cond": {"id": (1, op, 2), "b": (3, 4, 5)}};
+            rv{n + " last column"} = {"set": {"a": (5, 6), "s": ("x", "y")}, "cond": {"b": (3, 4), "id": (op, 1)}};
+        }
+        # a column operator in the condition gives the compared value
+        rv."column operator" = {"set": {"a": (5, 6), "s": ("x", "y")},
+            "cond": {"id": (1, cop_minus("b", cop_value(1))), "b": (3, 4)}};
+        rv."two numbers of values" = {"set": {"a": (5, 6), "s": ("x", "y")},
+            "cond": {"id": (op_in(1, 2), op_in(1, 2, 3)), "b": (3, 4)}};
+        rv."update operator first" = {"set": {"a": (uop_plus(5), 6), "s": ("x", "y")},
+            "cond": {"id": (1, 2), "b": (3, 4)}};
+        rv."update operator later" = {"set": {"a": (5, uop_plus(6)), "s": ("x", "y")},
+            "cond": {"id": (1, 2), "b": (3, 4)}};
+        rv."field reference" = {"set": {"a": (5, <DataProviderFieldReference>{"field": "b"}), "s": ("x", "y")},
+            "cond": {"id": (1, 2), "b": (3, 4)}};
+        rv."expression" = {"set": {"a": (<DataProviderExpression>{
+            "exp": "+", "args": (<DataProviderFieldReference>{"field": "b"}, 1),
+        }, 6), "s": ("x", "y")}, "cond": {"id": (1, 2), "b": (3, 4)}};
+        rv."set and compared, operator first" = {"set": {"a": (5, 6), "s": ("p", "q")},
+            "cond": {"id": (1, 1), "s": (op_like("x%"), "")}};
+        rv."set and compared, operator later" = {"set": {"a": (5, 6), "s": ("p", "q")},
+            "cond": {"id": (1, 1), "s": ("x4", op_ne("p"))}};
+        rv."set with an operator and compared" = {"set": {"a": (5, uop_plus(6)), "s": ("p", "q")},
+            "cond": {"a": (0, 0), "s": ("x4", "")}};
+        rv."types" = {"set": {"a": (5, 6.5, NULL, 7), "s": ("x", "y", "z", NULL)},
+            "cond": {"id": (1, "2", 3.5, 4), "b": (3, 4, 5, 6)}};
+        return rv;
+    }
+
+    sameAsUpdate() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            foreach hash<auto> call in (getCalls().pairIterator()) {
+                # the closure is made from the first row, as a caller with a list of rows does, or from an example
+                hash<auto> with_null = map {$1: NULL}, keys call.value.cond;
+                foreach hash<auto> cond in (({"row": row(call.value.cond, 0)}, {"row": with_null})) {
+                    code c = t.getBulkUpdateClosure($# ? PlainSet : row(call.value.set, 0), cond.row);
+                    i.value.ds.take();
+                    int rows = call.value.set.a.size();
+                    string label = sprintf("%s: %s: example %d", i.key, call.key, $#);
+                    # each recorded statement updates one row
+                    int count = c(call.value.set, call.value.cond);
+                    list<hash<auto>> log = i.value.ds.take();
+                    if (log.size() == 1) {
+                        # one statement for all rows
+                        assertEq("types", call.key, label);
+                        continue;
+                    }
+                    assertEq(rows, count, label + ": rows");
+                    list<hash<auto>> expected = map t.getUpdateSql(row(call.value.set, $1), row(call.value.cond, $1)),
+                        xrange(rows);
+                    assertEq((map ($1.sql, $1.args), expected), (map ($1.sql, $1.args), executions(log)), label);
+                }
+            }
+        }
+    }
+
+    nullRule() {
+        # the values of a column in the rows, the rows that are updated, and those of them with "is null"
+        list<hash<auto>> cases = (
+            {"id": (NULL, 1, NULL), "rows": (0, 1, 2), "nulls": (0, 2)},
+            {"id": (1, NULL, 2), "rows": (0, 2), "nulls": ()},
+            {"id": (op_gt(1), NULL, 2), "rows": (0, 2), "nulls": ()},
+            {"id": (NULL, op_gt(1), NULL), "rows": (0, 1, 2), "nulls": (0, 2)},
+            {"id": (1, op_gt(1), NULL), "rows": (0, 1), "nulls": ()},
+            {"id": (NOTHING, 1, NULL), "rows": (0, 1, 2), "nulls": (0, 2)},
+        );
+        foreach hash<auto> i in (tables.pairIterator()) {
+            code c = i.value.table.getBulkUpdateClosure(PlainSet, NullCond);
+            foreach hash<auto> tc in (cases) {
+                i.value.ds.take();
+                string label = sprintf("%s: %y", i.key, tc.id);
+                hash<auto> set = {"a": (5, 6, 7), "s": ("x", "y", "z")};
+                hash<auto> cond = {"id": tc.id, "b": (3, 4, 5)};
+                if (i.key == "pgsql") {
+                    # NULL matches no row
+                    int n = c(set, cond);
+                    list<hash<auto>> log = i.value.ds.take();
+                    if (log[0].sql =~ /unnest/) {
+                        assertEq(1, log.size(), label);
+                    } else {
+                        assertEq((select (0, 1, 2), exists tc.id[$1] && tc.id[$1] !== NULL).size(), n, label);
+                    }
+                    continue;
+                }
+                assertEq(tc.rows.size(), c(set, cond), label + ": rows");
+                list<hash<auto>> log = executions(i.value.ds.take());
+                assertEq((map (5, 6, 7)[$1], tc.rows), (map $1.args[0], log), label + ": updated rows");
+                assertEq(tc.nulls, (map tc.rows[$#], log, $1.sql =~ / is null/ && $1.sql !~ /!=/),
+                    label + ": is null");
+            }
+        }
+    }
+
+    prepared() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            if (i.key == "pgsql") {
+                continue;
+            }
+            code c = i.value.table.getBulkUpdateClosure(PlainSet, NullCond);
+            i.value.ds.take();
+            code methods = list<string> sub (hash<auto> set, hash<auto> cond) {
+                c(set, cond);
+                return map $1.method, i.value.ds.take();
+            };
+            # rows of the same kind have one prepared statement
+            assertEq(("vexec", "prepare", "execArgs", "execArgs", "execArgs"), methods({"a": (1, 2, 3, 4),
+                "s": ("x", "y", "z", "w")}, {"id": (1, 2, 3, 4), "b": (3, 4, 5, 6)}), i.key + ": plain rows");
+            assertEq(("vexec", "prepare", "execArgs", "execArgs"), methods({"a": (1, NULL, 3), "s": ("x", "y", NULL)},
+                {"id": (1, 2, 3), "b": (3, 4, 5)}), i.key + ": NULL to set");
+            assertEq(("vexec", "prepare", "execArgs"), methods({"a": (1, 2), "s": ("x", "y")},
+                {"id": (op_gt(1), op_gt(2)), "b": (3, 4)}), i.key + ": the same operator");
+            assertEq(("vexec", "prepare", "execArgs", "prepare", "execArgs", "execArgs"), methods({"a": (1, 2, 3, 4),
+                "s": ("x", "y", "z", "w")}, {"id": (NULL, NULL, 3, 4), "b": (3, 4, 5, 6)}), i.key + ": NULL first");
+        }
+    }
+
+    arrays() {
+        foreach string drv in (ArrayDrivers) {
+            if (!tables{drv}) {
+                continue;
+            }
+            ListValueDatasource ds = tables{drv}.ds;
+            code c = tables{drv}.table.getBulkUpdateClosure(PlainSet, PlainCond);
+            ds.take();
+            # no operator: one statement, also with NULL and with a bind hash
+            foreach auto v in ((2, NULL, {"^value^": 2})) {
+                c({"a": (5, v), "s": ("x", "y")}, {"id": (1, v), "b": (3, 4)});
+                assertEq(("vexec",), (map $1.method, ds.take()), sprintf("%s: %y", drv, v));
+            }
+            # an operator in any row: one statement per row, and NULL still matches no row
+            assertEq(2, c({"a": (5, 6, 7), "s": ("x", "y", "z")}, {"id": (NULL, op_gt(1), 3), "b": (3, 4, 5)}), drv);
+            list<hash<auto>> log = executions(ds.take());
+            assertEq((6, 7), (map $1.args[0], log), drv + ": updated rows");
+            assertEq((), (map $1, log, $1.sql =~ / is null/), drv + ": no is null");
+            # a single row
+            assertEq(1, c({"a": 5, "s": "x"}, {"id": op_gt(1), "b": 3}), drv + ": single row");
+            assertEq(((5, "x", 1, 3),), (map $1.args, executions(ds.take())), drv + ": single row");
+            assertEq(0, c({"a": 5, "s": "x"}, {"id": op_gt(1), "b": NULL}), drv + ": single row with NULL");
+            assertEq((), ds.take(), drv + ": single row with NULL");
+            assertEq(2, c({"a": (5, 6, 7), "s": ("x", "y", "z")}, {"id": (op_gt(1), NOTHING, 3), "b": (3, 4, 5)}),
+                drv + ": no value");
+            ds.take();
+            assertEq(0, c({"a": 5, "s": "x"}, {"id": op_gt(1), "b": NOTHING}), drv + ": single row with no value");
+            assertEq((), ds.take(), drv + ": single row with no value");
+            # an operator that is not known is an error also where NULL matches no row
+            assertThrows("WHERE-ERROR", "unknown operator", c, ({"a": 5, "s": "x"},
+                {"id": {"op": "nope", "arg": 1}, "b": NULL}));
+            assertEq((), ds.take(), drv + ": errors");
+        }
+    }
+
+    #! only an operator is no value: a plain hash is one, also with a key that an operator of a condition has
+    setHashes() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            ListValueDatasource ds = i.value.ds;
+            code c = t.getBulkUpdateClosure(PlainSet, PlainCond);
+            ds.take();
+            hash<auto> plain = {"op": "x", "arg": 1};
+            hash<auto> cond = {"id": (1, 2), "b": (3, 4)};
+            if (inlist(i.key, ArrayDrivers)) {
+                # one statement for all rows
+                c({"a": (5, plain), "s": ("x", "y")}, cond);
+                list<hash<auto>> log = ds.take();
+                assertEq(("vexec",), (map $1.method, log), i.key + ": plain hash");
+                assertEq((5, plain), log[0].args[0]."^value^" ?? log[0].args[0], i.key + ": plain hash: value");
+                # also as the value for every row
+                c({"s": ("x", "y"), "a": plain}, cond);
+                assertEq(("vexec",), (map $1.method, ds.take()), i.key + ": plain hash for every row");
+                # an operator in the condition gives one statement per row
+                assertEq(2, c({"a": (5, 6), "s": ("x", "y")}, cond + {"b": (3, op_gt(4))}), i.key);
+                assertEq(2, executions(ds.take()).size(), i.key + ": operator in the condition");
+            } else {
+                assertEq(2, c({"a": (5, plain), "s": ("x", "y")}, cond), i.key + ": plain hash");
+                assertEq(((5, "x", 1, 3), (plain, "y", 2, 4)), (map $1.args, executions(ds.take())),
+                    i.key + ": plain hash: values");
+            }
+            # an operator that update() does not take as a value to set is refused in the same way
+            foreach hash<auto> op in ((op_gt(1), cop_upper("s"), {"uop": "nope", "arg": 1})) {
+                code error = *string sub (code f, hash<auto> set, hash<auto> cond) {
+                    try {
+                        f(set, cond);
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex.err + ": " + ex.desc;
+                    }
+                };
+                code update = sub (hash<auto> set, hash<auto> cond) { t.getUpdateSql(set, cond); };
+                string label = sprintf("%s: %y", i.key, op);
+                *string expected = error(update, {"a": op, "s": "y"}, {"id": 2, "b": 4});
+                assertRegex("^UPDATE-ERROR: ", expected, label + ": update()");
+                assertEq(expected, error(c, {"a": (op, 5), "s": ("x", "y")}, cond), label + ": in a list");
+                assertEq(expected, error(c, {"a": op, "s": "y"}, {"id": 2, "b": 4}), label + ": single row");
+                assertEq((), ds.take(), sprintf("%s: %y: nothing is executed", i.key, op));
+            }
+        }
+    }
+
+    private static CountingTable getCountingTable(ListValueDatasource ds) {
+        CountingTable t(ds, "t");
+        t.setupTable({
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "a": {"qore_type": "integer"},
+                "b": {"qore_type": "integer"},
+                "s": {"qore_type": "string", "size": 20},
+            },
+            "primary_key": {"name": "pk_t", "columns": ("id",)},
+        });
+        ds.take();
+        return t;
+    }
+
+    #! compares the statements of a call with those of update() for each row
+    private checkRows(CountingTable t, ListValueDatasource ds, code c, hash<auto> set, hash<auto> cond,
+            string label) {
+        int rows = set.firstValue().size();
+        assertEq(rows, c(set, cond), label + ": rows");
+        list<hash<auto>> log = executions(ds.take());
+        assertEq((map ($1.sql, $1.args), (map t.getUpdateSql(row(set, $1), row(cond, $1)), xrange(rows))),
+            (map ($1.sql, $1.args), log), label);
+    }
+
+    generatedSql() {
+        ListValueDatasource ds("mysql", 0, NOTHING, 80000);
+        CountingTable t = getCountingTable(ds);
+        code c = t.getBulkUpdateClosure(PlainSet, NullCond);
+        code generated = int sub (hash<auto> set, hash<auto> cond) {
+            t.generated = 0;
+            c(set, cond);
+            int rv = t.generated;
+            ds.take();
+            checkRows(t, ds, c, set, cond, sprintf("%d rows", set.a.size()));
+            return rv;
+        };
+        hash<auto> set = {"a": range(200), "s": (map "s" + $1, xrange(200))};
+        hash<auto> cond = {"id": range(200), "b": range(200)};
+        assertEq(1, generated(set, cond), "rows with the same types");
+        # rows of another type in between
+        list<auto> ids = map $1 == 0 || $1 == 70 || $1 == 199 ? string($1) : $1, xrange(200);
+        assertEq(1, generated(set, cond + {"id": ids}), "three rows with another type");
+        # a date has other SQL only on Oracle
+        assertEq(1, generated(set, cond + {"id": (map $1 % 3 ? $1 : 2026-01-01T00:00:00Z, xrange(200))}),
+            "a date in every third row");
+        assertEq(2, generated(set, cond + {"id": (map $1 % 3 ? $1 : NULL, xrange(200))}), "NULL in every third row");
+        # the type of a value to set gives no other SQL
+        assertEq(1, generated(set + {"a": (map $1 % 2 ? NULL : $1, xrange(200))}, cond), "NULL in every second row");
+        assertEq(1, generated(set + {"a": (map $1 % 2 ? $1.toFloat() : $1, xrange(200)),
+            "s": (map $1 % 3 ? NULL : "x", xrange(200))}, cond), "values to set of different types");
+        assertEq(1, generated(set + {"a": (map $1 % 2 ? NULL : $1, xrange(200))}, cond + {"id": ids}),
+            "values to set and three rows of the condition with another type");
+        assertEq(3, generated(set + {"a": (map $1 % 2 ? NULL : $1, xrange(200))},
+            cond + {"id": (map $1 % 70 == 69 ? op_gt($1) : $1, xrange(200))}), "NULL to set and two operators");
+        # other types without other SQL
+        assertEq(1, generated(set, cond + {"id": (map $1 % 2 ? $1.toFloat() : $1, xrange(200))}),
+            "integers and floats in the condition");
+        assertEq(1, generated(set + {"s": (map $1 % 2 ? NULL : <00ff>, xrange(200))}, cond), "binary and NULL to set");
+        # a hash to set gives the arguments of its row
+        assertEq(3, generated({"a": (1, {"^value^": 2}, 3, {"^value^": 4}), "s": ("x", "y", "w", "z")},
+            {"id": (1, 2, 3, 4), "b": (1, 2, 3, 4)}), "bind hashes to set");
+        # NULL to set is an argument, and NULL in the condition is not
+        assertEq(1, generated({"a": (NULL, NULL, 3, NULL), "s": ("x", "y", NULL, "z")},
+            {"id": (NULL, NULL, NULL, NULL), "b": (1, 2, 3, 4)}), "NULL to set and in the condition");
+        # nothing in the condition is handled as NULL
+        assertEq(2, generated({"a": (1, 2, 3, 4), "s": ("x", "y", "z", "w")},
+            {"id": (NOTHING, NOTHING, 3, NOTHING), "b": (1, 2, 3, 4)}), "nothing in the condition");
+        assertEq(2, generated({"a": (1, 2, NULL, NULL), "s": ("x", "y", "z", "w")},
+            {"id": (NULL, NOTHING, NOTHING, NOTHING), "b": (1, 2, 3, 4)}), "NULL and nothing in the condition");
+        # the SQL of a row with an operator is generated for each of these rows
+        assertEq(4, generated(set, cond + {"id": (map $1 % 70 == 69 ? op_gt($1) : $1 == 199 ? op_gt(1) : $1,
+            xrange(200))}), "three rows with an operator");
+        # single values beside lists
+        assertEq(1, generated(set + {"s": "x"}, cond + {"b": 3}), "single values");
+        assertEq(3, generated({"a": (1, 2, 3), "s": "x"}, {"id": (1, 2, 3), "b": op_gt(3)}), "one operator");
+        # more combinations than are kept: a value or NULL in each of 8 columns
+        int n = 256;
+        hash<auto> many_set = {"s": range(2 * n)};
+        hash<auto> many_cond = {};
+        foreach int bit in (xrange(8)) {
+            many_cond{bit + ":id"} = map (($1 >> bit) & 1) ? $1 : NULL, xrange(2 * n);
+        }
+        c = t.getBulkUpdateClosure({"s": "x"}, (map {$1.key: NULL}, many_cond.pairIterator()));
+        ds.take();
+        int count = generated(many_set, many_cond);
+        assertGt(n, count, "many combinations");
+        assertLt(2 * n, count, "many combinations: some are kept");
+        c = t.getBulkUpdateClosure(PlainSet, NullCond);
+        ds.take();
+        # the first row alone has no prepared statement
+        c({"a": (1,), "s": ("x",)}, {"id": (1,), "b": (3,)});
+        assertEq(("vexec",), (map $1.method, ds.take()), "one row");
+    }
+
+    #! lists with one row give the statement and the result of update() for the row
+    oneRow() {
+        list<hash<auto>> values = (
+            {}, {"b": NULL}, {"id": NOTHING}, {"id": op_gt(1)}, {"id": op_in(1, 2)}, {"b": {"^value^": 3}},
+            {"id": "1", "b": 3.5}, {"id": 2026-01-02T03:04:05Z}, {"id": cop_minus("b", cop_value(1))},
+        );
+        list<hash<auto>> sets = (
+            {}, {"a": NULL}, {"a": uop_plus(1)}, {"s": {"^value^": "v"}}, {"a": {"op": "x", "arg": 1}},
+            {"a": <DataProviderFieldReference>{"field": "b"}},
+        );
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            foreach hash<auto> example in ((PlainCond, NullCond)) {
+                code c = t.getBulkUpdateClosure(PlainSet, example);
+                foreach hash<auto> v in (values) {
+                    foreach hash<auto> s in (sets) {
+                        hash<auto> set = {"a": 5, "s": "x"} + s;
+                        hash<auto> cond = {"id": 1, "b": 3} + v;
+                        # every column with a list, and only the first one
+                        foreach bool all in ((True, False)) {
+                            string label = sprintf("%s: example %d, set %y, condition %y, %y", i.key, $#, s, v, all);
+                            i.value.ds.take();
+                            *hash<auto> expected;
+                            *string error;
+                            try {
+                                expected = t.getUpdateSql(set, cond);
+                            } catch (hash<ExceptionInfo> ex) {
+                                error = ex.err + ": " + ex.desc;
+                            }
+                            *int rows;
+                            *string refused;
+                            try {
+                                rows = c((map {$1.key: all || $1.key == "a" ? ($1.value,) : $1.value},
+                                    set.pairIterator()), (map {$1.key: all ? ($1.value,) : $1.value},
+                                    cond.pairIterator()));
+                            } catch (hash<ExceptionInfo> ex) {
+                                refused = ex.err + ": " + ex.desc;
+                            }
+                            list<hash<auto>> log = i.value.ds.take();
+                            if (log[0].sql =~ /unnest/ || log[0].args[0] instanceof list<auto>) {
+                                # one statement for all rows
+                                assertTrue(inlist(i.key, ArrayDrivers) || i.key == "pgsql", label);
+                                continue;
+                            }
+                            assertEq(error, refused, label + ": error");
+                            if (error) {
+                                assertEq((), log, label + ": error: no statement");
+                                continue;
+                            }
+                            bool null_matches = !(i.key == "pgsql" || (inlist(i.key, ArrayDrivers)
+                                && example == PlainCond));
+                            if (!null_matches && (map True, cond.iterator(), $1 === NULL || !exists $1)) {
+                                assertEq(0, rows, label + ": no row");
+                                assertEq((), log, label + ": no statement");
+                                continue;
+                            }
+                            assertEq(1, rows, label + ": rows");
+                            assertEq((("vexec", expected.sql, expected.args),), (map ($1.method, $1.sql, $1.args), log),
+                                label);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! nothing of a call is used in the next one
+    manyCalls() {
+        list<hash<auto>> calls = select getCalls().values(), $1.set.hasKey("s") && $1.cond.hasKey("id")
+            && $1.cond.hasKey("b");
+        foreach hash<auto> i in (tables.pairIterator()) {
+            if (i.key == "pgsql") {
+                continue;
+            }
+            AbstractTable t = i.value.table;
+            foreach hash<auto> example in ((PlainCond, NullCond)) {
+                code c = t.getBulkUpdateClosure(PlainSet, example);
+                i.value.ds.take();
+                # each call after each other one
+                foreach int step in ((1, 3, calls.size() - 1)) {
+                    for (int n = 0; n < calls.size(); ++n) {
+                        hash<auto> call = calls[(n * step) % calls.size()];
+                        int rows = c(call.set, call.cond);
+                        list<hash<auto>> log = i.value.ds.take();
+                        string label = sprintf("%s: step %d, call %d", i.key, step, n);
+                        if (log.size() == 1) {
+                            assertEq(1, rows, label + ": one statement for all rows");
+                            continue;
+                        }
+                        assertEq((map ($1.sql, $1.args), (map t.getUpdateSql(row(call.set, $1), row(call.cond, $1)),
+                            xrange(call.set.a.size()))), (map ($1.sql, $1.args), executions(log)), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! a closure keeps nothing that threads could share
+    threads() {
+        ThreadDatasource ds();
+        CountingTable t = getCountingTable(ds);
+        code c = t.getBulkUpdateClosure(PlainSet, NullCond);
+        ds.take();
+        list<auto> values = (1, "2", 3.5, NULL, op_gt(5));
+        Queue errors();
+        Counter done();
+        code run = sub (int thread) {
+            on_exit done.dec();
+            try {
+                for (int n = 0; n < 40; ++n) {
+                    int rows = 2 + (n + thread) % 6;
+                    hash<auto> set = {
+                        "a": (map 1000 * thread + $1, xrange(rows)),
+                        "s": (map sprintf("t%d-%d", thread, n), xrange(rows)),
+                    };
+                    hash<auto> cond = {
+                        "id": (map values[!$1 ? 3 : ($1 + thread + n) % 5], xrange(rows)),
+                        "b": (map ($1 + n) % 3 ? thread : string(thread), xrange(rows)),
+                    };
+                    int count = c(set, cond);
+                    list<hash<auto>> log = executions(ds.take());
+                    list<hash<auto>> expected = map t.getUpdateSql(row(set, $1), row(cond, $1)), xrange(rows);
+                    if (count != rows || (map ($1.sql, $1.args), log) != (map ($1.sql, $1.args), expected)) {
+                        errors.push(sprintf("thread %d, call %d: %y", thread, n, log));
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("thread %d: %s: %s", thread, ex.err, ex.desc));
+            }
+        };
+        foreach int thread in (xrange(4)) {
+            done.inc();
+            background run(thread);
+        }
+        done.waitForZero();
+        list<auto> l = ();
+        while (!errors.empty()) {
+            push l, errors.get();
+        }
+        assertEq((), l, "the statements of each thread");
+    }
+
+    #! the closure keeps the types that the columns had when it was made
+    alteredType() {
+        hash<auto> h = get_list_value_tables().pgsql;
+        code c = h.table.getBulkUpdateClosure(PlainSet, PlainCond);
+        PgsqlColumn col = cast<PgsqlColumn>(h.table.describe().a);
+        string before = col.getNativeTypeString();
+        string native_type = col.native_type;
+        col.native_type = "numeric";
+        on_exit col.native_type = native_type;
+        assertNeq(before, col.getNativeTypeString(), "the type is another one");
+        code types = list<auto> sub (code f) {
+            h.ds.take();
+            f({"a": (5,), "s": ("x",)}, {"id": (1,), "b": (3,)});
+            hash<auto> log = h.ds.take()[0];
+            # the type in the SQL and that of the array
+            return ((log.sql =~ x/a = dq\.s0::(\w+)/)[0], log.args[0]."^pgtype^");
+        };
+        assertEq((before, before + "[]"), types(c), "a closure made before");
+        assertEq(("numeric", "numeric[]"), types(h.table.getBulkUpdateClosure(PlainSet, PlainCond)),
+            "a closure made after");
+    }
+
+    #! a value that is not a list is the value of every row, in the condition and to set
+    singleValues() {
+        list<hash<auto>> calls = (
+            {"cond": {"id": (1, 2), "b": 3}},
+            {"cond": {"id": (1, 2), "s": "xyz"}},
+            {"cond": {"id": (1, 2), "s": "x"}},
+            {"cond": {"id": (1, 2), "s": ""}},
+            {"cond": {"id": (1, 2), "b": NULL}},
+            {"cond": {"id": (1, 2), "d": 2026-01-02}},
+            {"cond": {"id": (1, 2), "b": op_gt(3)}},
+            {"cond": {"id": (1, op_gt(1)), "b": 3}},
+            {"cond": {"id": (1, op_gt(1)), "s": "xyz"}},
+            {"cond": {"id": (1, op_gt(1)), "b": NULL}},
+            {"cond": {"b": op_gt(3), "id": (1, 2)}},
+            {"cond": {"b": 3, "id": (1, NULL)}},
+            {"set": {"s": "xyz"}, "cond": {"id": (1, 2), "b": 3}},
+            {"set": {"s": NULL}, "cond": {"id": (1, 2), "b": (3, 4)}},
+            {"set": {"s": uop_append("q")}, "cond": {"id": (1, 2), "b": 3}},
+            {"set": {"s": "xyz"}, "cond": {"id": (1, op_gt(1)), "b": 3}},
+        );
+        foreach hash<auto> i in (tables.pairIterator()) {
+            foreach hash<auto> call in (calls) {
+                hash<auto> set = {"a": (5, 6), "s": ("x", "y")} + call.set;
+                # an example with values, and one with NULL
+                foreach auto v in ((1, NULL)) {
+                    string label = sprintf("%s: %y, %y: example %y", i.key, call.set, call.cond, v);
+                    hash<auto> example = row(call.cond, 0) + {"id": v};
+                    map example{$1.key} = 1, example.pairIterator(), $1.value instanceof hash<auto>;
+                    map example{$1.key} = 3, example.pairIterator(), $1.key == "b" && $1.value === NULL;
+                    code c = i.value.table.getBulkUpdateClosure(PlainSet, example);
+                    i.value.ds.take();
+                    int count = c(set, call.cond);
+                    list<hash<auto>> log = executions(i.value.ds.take());
+                    list<auto> args = map $1."^value^" instanceof list<auto> ? $1."^value^" : $1, log[0].args ?? ();
+                    if (log.size() == 1 && args.size() == 4 && args[0] instanceof list<auto>) {
+                        # one statement for all rows: the driver binds the value for every row, or a list has it
+                        args = map $1 instanceof list<auto> ? $1 : ($1, $1), args;
+                        assertEq((map row(set, $1).values() + row(call.cond, $1).values(), (0, 1)),
+                            (map (args[0][$1], args[1][$1], args[2][$1], args[3][$1]), (0, 1)), label);
+                        continue;
+                    }
+                    # NULL is only "is null" with one statement per row for a plain example too
+                    bool is_null = i.key != "pgsql" && (v === NULL || !inlist(i.key, ArrayDrivers));
+                    list<int> rows = map $1, (0, 1), !(map True, row(call.cond, $1).pairIterator(),
+                        $1.value === NULL && !(is_null && row(call.cond, 0){$1.key} === NULL));
+                    list<hash<auto>> expected = map i.value.table.getUpdateSql(row(set, $1), row(call.cond, $1)), rows;
+                    assertEq((map ($1.sql, $1.args), expected) ?? (), (map ($1.sql, $1.args), log) ?? (), label);
+                    assertEq(rows.size(), count, label + ": count");
+                }
+            }
+        }
+    }
+
+    #! calls of a closure made from PlainSet and PlainCond with other columns than the example row
+    private list<list<auto>> getColumnCalls() {
+        hash<auto> set = {"a": (5, 6), "s": ("x", "y")};
+        hash<auto> plain = {"id": (1, 2), "b": (3, 4)};
+        list<list<auto>> rv = (
+            ({"a": 5, "s": "x"}, {"id": 1}),
+            ({"a": 5, "s": "x"}, {}),
+            ({"a": 5}, {"id": 1, "b": 3}),
+            ({"a": 5, "s": "x"}, {"id": 1, "b": 3, "s": "x4"}),
+            ({"a": uop_plus(1), "s": "x"}, {"id": 1}),
+            ({"a": uop_plus(1), "s": "x"}, {}),
+            ({"a": uop_plus(1)}, {"id": 1, "b": 3}),
+            ({}, {"id": 1, "b": 3}),
+        );
+        foreach hash<auto> cond in ((plain, plain + {"id": (1, op_gt(1))})) {
+            rv += (
+                (set, cond - "b"),
+                (set, cond - "id"),
+                (set, {}),
+                (set - "s", cond),
+                (set - "a", cond),
+                (set, cond + {"s": ("x4", "")}),
+                (set, cond + {"d": (NULL, NULL)}),
+                (set + {"b": (1, 2)}, cond),
+                # as many columns as the example row
+                (set, cond - "b" + {"s": ("x4", "")}),
+                (set - "s" + {"b": (1, 2)}, cond),
+                # the names are those of the example row, in upper and lower case and without a number before them
+                (set, {"ID": cond.id, "b": cond.b}),
+                (set, {"1:id": cond.id, "b": cond.b}),
+                ({"A": set.a, "s": set.s}, cond),
+                # no rows
+                ({"a": (), "s": ()}, {"id": ()}),
+            );
+        }
+        rv += (
+            # lists with one row
+            ({"a": (5,), "s": ("x",)}, {"id": (1,)}),
+            ({"a": (5,), "s": ("x",)}, {}),
+            ({"a": (5,)}, {"id": (1,), "b": (3,)}),
+            ({"a": (5,), "s": ("x",)}, {"id": (1,), "b": (3,), "s": ("x4",)}),
+            (set, plain - "id" + {"b": (op_gt(1), 4)}),
+            (set + {"a": (uop_plus(1), 6)}, {}),
+        );
+        return rv;
+    }
+
+    #! calls with lists of different lengths: the column in the error, its number of rows, and the first one
+    private list<hash<auto>> getSizeCalls() {
+        hash<auto> set = {"a": (5, 6), "s": ("x", "y")};
+        hash<auto> cond = {"id": (1, 2), "b": (3, 4)};
+        list<hash<auto>> rv = (
+            {"set": set + {"a": ()}, "cond": cond, "err": ("set", "s", 2, 0)},
+            {"set": {"a": (), "s": ()}, "cond": cond, "err": ("condition", "id", 2, 0)},
+            {"set": set + {"s": "x"}, "cond": cond + {"b": (3,)}, "err": ("condition", "b", 1, 2)},
+            # the first list has one row
+            {"set": {"a": (5,), "s": ("x", "y")}, "cond": {"id": (1,), "b": (3,)}, "err": ("set", "s", 2, 1)},
+            {"set": {"a": (5,), "s": ("x",)}, "cond": {"id": (1,), "b": ()}, "err": ("condition", "b", 0, 1)},
+            {"set": {"a": (5,), "s": "x"}, "cond": {"id": 1, "b": (3, 4)}, "err": ("condition", "b", 2, 1)},
+        );
+        foreach auto v in ((NULL, op_gt(1), 1)) {
+            rv += (
+                {"set": set, "cond": cond + {"id": ()}, "err": ("condition", "id", 0, 2)},
+                {"set": set, "cond": cond + {"id": (v,)}, "err": ("condition", "id", 1, 2)},
+                {"set": set, "cond": cond + {"id": (v, 2, 3)}, "err": ("condition", "id", 3, 2)},
+                {"set": set, "cond": {"id": (v, 2), "b": (3,)}, "err": ("condition", "b", 1, 2)},
+                {"set": set, "cond": {"id": v, "b": (3,)}, "err": ("condition", "b", 1, 2)},
+                {"set": set + {"s": ("x",)}, "cond": cond + {"id": (v, 2)}, "err": ("set", "s", 1, 2)},
+                {"set": set + {"s": ()}, "cond": cond + {"id": (v, 2)}, "err": ("set", "s", 0, 2)},
+                {"set": set + {"s": ("x", "y", "z")}, "cond": cond + {"id": (v, 2)}, "err": ("set", "s", 3, 2)},
+            );
+        }
+        return rv;
+    }
+
+    #! checks the calls that are refused; the code given checks that nothing was updated
+    private checkRefused(string label, code c, code unchanged) {
+        foreach list<auto> call in (getColumnCalls()) {
+            assertThrows("UPDATE-ERROR", "do not match the columns of the example row", c, call);
+            unchanged(sprintf("%s: columns %d", label, $#));
+        }
+        foreach hash<auto> call in (getSizeCalls()) {
+            string err = sprintf("the %s column \"%s\" has a list with %d element%s in the data passed to the bulk "
+                "update closure, but the first list has %d;", call.err[0], call.err[1], call.err[2],
+                call.err[2] == 1 ? "" : "s", call.err[3]);
+            assertThrows("UPDATE-ERROR", err, c, (call.set, call.cond));
+            unchanged(sprintf("%s: lengths %d", label, $#));
+        }
+    }
+
+    #! the columns of a call are those of the example row, and all lists have the same number of elements
+    columns() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            ListValueDatasource ds = i.value.ds;
+            # NULL in the example: one statement per row with each driver but pgsql
+            foreach hash<auto> example in ((PlainCond, NullCond)) {
+                string label = sprintf("%s: example %d", i.key, $#);
+                code c = i.value.table.getBulkUpdateClosure(PlainSet, example);
+                ds.take();
+                checkRefused(label, c, sub (string l) { assertEq((), ds.take(), l + ": no statement"); });
+
+                # a single value to set first: lists only fit there if the driver takes a value for every row
+                foreach auto s in (("x", ("x", "y"))) {
+                    list<auto> call = ({"a": 5, "s": s}, {"id": (1, 2), "b": (3,)});
+                    if (i.key != "pgsql" && inlist(i.key, ArrayDrivers) && example == PlainCond) {
+                        assertThrows("UPDATE-ERROR", "the condition column \"b\" has a list with 1 element ", c, call);
+                    } else {
+                        # it is a single row, which is refused as with update()
+                        *hash<ExceptionInfo> expected;
+                        try {
+                            i.value.table.getUpdateSql(call[0], call[1]);
+                        } catch (hash<ExceptionInfo> ex) {
+                            expected = ex;
+                        }
+                        *hash<ExceptionInfo> refused;
+                        try {
+                            c(call[0], call[1]);
+                        } catch (hash<ExceptionInfo> ex) {
+                            refused = ex;
+                        }
+                        assertEq(s instanceof list<auto> ? "UPDATE-ERROR" : "WHERE-ERROR", expected.err, label);
+                        # the advice at the end is another one with pgsql
+                        assertEq((expected.err, regex_subst(expected.desc, "; [^;]*$", "")),
+                            (refused.err, regex_subst(refused.desc, "; [^;]*$", "")), label + ": single row");
+                    }
+                    assertEq((), ds.take(), label + ": a single value first: no statement");
+                }
+
+                # of two lists that are refused, the error names the same one as with more rows
+                assertThrows(i.key == "pgsql" ? "UPDATE-ERROR" : "WHERE-ERROR",
+                    i.key == "pgsql" ? "column \"s\": .* 1 element " : "column \"id\": .* 2 elements ", c,
+                    ({"a": 5, "s": ("x",)}, {"id": ((1, 2),), "b": 3}));
+                assertEq((), ds.take(), label + ": two lists: no statement");
+
+                # the error for a list as the value of one row is that for more rows
+                if (i.key != "pgsql") {
+                    foreach hash<auto> set in ({"a": (5,), "s": ("x",)}, {"a": 5, "s": "x"}) {
+                        assertThrows("WHERE-ERROR", "column \"id\": .* 2 elements was given; give one value", c,
+                            (set, {"id": ((1, 2),), "b": 3}));
+                        assertEq((), ds.take(), label + ": a list in a list: no statement");
+                    }
+                }
+
+                # an operator that is refused in a later row: no row is updated
+                foreach hash<auto> v in ({"uop": "nope", "arg": 1}, op_gt(1)) {
+                    assertThrows("UPDATE-ERROR", c, ({"a": (5, 6, v), "s": ("x", "y", "z")},
+                        {"id": (1, 2, 3), "b": 3}));
+                    assertEq((), ds.take(), label + ": a refused operator: no statement");
+                }
+
+                # no rows: nothing to update
+                foreach auto v in ((NOTHING, 3, NULL, op_gt(1))) {
+                    hash<auto> cond = {"id": (), "b": exists v ? v : ()};
+                    assertEq(0, c({"a": (), "s": ()}, cond), sprintf("%s: no rows: %y", label, v));
+                    assertEq((), ds.take(), sprintf("%s: no rows: %y: no statement", label, v));
+                }
+
+                # the columns in another order: each value belongs to its column
+                c({"s": ("x", "y"), "a": (5, 6)}, {"b": (3, 4), "id": (1, op_gt(2))});
+                list<hash<auto>> expected = (
+                    i.value.table.getUpdateSql({"s": "x", "a": 5}, {"b": 3, "id": 1}),
+                    i.value.table.getUpdateSql({"s": "y", "a": 6}, {"b": 4, "id": op_gt(2)}),
+                );
+                assertEq((map ($1.sql, $1.args), expected), (map ($1.sql, $1.args), executions(ds.take())),
+                    label + ": order of the columns");
+            }
+            # one statement for all rows has the values in the order of the example row
+            if (inlist(i.key, ArrayDrivers)) {
+                code c = i.value.table.getBulkUpdateClosure(PlainSet, PlainCond);
+                ds.take();
+                c({"a": (5, 6), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)});
+                list<hash<auto>> log = ds.take();
+                c({"s": ("x", "y"), "a": (5, 6)}, {"b": (3, 4), "id": (1, 2)});
+                assertEq(log, ds.take(), i.key + ": order of the columns: one statement");
+            }
+        }
+    }
+
+    #! the closure returns the number of rows that the statements report, not the number of rows given
+    counts() {
+        hash<auto> set = {"a": (5, 6), "s": ("x", "y")};
+        foreach hash<auto> i in (tables.pairIterator()) {
+            ListValueDatasource ds = i.value.ds;
+            on_exit ds.affected = 1;
+            code c = i.value.table.getBulkUpdateClosure(PlainSet, PlainCond);
+            foreach int n in ((0, 1, 7)) {
+                ds.affected = n;
+                string label = sprintf("%s: %d", i.key, n);
+                assertEq(inlist(i.key, ArrayDrivers) ? n : 2 * n, c(set, {"id": (1, 2), "b": (3, 4)}), label);
+                assertEq(2 * n, c(set, {"id": (1, op_gt(2)), "b": (3, 4)}), label + ": one statement per row");
+                assertEq(n, c({"a": 5, "s": "x"}, {"id": 1, "b": 3}), label + ": a single row");
+                assertEq(0, c({"a": (), "s": ()}, {"id": (), "b": ()}), label + ": no rows");
+            }
+            ds.take();
+        }
+    }
+
+    #! an example row with an empty condition: each row updates all rows of the table
+    noCondition() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            ListValueDatasource ds = i.value.ds;
+            code c = i.value.table.getBulkUpdateClosure(PlainSet, {});
+            assertEq(0, (map $1, ds.take(), $1.sql =~ / where\s*$/).size(), i.key + ": SQL of the example");
+            assertEq(1, c({"a": 5, "s": "x"}, {}), i.key + ": one row");
+            hash<auto> expected = i.value.table.getUpdateSql({"a": 5, "s": "x"}, {});
+            assertEq(((expected.sql, expected.args),), (map ($1.sql, $1.args), executions(ds.take())),
+                i.key + ": one row");
+            c({"a": (5, 6), "s": ("x", "y")}, {});
+            list<hash<auto>> log = executions(ds.take());
+            if (log.size() == 1) {
+                # the driver runs the statement for each element of the lists
+                assertTrue(inlist(i.key, ArrayDrivers) && i.key != "pgsql", i.key + ": two rows");
+            } else {
+                assertEq((map (expected.sql, $1), ((5, "x"), (6, "y"))), (map ($1.sql, $1.args), log),
+                    i.key + ": two rows in their order");
+            }
+            assertEq(0, c({"a": (), "s": ()}, {}), i.key + ": no rows");
+            foreach auto v in ((1, NULL, (1, 2), op_gt(1))) {
+                assertThrows("UPDATE-ERROR", "the condition columns passed to the bulk update closure", c,
+                    v instanceof list<auto> ? ({"a": (5, 6), "s": ("x", "y")}, {"id": v})
+                        : ({"a": 5, "s": "x"}, {"id": v}));
+            }
+            assertThrows("UPDATE-ERROR", "the set column \"s\" has a list with 1 element ", c,
+                ({"a": (5, 6), "s": ("x",)}, {}));
+            assertEq((), ds.take(), i.key + ": no statement");
+        }
+    }
+
+    #! the lists of a vector column are given as in update()
+    vectors() {
+        ListValueDatasource ds("pgsql", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000);
+        AbstractTable t = new PgsqlTable(ds, "t");
+        t.setupTable({
+            "columns": (map {$1: {"qore_type": "integer"}}, ("id", "b", "v", "h")),
+            "primary_key": {"name": "pk_t", "columns": ("id",)},
+        });
+        foreach hash<auto> i in ({"v": "vector(2)", "h": "halfvec(2)"}.pairIterator()) {
+            AbstractColumn col = t.describe(){i.key};
+            col.native_type = i.value;
+        }
+        code bound = hash<auto> sub (string type, list<auto> v) {
+            return {"^pgtype^": type, "^value^": v};
+        };
+        code c = t.getBulkUpdateClosure({"v": (1.0, 2.0)}, {"id": 1});
+        ds.take();
+        assertEq(2, c({"v": ((1.0, 2.0), (3.0, 4.0))}, {"id": (1, op_gt(2))}), "vector to set");
+        assertEq(((bound("vector", (1.0, 2.0)), 1), (bound("vector", (3.0, 4.0)), 2)),
+            (map $1.args, executions(ds.take())), "vector to set: arguments");
+        c = t.getBulkUpdateClosure({"b": 1}, {"h": (1.0, 2.0), "id": 1});
+        ds.take();
+        assertEq(1, c({"b": (5, uop_plus(6))}, {"h": ((1.0, 2.0), NULL), "id": (1, 2)}), "halfvec in the condition");
+        assertEq(((5, bound("halfvec", (1.0, 2.0)), 1),), (map $1.args, executions(ds.take())),
+            "halfvec in the condition: arguments");
+        # the numbers of a vector are no rows
+        c = t.getBulkUpdateClosure({"b": 1, "v": (1.0, 2.0)}, {"id": 1});
+        ds.take();
+        assertEq(2, c({"b": (5, 6), "v": ((1.0, 2.0), NULL)}, {"id": (1, op_gt(2))}), "vector beside a number");
+        ds.take();
+        assertEq(1, c({"b": 5, "v": (1.0, 2.0)}, {"id": op_gt(1)}), "one row with a vector");
+        assertEq(((5, bound("vector", (1.0, 2.0)), 1),), (map $1.args, executions(ds.take())),
+            "one row with a vector: arguments");
+        assertThrows("UPDATE-ERROR", "the set column \"v\" has a list with 1 element ", c,
+            ({"b": (5, 6), "v": ((1.0, 2.0),)}, {"id": (1, 2)}));
+        c = t.getBulkUpdateClosure({"v": (1.0, 2.0)}, {});
+        assertEq(2, c({"v": ((1.0, 2.0), (3.0, 4.0))}, {}), "vector without a condition");
+        assertEq(((bound("vector", (1.0, 2.0)),), (bound("vector", (3.0, 4.0)),)),
+            (map $1.args, executions(ds.take())), "vector without a condition: arguments");
+        assertThrows("UPDATE-ERROR", "column \"v\"", t.getBulkUpdateClosure({"v": (1.0, 2.0)}, {"id": 1}),
+            ({"v": (((1.0, 2.0), 2.0), (3.0, 4.0))}, {"id": (1, op_gt(2))}));
+    }
+
+    #! the SQL of a row with a date on Oracle, which is right for each date; other rows have the SQL of update()
+    private hash<auto> oracleRow(AbstractTable t, hash<auto> set, hash<auto> cond) {
+        hash<auto> rv = map {$1.key: $1.value}, t.getUpdateSql(set, cond).pairIterator();
+        foreach string key in (("d", "1:d")) {
+            if (!(cond{key} instanceof date) || (map True, cond.iterator(), $1.typeCode() == NT_HASH)) {
+                continue;
+            }
+            string type = t.describe().d.native_type.lwr();
+            string bind;
+            if (type == "date") {
+                bind = OracleDateBind;
+            } else if (type =~ /^timestamp(\([0-9]\))?$/) {
+                bind = "cast(%v as timestamp)";
+            } else {
+                continue;
+            }
+            # the comparison is the one after "where" or "and"
+            list<string> parts = (rv.sql =~ x/^(.* (?:where|and) d = )(?:cast\(%v as [a-z]+\)|%v)(.*)$/);
+            assertEq(2, parts.size(), "the comparison in " + rv.sql);
+            rv.sql = parts[0] + bind + parts[1];
+        }
+        return rv;
+    }
+
+    #! the SQL and the arguments of the given rows on Oracle
+    private list<auto> oracleRows(AbstractTable t, hash<auto> set, hash<auto> cond, list<int> rows) {
+        return map ($1.sql, $1.args), (map oracleRow(t, row(set, $1), row(cond, $1)), rows);
+    }
+
+    oracleDate() {
+        foreach string drv in ("oracle", "oracle-jdbc") {
+            if (!tables{drv}) {
+                continue;
+            }
+            AbstractTable t = tables{drv}.table;
+            AbstractColumn col = t.describe().d;
+            col.native_type = "date";
+            hash<auto> set = {"a": (5, 6, 7)};
+            hash<auto> cond = {"d": (2026-01-01, 2026-01-01T10:00:00.5, 2026-01-02), "id": (NULL, NULL, NULL)};
+            foreach string key in ("d", "1:d") {
+                code c = t.getBulkUpdateClosure({"a": 1}, {key: 2026-01-01, "id": NULL});
+                hash<auto> rows = {key: cond.d, "id": cond.id};
+                tables{drv}.ds.take();
+                assertEq(3, c(set, rows), drv + ": " + key);
+                list<hash<auto>> log = executions(tables{drv}.ds.take());
+                assertEq(oracleRows(t, set, rows, (0, 1, 2)), (map ($1.sql, $1.args), log), drv + ": " + key);
+                assertEq(log[0].sql, log[1].sql, drv + ": " + key + ": one statement with and without a fraction");
+
+                # a string has its own statement
+                rows{key} = (2026-01-01, "2026-01-01", 2026-01-02T00:00:00.5);
+                c(set, rows);
+                log = executions(tables{drv}.ds.take());
+                assertEq(oracleRows(t, set, rows, (0, 1, 2)), (map ($1.sql, $1.args), log), drv + ": a string");
+                assertNeq(log[0].sql, log[1].sql, drv + ": " + key + ": a string has its own SQL");
+            }
+
+            # rows with dates only
+            code c = t.getBulkUpdateClosure({"a": 1}, {"d": op_gt(2026-01-01)});
+            hash<auto> dates = {"d": cond.d};
+            assertEq(3, c(set, dates), drv + ": dates");
+            list<hash<auto>> log = executions(tables{drv}.ds.take());
+            assertEq(3, log.size(), drv + ": dates: statements");
+            assertEq(oracleRows(t, set, dates, (0, 1, 2)), (map ($1.sql, $1.args), log), drv + ": dates");
+        }
+    }
+
+    #! the closure is made from an example with a date
+    oracleDateExample() {
+        date whole = 2026-01-02T03:04:05Z;
+        date fraction = 2026-01-02T03:04:05.7Z;
+        # the rows, and if they are updated with one statement
+        list<hash<auto>> calls = (
+            {"type": "date", "d": (whole, 2026-01-03, whole), "one": True},
+            {"type": "date", "d": (whole, NULL, whole), "one": True},
+            {"type": "date", "d": (whole, fraction, whole), "one": True},
+            {"type": "date", "d": (NULL, NULL, NULL), "one": True},
+            {"type": "date", "d": (NULL, NULL, fraction), "one": True},
+            {"type": "date", "d": (fraction, whole, fraction), "one": True},
+            {"type": "date", "d": fraction, "one": True},
+            {"type": "date", "d": (whole, 5D, whole), "one": True},
+            {"type": "date", "d": (whole, "2026-01-02", whole)},
+            {"type": "date", "d": ("2026-01-02", whole, fraction)},
+            {"type": "date", "d": (whole, fraction, "2026-01-02")},
+            {"type": "date", "d": ("2026-01-02", "2026-01-03", "2026-01-04")},
+            {"type": "date", "d": "2026-01-02"},
+            {"type": "date", "d": (whole, 1, whole)},
+            {"type": "timestamp(6)", "d": (whole, fraction, whole), "one": True},
+            {"type": "timestamp(6)", "d": (5D, whole, 5D), "one": True},
+            {"type": "timestamp(6)", "d": (whole, "2026-01-02", whole)},
+            {"type": "timestamp(6) with time zone", "d": (whole, 5D, "2026-01-02"), "one": True},
+        );
+        foreach string drv in ("oracle", "oracle-jdbc") {
+            if (!tables{drv}) {
+                continue;
+            }
+            AbstractTable t = tables{drv}.table;
+            ListValueDatasource ds = tables{drv}.ds;
+            AbstractColumn col = t.describe().d;
+            foreach hash<auto> call in (calls) {
+                col.native_type = call.type;
+                foreach string key in ("d", "1:d") {
+                    string label = sprintf("%s: %s: %s: %y", drv, call.type, key, call.d);
+                    hash<auto> set = {"a": (5, 6, 7)};
+                    hash<auto> cond = {key: call.d};
+                    # the rows without NULL, which matches none
+                    list<int> matching = map $1, xrange(3), row(cond, $1){key} !== NULL;
+
+                    foreach date example in (whole, fraction) {
+                        code c = t.getBulkUpdateClosure({"a": 1}, {key: example});
+                        ds.take();
+                        c(set, cond);
+                        list<hash<auto>> log = ds.take();
+                        if (call.one) {
+                            assertEq(("vexec",), (map $1.method, log), label + ": one statement");
+                            assertEq(oracleRow(t, {"a": 1}, {key: whole}).sql, log[0].sql, label + ": the SQL");
+                            assertEq((set.a, call.d), log[0].args, label + ": all rows");
+                        } else {
+                            assertEq(oracleRows(t, set, cond, matching), (map ($1.sql, $1.args), executions(log)),
+                                label + ": rows");
+                        }
+                    }
+
+                    # an example that needs one statement per row
+                    code c = t.getBulkUpdateClosure({"a": 1}, {key: op_gt(whole)});
+                    ds.take();
+                    c(set, cond);
+                    # NULL in the first row is "is null"
+                    if (call.d instanceof list<auto> && call.d[0] === NULL) {
+                        matching = range(3);
+                    }
+                    assertEq(oracleRows(t, set, cond, matching), (map ($1.sql, $1.args), executions(ds.take())),
+                        label + ": by row");
+
+                    # with an operator to set
+                    hash<auto> operator_set = {"a": (uop_plus(5), 6, uop_plus(7))};
+                    c(operator_set, cond);
+                    assertEq(oracleRows(t, operator_set, cond, matching),
+                        (map ($1.sql, $1.args), executions(ds.take())), label + ": an operator to set");
+                }
+            }
+        }
+    }
+
+    #! only a value compared with a DATE column of the condition has the SQL for each date
+    oracleDateColumns() {
+        date whole = 2026-01-02T03:04:05Z;
+        date fraction = whole + 700ms;
+        foreach string drv in ("oracle", "oracle-jdbc") {
+            if (!tables{drv}) {
+                continue;
+            }
+            AbstractTable t = tables{drv}.table;
+            ListValueDatasource ds = tables{drv}.ds;
+            AbstractColumn col = t.describe().d;
+            col.native_type = "date";
+
+            # a DATE column to set is given as with update()
+            code c = t.getBulkUpdateClosure({"d": whole}, {"id": 1});
+            ds.take();
+            c({"d": (whole, fraction)}, {"id": (1, 2)});
+            assertEq(((t.getUpdateSql({"d": whole}, {"id": 1}).sql, ((whole, fraction), (1, 2))),),
+                (map ($1.sql, $1.args), ds.take()), drv + ": a DATE column to set");
+            c = t.getBulkUpdateClosure({"d": whole}, {"d": whole});
+            ds.take();
+            c({"d": (whole, fraction)}, {"d": (fraction, whole)});
+            list<hash<auto>> log = ds.take();
+            assertEq(((oracleRow(t, {"d": whole}, {"d": whole}).sql, ((whole, fraction), (fraction, whole))),),
+                (map ($1.sql, $1.args), log), drv + ": a DATE column to set and in the condition");
+            assertRegex("^update u.t set d = %v where d = \\(select ", log[0].sql, drv + ": the SQL");
+
+            # each operator in the condition has the SQL of update(), as "not" of no value is no value
+            foreach auto op in (op_not(op_eq(fraction)), op_not(op_eq(whole)), op_ne(fraction), op_eq(fraction),
+                op_gt(fraction), op_between(whole, fraction)) {
+                c = t.getBulkUpdateClosure({"a": 1}, {"d": whole});
+                hash<auto> set = {"a": (5, 6, 7)};
+                hash<auto> cond = {"d": (whole, op, fraction)};
+                ds.take();
+                c(set, cond);
+                log = executions(ds.take());
+                assertEq(oracleRows(t, set, cond, (0, 1, 2)), (map ($1.sql, $1.args), log),
+                    sprintf("%s: %y", drv, op));
+                hash<SqlCommandInfo> cmd = t.getUpdateSql({"a": 6}, {"d": op});
+                assertEq((cmd.sql, cmd.args), (log[1].sql, log[1].args), sprintf("%s: %y: SQL of update()", drv, op));
+            }
+
+            # the column with the date is not the first one, and other columns have rows of different kinds
+            foreach auto id in (1, NULL) {
+                c = t.getBulkUpdateClosure({"a": 1, "s": "x"}, {"id": id, "b": 1, "d": whole});
+                hash<auto> set = {"a": (uop_plus(5), 6, 7), "s": ("x", uop_append("y"), "z")};
+                hash<auto> cond = {"id": (1, 2, op_gt(3)), "b": (4, op_gt(5), 6), "d": (whole, fraction, "2026-01-02")};
+                ds.take();
+                c(set, cond);
+                assertEq(oracleRows(t, set, cond, (0, 1, 2)), (map ($1.sql, $1.args), executions(ds.take())),
+                    sprintf("%s: the third column, ID %y", drv, id));
+                set = {"a": (5, 6, 7), "s": ("x", "y", "z")};
+                cond = {"id": (1, 2, 3), "b": (4, 5, 6), "d": (whole, "2026-01-02", fraction)};
+                c(set, cond);
+                assertEq(oracleRows(t, set, cond, (0, 1, 2)), (map ($1.sql, $1.args), executions(ds.take())),
+                    sprintf("%s: the third column with a string, ID %y", drv, id));
+            }
+
+            # an example with a string has the statement of a string
+            c = t.getBulkUpdateClosure({"a": 1}, {"d": "2026-01-02"});
+            ds.take();
+            c({"a": (5, 6)}, {"d": ("2026-01-03", "2026-01-04")});
+            assertEq(((t.getUpdateSql({"a": 1}, {"d": "2026-01-02"}).sql, ((5, 6), ("2026-01-03", "2026-01-04"))),),
+                (map ($1.sql, $1.args), ds.take()), drv + ": an example with a string");
+
+            # NULL for every row is given to the statement for all rows, which has no other row then
+            c = t.getBulkUpdateClosure({"a": 1}, {"d": whole});
+            c({"a": (5, 6)}, {"d": NULL});
+            assertEq((((5, 6), NULL),), (map $1.args, ds.take()), drv + ": NULL for every row");
+
+            # the statement is that of the type when the closure is made, also if the type of the column changes
+            c = t.getBulkUpdateClosure({"a": 1}, {"d": whole});
+            string sql = oracleRow(t, {"a": 1}, {"d": whole}).sql;
+            col.native_type = "timestamp(6)";
+            ds.take();
+            c({"a": (5, 6)}, {"d": (whole, fraction)});
+            assertEq((sql,), (map $1.sql, ds.take()), drv + ": altered type");
+        }
+    }
+
+    #! one type of value for all rows: each date with one statement, other values as with update()
+    oracleDateValues() {
+        date whole = 2026-01-02T03:04:05Z;
+        list<auto> values = (
+            whole, 1960-01-02T03:04:05Z, whole + 1us, whole + 700ms, 1960-01-02T03:04:05.5Z, 5D, 0D, 3h, 700ms,
+            "2026-01-02", "", 1, 0, 1.5, 2.5n, True, False, <ab>,
+        );
+        foreach string drv in ("oracle", "oracle-jdbc") {
+            if (!tables{drv}) {
+                continue;
+            }
+            AbstractTable t = tables{drv}.table;
+            ListValueDatasource ds = tables{drv}.ds;
+            AbstractColumn col = t.describe().d;
+            foreach string type in ("date", "DATE", "timestamp", "timestamp(0)", "timestamp(6)") {
+                col.native_type = type;
+                code c = t.getBulkUpdateClosure({"a": 1}, {"d": whole});
+                foreach auto v in (values) {
+                    string label = sprintf("%s: %s: %y", drv, type, v);
+                    string sql = oracleRow(t, {"a": 1}, {"d": v}).sql;
+                    ds.take();
+                    foreach auto given in ((whole, v), v) {
+                        c({"a": (5, 6)}, {"d": given});
+                        list<hash<auto>> log = executions(ds.take());
+                        assertEq(v instanceof date ? 1 : 2, log.size(), label + ": statements");
+                        assertEq(sql, log.last().sql, label + ": the SQL of the value");
+                    }
+                }
+                foreach auto v in (NULL, NOTHING) {
+                    ds.take();
+                    c({"a": (5, 6)}, {"d": (whole, v)});
+                    assertEq((oracleRow(t, {"a": 1}, {"d": whole}).sql,), (map $1.sql, ds.take()),
+                        sprintf("%s: %s: %y", drv, type, v));
+                }
+            }
+        }
+    }
+
+    #! array columns, whose values are lists
+    arrayColumns() {
+        if (!tables.pgsql) {
+            testSkip("no PostgreSQL table");
+        }
+        AbstractTable t = tables.pgsql.table;
+        ListValueDatasource ds = tables.pgsql.ds;
+        code updates = list<auto> sub (hash<auto> example_set, hash<auto> example_cond, hash<auto> set,
+                hash<auto> cond) {
+            code c = t.getBulkUpdateClosure(example_set, example_cond);
+            ds.take();
+            c(set, cond);
+            return map ($1.sql, $1.args), executions(ds.take());
+        };
+        code expected = list<auto> sub (list<auto> rows) {
+            return map ($1.sql, $1.args), (map t.getUpdateSql($1[0], $1[1]), rows);
+        };
+        # a list at any place makes a list of rows
+        assertEq(expected((({"tags": NULL}, {"id": 5}), ({"tags": (1, 2)}, {"id": 5}))),
+            updates({"tags": (1,)}, {"id": 1}, {"tags": (NULL, (1, 2))}, {"id": 5}), "NULL first, one ID");
+        assertEq(expected((({"tags": (1, 2)}, {"id": 5}), ({"tags": NULL}, {"id": 5}))),
+            updates({"tags": (1,)}, {"id": 1}, {"tags": ((1, 2), NULL)}, {"id": 5}), "NULL last, one ID");
+        assertEq(expected((({"tags": (1, 2)}, {"tags": (3,)}),)),
+            updates({"tags": (1,)}, {"tags": (1,)}, {"tags": (NULL, (1, 2))}, {"tags": (NULL, (3,))}),
+            "array columns only");
+        assertEq(expected((({"tags": NULL}, {"tags": (3,)}), ({"tags": NULL}, {"tags": (4,)}))),
+            updates({"tags": (1,)}, {"tags": (1,)}, {"tags": NULL}, {"tags": ((3,), (4,))}), "a list in the condition");
+        assertEq(expected((({"tags": NULL}, {"tags": (4,)}),)),
+            updates({"tags": (1,)}, {"tags": (1,)}, {"tags": NULL}, {"tags": (NULL, (4,))}), "NULL first, compared");
+        # an array with NULL is a single row
+        assertEq(expected((({"tags": (NULL, 2)}, {"id": 5}),)),
+            updates({"tags": (1,)}, {"id": 1}, {"tags": (NULL, 2)}, {"id": 5}), "an array with NULL");
+        # without a column of another type, empty lists are the arrays of a single row
+        assertEq(expected((({"tags": ()}, {"tags": ()}),)),
+            updates({"tags": (1,)}, {"tags": (1,)}, {"tags": ()}, {"tags": ()}), "empty arrays");
+        assertEq((), updates({"tags": (1,)}, {"id": 1}, {"tags": ()}, {"id": ()}), "no rows");
+    }
+
+    #! a hash that is no operator and no bind hash is refused as a compared value with every driver
+    comparedHash() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            foreach hash<auto> v in (({"x": 1}, {})) {
+                *string err;
+                try {
+                    t.getUpdateSql({"a": 1}, {"id": v});
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertTrue(exists err, sprintf("%s: %y: update()", i.key, v));
+                foreach auto example in (1, NULL) {
+                    code c = t.getBulkUpdateClosure({"a": 1}, {"id": example});
+                    i.value.ds.take();
+                    string label = sprintf("%s: %y: example %y", i.key, v, example);
+                    assertThrows(err, c, ({"a": (5, 6)}, {"id": (1, v)}), label);
+                    assertThrows(err, c, ({"a": (5, 6)}, {"id": v}), label + ": every row");
+                    assertEq((), executions(i.value.ds.take()), label + ": no row is updated");
+                }
+            }
+        }
+    }
+
+    #! updates a table of a database and compares it with update() for each row
+    /** @param t the table
+        @param per_row if one statement per row is executed for a plain example
+        @param restore restores the table
+    */
+    private checkTable(AbstractTable t, bool per_row, code restore) {
+        code rows = list<auto> sub () {
+            return map ($1.pos, $1.id, $1.a, $1.s, $1.b), t.selectRows({"orderby": "pos"});
+        };
+        list<auto> start = rows();
+        hash<string, hash<auto>> calls = getCalls() - "types" - map $1, keys getCalls(), $1 =~ /in 1/;
+        calls += {
+            "NULL, plain, NULL": {"set": {"a": (5, 6, 7), "s": ("x", "y", "z")},
+                "cond": {"id": (NULL, 1, NULL), "b": (3, 4, 4)}},
+            "plain, NULL, plain": {"set": {"a": (5, 6, 7), "s": ("x", "y", "z")},
+                "cond": {"id": (1, NULL, 2), "b": (4, 3, 4)}},
+            "operator, NULL, plain": {"set": {"a": (5, 6, 7), "s": ("x", "y", "z")},
+                "cond": {"id": (op_gt(1), NULL, 1), "b": (4, 3, 4)}},
+            "set and compared, plain": {"set": {"a": (5, 6), "s": ("p", "q")},
+                "cond": {"b": (4, 3), "s": ("x4", "no")}},
+            "a number for every row, plain": {"set": {"a": (5, 6), "s": ("x", "y")}, "cond": {"id": (1, 2), "b": 3}},
+            "a string for every row, plain": {"set": {"a": (5, 6), "s": "uvw"}, "cond": {"b": (4, 3), "s": "x4"}},
+            "NULL for every row, plain": {"set": {"a": (5, 6), "s": ("x", "y")}, "cond": {"b": (5, 4), "s": NULL}},
+            "an operator for every row": {"set": {"a": (5, 6), "s": "uvw"}, "cond": {"id": (1, 2), "b": op_gt(3)}},
+            "a number for every row and an operator": {"set": {"a": (5, 6), "s": ("x", "y")},
+                "cond": {"id": (1, op_gt(1)), "b": 3}},
+        };
+        foreach hash<auto> call in (calls.pairIterator()) {
+            hash<auto> set = call.value.set;
+            hash<auto> cond = call.value.cond;
+            # update() for each row; NULL is only "is null" if the first row has it
+            int count = 0;
+            foreach int i in (xrange(set.a.size())) {
+                if (map True, row(cond, i).pairIterator(),
+                    $1.value === NULL && (row(cond, 0){$1.key} !== NULL || !per_row)) {
+                    continue;
+                }
+                count += t.update(row(set, i), row(cond, i));
+            }
+            list<auto> expected = rows();
+            restore();
+            assertEq(start, rows(), call.key + ": restored");
+            # the closure made from the first row
+            code c = t.getBulkUpdateClosure(row(set, 0), row(cond, 0));
+            int updated = c(set, cond);
+            assertEq(count, updated, call.key + ": count");
+            assertEq(expected, rows(), call.key + ": rows");
+            restore();
+        }
+
+        # the number of rows updated: no row, several rows for one row given, and the same row given twice
+        code by_b = t.getBulkUpdateClosure({"a": 1}, {"b": 1});
+        foreach hash<auto> i in ((
+            {"b": (98, 99), "count": 0},
+            {"b": (3, 99), "count": 3},
+            {"b": (3, 4), "count": 6},
+            {"b": (3, op_eq(4)), "count": 6},
+            {"b": (NULL, NULL), "count": 0},
+            {"b": (1, NULL), "count": 1},
+            {"b": (1, 1), "count": per_row ? 2 : 1},
+            {"b": (1, op_eq(1)), "count": 2},
+        )) {
+            assertEq(i.count, by_b({"a": (5, 6)}, {"b": i.b}), sprintf("count: %y", i.b));
+            restore();
+        }
+        foreach hash<auto> i in (({"b": 3, "count": 3}, {"b": 99, "count": 0}, {"b": NULL, "count": 0})) {
+            assertEq(i.count, by_b({"a": 5}, {"b": i.b}), sprintf("count: a single row: %y", i.b));
+            restore();
+        }
+
+        # NULL in the condition of the first row only, with an operator in another row
+        assertEq(2, by_b({"a": (5, 6, uop_plus(1))}, {"b": (NULL, 1, 1)}), "count: NULL first");
+        restore();
+
+        # calls that are refused, and no rows
+        foreach hash<auto> example in ((PlainCond, NullCond)) {
+            code c = t.getBulkUpdateClosure(PlainSet, example);
+            checkRefused(sprintf("example %d", $#), c, sub (string l) { assertEq(start, rows(), l + ": rows"); });
+            assertEq(0, c({"a": (), "s": ()}, {"id": (), "b": ()}), "no rows");
+            assertEq(start, rows(), "no rows");
+        }
+
+        # without a condition, the last row given is the value of all rows of the table
+        code all = t.getBulkUpdateClosure(PlainSet, {});
+        assertEq(start.size(), all({"a": 5, "s": "x"}, {}), "no condition: one row: count");
+        assertEq((map (5, "x"), start), (map ($1[2], $1[3]), rows()), "no condition: one row");
+        assertEq(2 * start.size(), all({"a": (5, 6), "s": ("x", "y")}, {}), "no condition: two rows: count");
+        assertEq((map (6, "y"), start), (map ($1[2], $1[3]), rows()), "no condition: two rows");
+        restore();
+        assertEq(0, all({"a": (), "s": ()}, {}), "no condition: no rows");
+        assertThrows("UPDATE-ERROR", "condition columns", all, ({"a": 5, "s": "x"}, {"id": 1}));
+        assertEq(start, rows(), "no condition: refused");
+    }
+
+    private static list<auto> getRows() {
+        return ((NULL, "n3", 3), (NULL, "n4", 4), (NULL, "", 1), (1, "x4", 4), (1, "", 3), (2, "x3", 3), (2, "y4", 4),
+            (3, NULL, 5));
+    }
+
+    sqlite() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        TmpDir dir();
+        Datasource ds("sqlite3:x@" + dir.path + "/rows.db");
+        on_exit ds.rollback();
+        ds.exec("create table bulk_rows (pos integer, id integer, a integer, s varchar(20), b integer)");
+        map ds.exec("insert into bulk_rows values (%v, %v, 0, %v, %v)", $#, $1[0], $1[1], $1[2]), getRows();
+        ds.commit();
+        AbstractTable t = (new Table(ds, "bulk_rows")).getTable();
+        checkTable(t, True, sub () { ds.rollback(); });
+
+        # an error in a later row: no row is updated
+        list<auto> start = ds.selectRows("select * from bulk_rows order by pos");
+        code c = t.getBulkUpdateClosure({"a": 1}, {"id": 1});
+        assertThrows("WHERE-ERROR", "unknown operator", c, ({"a": (5, 6)}, {"id": (1, {"op": "nope", "arg": 1})}));
+        assertEq(start, ds.selectRows("select * from bulk_rows order by pos"), "an error in a later row: rows");
+        # all rows are in the transaction of the caller
+        assertEq(5, c({"a": (5, 6)}, {"id": (1, op_gt(1))}), "count");
+        assertTrue(ds.inTransaction(), "in a transaction");
+        ds.rollback();
+        assertEq(start, ds.selectRows("select * from bulk_rows order by pos"), "rollback of all rows");
+%endif
+    }
+
+    pgsql() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilBulkUpdateClosureRows");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.close();
+        on_exit ds.rollback();
+        ds.exec("create temporary table bulk_rows (pos integer, id integer, a integer, s varchar(20), b integer)");
+        map ds.exec("insert into bulk_rows values (%v, %v, 0, %v, %v)", $#, $1[0], $1[1], $1[2]), getRows();
+        ds.commit();
+        string schema = ds.selectRow("select nspname from pg_namespace where oid = pg_my_temp_schema()").nspname;
+        AbstractTable t = (new Table(ds, schema + ".bulk_rows")).getTable();
+        checkTable(t, False, sub () { ds.rollback(); });
+
+        # operators for a string column
+        list<auto> start = ds.selectRows("select * from bulk_rows order by pos");
+        code by_text = t.getBulkUpdateClosure({"a": 1}, {"s": "x"});
+        assertEq(3, by_text({"a": (5, 6)}, {"s": ("n3", op_like("x%"))}), "op_like(): count");
+        assertEq((5, 0, 0, 6, 0, 6, 0, 0), (map $1.a, ds.selectRows("select a from bulk_rows order by pos")),
+            "op_like(): rows");
+        ds.rollback();
+        code text = t.getBulkUpdateClosure({"s": "x"}, {"b": 1});
+        assertEq(2, text({"s": ("p", uop_append("q"))}, {"b": (1, 5)}), "uop_append(): count");
+        assertEq(("n3", "n4", "p", "x4", "", "x3", "y4", NULL),
+            (map $1.s, ds.selectRows("select s from bulk_rows order by pos")), "uop_append(): rows");
+        ds.rollback();
+        assertEq(2, text({"s": (uop_append("q"), "p")}, {"b": (1, 5)}), "uop_append() first: count");
+        ds.rollback();
+
+        # an error in a later row: no row is updated
+        assertThrows("WHERE-ERROR", "unknown operator", by_text, ({"a": (5, 6)}, {"s": ("n3", {"op": "nope",
+            "arg": 1})}));
+        assertEq(start, ds.selectRows("select * from bulk_rows order by pos"), "an error in a later row: rows");
+        ds.exec("drop table bulk_rows");
+
+        # an explicit bind hash gives its value, in each column
+        ds.exec("create temporary table bulk_binds (id integer, a integer, s varchar(40))");
+        map ds.exec("insert into bulk_binds values (%v, 0, '')", $1), (1, 2);
+        ds.commit();
+        t = (new Table(ds, schema + ".bulk_binds")).getTable();
+        code binds = t.getBulkUpdateClosure({"a": 1, "s": "x"}, {"id": 1});
+        code rows = list<auto> sub () {
+            return map $1.values(), ds.selectRows("select * from bulk_binds order by id");
+        };
+        foreach hash<auto> call in ((
+            {"a": ({"^value^": 5}, 6), "s": ("x", "y"), "id": (1, 2)},
+            {"a": (5, 6), "s": ("x", {"^value^": "y"}), "id": (1, 2)},
+            {"a": (5, 6), "s": ("x", "y"), "id": (1, {"^value^": 2})},
+        )) {
+            assertEq(2, binds(call - "id", {"id": call.id}), sprintf("bind hash %d: count", $#));
+            assertEq(((1, 5, "x"), (2, 6, "y")), rows(), sprintf("bind hash %d: rows", $#));
+            ds.rollback();
+        }
+        # a date keeps its time zone in a column that has no date
+        list<date> dates = (2026-01-01T01:30:00+05:45, 2026-07-01T01:30:00+05:45);
+        assertEq(2, binds({"a": (5, 6), "s": dates}, {"id": (1, 2)}), "date in a string column: count");
+        assertEq(("2026-01-01T01:30:00+05:45", "2026-07-01T01:30:00+05:45"), (map $1[2], rows()),
+            "date in a string column");
+        ds.rollback();
+        ds.exec("drop table bulk_binds");
+        ds.commit();
+
+        # array columns: one statement per row
+        ds.exec("create temporary table bulk_lists (id integer, a integer, v varchar(5)[])");
+        map ds.exec("insert into bulk_lists values (%v, 0, '{x}')", $1), (1, 2, 3, NULL);
+        ds.commit();
+        t = (new Table(ds, schema + ".bulk_lists")).getTable();
+        code lists = t.getBulkUpdateClosure({"a": 1, "v": ("x",)}, {"id": 1});
+        code list_rows = list<auto> sub () {
+            return map $1.values(), ds.selectRows("select id, a, v from bulk_lists order by id");
+        };
+        list<auto> unchanged = ((1, 0, ("x",)), (2, 0, ("x",)), (3, 0, ("x",)));
+        # the row without an ID is never updated
+        list<auto> no_id = ((NULL, 0, ("x",)),);
+        foreach hash<auto> i in ((
+            {"set": {"a": (5, 6), "v": (("p",), ("q", "r"))}, "id": (1, 2), "count": 2,
+                "rows": ((1, 5, ("p",)), (2, 6, ("q", "r")), (3, 0, ("x",)))},
+            # the columns in another order
+            {"set": {"v": (("p",), ("q", "r")), "a": (5, 6)}, "id": (1, 2), "count": 2,
+                "rows": ((1, 5, ("p",)), (2, 6, ("q", "r")), (3, 0, ("x",)))},
+            # a value for every row
+            {"set": {"a": 5, "v": (("p",), ("q", "r"))}, "id": (1, 2), "count": 2,
+                "rows": ((1, 5, ("p",)), (2, 5, ("q", "r")), (3, 0, ("x",)))},
+            {"set": {"a": 5, "v": NULL}, "id": (1, 2), "count": 2,
+                "rows": ((1, 5, NULL), (2, 5, NULL), (3, 0, ("x",)))},
+            # NULL and operators
+            {"set": {"a": (NULL, uop_plus(7)), "v": (NULL, ("q",))}, "id": (1, op_gt(1)), "count": 3,
+                "rows": ((1, NULL, NULL), (2, 7, ("q",)), (3, 7, ("q",)))},
+            # NULL in the condition matches no row
+            {"set": {"a": (5, 6), "v": (("p",), ("q",))}, "id": (NULL, 2), "count": 1,
+                "rows": ((1, 0, ("x",)), (2, 6, ("q",)), (3, 0, ("x",)))},
+            # a single row
+            {"set": {"a": 5, "v": ("p", "q")}, "id": 1, "count": 1,
+                "rows": ((1, 5, ("p", "q")), (2, 0, ("x",)), (3, 0, ("x",)))},
+            {"set": {"a": 5, "v": ()}, "id": 1, "count": 1,
+                "rows": ((1, 5, ()), (2, 0, ("x",)), (3, 0, ("x",)))},
+            {"set": {"a": 5, "v": ("p",)}, "id": NULL, "count": 0, "rows": unchanged},
+            # no rows
+            {"set": {"a": (), "v": ()}, "id": (), "count": 0, "rows": unchanged},
+        )) {
+            string label = sprintf("array column %d", $#);
+            assertEq(i.count, lists(i.set, {"id": i.id}), label + ": count");
+            assertEq(i.rows + no_id, list_rows(), label + ": rows");
+            ds.rollback();
+        }
+        # a column that is both set and compared
+        code both = t.getBulkUpdateClosure({"v": ("x",)}, {"v": ("x",)});
+        assertEq(4, both({"v": (("p",), ("q",))}, {"v": (("x",), ("y",))}), "array column set and compared: count");
+        assertEq((("p",), ("p",), ("p",), ("p",)), (map $1[2], list_rows()), "array column set and compared: rows");
+        ds.rollback();
+        # an array column that is only compared
+        code by_list = t.getBulkUpdateClosure({"a": 1}, {"v": ("x",)});
+        assertEq(4, by_list({"a": (5, 6)}, {"v": (("y",), ("x",))}), "array column compared: count");
+        assertEq((6, 6, 6, 6), (map $1[1], list_rows()), "array column compared: rows");
+        ds.rollback();
+        # refused values: no row is updated
+        foreach hash<auto> i in ((
+            {"err": "WHERE-ERROR", "set": {"a": (5, 6), "v": (("p",), ("q",))}, "cond": {"id": (1, (2, 3))}},
+            {"err": "UPDATE-ERROR", "set": {"a": (5, (6, 7)), "v": (("p",), ("q",))}, "cond": {"id": (1, 2)}},
+            {"err": "UPDATE-ERROR", "set": {"a": (5, {"uop": "nope", "arg": 1}), "v": (("p",), ("q",))},
+                "cond": {"id": (1, 2)}},
+            {"err": "UPDATE-ERROR", "set": {"a": (5, op_gt(1)), "v": (("p",), ("q",))}, "cond": {"id": (1, 2)}},
+            {"err": "UPDATE-ERROR", "set": {"a": (5, 6), "v": (("p",), ("q",))}, "cond": {"id": (1, 2, 3)}},
+            {"err": "UPDATE-ERROR", "set": {"v": (("p",), ("q",))}, "cond": {"id": (1, 2)}},
+        )) {
+            assertThrows(i.err, lists, (i.set, i.cond));
+            assertEq(unchanged + no_id, list_rows(), sprintf("refused with an array column %d: rows", $#));
+            ds.rollback();
+        }
+        ds.exec("drop table bulk_lists");
+        ds.commit();
+%endif
+    }
+}

@@ -48,6 +48,9 @@ public class ListValueDatasource inherits Qore::SQL::AbstractDatasource {
     public {
         #! the statements since the last call of take()
         list<hash<auto>> log = ();
+
+        #! the number of rows that each statement reports
+        int affected = 1;
     }
 
     private {
@@ -81,7 +84,7 @@ public class ListValueDatasource inherits Qore::SQL::AbstractDatasource {
 
     auto exec(string sql, ...) { record("exec", sql, argv); return 1; }
     auto execRaw(string sql) { record("execRaw", sql); return 1; }
-    auto vexec(string sql, *softlist<auto> args) { record("vexec", sql, args); return 1; }
+    auto vexec(string sql, *softlist<auto> args) { record("vexec", sql, args); return affected; }
     auto select(string sql, ...) { record("select", sql, argv); return row; }
     auto vselect(string sql, *softlist<auto> args) { record("vselect", sql, args); }
     auto selectRow(string sql, ...) { record("selectRow", sql, argv); return row; }
@@ -128,7 +131,7 @@ public class ListValueStatement inherits Qore::SQL::AbstractSQLStatement {
     nothing prepareRaw(string sql) { self.sql = sql; ds.record("prepareRaw", sql); }
     nothing execArgs(softlist<auto> args) { ds.record("execArgs", NOTHING, args); }
     nothing exec(...) { ds.record("execStmt", NOTHING, argv); }
-    int affectedRows() { return 1; }
+    int affectedRows() { return ds.affected; }
     nothing bind(...) {}
     nothing bindArgs(softlist<auto> args) {}
     nothing bindPlaceholders(...) {}
@@ -157,7 +160,8 @@ public class ListValueStatement inherits Qore::SQL::AbstractSQLStatement {
 }
 
 #! creates one table and forgets the statements of its creation
-hash<string, hash<auto>> sub add_list_value_table(string name, ListValueDatasource ds, code create) {
+hash<string, hash<auto>> sub add_list_value_table(string name, ListValueDatasource ds, code create,
+        *hash<auto> extra) {
     hash<auto> desc = {
         "columns": {
             "id": {"qore_type": "integer", "notnull": True},
@@ -166,7 +170,7 @@ hash<string, hash<auto>> sub add_list_value_table(string name, ListValueDatasour
             "s": {"qore_type": "string", "size": 20},
             "d": {"qore_type": "date"},
             "tags": {"qore_type": "integer"},
-        },
+        } + extra,
         "primary_key": {"name": "pk_t", "columns": ("id",)},
     };
     AbstractTable t = create(ds);
@@ -186,33 +190,36 @@ hash<string, hash<auto>> sub add_list_value_table(string name, ListValueDatasour
 #! creates a table "t" of every driver, each on a datasource of its own
 /** the tables have the integer columns id (the primary key), a and b, the string column s and the date column d;
     "tags" is an integer[] column on PostgreSQL (the drivers "pgsql" and "jni") and an integer column elsewhere
+
+    @param report_skips if @ref True, reports fixtures skipped because a native driver module is unavailable
+    @param extra descriptions of further columns
 */
-public hash<string, hash<auto>> sub get_list_value_tables(bool report_skips = False) {
+public hash<string, hash<auto>> sub get_list_value_tables(bool report_skips = False, *hash<auto> extra) {
     hash<string, hash<auto>> rv = {};
     code pgsql = AbstractTable sub (ListValueDatasource ds) { return new PgsqlTable(ds, "t"); };
     rv += add_list_value_table("pgsql",
-        new ListValueDatasource("pgsql", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql);
+        new ListValueDatasource("pgsql", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql, extra);
     rv += add_list_value_table("pgsql-jdbc",
-        new ListValueDatasource("jni", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql);
+        new ListValueDatasource("jni", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql, extra);
 %ifndef NoOracle
     # OracleTable needs the native oracle module even for the simulated JDBC datasource.
     code oracle = AbstractTable sub (ListValueDatasource ds) { return new OracleTable(ds, "t"); };
     rv += add_list_value_table("oracle",
-        new ListValueDatasource("oracle", DBI_CAP_HAS_ARRAY_BIND, {"object_name": ()}, 1900000000), oracle);
+        new ListValueDatasource("oracle", DBI_CAP_HAS_ARRAY_BIND, {"object_name": ()}, 1900000000), oracle, extra);
     rv += add_list_value_table("oracle-jdbc",
-        new ListValueDatasource("jdbc", 0, {"object_name": ()}, 1900000000), oracle);
+        new ListValueDatasource("jdbc", 0, {"object_name": ()}, 1900000000), oracle, extra);
 %else
     if (report_skips) {
         printf("Skipping oracle and oracle-jdbc fixtures (native oracle module unavailable)\n");
     }
 %endif
     rv += add_list_value_table("mssql", new ListValueDatasource("freetds", 0, {"schema": "dbo"}),
-        AbstractTable sub (ListValueDatasource ds) { return new MssqlTable(ds, "t"); });
+        AbstractTable sub (ListValueDatasource ds) { return new MssqlTable(ds, "t"); }, extra);
     rv += add_list_value_table("mysql", new ListValueDatasource("mysql", 0, NOTHING, 80000),
-        AbstractTable sub (ListValueDatasource ds) { return new MysqlTable(ds, "t"); });
+        AbstractTable sub (ListValueDatasource ds) { return new MysqlTable(ds, "t"); }, extra);
     rv += add_list_value_table("sqlite3", new ListValueDatasource("sqlite3"),
-        AbstractTable sub (ListValueDatasource ds) { return new Sqlite3Table(ds, "t"); });
+        AbstractTable sub (ListValueDatasource ds) { return new Sqlite3Table(ds, "t"); }, extra);
     rv += add_list_value_table("firebird", new ListValueDatasource("jni", 0, {"bpc": 4, "version": "5.0.4"}),
-        AbstractTable sub (ListValueDatasource ds) { return new XdbcFirebirdTable(ds, "t"); });
+        AbstractTable sub (ListValueDatasource ds) { return new XdbcFirebirdTable(ds, "t"); }, extra);
     return rv;
 }
