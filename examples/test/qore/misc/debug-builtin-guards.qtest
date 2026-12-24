@@ -98,6 +98,18 @@ class DebugBuiltinSources {
 
         #! the start of a qpp declaration (a function or a method); group 1 is its name
         const QppDeclaration = "(?m)^[A-Za-z_][\\w:\\*<>, ]*?[ \\t]\\*?(?:\\w+::)?(\\w+)[ \\t]*\\([^;\\n]*$";
+
+        #! parameter names indicating a network address on a debug hook (qore#9254)
+        const AddressParamNames = {
+            "ip": True,
+            "host": True,
+            "addr": True,
+            "address": True,
+            "hostname": True,
+            "host_addr": True,
+            "remote_host": True,
+            "remote_addr": True,
+        };
     }
 
     private {
@@ -193,6 +205,64 @@ class DebugBuiltinSources {
         }
         # a name that is also registered in code that is not DEBUG-only is not debug-only
         return rv - keys other;
+    }
+
+    #! Returns debug-only builtins that take an address parameter but lack QDOM_NETWORK (qore#9254)
+    /** A hook that takes an address parameter only to inspect in-memory state (no network I/O) may carry a
+        \c "// debug-network-domain: <reason>" comment on the line directly above its registration.
+    */
+    list<string> missingNetworkDomain() {
+        hash<string, hash<DebugBuiltinInfo>> debug_only = get();
+        list<string> findings = ();
+        foreach hash<auto> i in (files.pairIterator()) {
+            string file = i.key;
+            hash<SourceFileInfo> f = i.value;
+            foreach hash<RegexMatchInfo> m in (regex_extract_detailed(f.text,
+                    "\\baddBuiltinVariant\\s*\\(\\s*\"(dbg_\\w+)\"([^;]*);", RE_Global) ?? ()) {
+                string name = m.groups[0];
+                if (!debug_only{name}) {
+                    continue;
+                }
+                string args = m.groups[1];
+                if (args =~ /\bQDOM_NETWORK\b/) {
+                    continue;
+                }
+                # Extract parameter name string literals from the registration arguments
+                *string bad_param;
+                foreach hash<RegexMatchInfo> pm in (regex_extract_detailed(args, "\"([^\"]+)\"", RE_Global) ?? ()) {
+                    if (AddressParamNames{pm.groups[0]}) {
+                        bad_param = pm.groups[0];
+                        break;
+                    }
+                }
+                if (!bad_param) {
+                    continue;
+                }
+                int line = DebugBuiltinSources::lineOf(f.line_starts, m.offset);
+                if (DebugBuiltinSources::hasNetworkDomainExemptComment(f.text, f.line_starts, line)) {
+                    continue;
+                }
+                findings += sprintf("%s:%d: %s() takes address parameter %y without QDOM_NETWORK",
+                    file, line, name, bad_param);
+            }
+        }
+        return sort(findings);
+    }
+
+    #! True if the comment lines immediately above @a line (1-based) have a non-empty "// debug-network-domain: ..."
+    static bool hasNetworkDomainExemptComment(string text, list<int> line_starts, int line) {
+        for (int ln = line - 1; ln >= 1; --ln) {
+            int s = line_starts[ln - 1];
+            int e = ln < line_starts.size() ? line_starts[ln] : text.size();
+            string content = trim(text.substr(s, e - s));
+            if (!content.startsWith("//")) {
+                break;
+            }
+            if (content =~ /^\/\/\s*debug-network-domain:\s*\S/) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns the files with the given extensions under a directory, relative to the root
@@ -1851,6 +1921,8 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         addTestCase("Literal prefilter preserves non-dbg, mixed ml_dbg, UTF-8 and boundary semantics",
             \prefilterRegression());
         addTestCase("A use at the start of a text is scanned in limited time", \startOfText());
+        addTestCase("Address-taking debug hooks declare QDOM_NETWORK", \addressHookNetworkDomain());
+        addTestCase("Network debug hooks are refused under PO_NO_NETWORK", \networkDebugHooksEnforceNoNetwork());
         addTestCase("No test calls a debug-only builtin without a guard", \repoTests());
         set_return_value(main());
     }
@@ -2911,6 +2983,98 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
                 "ML_DBG_HOOK();\n",
         }, ("dbg_x", "ml_dbg_hook", "plain_hook")),
             "mixed name set detects distinct ml_dbg_hook, plain_hook, and dbg_x files without near-miss false positives");
+    }
+
+    addressHookNetworkDomain() {
+        # Synthetic sample: flags address-taking debug hooks without QDOM_NETWORK, accepts QDOM_NETWORK and
+        # non-empty "// debug-network-domain: <reason>", rejects blank marker
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        mkdir(dir + "/lib");
+        {
+            File f();
+            f.open2(dir + "/lib/sample_debug.cpp", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(
+                "#ifdef DEBUG\n"
+                "void init_sample(QoreNamespace& qns) {\n"
+                "    qns.addBuiltinVariant(\"dbg_missing_ip\", f_a, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,\n"
+                "        boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, \"ip\", bigIntTypeInfo, QORE_PARAM_NO_ARG, \"port\");\n"
+                "    qns.addBuiltinVariant(\"dbg_missing_host\", f_b, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,\n"
+                "        nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, \"host\", bigIntTypeInfo, QORE_PARAM_NO_ARG, \"port\");\n"
+                "    qns.addBuiltinVariant(\"dbg_ok_net\", f_c, QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK,\n"
+                "        boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, \"ip\", bigIntTypeInfo, QORE_PARAM_NO_ARG, \"port\");\n"
+                "    // debug-network-domain: inspects in-memory packet counter only\n"
+                "    qns.addBuiltinVariant(\"dbg_ok_exempt\", f_d, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,\n"
+                "        boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, \"addr\");\n"
+                "    // debug-network-domain:\n"
+                "    qns.addBuiltinVariant(\"dbg_blank_exempt\", f_e, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,\n"
+                "        boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, \"addr\");\n"
+                "}\n"
+                "#endif\n"
+            );
+            f.close();
+        }
+        list<string> sample_findings = new DebugBuiltinSources(dir).missingNetworkDomain();
+        assertEq((
+            "lib/sample_debug.cpp:13: dbg_blank_exempt() takes address parameter \"addr\" without QDOM_NETWORK",
+            "lib/sample_debug.cpp:3: dbg_missing_ip() takes address parameter \"ip\" without QDOM_NETWORK",
+            "lib/sample_debug.cpp:5: dbg_missing_host() takes address parameter \"host\" without QDOM_NETWORK",
+        ), sample_findings, "scanner flags address-taking debug hooks missing QDOM_NETWORK");
+
+        string r = root();
+        if (!is_dir(r + "/lib")) {
+            testSkip(sprintf("library sources not present under %y", r));
+        }
+        assertEq((), new DebugBuiltinSources(r).missingNetworkDomain(),
+            "all address-taking debug hooks in the repository declare QDOM_NETWORK");
+    }
+
+    networkDebugHooksEnforceNoNetwork() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        Program p(PO_NO_NETWORK);
+        p.parse("%modern\n"
+            "sub call_send_to(Program pgm) {\n"
+            "    call_function(\"dbg_socket_start_send_to\", pgm, \"127.0.0.1\", 9);\n"
+            "}\n"
+            "sub call_release_h1() {\n"
+            "    Counter c(1);\n"
+            "    call_function(\"dbg_release_http1_connection_on_close\", \"127.0.0.1\", 9, c);\n"
+            "}\n", "no-network-debug-hooks");
+        try {
+            p.callFunction("call_send_to", p);
+            assertTrue(False, "dbg_socket_start_send_to must fail under PO_NO_NETWORK");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-FUNCTION-ACCESS", ex.err, "dbg_socket_start_send_to exact error code");
+        }
+        try {
+            p.callFunction("call_release_h1");
+            assertTrue(False, "dbg_release_http1_connection_on_close must fail under PO_NO_NETWORK");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-FUNCTION-ACCESS", ex.err, "dbg_release_http1_connection_on_close exact error code");
+        }
+        # Direct call must also be rejected at parse time under PO_NO_NETWORK
+        {
+            Program p2(PO_NO_NETWORK);
+            try {
+                p2.parse("%modern\nsub f(Program pgm) { dbg_socket_start_send_to(pgm, \"127.0.0.1\", 9); }\n",
+                    "direct-send-to");
+                assertTrue(False, "direct dbg_socket_start_send_to parse must fail under PO_NO_NETWORK");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, "direct dbg_socket_start_send_to exact parse error code");
+            }
+        }
+        {
+            Program p3(PO_NO_NETWORK);
+            try {
+                p3.parse("%modern\nsub f() { Counter c(1); dbg_release_http1_connection_on_close(\"127.0.0.1\", 9, c); }\n",
+                    "direct-release-h1");
+                assertTrue(False, "direct dbg_release_http1_connection_on_close parse must fail under PO_NO_NETWORK");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, "direct dbg_release_http1_connection_on_close exact parse error code");
+            }
+        }
     }
 
     repoTests() {
