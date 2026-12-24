@@ -6843,12 +6843,11 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
 
     # the parameters start with the query or, without a query, with the fragment
     int start = work.find("?");
-    {
-        int fragment = work.find("#");
-        if (fragment != -1 && (start == -1 || fragment < start)) {
-            start = fragment;
-        }
+    int first_hash = work.find("#");
+    if (first_hash != -1 && (start == -1 || first_hash < start)) {
+        start = first_hash;
     }
+    int first_semi = work.find(";");
     bool mask_all = mode == LogQueryMasking::MaskAll;
     # most targets have only names without parts and values without anything nested or encoded in them, which need no
     # checker: this function runs for every request that is logged
@@ -6859,9 +6858,8 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     # the segments of the path, after the authority of a URL (qore#9628)
     if (checker) {
         int seg_end = start == -1 ? work.size() : start;
-        int semi = work.find(";");
-        if (semi != -1 && semi < seg_end) {
-            seg_end = semi;
+        if (first_semi != -1 && first_semi < seg_end) {
+            seg_end = first_semi;
         }
         # a scheme is before the first "/" of the path: a "://" after it is one of a URL in the target; any other text
         # there is no scheme (RFC 3986, section 3.1) and is checked with the segments (as "pwd=p://h/a")
@@ -6883,15 +6881,12 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     # query parameters are (qore#9192)
     int path_end = start == -1 ? work.size() : start;
     *binary head;
-    {
-        int semi = work.find(";");
-        if (semi != -1 && semi < path_end) {
-            bool mask_rest = False;
-            head = log_mask_path_params(work.substr(0, path_end), semi, enc, mask_all, names, checker, start != -1,
-                \mask_rest);
-            if (mask_rest && start != -1 && start < work.size() - 1) {
-                return binary_to_string(head + binary(work.substr(start, 1) + "<masked>"), enc);
-            }
+    if (first_semi != -1 && first_semi < path_end) {
+        bool mask_rest = False;
+        head = log_mask_path_params(work.substr(0, path_end), first_semi, enc, mask_all, names, checker, start != -1,
+            \mask_rest);
+        if (mask_rest && start != -1 && start < work.size() - 1) {
+            return binary_to_string(head + binary(work.substr(start, 1) + "<masked>"), enc);
         }
     }
     if (start == -1) {
@@ -6905,8 +6900,8 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     # the next position of each separator, found again only when it has been passed, so that the target is scanned
     # once for each of them
     int next_amp = -2;
-    int next_semi = -2;
-    int next_hash = -2;
+    int next_semi = first_semi;
+    int next_hash = first_hash;
     # which of the text after the last parameter can be read as a part of a sensitive value
     LogUrlRest rest = LogUrlRest::Shown;
     while (True) {
@@ -6919,11 +6914,12 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
         if (next_hash != -1 && next_hash < pos) {
             next_hash = work.find("#", pos);
         }
-        int separator = end;
-        foreach int next in ((next_amp, next_semi, next_hash)) {
-            if (next != -1 && next < separator) {
-                separator = next;
-            }
+        int separator = next_amp == -1 ? end : next_amp;
+        if (next_semi != -1 && next_semi < separator) {
+            separator = next_semi;
+        }
+        if (next_hash != -1 && next_hash < separator) {
+            separator = next_hash;
         }
 
         # the bytes of a parameter are a whole string of the encoding of the target, as it is split at ASCII characters
@@ -6986,8 +6982,7 @@ bool sub log_url_can_have_sensitive_text(string text) {
 # fragment, or -1
 bool sub log_url_needs_checker(string work, int start) {
     # a "=", a "&" or percent-encoding in the path, also in its parameters
-    string path = start == -1 ? work : work.substr(0, start);
-    if (path.find("%") != -1 || path.find("=") != -1 || path.find("&") != -1 || path.find(";") != -1) {
+    if ((start == -1 ? work : work.substr(0, start)) =~ /[%=&;]/) {
         return True;
     }
     # percent-encoding, a path, a query, user information or a further "=" in a parameter, or a name with parts
