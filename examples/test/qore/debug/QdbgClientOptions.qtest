@@ -401,7 +401,9 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
     tokenFileTest() {
         TmpDir tmp("qore-qdbg-opts-");
         string path = tmp.path + "/token";
-        foreach string text in ((Token, Token + "\n", Token + "\r\n", "  " + Token + " \n\n")) {
+        # the last one is as large as a token file can be
+        foreach string text in ((Token, Token + "\n", Token + "\r\n", "  " + Token + " \n\n",
+            Token + strmul(" ", 65536 - Token.size()))) {
             writeFile(path, text);
             foreach string tool in ((adapter, qdbg_remote)) {
                 foreach softlist<string> args in ((("-k", path), "--token-file=" + path)) {
@@ -444,6 +446,8 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         writeFile(blank, " \r\n\n");
         string lines = tmp.path + "/lines";
         writeFile(lines, Token + "\nX-Other: 1\n");
+        string large = tmp.path + "/large";
+        writeFile(large, Token + strmul(" ", 65537 - Token.size()));
         string bin = tmp.path + "/binary";
         writeFile(bin, binary(Token) + <00ff0a41>);
         string unreadable = tmp.path + "/unreadable";
@@ -452,6 +456,9 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
             {"args": ("-k", tmp.path + "/missing"), "msg": "cannot read the token file \"[^\"]*/missing\""},
             {"args": ("-k", tmp.path), "msg": "cannot read the token file"},
             {"args": "--token-file=", "msg": "cannot read the token file"},
+            # a file without an end, and one that is too large by one byte
+            {"args": ("-k", "/dev/zero"), "msg": "the token file \"/dev/zero\" has more than 65536 bytes"},
+            {"args": ("-k", large), "msg": "has more than 65536 bytes"},
             {"args": ("-k", empty), "msg": "the token of the debug server is empty"},
             {"args": ("-k", blank), "msg": "the token of the debug server is empty"},
             {"args": ("-k", lines), "msg": "characters that are not allowed"},

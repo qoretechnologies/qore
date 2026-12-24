@@ -341,6 +341,9 @@ public namespace DebugUtil {
     */
     public const DebugTokenVariables = (DebugClientTokenVariable, "QDBG_SERVER_TOKEN", "QDBG_MCP_TOKEN");
 
+    # the most bytes that are read from a token file, so that a device without an end is refused
+    const MaxTokenFileSize = 65536;
+
     #! Returns the short form of a URL for messages: without its user information and the values of its query
     /** @par Example:
         @code{.py}
@@ -445,8 +448,8 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
 
         @return the token, or @ref nothing if there is neither a file nor a value
 
-        @throw err the file cannot be read, or the token is empty or has characters other than visible ASCII
-        characters, which a header cannot have; the message does not have the token
+        @throw err the file cannot be read or has more than 64 KiB, or the token is empty or has characters other than
+        visible ASCII characters, which a header cannot have; the message does not have the token
 
         @since %DebugUtil 0.2
     */
@@ -469,12 +472,17 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
     /** The functional domain is checked against the code that calls get_debug_token()
     */
     string sub read_token_file(string token_file, string err) [dom=FILESYSTEM] {
+        string text;
         try {
             # the bytes are not converted, so that a file of another kind is refused by the check of the characters
-            return ReadOnlyFile::readTextFile(token_file, "ISO-8859-1");
+            text = new ReadOnlyFile(token_file, "ISO-8859-1").read(MaxTokenFileSize + 1) ?? "";
         } catch (hash<ExceptionInfo> ex) {
             throw err, sprintf("cannot read the token file %y: %s", token_file, ex.desc);
         }
+        if (text.size() > MaxTokenFileSize) {
+            throw err, sprintf("the token file %y has more than %d bytes", token_file, MaxTokenFileSize);
+        }
+        return text;
     }
 
     #! Returns the headers for a connection to a debug server with its token as a bearer token
