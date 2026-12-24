@@ -9964,6 +9964,21 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
     return QoreIRValue();
 }
 
+// documented in QoreIRLowering.h
+bool QoreIRLowering::ternaryOperandMayBeNothing(const QoreValue& operand) const {
+    // the operand can be a ?: operator itself, checked as deep as the operators are nested: the check stops at the
+    // thread's IR lowering stack reserve with the conservative answer (qore#8033)
+    if (!operand.hasNode()) {
+        return false;
+    }
+    if (qore_ir_walk_stack_reserve_reached()) {
+        return true;
+    }
+    QoreParseAnalysis analysis;
+    return getAnalysis(operand, analysis) && analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
+        && analysis.known_type && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) != QTI_NOT_EQUAL;
+}
+
 bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analysis) const {
     analysis.clear();
     if (expr.hasNode()) {
@@ -10007,6 +10022,17 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                     if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type) {
                         analysis.known_type = get_or_nothing_type_check(analysis.known_type);
                     }
+                }
+            } else if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+                // the value of the operator is the value of one of its operands, which can be such a read: its type
+                // then includes NOTHING as well, which the type found by the parser does not show (qore#9961)
+                if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type
+                        && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) == QTI_NOT_EQUAL
+                        && (ternaryOperandMayBeNothing(ternary->get(1))
+                            || ternaryOperandMayBeNothing(ternary->get(2)))) {
+                    analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
+                    analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+                    analysis.known_type = get_or_nothing_type_check(analysis.known_type);
                 }
             }
             return true;
@@ -17112,6 +17138,14 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
     if (dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)
             || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
         return true;
+    }
+    // the value of the ?: operator is the value of one of its two operands (qore#9961)
+    if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        // the check stops at the stack reserve as below
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return valueMayBeNothingDespiteType(ternary->get(1)) || valueMayBeNothingDespiteType(ternary->get(2));
     }
     // +, - and * give NOTHING only for two operands without a value (one is taken as 0)
     if (dynamic_cast<const QorePlusOperatorNode*>(node) || dynamic_cast<const QoreMinusOperatorNode*>(node)
