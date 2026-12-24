@@ -447,6 +447,15 @@ class OtherSelfTenantClient inherits RestClient::RestClient {
         return give_copy(self, opts.url);
     }
 }
+#! a client class of the tenant that has RestClient make a copy and returns another object
+class OtherAfterCopyTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient::RestClient(opts, True) {
+    }
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        object made = RestClient::RestClient::copyWithUrl(new_url);
+        return give_copy(self, new_url);
+    }
+}
 #! a client class of the tenant with the constructor for TLS credentials
 class TlsTenantClient inherits RestClient::RestClient {
     constructor(hash<auto> opts, *softbool do_not_connect, *hash<RestClient::RestConnectionTlsCredentials> credentials)
@@ -995,6 +1004,25 @@ object sub make(hash<auto> opts) { return new Sub(opts); }", cls, cls, copy_self
                 }
             }
         }
+
+        # nor if RestClient made a copy of the client in the call and the class returns another one
+        RestClient after = hostMakes("OtherAfterCopyTenantClient");
+        hash<auto> new_state;
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) {
+            other = makeOther();
+            new_state = getState(other);
+            return other;
+        });
+        assertThrows("REST-COPY-ERROR", ways.provider, after, "another client after a copy");
+        assertEq(new_state, getState(other), "another client after a copy");
+
+        # a refusal does not change what copyWithUrl() of the client accepts afterwards
+        RestClient refused = hostMakes("OtherSelfTenantClient");
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) {
+            return new RestClient(getOptions(False), True);
+        });
+        assertThrows("REST-COPY-ERROR", ways.provider, refused, "new client of the host");
+        assertTrue(refused.copyWithUrl(refused.getUrl()) != refused, "copyWithUrl() after a refusal");
 
         # nor is a client of the sandboxed Program that existed before accepted, or the client itself
         object own = tenant.callFunction("make_client", "PlainTenantClient", getOptions(False));
