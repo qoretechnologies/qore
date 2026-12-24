@@ -15,12 +15,15 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires Logger
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpServerAsyncIo
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
 %requires ../../RawHttp2TestClient.qm
+
+%include SendBoundClose.qc
 
 %exec-class HttpServerBodyBoundTakenTest
 
@@ -175,8 +178,8 @@ class HttpServerBodyBoundTakenTest inherits QUnit::Test {
     }
 
     #! starts the server; @p min_rate is the listener's minimum send rate
-    private hash<auto> startServer(BoundBodyHandler h, int min_rate = 65536) {
-        BoundServer hs(<HttpServerOptionInfo>{}, h);
+    private hash<auto> startServer(BoundBodyHandler h, int min_rate = 65536, *Logger logger = NOTHING) {
+        BoundServer hs(<HttpServerOptionInfo>{"logger": logger}, h);
         hs.setDefaultHandler("bound", h);
         hs.waitForAsyncIo();
         int port = hs.addListener(<HttpListenerOptionInfo>{
@@ -321,14 +324,14 @@ class HttpServerBodyBoundTakenTest inherits QUnit::Test {
         # bound allows for at the minimum rate, up to the largest step: at the default rate of this test, the host's
         # buffers decide whether the body is ended within the wait below (two minutes for the largest step); at this
         # rate, any step lasts at most a window
-        hash<auto> setup = startServer(h, StepBoundMinRate);
+        SendBoundClose close_event();
+        hash<auto> setup = startServer(h, StepBoundMinRate, close_event.getLogger());
         on_exit setup.server.stop();
         RawHttp2Client c(setup.port);
         on_exit c.close();
         int stream_id = c.get("/huge-buffered");
         assertEq("/huge-buffered", h.received.get(30s), "the request was received");
-        # far longer than the two windows of the bound (the body's end, then the connection's), each with its step
-        usleep(8s);
+        assertTrue(close_event.waitForClose(8s), "the send bound ended the stalled connection");
         hash<RawHttp2StreamResult> r = c.readStream(stream_id, 60s);
         assertTrue(r.closed, sprintf("the connection was ended (%d bytes taken, ended: %y)", r.data_bytes, r.ended));
         assertEq(NOTHING, r.reset_code, "no RST_STREAM was written");
