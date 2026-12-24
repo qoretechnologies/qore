@@ -5817,11 +5817,11 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
             // a streaming response whose body is complete gets no more DATA: it is erased below, as a long-lived
             // session must not keep an entry for every streaming request it served
             if (it->second->connect_tunnel_active || (it->second->streaming && !it->second->body_complete)) {
-                // a streaming response whose headers were delivered and that has received nothing since has nothing
-                // to deliver: the stream was queued more than once (when its headers arrived, then for data that an
-                // earlier entry delivered); an event without data would look like the response headers again
-                // (qore#7285)
-                if (!it->second->connect_tunnel_active && !is_server_ && it->second->headers_delivered
+                // a streaming response or client CONNECT tunnel whose headers were delivered and that has received
+                // nothing since has nothing to deliver: the stream was queued more than once (when its headers
+                // arrived, when setStreamStreaming() ran, or for DATA frames that an earlier entry already
+                // delivered); an event without data would look like the response headers again (qore#7285, qore#9966)
+                if (!is_server_ && it->second->headers_delivered
                         && it->second->body.empty() && it->second->error_message.empty()) {
                     continue;
                 }
@@ -5936,8 +5936,9 @@ void QuicSession::setStreamStreaming(int64_t stream_id) {
     if (it != streams_.end()) {
         it->second->streaming = true;
         // the response headers are delivered when they arrive (see h3EndHeadersCallback()); if they arrived before
-        // the stream was marked, they are delivered now, with any data received (qore#7285)
-        if (!is_server_ && it->second->headers_complete) {
+        // the stream was marked and have not been delivered yet, they are delivered now, with any data received
+        // (qore#7285, qore#9966)
+        if (!is_server_ && it->second->headers_complete && !it->second->headers_delivered) {
             completed_streams_.push(stream_id);
             has_completed_streams_.store(true, std::memory_order_release);
         }

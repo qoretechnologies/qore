@@ -394,15 +394,15 @@ class BroadcastClient {
         stream.cancel();
     }
 
-    #! returns the next message, which must be a short one
-    *string get() {
+    #! returns the next message, which must be a short one, or what readData() returned if it was not binary data
+    auto get() {
         if (ws) {
             return messages.get(HangGuard);
         }
         while (buf.size() < 2 || buf.size() < 2 + buf[1]) {
             auto d = stream.readData(HangGuard);
             if (!(d instanceof binary)) {
-                return NOTHING;
+                return d;
             }
             buf += d;
         }

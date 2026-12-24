@@ -16,6 +16,8 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
+%requires AsyncSocketIo
+%requires WebSocketHandler
 %requires ../../TestCertificates.qm
 
 %exec-class HttpClientStreamHeadersOnlyTest
@@ -77,10 +79,43 @@ class PingStreamHandler inherits HttpServer::AbstractHttpRequestHandler {
     }
 }
 
+class ConnectTestConnection inherits WebSocketConnection {
+    private {
+        ConnectTestHandler owner;
+    }
+
+    constructor(ConnectTestHandler h) : WebSocketConnection(h) {
+        owner = h;
+    }
+
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
+        owner.registered.push(self);
+    }
+}
+
+class ConnectTestHandler inherits WebSocketHandler {
+    public {
+        Queue registered();
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {
+        "logger": new Logger("ws", LoggerLevel::getLevelInfo()),
+        "heartbeat": 3600,
+    }) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new ConnectTestConnection(self);
+    }
+}
+
 class HttpClientStreamHeadersOnlyTest inherits QUnit::Test {
     private {
         HttpServer server;
+        ConnectTestHandler ws_handler;
         string url;
+        int port;
 
         #! the number of messages of a stream
         const Messages = 20;
@@ -89,14 +124,17 @@ class HttpClientStreamHeadersOnlyTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientStreamHeadersOnly", "1.0") {
         addTestCase("the response headers of an open stream are delivered before any body data", \headersTest());
         addTestCase("the body data after the headers comes without another header event", \dataTest());
+        addTestCase("an HTTP/3 extended CONNECT tunnel delivers its response headers once", \connectHeadersTest());
         set_return_value(main());
     }
 
     globalSetUp() {
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        ws_handler = new ConnectTestHandler();
         server.setHandler("ping", "/ping", NOTHING, new PingStreamHandler());
+        server.setHandler("ws", "/ws", NOTHING, ws_handler);
         server.waitForAsyncIo();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
             "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem), "enable_h3": True}).port;
         server.waitForAsyncIo();
         url = "https://127.0.0.1:" + port;
@@ -164,5 +202,80 @@ class HttpClientStreamHeadersOnlyTest inherits QUnit::Test {
             auto d = st.readData(20s);
             assertTrue(d.typeCode() == NT_HASH && d.end_stream, protocol + ": then the end of the stream");
         }
+    }
+
+    #! An HTTP/3 extended CONNECT tunnel must not deliver a duplicate 200 OK headers event when marked streaming
+    #! after its response headers have arrived (qore#9966)
+    connectHeadersTest() {
+        HttpClientConnectionManager mgr = manager("h3");
+        on_exit delete mgr;
+
+        # Open a first WebSocket tunnel on the HTTP/3 connection
+        HttpClientIo::HttpClientStreamHandle st0 = mgr.acquireStream(url + "/ws");
+        st0.startStreaming("CONNECT", "/ws", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        auto rh0 = st0.readData(20s);
+        assertEq(NT_HASH, rh0.typeCode(), "first tunnel headers");
+        assertEq(200, rh0.status_code, "first tunnel 200 OK");
+        ConnectTestConnection c0 = ws_handler.registered.get(20s);
+
+        # Sub-case 1: submit a second extended CONNECT tunnel, let the server's 200 OK arrive and be buffered
+        # before registerStreamWithChannel() calls setStreamStreaming() (exact race from qore#9966)
+        auto conn = st0.getConnection();
+        auto poll_op = conn.getPollOperation();
+        Socket sock = poll_op.getSocket();
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+
+        poll_op.beginSubmit();
+        int sid = sock.submitQuicRequestStreaming("CONNECT", "/ws", {
+            "host": sprintf("127.0.0.1:%d", port),
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        });
+        poll_op.endSubmitOk(sid);
+        ctl.wakeSocket(sock: sock);
+
+        # Server has accepted and queued 200 OK; synchronize with the client I/O thread via c0 on the same QUIC
+        # connection so 200 OK is received and buffered before registerStreamWithChannel() runs
+        ConnectTestConnection c1 = ws_handler.registered.get(20s);
+        c0.send("sync1");
+        auto sync1 = st0.readData(20s);
+        assertEq(NT_BINARY, sync1.typeCode(), "sync1 is binary");
+
+        Channel ch(-1);
+        *hash<auto> reg = poll_op.registerStreamWithChannel(sid, ch);
+        assertFalse(reg.need_cancel ?? False, "second tunnel registered");
+        ctl.wakeSocket(sock: sock);
+
+        # Drive another client I/O thread pass on the same socket before sending data on c1: on unfixed code,
+        # setStreamStreaming() queued a duplicate headers event that arrives here
+        c0.send("sync2");
+        auto sync2 = st0.readData(20s);
+        assertEq(NT_BINARY, sync2.typeCode(), "sync2 is binary");
+
+        # Item 0 must be the single 200 OK headers event
+        auto item0 = ch.recv(20s);
+        assertEq(NT_HASH, item0.typeCode(), "second tunnel item 0 is headers hash");
+        assertEq(200, item0.status_code, "second tunnel item 0 is 200 OK");
+        assertFalse(exists item0.body, "second tunnel item 0 has no body");
+
+        # Now send a WebSocket message on c1; item 1 must be the binary frame, not a duplicate 200 OK hash
+        c1.send("to all");
+        auto item1 = ch.recv(20s);
+        assertEq(NT_HASH, item1.typeCode(), "second tunnel item 1 is event hash");
+        assertEq(NT_BINARY, item1.body.typeCode(), "second tunnel item 1 carries binary body (no duplicate headers)");
+        assertEq("to all", item1.body.substr(2).toString(), "second tunnel item 1 payload matches");
+
+        # Sub-case 2: calling setStreamStreaming() again on an already-delivered CONNECT tunnel is harmless
+        poll_op.setStreamStreaming(st0.getStreamId());
+        ctl.wakeSocket(sock: sock);
+        c0.send("after-mark");
+        auto d = st0.readData(20s);
+        assertEq(NT_BINARY, d.typeCode(), "readData after second setStreamStreaming is binary");
+        assertEq("after-mark", d.substr(2).toString(), "readData payload after second setStreamStreaming matches");
     }
 }
