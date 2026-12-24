@@ -42745,20 +42745,28 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && nanboxed_values.count(inst->operands[2].id)
                     && val->getType() == i64_type) {
                 llvm::Value* val_boxed = boxValue(val, inst->operands[2].id);
-                llvm::Value* is_nothing = builder->CreateICmpEQ(val_boxed,
-                    llvm::ConstantInt::get(i64_type, VAL_NOTHING),
-                    "typed_bool_select_is_nothing");
+                // the element type is the declared one of the source, not the type of the value: only True and False
+                // are stored directly, and any other value takes the checked store, which refuses or converts it
+                llvm::Value* is_bool = builder->CreateOr(
+                    builder->CreateICmpEQ(val_boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)),
+                    builder->CreateICmpEQ(val_boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)),
+                    "typed_bool_select_is_bool");
                 llvm::BasicBlock* checked_block = llvm::BasicBlock::Create(ctx,
                     "typed_bool_select_checked_store", llvm_func);
                 llvm::BasicBlock* direct_block = llvm::BasicBlock::Create(ctx,
                     "typed_bool_select_direct_store", llvm_func);
                 llvm::BasicBlock* cont_block = llvm::BasicBlock::Create(ctx,
                     "typed_bool_select_store_cont", llvm_func);
-                auto* weights = llvm::MDBuilder(ctx).createBranchWeights(1, 999);
-                builder->CreateCondBr(is_nothing, checked_block, direct_block,
+                auto* weights = llvm::MDBuilder(ctx).createBranchWeights(999, 1);
+                builder->CreateCondBr(is_bool, direct_block, checked_block,
                     weights);
 
                 builder->SetInsertPoint(checked_block);
+                // the length of the list is set when the loop ends: a checked store that accepts the value (converts
+                // it to bool) needs it to keep the values before this one
+                auto length_fn = module.getOrInsertFunction("qore_rt_list_set_length_unchecked",
+                    llvm::FunctionType::get(void_type, {i64_type, i64_type}, false));
+                builder->CreateCall(length_fn, {list_boxed, idx_int});
                 emit_checked_store(val_boxed);
                 if (!qoreGetTerminator(builder->GetInsertBlock())) {
                     builder->CreateBr(cont_block);
