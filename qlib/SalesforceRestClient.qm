@@ -2101,6 +2101,9 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
 
         #! Serializes the renewal of rejected tokens
         Mutex renew_lock();
+
+        #! The authorization header with the token that the current token replaced; protected by the config lock
+        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -2213,6 +2216,25 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         return isTokenErrorResponse(resp) && (canRetryAuth() || (oauth2_auto_refresh && isTokenReplaced(hdr)));
     }
 
+    #! Sets a token for authentication
+    /** @param token_type the token type (e.g., "Bearer")
+        @param token the access token
+        @param new_refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @since %SalesforceRestClient 2.13
+    */
+    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        string name = getAuthHeaderName();
+        {
+            AutoWriteLock al(config_lock);
+            if (headers{name}.val()) {
+                replaced_auth = headers{name};
+            }
+        }
+        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
+    }
+
     #! Gets a new token for a rejected request, unless another request got one after this one was sent
     /** Requests that are rejected at the same time share one new token
 
@@ -2222,16 +2244,20 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
     */
     private refreshTokenForRequest(*hash<auto> hdr) {
         AutoLock al(renew_lock);
-        if (!isTokenReplaced(hdr)) {
+        # another request can have got a new token while this one waited for the lock
+        if (!isTokenReplaced(hdr) && canRetryAuth()) {
             getNewTokenIntern();
         }
     }
 
-    #! Returns @ref True if the client has another token than the one that was sent with the given headers
+    #! Returns @ref True if the given headers were sent with the token that the client's current token replaced
+    /** A header that the caller set for its request is not a token of the client: another value alone does not tell that
+        the client got a new token
+    */
     private bool isTokenReplaced(*hash<auto> hdr) {
         string name = getAuthHeaderName();
         AutoReadLock al(config_lock);
-        return headers{name}.val() && headers{name} != hdr{name};
+        return replaced_auth && hdr{name} === replaced_auth && headers{name}.val() && headers{name} != replaced_auth;
     }
 
     #! Captures the Salesforce org identity from an OAuth2 token response

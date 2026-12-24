@@ -260,6 +260,7 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
         addTestCase("a ping", \pingTest());
         addTestCase("requests at the same time", \togetherTest());
         addTestCase("a late rejection", \lateTest());
+        addTestCase("a request with its own authorization header", \ownHeaderTest());
         addTestCase("isAuthTokenError()", \methodTest());
         set_return_value(main());
     }
@@ -314,16 +315,16 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
     }
 
     #! Makes a request and returns the body of the response
-    private static auto request(object rc, string m, *hash<auto> body) {
+    private static auto request(object rc, string m, *hash<auto> body, *hash<auto> hdr) {
         return rc instanceof SalesforceRestClientIo
-            ? cast<SalesforceRestClientIo>(rc).restDoRequest(m, "sobjects", body).body
-            : cast<SalesforceRestClient>(rc).doRequest(m, "sobjects", body).body;
+            ? cast<SalesforceRestClientIo>(rc).restDoRequest(m, "sobjects", body, hdr).body
+            : cast<SalesforceRestClient>(rc).doRequest(m, "sobjects", body, NOTHING, NOTHING, hdr).body;
     }
 
     #! Makes a request that fails with the given status code
-    private assertFails(int code, object rc, string label) {
+    private assertFails(int code, object rc, string label, *hash<auto> hdr) {
         try {
-            request(rc, "GET");
+            request(rc, "GET", NOTHING, hdr);
             fail(label + ": no exception");
         } catch (hash<ExceptionInfo> ex) {
             assertEq(code, ex.arg.status_code, sprintf("%s: %s: %s", label, ex.err, ex.desc));
@@ -711,6 +712,48 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
             assertEq({"ok": True}, request(rc, "GET"), i.key);
             assertEq({"ok": True}, results.get(30s), i.key);
             assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data/v60.0/late"), i.key);
+            assertEq(1, org.getRefreshes(), i.key);
+        }
+    }
+
+    #! The authorization header of a request is not the client's: that it differs does not mean that the token was renewed
+    ownHeaderTest() {
+        const hash<auto> Own = {"Authorization": "Bearer caller"};
+        foreach bool io in (False, True) {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                string label = sprintf("%s, async: %y", i.key, io);
+                # the client's token is old: it is renewed, and the request is sent again with it
+                org.reset(i.value);
+                object rc = getClient(io);
+                assertEq({"ok": True}, request(rc, "POST", {"a": 1}, Own), label);
+                assertEq(("Bearer caller", "Bearer new-1"), org.getTokens(Path), label);
+                assertEq(1, org.getRefreshes(), label);
+
+                # the client's token was just issued: the rejection is raised, and the request is sent once
+                assertFails(i.value.code, rc, label, Own);
+                assertEq(("Bearer caller", "Bearer new-1", "Bearer caller"), org.getTokens(Path), label);
+                assertEq(1, org.getRefreshes(), label);
+            }
+        }
+
+        # requests that are rejected together also share one new token
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            org.reset(i.value);
+            org.setTogether(2);
+            SalesforceRestClientIo rc = getClient(True);
+            Queue results();
+            for (int n = 0; n < 2; ++n) {
+                background sub () {
+                    try {
+                        results.push(request(rc, "GET", NOTHING, Own));
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+            }
+            for (int n = 0; n < 2; ++n) {
+                assertEq({"ok": True}, results.get(30s), i.key);
+            }
             assertEq(1, org.getRefreshes(), i.key);
         }
     }
