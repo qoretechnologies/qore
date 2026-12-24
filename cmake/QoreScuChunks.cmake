@@ -328,6 +328,12 @@ endfunction ()
 # SINGLE_COMPILATION_UNIT_SPLIT); the object path is the one that the Makefile and the Ninja generators give a source
 # of the current binary directory (examples/test/cmake/test_scu_split.py checks both)
 function(qore_scu_compile_after TARGET FIRST SECOND)
+    # The Release pair can overlap when the builder has room for both compilers.
+    # Multi-config generators can also build Debug from the same dependency graph.
+    if (SINGLE_COMPILATION_UNIT_SPLIT_PARALLEL AND NOT CMAKE_CONFIGURATION_TYPES
+            AND CMAKE_BUILD_TYPE STREQUAL "Release" AND ARGC EQUAL 3)
+        return()
+    endif ()
     foreach (_next IN ITEMS ${SECOND} ${ARGN})
         file(RELATIVE_PATH _rel ${CMAKE_CURRENT_BINARY_DIR} ${FIRST})
         if (_rel MATCHES "^\\.\\./")

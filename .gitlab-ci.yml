@@ -356,6 +356,9 @@ build-alpine-arm64:
     # pipeline without the aarch64 musl tests
     CMAKE_BUILD_TYPE: "Release"
     QORE_CI_STACK_CHECK: "1"
+    # The two Release compiles peaked at 8.6 and 7.1 GiB in pipelines 82029, 82055 and 82063.
+    # build.sh verifies the container limit before scheduling them together.
+    QORE_CI_PARALLEL_RELEASE: "1"
   services: []
   before_script: []
   script:

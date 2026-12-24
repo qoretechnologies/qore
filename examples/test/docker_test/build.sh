@@ -78,10 +78,16 @@ STACK_CHECK_ARG=
 if [ "${QORE_CI_STACK_CHECK}" = "1" ]; then
     STACK_CHECK_ARG=-DQORE_STACK_USAGE_REPORT=ON
 fi
-# libqore as split units compiled one after the other (SINGLE_COMPILATION_UNIT_SPLIT): the single unit needs about
-# 16 GB to compile in a debug build, the memory limit of a build container (qore#7780)
+# Keep the split and its stack budgets. Only the opted-in Release job with
+# a verified memory limit can schedule the two large compiles together.
+parallel_release=OFF
+if [ "${QORE_CI_PARALLEL_RELEASE:-0}" = 1 ] && [ "${CMAKE_BUILD_TYPE:-debug}" = Release ] &&
+        python3 -I "${COMPILE_MEMORY_TOOL}" parallel-release; then
+    parallel_release=ON
+fi
 cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:-debug} ${STACK_CHECK_ARG} \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DSINGLE_COMPILATION_UNIT_SPLIT=ON -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \
+    -DSINGLE_COMPILATION_UNIT_SPLIT_PARALLEL="${parallel_release}" \
     ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"} ${COMPILE_MEMORY_ARGS}
 # the compiler output is kept in build.log for check-build-warnings (see ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"

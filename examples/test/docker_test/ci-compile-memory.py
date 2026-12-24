@@ -23,6 +23,7 @@ growth reaches the limit:
 - as the compiler launcher of the build (CMAKE_<LANG>_COMPILER_LAUNCHER): runs the compiler command that follows and
   appends its peak resident memory, its time and its output file to the log named by QORE_CI_COMPILE_MEMORY_LOG
   (nothing is logged without the variable); the exit status is the compiler's
+- parallel-release: returns success only with a known cgroup limit of at least 24 GiB.
 - report LOG OUTPUT: writes the report of the build: the peak memory and the limit of the build's cgroup (the
   container, which the limit applies to) when the system has them, and the compiles that used the most memory
 
@@ -128,10 +129,15 @@ def report(log, output):
 
 
 def main(argv):
+    if argv == ["parallel-release"]:
+        # The Alpine ARM64 job requests a 24 GiB limit. Older runners can
+        # silently apply their 16 GiB default instead. Fail closed if unknown.
+        _, limit = cgroup_values()
+        return 0 if limit is not None and limit >= 24 * (1 << 30) else 1
     if len(argv) == 3 and argv[0] == "report":
         return report(argv[1], argv[2])
     if not argv:
-        print("usage: ci-compile-memory.py COMPILER ARGS... | report LOG OUTPUT", file=sys.stderr)
+        print("usage: ci-compile-memory.py COMPILER ARGS... | report LOG OUTPUT | parallel-release", file=sys.stderr)
         return 2
     return launch(argv)
 

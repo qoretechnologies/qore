@@ -218,7 +218,7 @@ class RealWrapperTest(unittest.TestCase):
 
 
 class CompileAfterTest(unittest.TestCase):
-    def configure(self, generator):
+    def configure(self, generator, *args):
         tmp = Path(tempfile.mkdtemp(prefix="qore-scu-after-"))
         self.addCleanup(shutil.rmtree, str(tmp))
         src = tmp / "src"
@@ -226,6 +226,11 @@ class CompileAfterTest(unittest.TestCase):
         (src / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.14)\n"
             "project(scu_after CXX)\n"
+            "if(PAIR)\n"
+            "  set(third)\n"
+            "else()\n"
+            "  set(third ${CMAKE_CURRENT_BINARY_DIR}/lib/third.cpp)\n"
+            "endif()\n"
             "include(%s)\n"
             "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lib/first.cpp \"int first() { return 1; }\\n\")\n"
             "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp \"int second() { return 2; }\\n\")\n"
@@ -233,12 +238,23 @@ class CompileAfterTest(unittest.TestCase):
             "add_library(toy SHARED ${CMAKE_CURRENT_BINARY_DIR}/lib/first.cpp "
             "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp ${CMAKE_CURRENT_BINARY_DIR}/lib/third.cpp)\n"
             "qore_scu_compile_after(toy ${CMAKE_CURRENT_BINARY_DIR}/lib/first.cpp "
-            "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp ${CMAKE_CURRENT_BINARY_DIR}/lib/third.cpp)\n" % CHUNKS)
+            "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp ${third})\n" % CHUNKS)
         build = tmp / "build"
-        p = subprocess.run(["cmake", "-G", generator, "-S", str(src), "-B", str(build)], stdout=subprocess.PIPE,
+        p = subprocess.run(["cmake", "-G", generator, "-S", str(src), "-B", str(build), *args], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True)
         self.assertEqual(0, p.returncode, p.stdout)
         return build
+
+    def test_parallel_only_for_opted_in_release_pair(self):
+        for config, opt_in, pair, serial in (
+                ("Release", "ON", "ON", False), ("Release", "OFF", "ON", True),
+                ("Debug", "ON", "ON", True), ("Release", "ON", "OFF", True)):
+            with self.subTest(config=config, opt_in=opt_in, pair=pair):
+                build = self.configure("Unix Makefiles", "-DCMAKE_BUILD_TYPE=" + config,
+                                       "-DSINGLE_COMPILATION_UNIT_SPLIT_PARALLEL=" + opt_in, "-DPAIR=" + pair)
+                rules = (build / "CMakeFiles/toy.dir/build.make").read_text()
+                self.assertIn("lib/second.cpp.o:", rules)
+                self.assertEqual(serial, bool(re.search(r"(?m)^.*second\.cpp\.o: .*first\.cpp\.o$", rules)))
 
     def test_makefiles(self):
         build = self.configure("Unix Makefiles")
