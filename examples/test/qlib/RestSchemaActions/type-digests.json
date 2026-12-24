@@ -59,7 +59,7 @@
     "delete": "metadata:6392c122a6aa0ea6 output:- options:-"
   },
   "GenericRest": {
-    "call": "metadata:60e32d4b7320c0ad output:342adca2d8a7478d options:d16d73675262abe5"
+    "call": "metadata:60e32d4b7320c0ad output:342adca2d8a7478d options:fdb405fff7eb0f59"
   },
   "AzureOpenAI": {
     "make-api-call": "metadata:0f04848395c249bb output:b0803866b9749bbb options:b2c0be246b034726",
