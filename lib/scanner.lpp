@@ -248,7 +248,7 @@ static void record_native_directive(YYLTYPE* loc, QoreParseState* state, const c
 static void check_broken_op(YYLTYPE* yylloc, const char* got, const char* expected) {
     if (!parse_check_parse_option(PO_BROKEN_OPERATORS)) {
         parse_error(*get_loc(yylloc), "broken operator expression found; got \"%s\"; expected: \"%s\"; "
-            "multi-character operators separated by whitespace are only allowed if %broken-operators "
+            "multi-character operators separated by whitespace are only allowed if %%broken-operators "
             "(PO_BROKEN_OPERATORS) is set", got, expected);
     }
 }
@@ -414,7 +414,7 @@ static const char* get_last_word(const char* str) {
 void parse_set_time_zone(const char* zone) {
    zone = trim_inplace(zone);
    if (!zone) {
-      parse_error(QoreProgramLocation(), "empty argument to %set-time-zone");
+      parse_error(QoreProgramLocation(), "empty argument to %%set-time-zone");
       return;
    }
 
@@ -2144,7 +2144,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
 <set_zone>[^\n\r]+                      {
                                            yytext = trim_inplace(yytext);
                                            if (!yytext)
-                                              parse_error(*get_loc(yylloc), "empty argument to %set-time-zone");
+                                              parse_error(*get_loc(yylloc), "empty argument to %%set-time-zone");
                                            else
                                               getProgram()->parseSetTimeZone(yytext);
                                            BEGIN(INITIAL);
