@@ -378,11 +378,13 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
             assertEq((False, False, False), map log_dbg_is_known_name($1), (name, name + "[a]", name + "_pwd"),
                 i.key + ": not kept");
 %endif
-            assertEq(False, log_is_sensitive_query_param(name), i.key);
-            assertEq(True, log_is_sensitive_query_param(name + "_pwd"), i.key);
+            # each name is checked at once: all kept names are dropped when there are too many, also by the next one
+            foreach hash<auto> n in ({"name": name, "masked": False}, {"name": name + "_pwd", "masked": True}) {
+                assertEq(n.masked, log_is_sensitive_query_param(n.name), i.key);
 %ifdef QoreDebug
-            assertEq((True, True), map log_dbg_is_known_name($1), (name, name + "_pwd"), i.key + ": kept");
+                assertEq(True, log_dbg_is_known_name(n.name), i.key + ": kept");
 %endif
+            }
             assertEq(False, i.value.callFunction("check", name), i.key);
             assertEq(True, i.value.callFunction("check", name + "_pwd"), i.key);
         }
