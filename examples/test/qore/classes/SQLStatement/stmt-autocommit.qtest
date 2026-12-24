@@ -27,7 +27,11 @@ public class StatementAutocommitTest inherits QUnit::Test {
     constructor() : Test("StatementAutocommitTest", "1.0", \ARGV) {
 %ifndef NoDbiTest
         addTestCase("one observer outcome per server-committed execution", \outcomes());
+        foreach string finish in ("stmt.commit", "stmt.rollback", "ds.commit", "ds.rollback", "close", "new tx") {
+            addTestCase("turn off autocommit before " + finish, \outcomes(), (finish,));
+        }
         addTestCase("the owning thread closes its results when it ends", \threadEnd());
+        addTestCase("thread exit after turning off autocommit", \threadEnd(), (True,));
         foreach string driver in (("dbitesttx", "dbitest", "dbitestmanual")) {
             addTestCase(driver + " statement and transaction lifetimes", \lifetime(), (driver,));
             addTestCase(driver + " end after exec", \endTest(), (driver,));
@@ -151,8 +155,9 @@ public class StatementAutocommitTest inherits QUnit::Test {
     }
 
 %ifndef NoDbiTest
-    outcomes() {
-        foreach string finish in ("commit", "rollback", "close", "error", "describe") {
+    outcomes(*string after_switch) {
+        list<string> ends = after_switch ? (after_switch,) : ("commit", "rollback", "close", "error", "describe");
+        foreach string finish in (ends) {
             Datasource ds = cast<Datasource>(getDs("dbitesttx", "Datasource", finish == "error" ? "stmt-exec" : ""));
             ds.setAutoCommit(True);
             list<int> events = ();
@@ -179,9 +184,24 @@ public class StatementAutocommitTest inherits QUnit::Test {
                     finish == "error" ? SQL_MUTATION_OUTCOME_ROLLBACK : SQL_MUTATION_OUTCOME_COMMIT);
                 assertEq(expected, events, finish);
             }
-            if (finish == "close") {
+            if (after_switch) {
+                ds.setAutoCommit(False);
+            }
+            if (finish == "new tx") {
+                # Starting a real transaction supersedes the earlier statement's autocommit state.
+                stmt.exec();
+                assertTrue(ds.inTransaction());
+                expected += (SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_TX_BEGIN, SQL_MUTATION_EVENT_POST_EXEC);
+                assertEq(expected, events);
+                stmt.rollback();
+                expected += (SQL_MUTATION_EVENT_OUTCOME, SQL_MUTATION_OUTCOME_ROLLBACK);
+            } else if (finish == "ds.commit") {
+                ds.commit();
+            } else if (finish == "ds.rollback") {
+                ds.rollback();
+            } else if (finish == "close") {
                 ds.close();
-            } else if (finish == "commit") {
+            } else if (finish == "commit" || finish == "stmt.commit") {
                 stmt.commit();
             } else {
                 stmt.rollback();
@@ -190,7 +210,7 @@ public class StatementAutocommitTest inherits QUnit::Test {
         }
     }
 
-    threadEnd() {
+    threadEnd(bool turn_off = False) {
         Datasource ds = connection("dbitesttx");
         ds.setAutoCommit(True);
         ds.setTransactionLockTimeout(10000);
@@ -204,6 +224,9 @@ public class StatementAutocommitTest inherits QUnit::Test {
         background sub () {
             stmt.prepare("select id from t");
             stmt.exec();
+            if (turn_off) {
+                ds.setAutoCommit(False);
+            }
             ready.push(stmt.active());
         }();
         assertTrue(ready.get(10000));

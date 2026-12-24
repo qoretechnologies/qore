@@ -1959,7 +1959,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         // the commit
         const bool had_error = *xsink;
         // A server-committed statement has already reported its outcome at execution.
-        if (!getMutationCtx() || serverAutoCommit()) {
+        if (!getMutationCtx() || autocommit_statement || serverAutoCommit()) {
             int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
             if (rc || connection_aborted || (*xsink && !had_error)) {
                 qore_thread_set_failed_commit(identity);
@@ -2029,7 +2029,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         const int rc = rollbackServer(xsink, xsink);
         const bool known = !rc && !connection_aborted;
         // A server-committed statement has already reported its outcome at execution.
-        if (!getMutationCtx() || serverAutoCommit()) {
+        if (!getMutationCtx() || autocommit_statement || serverAutoCommit()) {
             return rc;
         }
         tx.end();

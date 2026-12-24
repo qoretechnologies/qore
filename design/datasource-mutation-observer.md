@@ -239,6 +239,10 @@ commit, rollback, close or thread cleanup sends no further outcome. A driver
 without this flag retains the prepared statement's transaction until it ends,
 even when the driver registers a begin method.
 
+When the application opens a transaction with SQL text in autocommit mode,
+each successful execution reports `OUTCOME(COMMIT)` as with `Datasource::exec()`,
+even if the application later rolls back that transaction.
+
 Explicit transaction:
 
 ```
