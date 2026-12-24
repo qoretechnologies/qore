@@ -5772,13 +5772,19 @@ public:
     std::vector<LocalVar*> jit_wrapper_body_locals;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
-    //! Source QoreFunction this IR was lowered from.
+    //! Source QoreFunction this IR was lowered from; for the thread that lowers or runs the function's code only
+    /** The function object of a closure is freed with the code that parsed it, also while its Program lives (the code
+        of an Expression, for example), while a queued background compile keeps only the variant and this IR: the
+        compile thread must not read it.  What the compile needs of it is recorded here by setSource().
+    */
     const QoreFunction* source_qf = nullptr;
     //! Exact source variant this IR was lowered from. Direct-call
     //! self-recursion detection must compare this value, not only
     //! source_qf, because overloads in the same QoreFunction family
     //! share source_qf but are different callable targets.
     const AbstractQoreFunctionVariant* source_variant = nullptr;
+    //! The class context of the code of \a source_qf, recorded by setSource(); see qore_ir_function_class_context()
+    const qore_class_private* source_class_ctx = nullptr;
     //! The top-level StatementBlock this IR was lowered from (issue #5352).
     //! Baked into the JIT debug-step hook as the `blockStatement` context passed
     //! to the debugger onStep callback.  Only valid/used for in-process JIT
@@ -6013,6 +6019,14 @@ public:
         LocalVar
     */
     DLLLOCAL void setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set);
+
+    //! Sets the function and the variant that the IR is lowered from, and records the class context of their code
+    /** Called by the thread that lowers the function, before the lowering, while the function object exists: the class
+        context is read later by the background compile, when the function object of a closure can be freed already.
+
+        Defined in QoreIRAnalysis.cpp, as this header only declares the types
+    */
+    DLLLOCAL void setSource(const QoreFunction* qf, const AbstractQoreFunctionVariant* variant);
 
     //! The locals whose values the native code of the AOT-compiled function keeps in native storage, with their
     //! QORE_AOT_LOCAL_SLOT_NATIVE_* flags (see QoreAOTBinary.h)

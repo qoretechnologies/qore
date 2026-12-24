@@ -13720,11 +13720,21 @@ private:
 };
 
 const qore_class_private* qore_ir_function_class_context(const QoreIRFunction& func) {
-    const QoreFunction* qf = func.source_qf;
-    if (!qf) {
+    if (!func.source_qf) {
         // a method that qcc lowers without its function has its variant
         const MethodVariantBase* mv = dynamic_cast<const MethodVariantBase*>(func.source_variant);
         return mv ? mv->getClassPriv() : nullptr;
+    }
+    // the function itself is not read here: a closure's can be freed when its code is compiled in the background
+    return func.source_class_ctx;
+}
+
+void QoreIRFunction::setSource(const QoreFunction* qf, const AbstractQoreFunctionVariant* variant) {
+    source_qf = qf;
+    source_variant = variant;
+    source_class_ctx = nullptr;
+    if (!qf) {
+        return;
     }
     const QoreClass* qc = qf->getClass();
     if (!qc) {
@@ -13732,7 +13742,7 @@ const qore_class_private* qore_ir_function_class_context(const QoreIRFunction& f
         const UserClosureFunction* ucf = dynamic_cast<const UserClosureFunction*>(qf);
         qc = ucf ? QoreTypeInfo::getUniqueReturnClass(ucf->getClassType()) : nullptr;
     }
-    return qc ? qore_class_private::get(*qc) : nullptr;
+    source_class_ctx = qc ? qore_class_private::get(*qc) : nullptr;
 }
 
 void qore_ir_set_static_call_context(QoreIRFunction& func, const AbstractQoreFunctionVariant* variant) {

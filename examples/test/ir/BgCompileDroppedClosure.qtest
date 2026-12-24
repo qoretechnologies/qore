@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: children - each case runs in a child process that sets the execution mode of its Programs
+# test-platform: macos - JIT background compile thread and the release of code while its compile is queued
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+# the process module bounds the time a child can run; without it, a child that hangs stalls the test until the test
+# runner's limit
+%try-module process
+%define NoProcess
+%endtry
+
+%exec-class BgCompileDroppedClosureTest
+
+#! The background JIT compile of a closure whose code is released while its Program lives
+/** The code of an expression is released when the Expression object is deleted, and the init closure of a module when
+    its initialization fails, while the Program that they belong to lives on.  The compile of such a closure can be
+    queued or running then, and completes.
+
+    The debug build stops the compile thread at the start of the lowering until the test lets it continue, so each
+    case runs the same steps on every run.  Each case runs in a child process, so that a crash or a hang fails an
+    assertion rather than the test run.
+*/
+class BgCompileDroppedClosureTest inherits QUnit::Test {
+    public {
+        #! the longest that a child can run; a child that hangs fails its case
+        const ChildTimeout = 120s;
+
+        #! the start of a child script; its functions end with an error if a step takes longer than T milliseconds
+        const Header = "%modern
+%no-child-restrictions
+
+const T = 60000;
+ExecMode em = ARGV[0] == \"jit\" ? EM_JIT : EM_TIERED;
+
+# waits until the closure's compile is stopped before its lowering
+sub held() {
+    if (!call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T)) {
+        throw \"TEST-ERROR\", \"the closure was not submitted for compilation\";
+    }
+}
+
+# lets the compile go and waits for its end
+sub finish() {
+    if (!call_function(\"dbg_continue_bg_compile\", T)) {
+        throw \"TEST-ERROR\", \"no compile was held\";
+    }
+    call_function(\"dbg_wait_bg_compile_idle\");
+}
+";
+
+        #! a closure with a loop that is hot, which is submitted for compilation in every mode with a JIT
+        const HotClosure = "int sub (int n) { int s = 0; for (int i = 0; i < n; ++i) { s += i % 7; } return s; }";
+
+        #! the sum that the closure returns for 100,000 iterations: 14,285 full cycles of 21, and 0 + 1 + 2 + 3 + 4
+        const HotSum = 299995;
+    }
+
+    private {
+        string qore_bin;
+    }
+
+    constructor() : QUnit::Test("BgCompileDroppedClosureTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        foreach string mode in (("tiered", "jit")) {
+            addTestCase(mode + ": a closure of a deleted expression", \expression(), (mode, True));
+            addTestCase(mode + ": a closure of an expression that is kept", \expression(), (mode, False));
+            addTestCase(mode + ": the init closure of a module that fails", \moduleInit(), (mode,));
+            addTestCase(mode + ": the class context of a closure in a method", \classContext(), (mode,));
+            addTestCase(mode + ": a closure that threads call", \threads(), (mode,));
+            addTestCase(mode + ": a Program that ends during the compile", \programEnds(), (mode,));
+            addTestCase(mode + ": many expressions, each evaluated once", \manyExpressions(), (mode, False));
+            addTestCase(mode + ": many expressions, each in a Program of its own", \manyExpressions(), (mode, True));
+        }
+        set_return_value(main());
+    }
+
+    #! the closure's compile completes, whether its expression was deleted before the lowering or not
+    expression(string mode, bool drop) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+p.parse(\"int sub run(code c, int n) { return c(n); }\", \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
+Expression e(p, \"run(" + HotClosure + ", 100000)\", \"x\");
+int sum;
+for (int i = 0; i < 200; ++i) {
+    sum = e.eval();
+}
+held();
+" + (drop ? "delete e;" : "") + "
+finish();
+printf(\"sum=%d after=%d\\n\", sum, p.callFunction(\"run\", int sub (int x) { return x; }, 10));
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=" + HotSum + " after=10", r.output);
+        assertRegex("\\[BG-JIT\\] compiled '<anonymous closure>@", r.output, "the closure's compile completed");
+    }
+
+    #! the compile of the init closure completes after the initialization failed
+    moduleInit(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
+string path = get_script_dir() + \"/InitFails.qm\";
+File f();
+f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+f.write(\"%modern
+module InitFails {
+    version = '1.0';
+    desc = 'test';
+    author = 'test';
+    url = 'test';
+    init = nothing sub () {
+        int s = 0;
+        for (int i = 0; i < 100000; ++i) {
+            s += i % 7;
+        }
+        throw 'INIT-FAILS', s.toString();
+    };
+}
+\");
+f.close();
+string err;
+try {
+    p.loadModule(path);
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err + \":\" + ex.desc;
+}
+printf(\"err=%s\\n\", err);
+held();
+finish();
+printf(\"done\\n\");
+", mode, {"QORE_IR_THRESHOLD": "1", "QORE_JIT_THRESHOLD": "1"});
+        assertEq(0, r.rc, r.output);
+        assertRegex("err=INIT-FAILS:" + HotSum, r.output);
+        assertRegex("done", r.output);
+        assertRegex("\\[BG-JIT\\] compiled '<anonymous closure>@", r.output, "the closure's compile completed");
+    }
+
+    #! a closure of a method is compiled with the access that the code of its class has
+    classContext(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+p.parse(\"class Base { public { int v = 3; } }
+class Sub inherits private Base {
+    public { code c; }
+    constructor() {
+        c = Base sub (int n) {
+            int s = 0;
+            for (int i = 0; i < n; ++i) { s += i % 7; }
+            v = s;
+            return self;
+        };
+    }
+    int get(int n) { Base b = c(n); return b.v; }
+}
+int sub run(int n) { Sub s(); int rv; for (int i = 0; i < 200; ++i) { rv = s.get(n); } return rv; }\", \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
+int before = p.callFunction(\"run\", 1000);
+held();
+finish();
+printf(\"before=%d after=%d\\n\", before, p.callFunction(\"run\", 1000));
+", mode);
+        assertEq(0, r.rc, r.output);
+        # 142 full cycles of 21, and 0 + 1 + 2 + 3 + 4 + 5
+        assertRegex("before=2997 after=2997", r.output);
+        assertRegex("\\[BG-JIT\\] compiled '<anonymous closure>@", r.output, "the closure's compile completed");
+    }
+
+    #! the last user of a closure of an expression is a thread that calls it; its compile completes after that
+    threads(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+p.parse(\"code sub get(code c) { return c; }\", \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
+Expression e(p, \"get(" + HotClosure + ")\", \"x\");
+our Queue calls();
+our Queue q();
+our Counter cnt();
+int sub run(code c) {
+    int sum;
+    for (int i = 0; i < 100; ++i) {
+        sum = c(2000);
+    }
+    return sum;
+}
+sub worker() {
+    # after the thread's reference to the closure is gone
+    on_exit cnt.dec();
+    q.push(run(calls.get()));
+}
+for (int t = 0; t < 4; ++t) {
+    calls.push(e.eval());
+    cnt.inc();
+    background worker();
+}
+held();
+delete e;
+cnt.waitForZero();
+finish();
+printf(\"sums=%s\\n\", (map q.get().toString(), xrange(4)).join(\",\"));
+", mode);
+        assertEq(0, r.rc, r.output);
+        # for each thread: 285 full cycles of 21, and 0 + 1 + 2 + 3 + 4
+        assertRegex("sums=5995,5995,5995,5995", r.output);
+        assertRegex("\\[BG-JIT\\] compiled '<anonymous closure>@", r.output, "the closure's compile completed");
+    }
+
+    #! the Program ends while the compile of a deleted expression's closure is stopped before the lowering
+    programEnds(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+p.parse(\"int sub run(code c, int n) { return c(n); }\", \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
+Expression e(p, \"run(" + HotClosure + ", 100000)\", \"x\");
+int sum;
+for (int i = 0; i < 200; ++i) {
+    sum = e.eval();
+}
+held();
+delete e;
+Counter cnt(1);
+# the teardown waits for the compile, or finds it done
+background sub () {
+    on_exit cnt.dec();
+    delete p;
+}();
+finish();
+cnt.waitForZero();
+printf(\"sum=%d ended\\n\", sum);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=" + HotSum + " ended", r.output);
+    }
+
+    #! expressions with a closure that is called for each element of a list, each evaluated once and deleted
+    /** Needs no debug build: with the default thresholds, one evaluation makes enough calls to submit the closure for
+        compilation, and one of the expressions is deleted before its compile
+
+        @param mode the execution mode
+        @param own_program False: one Program lives for all expressions; True: each expression has a Program of its own,
+        which ends right after it and discards the compiles that wait then
+    */
+    manyExpressions(string mode, bool own_program) {
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+Program sub get() {
+    Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+    p.setExecMode(ARGV[0] == \"jit\" ? EM_JIT : EM_TIERED);
+    p.parse(\"int sub sum(code f, int n) { return foldl $1 + $2, (map f($1), xrange(n)); }\", \"p\");
+    return p;
+}
+Program p = get();
+hash<string, bool> sums;
+for (int i = 0; i < " + (own_program ? 200 : 1000) + "; ++i) {
+    Expression e(p, \"sum(int sub (int x) { return x * 2 + 1; }, 1000)\", \"x\");
+    sums{e.eval()} = True;
+    delete e;
+" + (own_program ? "    p = get();" : "") + "
+}
+printf(\"sums=%y\\n\", keys sums);
+", mode);
+        assertEq(0, r.rc, r.output);
+        # the first 1000 odd numbers
+        assertRegex("sums=\\[\"1000000\"\\]", r.output);
+        # with a Program of its own, often only the function that calls the closure is submitted before the Program ends
+        assertTrue(r.output.find("[BG-JIT] enqueued compilation of '" + (own_program ? "" : "<anonymous closure>@"))
+            >= 0, "code was submitted for compilation");
+    }
+
+    #! returns the argument quoted for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! skips the case unless the library is a debug build, which can stop the compile thread
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not a debug build");
+        }
+    }
+
+    #! runs a child script and returns its exit status and output
+    /** @param code the script
+        @param mode the execution mode of the child Programs, given to the script as its argument
+        @param child_env more environment variables of the child process
+
+        The child process's own Program runs in the \c ast mode, so that only the functions of the Programs that it
+        makes are compiled in the background
+    */
+    private hash<auto> runChild(string code, string mode, *hash<string, string> child_env) {
+        TmpDir tmp("qore-bg-compile-dropped-closure-");
+        string script = tmp.path + "/child.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        # glibc overwrites most freed memory then, so that a read of it does not find the old data
+        hash<string, string> env = {"MALLOC_PERTURB_": "165", "QORE_JIT_TIMING": "1"} + child_env;
+        list<string> args = ("--enable-debug", "--exec-mode=ast", script, mode);
+%ifdef NoProcess
+        # the variables are assigned by the shell, which runs the child itself
+        string output = backquote(sprintf("%s %s %s 2>&1; echo \"rc=$?\"",
+            (map sprintf("%s=%s", $1.key, $1.value), env.pairIterator()).join(" "), shellQuote(qore_bin),
+            (map shellQuote($1), args).join(" ")));
+        *list<*string> rc = (output =~ x/rc=([0-9]+)\s*$/);
+        assertTrue(exists rc, "the child's status is known: " + output);
+        return {"rc": rc[0].toInt(), "output": output};
+%else
+        StringOutputStream out();
+        StringOutputStream err();
+        Process p(qore_bin, args, {"stdout": out, "stderr": err, "env": Process::getEnvironment() + env});
+        # a hang fails the case instead of stalling the run
+        bool done = p.wait(ChildTimeout);
+        if (!done) {
+            p.terminate();
+            p.wait();
+        }
+        string output = out.getData() + err.getData();
+        assertTrue(done, "the child ended: " + output);
+        return {"rc": p.exitCode(), "output": output};
+%endif
+    }
+}
