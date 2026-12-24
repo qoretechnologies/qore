@@ -442,6 +442,9 @@ module RestSchemaActions {
     - a client for a resolved host is used for the current call only and not kept if the client may not keep it (see
       @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()"); requires RestClient 2.32
       and RestClientIo 1.19 (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - the YAML text of a vendor document is read with the limits for aliases in YAML documents that
+      \c yaml_peer_parse_options() of the yaml module returns, wherever the text comes from; a document that exceeds
+      them raises \c YAML-LIMIT-ERROR
 
     @section restschemaactionsv1_2 RestSchemaActions v1.2
     - the host of a resolved address is checked as it is used: a host source must give a plain host name or an IP

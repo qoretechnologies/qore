@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.2";
+    version = "1.3";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -90,6 +90,11 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_3 AsyncApi v1.3
+    - the YAML text of a schema document is read with the limits for aliases in YAML documents that
+      \c yaml_peer_parse_options() of the yaml module returns, wherever the text comes from; a document that exceeds
+      them raises \c YAML-LIMIT-ERROR
 
     @section asyncapi_1_2 AsyncApi v1.2
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -673,7 +678,8 @@ public class AsyncApi3Loader {
                 break;
             }
             case "yaml": {
-                rv = parse_yaml(str);
+                # the document can come from anybody
+                rv = parse_yaml(str, yaml_peer_parse_options(str.size()));
                 break;
             }
         }

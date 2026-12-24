@@ -118,6 +118,9 @@ module RestSchemaValidator {
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
       \c yaml_peer_parse_options() of the yaml module returns; a message body that exceeds them raises
       \c DESERIALIZATION-ERROR with \c YAML-LIMIT-ERROR in the description
+    - the YAML text of a schema document is read with the limits for aliases in YAML documents that
+      \c yaml_peer_parse_options() of the yaml module returns, wherever the text comes from; a document that exceeds
+      them raises \c YAML-LIMIT-ERROR
 
     @subsection restschemavalidator_2_14 RestSchemaValidator v2.14
     - added @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()", which tells
@@ -6770,7 +6773,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     break;
                 }
                 case "yaml": {
-                    rv = parse_yaml(str);
+                    # the document can come from anybody
+                    rv = parse_yaml(str, yaml_peer_parse_options(str.size()));
                     break;
                 }
                 case "xml": {

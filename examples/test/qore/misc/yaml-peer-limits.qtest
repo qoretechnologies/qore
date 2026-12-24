@@ -552,7 +552,7 @@ class YamlPeerLimitsTest inherits QUnit::Test {
             # options removed in a file that has listed readers
             ("qlib/AsyncApi.qm", "parse_yaml(BODY, yaml_peer_parse_options(BODY.size()))", "parse_yaml(BODY)"),
             # a second reader with the same text as a listed one
-            ("qlib/OpenApi3.qm", "rv = parse_yaml(str);", "rv = parse_yaml(str);\n                rv = parse_yaml(str);"),
+            ("qlib/DebugCmdLine.qm", "d = parse_yaml(text);", "d = parse_yaml(text);\n        d = parse_yaml(text);"),
             # a reader without options just above one with options
             ("qlib/YamlRpcClient.qm", "LINE", "auto x = parse_yaml(ans);\nLINE"),
             # the other readers
@@ -598,19 +598,15 @@ class YamlPeerLimitsTest inherits QUnit::Test {
 const ReaderAllowlist = {
     "qlib/AsyncApi.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
-        "rv = parse_yaml(str);": {"count": 1, "reason": SchemaReason},
     },
     "qlib/OpenApi3.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
-        "rv = parse_yaml(str);": {"count": 1, "reason": SchemaReason},
     },
     "qlib/RestSchemaValidator.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
-        "rv = parse_yaml(str);": {"count": 1, "reason": SchemaReason},
     },
     "qlib/Swagger.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
-        "rv = parse_yaml(str);": {"count": 1, "reason": SchemaReason},
     },
     "qlib/DataStreamUtil.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
@@ -620,9 +616,6 @@ const ReaderAllowlist = {
     },
     "qlib/YamlRpcHandler.qm": {
         "yamlrpc = parse_yaml(yaml);": {"count": 1, "reason": NoStringReason},
-    },
-    "qlib/RestSchemaActions/RestSchemaImporter.qc": {
-        "return parse_yaml(text, YamlParseCoreSchema);": {"count": 1, "reason": SchemaReason},
     },
     "qlib/DataProvider/DataProviderExpressions.qc": {
         "\"symbol\": \"parse_yaml()\",": {"count": 1, "reason": "name of the expression; no call"},
