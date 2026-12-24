@@ -318,6 +318,10 @@ public:
         return thd;
     }
 
+    //! Returns true if \a other is the same declaration, or a declaration with the same name, path and members
+    /** The members are the same if they have the same names in the same order and the same types, as far as the types
+        can be told apart: a hashdecl can refer to itself through the types of its members
+    */
     DLLLOCAL bool equal(const typed_hash_decl_private& other) const {
         // Imported/copied hashdecls keep the same original declaration pointer.
         // Treat that as identity before structural comparison so AOT/module load
@@ -325,28 +329,7 @@ public:
         if (orig == other.orig) {
             return true;
         }
-        // a runtime hashdecl is a declaration of its own (qore#2152): the same label and the same members do not make
-        // another one the same type, nor the same as a hashdecl that was declared in source
-        if (runtime_decl || other.runtime_decl) {
-            return false;
-        }
-        if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size())
-            return false;
-
-        for (HashDeclMemberMap::const_iterator ti = members.member_list.begin(),
-            oi = other.members.member_list.begin(),
-            te = members.member_list.end(); ti != te; ++ti, ++oi) {
-            // if the member's name is different, return false
-            if (strcmp(oi->first, ti->first)) {
-               return false;
-            }
-            // if the member's type is different, return false
-            if (!ti->second->equal(*oi->second)) {
-               return false;
-            }
-        }
-
-        return true;
+        return equalDeclaration(other);
     }
 
     DLLLOCAL bool parseEqual(const typed_hash_decl_private& other) const {
@@ -1297,6 +1280,15 @@ public:
     }
 
 protected:
+    //! compares two different declarations: the part of equal() for declarations that are not copies of the same one
+    DLLLOCAL bool equalDeclaration(const typed_hash_decl_private& other) const;
+
+    //! returns false if the declarations differ without a comparison of the types of their members
+    DLLLOCAL bool equalHead(const typed_hash_decl_private& other) const;
+
+    //! compares the names and the types of the members of two declarations with the same number of members
+    DLLLOCAL bool equalMembers(const typed_hash_decl_private& other) const;
+
     // references
     mutable QoreReferenceCounter refs;
     //! the identity of this private hashdecl instance for the lifetime of the process

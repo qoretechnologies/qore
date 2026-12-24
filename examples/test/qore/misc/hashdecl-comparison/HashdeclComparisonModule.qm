@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file HashdeclComparisonModule.qm a module of the test hashdecl-comparison.qtest
+
+/*  HashdeclComparisonModule.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+module HashdeclComparisonModule {
+    version = "1.0";
+    desc = "module with a hashdecl that refers to itself";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace HashdeclComparisonModule {
+    #! refers to itself
+    public hashdecl ModuleInfo {
+        int i = 1;
+        list<hash<ModuleInfo>> parts();
+        *hash<ModuleInfo> next;
+    }
+}

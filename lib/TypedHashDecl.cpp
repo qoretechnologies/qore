@@ -43,6 +43,10 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QorePseudoMethods.h"
 
+#include <set>
+#include <utility>
+#include <vector>
+
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
 
 #ifdef DEBUG
@@ -138,6 +142,132 @@ const QoreTypeInfo* TypedHashDecl::getTypeParameterType(size_t index, const char
 
 bool HashDeclMemberInfo::equal(const HashDeclMemberInfo& other) const {
     return QoreTypeInfo::equal(typeInfo, other.typeInfo);
+}
+
+namespace {
+//! The comparison of two hashdecls that is made in this thread, with the pairs of hashdecls that their members name
+/** The types of the members can name other hashdecls, also the hashdecl itself or one that leads back to it, so the
+    pairs that are met while the members of a pair are compared are not compared there: they are taken to be equal and
+    added to a list, which the outermost comparison works off.  Each pair is compared once, so the comparison ends for
+    hashdecls that refer to themselves, and neither its stack nor its time grows with the paths between them.
+
+    This is right as a pair can only be met where a difference decides the result: the comparison of two types
+    (QoreTypeInfo::equal() and all that it calls) compares their parts in order and gives false for the first part that
+    differs.  The result is therefore true exactly if no pair of the list differs.  A result of true given for a pair
+    met inside is provisional; only that of the outermost comparison is final.
+*/
+class HashDeclComparison {
+public:
+    typedef std::pair<const typed_hash_decl_private*, const typed_hash_decl_private*> pair_t;
+
+    HashDeclComparison(const typed_hash_decl_private& a, const typed_hash_decl_private& b) : first(key(a, b)) {
+        assert(!current);
+        current = this;
+    }
+
+    ~HashDeclComparison() {
+        assert(current == this);
+        current = nullptr;
+    }
+
+    HashDeclComparison(const HashDeclComparison&) = delete;
+    HashDeclComparison& operator=(const HashDeclComparison&) = delete;
+
+    //! returns the comparison made in this thread, if any
+    static HashDeclComparison* get() {
+        return current;
+    }
+
+    //! returns true if the pair is in the comparison already
+    bool has(const typed_hash_decl_private& a, const typed_hash_decl_private& b) const {
+        pair_t k = key(a, b);
+        return k == first || seen.count(k);
+    }
+
+    //! adds a pair to be compared; returns false if there is no memory for it: the hashdecls are not equal then
+    bool add(const typed_hash_decl_private& a, const typed_hash_decl_private& b) noexcept {
+        try {
+            todo.emplace_back(&a, &b);
+            seen.insert(key(a, b));
+            return true;
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
+    }
+
+    //! takes the next pair to be compared; returns false if there is none
+    bool next(pair_t& p) {
+        if (todo.empty()) {
+            return false;
+        }
+        p = todo.back();
+        todo.pop_back();
+        return true;
+    }
+
+private:
+    static thread_local constinit HashDeclComparison* current;
+
+    //! the pair that the comparison was made for
+    const pair_t first;
+    //! the other pairs met
+    std::set<pair_t> seen;
+    //! those not compared yet
+    std::vector<pair_t> todo;
+
+    //! the order of the hashdecls of a pair makes no difference
+    static pair_t key(const typed_hash_decl_private& a, const typed_hash_decl_private& b) {
+        return std::less<const typed_hash_decl_private*>()(&b, &a) ? pair_t(&b, &a) : pair_t(&a, &b);
+    }
+};
+
+thread_local constinit HashDeclComparison* HashDeclComparison::current = nullptr;
+}
+
+bool typed_hash_decl_private::equalHead(const typed_hash_decl_private& other) const {
+    // a runtime hashdecl is a declaration of its own (qore#2152): the same label and the same members do not make
+    // another one the same type, nor the same as a hashdecl that was declared in source
+    if (runtime_decl || other.runtime_decl) {
+        return false;
+    }
+    return name == other.name && !strcmp(getPath(), other.getPath()) && members.size() == other.members.size();
+}
+
+bool typed_hash_decl_private::equalMembers(const typed_hash_decl_private& other) const {
+    assert(members.size() == other.members.size());
+    for (HashDeclMemberMap::const_iterator ti = members.member_list.begin(),
+        oi = other.members.member_list.begin(),
+        te = members.member_list.end(); ti != te; ++ti, ++oi) {
+        // if the member's name is different, return false
+        if (strcmp(oi->first, ti->first)) {
+            return false;
+        }
+        // if the member's type is different, return false
+        if (!ti->second->equal(*oi->second)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool typed_hash_decl_private::equalDeclaration(const typed_hash_decl_private& other) const {
+    assert(orig != other.orig);
+    if (HashDeclComparison* c = HashDeclComparison::get()) {
+        // met in the types of the members of another pair: compared by the outermost call (see HashDeclComparison)
+        return c->has(*this, other) || (equalHead(other) && c->add(*this, other));
+    }
+
+    if (!equalHead(other)) {
+        return false;
+    }
+    HashDeclComparison c(*this, other);
+    HashDeclComparison::pair_t p(this, &other);
+    do {
+        if (!p.first->equalMembers(*p.second)) {
+            return false;
+        }
+    } while (c.next(p));
+    return true;
 }
 
 int HashDeclMemberInfo::parseInit(const char* name, bool priv) {

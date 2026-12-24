@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class HashdeclComparisonTest
+
+#! the comparison of hashdecls that refer to themselves
+/** The same declaration made in two Programs is the same type: it is compared by its name, its path and the names and
+    the types of its members.  The type of a member can name the hashdecl itself or one that leads back to it; each
+    pair of hashdecls is then compared once, and the hashdecls are the same if no difference is found in any of them.
+
+    The script next to the test runs in every execution mode, on the IR tier and as AOT executables built with
+    <tt>qcc -O0</tt> and <tt>-O3</tt>, and each run must give the results below.
+*/
+class HashdeclComparisonTest inherits QUnit::Test {
+    public {
+        #! the script
+        const Script = "hashdecl-comparison-cases";
+
+        #! the result of the stores of a hash of an equal hashdecl of another Program
+        const Stored = "yes1,yes1,yes1,yes2,yes2,yes2,yes1,yes2,yes2,yes1,yes1,yes1,yes1,yes2 list<hash<A>>,yes1";
+
+        #! the result of the stores of a hash of a hashdecl of another Program with the same name that differs
+        /** The last one is a cast, which makes a new hash
+        */
+        const Refused = strmul("RUNTIME-TYPE-ERROR,", 11) + "RUNTIME-OVERLOAD-ERROR,"
+            + strmul("RUNTIME-TYPE-ERROR,", 2) + "yes1";
+
+        #! the result of each case
+        const Expected = {
+            "plain": "yes1",
+            "self": "yes1",
+            "self-list": "yes1",
+            "self-softlist": "yes1",
+            "self-hash": "yes1",
+            "self-code": "yes1",
+            "self-union": "yes1",
+            "self-often": "yes1",
+            "cycle-two": "yes1",
+            "cycle-three": "yes1",
+            "inherited": "yes1",
+            "generic-argument": "yes1",
+            "nested": "yes1",
+            "type-behind": "no",
+            "type-before": "no",
+            "name-behind": "no",
+            "less-members": "no",
+            "other-order": "no",
+            "self-type": "no",
+            "self-or-nothing": "no",
+            "code-argument": "no",
+            "cycle-deep": "no",
+            "cycle-other-way": "no",
+            "cycle-names": "no",
+            "namespace-same": "yes1",
+            "namespace": "no",
+            "met-twice": "no",
+            "nested-type": "no",
+            "union-order": "no",
+            "parent-type": "yes1",
+            "parent-names-child": "no",
+            "parts": "ABCD:nononoyes,DCBA:yesnonono,BDAC:noyesnono",
+            "chain": "yes1",
+            "chain-different": "no",
+            "chain-back": "yes1",
+            "double": "yes1",
+            "double-different": "no",
+            "double-back": "yes1",
+            "ways-same": "yes1,yes1,yes1,yes1,yes1",
+            "ways-different": "RUNTIME-TYPE-ERROR,RUNTIME-TYPE-ERROR,RUNTIME-TYPE-ERROR,RUNTIME-TYPE-ERROR,"
+                "RUNTIME-TYPE-ERROR",
+            "class": "yes3",
+            "class-member": "yes1",
+            "module": "yes1,yes1",
+            "module-again": "yes1,yes1",
+            "stores-plain": Stored,
+            "stores-list": Stored,
+            "stores-hash": Stored,
+            "stores-reference": Stored,
+            "stores-union": Stored,
+            "stores-difference": Refused,
+            "stores-own": Stored,
+            "stores-own-difference": Refused,
+            "threads": "yes",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("hashdecl comparison", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a local of the loop's body: each closure keeps its own value (qore#6636)
+            string mode_value = mode;
+            addTestCase(mode, sub () { modeTest(mode_value); });
+        }
+        addTestCase(ExecModeHarness::IRTierName, \irTierTest());
+        foreach string opt in ("-O0", "-O3") {
+            # a local of the loop's body: each closure keeps its own value (qore#6636)
+            string opt_value = opt;
+            addTestCase("AOT " + opt, sub () { aotTest(opt_value); });
+        }
+        set_return_value(main());
+    }
+
+    #! runs the script in an execution mode
+    private modeTest(string mode) {
+        checkOutput(mode, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s %s", env, qore_bin, mode,
+            scriptPath(), modulePath())));
+    }
+
+    #! runs the script on the IR tier
+    private irTierTest() {
+        checkOutput(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s %s",
+            env, qore_bin, scriptPath(), modulePath())));
+    }
+
+    #! compiles the script with qcc and the given optimization level and checks the executable
+    private aotTest(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("hashdecl-comparison-aot-");
+        string exe = sprintf("%s/%s%s", dir.path, Script, opt);
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+        assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+        checkOutput("AOT " + opt, ExecModeHarness::run_any(sprintf("%s %s %s", env, exe, modulePath())));
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/" + Script + ".q";
+    }
+
+    #! the argument of the script
+    private string modulePath() {
+        return get_script_dir() + "/HashdeclComparisonModule.qm";
+    }
+
+    #! parses the "name=result" lines of the script and checks them
+    private checkOutput(string label, string out) {
+        hash<string, string> results = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> parts = (line =~ x/^([-a-z]+)=(.*)$/);
+            if (!parts) {
+                if (line.val()) {
+                    fail(sprintf("%s: unexpected output: %y", label, out));
+                }
+                continue;
+            }
+            results{parts[0]} = parts[1];
+        }
+        # the cases that do not give their expected result, so that a failure shows all of them
+        hash<string, string> wrong = map {$1.key: $1.value}, Expected.pairIterator(), results{$1.key} !== $1.value;
+        assertEq({}, map {$1: results{$1} ?? "<not run>"}, keys wrong, label + ": cases with other results");
+        assertEq(keys Expected, keys results, label + ": cases run");
+    }
+}
