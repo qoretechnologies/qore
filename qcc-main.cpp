@@ -2517,7 +2517,7 @@ static void print_module_commands(const std::vector<AOTModuleCommand>& commands)
     }
 }
 
-//! prints the second word of required features (qore#8615); no feature of it has a name yet
+//! prints the second word of required features (qore#8615) as a number: the QORE_AOT_FEAT2_* bits have no names here
 static void print_aot_feature_flags2(uint64_t flags) {
     printf("    features (second word): 0x%016llx\n", static_cast<unsigned long long>(flags));
     uint64_t unsupported = flags & ~QORE_AOT_SUPPORTED_FEATURES2;
@@ -6863,8 +6863,9 @@ static bool build_aot_declaration_contract_content(
         // that can lower a direct cross-source call advertises QORE_AOT_FEAT_FAST_CALL where a parse that
         // cannot does not.  It belongs with the native and body-contract rows this contract already omits
         // for the same reason -- keeping it made a batch compile and an equivalent standalone compile
-        // spuriously disagree, which is what this contract exists not to do.
-        if (index.context[i].first == "feature_flags") {
+        // spuriously disagree, which is what this contract exists not to do.  The second word is omitted likewise:
+        // QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN depends on the code of the functions only (qore#9944).
+        if (index.context[i].first == "feature_flags" || index.context[i].first == "feature_flags2") {
             continue;
         }
         // A consumer resolves against what a declaration is, not where it is or what values the aggregate

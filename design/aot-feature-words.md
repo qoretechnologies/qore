@@ -15,7 +15,7 @@ required features, `feature_flags2` (`QORE_AOT_FEAT2_*`, bits 0-63), little-endi
 |!Bytes|!Field|!Notes
 |0-51|as before|magic, version, flags, parse options, section count, label, max opcode, Qore version, compression, source hash
 |52-59|`feature_flags`|word 1: `QORE_AOT_FEAT_*`, unchanged; all 64 bits assigned
-|60-67|`feature_flags2`|word 2: `QORE_AOT_FEAT2_*`; no bit assigned yet
+|60-67|`feature_flags2`|word 2: `QORE_AOT_FEAT2_*`, see "Bits of the second word"
 
 The section directory, string pool and data follow the 68-byte header as they followed the 60-byte one; nothing else
 moves.  The format version is v58, the version of the AOT7 batch, which this change shares with the batch's other
@@ -43,7 +43,12 @@ format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QO
 `QoreAOTBinaryWriter::feature_flags2` is the second word of what the writer emits: a serializer that writes a record
 in a form that needs a bit of the second word sets the bit on the writer, and `finalize()` writes the bits of the
 header it is given together with the writer's.  The writers of the declaration digests copy the word from the writer
-like the first one.  Nothing sets a bit yet, so every image written now has a second word of 0.
+like the first one.  An image without a record that needs a bit has a second word of 0.
+
+## Bits of the second word
+
+|!Bit|!Feature|!Set on an image with
+|0|`QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN` (qore#9944)|a `splice` or `extract` whose length or substitution is given and is not a literal: bits 0x40 (length) and 0x80 (substitution) of the byte of the operation in the record of the lvalue path; the length of the record is unchanged
 
 ## Which features use the words, which use per-record flags
 

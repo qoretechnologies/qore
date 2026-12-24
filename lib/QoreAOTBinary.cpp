@@ -5018,6 +5018,13 @@ bool qore_aot_unseal_metadata(std::vector<uint8_t>& metadata) {
     return true;
 }
 
+void QoreAOTBinaryWriter::writeLVPathTernaryByte(uint8_t code) {
+    if (code & QoreIRLValuePathInstruction::TernaryGivenMask) {
+        feature_flags2 |= QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN;
+    }
+    writeU8(code);
+}
+
 bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::vector<uint8_t>& output) {
     // Make a mutable copy so we can fill in section count
     QoreAOTBinaryHeader header = in_header;
@@ -16217,7 +16224,7 @@ bool serializeSlotMaps(QoreAOTBinaryWriter& writer, const std::vector<AOTCompile
             writer.writeU8(lvid.compound_op);
             writer.writeU8(lvid.unary_op);
             writer.writeU8(lvid.binary_mut_op);
-            writer.writeU8(lvid.ternary_op);
+            writer.writeLVPathTernaryByte(lvid.ternary_op);
             writer.writeU8(lvid.ref_rv);
             if ((writer.feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
                 // Legacy reserved byte. New writers never set this feature; if

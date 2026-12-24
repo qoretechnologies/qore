@@ -7238,7 +7238,7 @@ static QoreAOTContext* buildContextFromSlotMap(
             pi->compound_op = static_cast<LVCompoundOp>(QoreAOTBinaryReader::readU8(ptr));
             pi->unary_op = static_cast<LVUnaryOp>(QoreAOTBinaryReader::readU8(ptr));
             pi->binary_mut_op = static_cast<LVBinaryMutOp>(QoreAOTBinaryReader::readU8(ptr));
-            pi->ternary_op = static_cast<LVTernaryOp>(QoreAOTBinaryReader::readU8(ptr));
+            pi->setTernaryByte(QoreAOTBinaryReader::readU8(ptr));
             pi->ref_rv = QoreAOTBinaryReader::readU8(ptr) != 0;
             if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
                 if (QoreAOTBinaryReader::readU8(ptr)) {
