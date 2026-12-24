@@ -1,0 +1,1521 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class MapGenericSourcesTest
+
+#! qore#9871, qore#9870: a source whose type is a type parameter can be a list, an iterator or a single value
+/** Functional operators over parameters, members, local variables and elements of a type T in methods, static methods,
+    closures and functions, over members of a generic hashdecl and through a wildcard, with values of each kind.
+*/
+class MapGenericSourcesTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Item {
+    public { int a = 5; }
+}
+class ItemIterator inherits Item, AbstractIterator {
+    private { int i = 0; }
+    bool next() { if (++i > 2) { i = 0; } return i > 0; }
+    auto getValue() { return "value " + i; }
+    bool valid() { return i > 0; }
+}
+our int calls = 0;
+auto sub act(auto v) { ++calls; return v ?? "none"; }
+string sub str(auto v) {
+    switch (v.typeCode()) {
+        case NT_OBJECT: return "<" + v.className() + ">";
+        case NT_LIST: return "[" + (foldl $1 + " " + $2, (map str($1), v)) + "]";
+        case NT_HASH: return "{" + (foldl $1 + " " + $2, (map $1.key + "=" + str($1.value), v.pairIterator())) + "}";
+    }
+    return sprintf("%y", v);
+}
+
+hashdecl Holder<T> { *T a; }
+
+class Box<T> {
+    public { *T m; }
+    constructor() { }
+    auto parameter_0(T x) { return map act($1), x; }
+    auto parameter_1(T x) { return map act($1), x, True; }
+    auto parameter_2(T x) { return map act($1), x, False; }
+    auto parameter_3(T x) { return map $#, x; }
+    auto parameter_4(T x) { return select x, True; }
+    auto parameter_5(T x) { return select x, False; }
+    auto parameter_6(T x) { return map {"k": $1}, x; }
+    auto parameter_7(T x) { return map {"k": $1}, x, True; }
+    auto parameter_8(T x) { return map {"k": $1}, x, False; }
+    auto parameter_9(T x) { return foldl act($2), x; }
+    auto parameter_10(T x) { return foldr act($2), x; }
+    auto parameter_11(T x) { return map act($1), (map $1, x); }
+    auto parameter_12(T x) { return map act($1), (select x, True); }
+    auto parameter_13(T x) { return map act($1), (select x, False); }
+    auto parameter_14(T x) { return select (map $1, x), True; }
+    auto parameter_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    auto parameter_16(T x) { return foldl act($2), (map $1, x); }
+    auto parameter_17(T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto parameter_18(T x) { return (1, (map $1, x), (select x, False)); }
+    auto parameter_19(T x) { map act($1), x; return calls; }
+    auto optional_0(*T x) { return map act($1), x; }
+    auto optional_1(*T x) { return map act($1), x, True; }
+    auto optional_2(*T x) { return map act($1), x, False; }
+    auto optional_3(*T x) { return map $#, x; }
+    auto optional_4(*T x) { return select x, True; }
+    auto optional_5(*T x) { return select x, False; }
+    auto optional_6(*T x) { return map {"k": $1}, x; }
+    auto optional_7(*T x) { return map {"k": $1}, x, True; }
+    auto optional_8(*T x) { return map {"k": $1}, x, False; }
+    auto optional_9(*T x) { return foldl act($2), x; }
+    auto optional_10(*T x) { return foldr act($2), x; }
+    auto optional_11(*T x) { return map act($1), (map $1, x); }
+    auto optional_12(*T x) { return map act($1), (select x, True); }
+    auto optional_13(*T x) { return map act($1), (select x, False); }
+    auto optional_14(*T x) { return select (map $1, x), True; }
+    auto optional_15(*T x) { return map {"k": $1}, (map $1, x), False; }
+    auto optional_16(*T x) { return foldl act($2), (map $1, x); }
+    auto optional_17(*T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto optional_18(*T x) { return (1, (map $1, x), (select x, False)); }
+    auto optional_19(*T x) { map act($1), x; return calls; }
+    auto member_0(T x) { m = x; return map act($1), m; }
+    auto member_1(T x) { m = x; return map act($1), m, True; }
+    auto member_3(T x) { m = x; return map $#, m; }
+    auto member_4(T x) { m = x; return select m, True; }
+    auto member_6(T x) { m = x; return map {"k": $1}, m; }
+    auto member_7(T x) { m = x; return map {"k": $1}, m, True; }
+    auto member_9(T x) { m = x; return foldl act($2), m; }
+    auto member_10(T x) { m = x; return foldr act($2), m; }
+    auto member_12(T x) { m = x; return map act($1), (select m, True); }
+    auto member_13(T x) { m = x; return map act($1), (select m, False); }
+    auto member_15(T x) { m = x; return map {"k": $1}, (map $1, m), False; }
+    auto member_16(T x) { m = x; return foldl act($2), (map $1, m); }
+    auto member_18(T x) { m = x; return (1, (map $1, m), (select m, False)); }
+    auto member_19(T x) { m = x; map act($1), m; return calls; }
+    auto local_0(T x) { T y = x; return map act($1), y; }
+    auto local_2(T x) { T y = x; return map act($1), y, False; }
+    auto local_3(T x) { T y = x; return map $#, y; }
+    auto local_5(T x) { T y = x; return select y, False; }
+    auto local_6(T x) { T y = x; return map {"k": $1}, y; }
+    auto local_8(T x) { T y = x; return map {"k": $1}, y, False; }
+    auto local_9(T x) { T y = x; return foldl act($2), y; }
+    auto local_11(T x) { T y = x; return map act($1), (map $1, y); }
+    auto local_12(T x) { T y = x; return map act($1), (select y, True); }
+    auto local_14(T x) { T y = x; return select (map $1, y), True; }
+    auto local_15(T x) { T y = x; return map {"k": $1}, (map $1, y), False; }
+    auto local_17(T x) { T y = x; return {"r": (map $1, y), "h": (map {"k": $1}, y, False)}; }
+    auto local_18(T x) { T y = x; return (1, (map $1, y), (select y, False)); }
+    auto list_1(T x) { list<T> l = (x, x); return map act($1), l, True; }
+    auto list_2(T x) { list<T> l = (x, x); return map act($1), l, False; }
+    auto list_4(T x) { list<T> l = (x, x); return select l, True; }
+    auto list_5(T x) { list<T> l = (x, x); return select l, False; }
+    auto list_7(T x) { list<T> l = (x, x); return map {"k": $1}, l, True; }
+    auto list_8(T x) { list<T> l = (x, x); return map {"k": $1}, l, False; }
+    auto list_10(T x) { list<T> l = (x, x); return foldr act($2), l; }
+    auto list_11(T x) { list<T> l = (x, x); return map act($1), (map $1, l); }
+    auto list_13(T x) { list<T> l = (x, x); return map act($1), (select l, False); }
+    auto list_14(T x) { list<T> l = (x, x); return select (map $1, l), True; }
+    auto list_16(T x) { list<T> l = (x, x); return foldl act($2), (map $1, l); }
+    auto list_17(T x) { list<T> l = (x, x); return {"r": (map $1, l), "h": (map {"k": $1}, l, False)}; }
+    auto list_19(T x) { list<T> l = (x, x); map act($1), l; return calls; }
+    auto element_1(T x) { list<T> l = (x, x); return map act($1), l[1], True; }
+    auto element_2(T x) { list<T> l = (x, x); return map act($1), l[1], False; }
+    auto element_4(T x) { list<T> l = (x, x); return select l[1], True; }
+    auto element_5(T x) { list<T> l = (x, x); return select l[1], False; }
+    auto element_7(T x) { list<T> l = (x, x); return map {"k": $1}, l[1], True; }
+    auto element_8(T x) { list<T> l = (x, x); return map {"k": $1}, l[1], False; }
+    auto element_10(T x) { list<T> l = (x, x); return foldr act($2), l[1]; }
+    auto element_11(T x) { list<T> l = (x, x); return map act($1), (map $1, l[1]); }
+    auto element_13(T x) { list<T> l = (x, x); return map act($1), (select l[1], False); }
+    auto element_14(T x) { list<T> l = (x, x); return select (map $1, l[1]), True; }
+    auto element_16(T x) { list<T> l = (x, x); return foldl act($2), (map $1, l[1]); }
+    auto element_17(T x) { list<T> l = (x, x); return {"r": (map $1, l[1]), "h": (map {"k": $1}, l[1], False)}; }
+    auto element_19(T x) { list<T> l = (x, x); map act($1), l[1]; return calls; }
+    auto value_0(T x) { hash<string, T> h = {"a": x}; return map act($1), h.a; }
+    auto value_2(T x) { hash<string, T> h = {"a": x}; return map act($1), h.a, False; }
+    auto value_3(T x) { hash<string, T> h = {"a": x}; return map $#, h.a; }
+    auto value_5(T x) { hash<string, T> h = {"a": x}; return select h.a, False; }
+    auto value_6(T x) { hash<string, T> h = {"a": x}; return map {"k": $1}, h.a; }
+    auto value_8(T x) { hash<string, T> h = {"a": x}; return map {"k": $1}, h.a, False; }
+    auto value_9(T x) { hash<string, T> h = {"a": x}; return foldl act($2), h.a; }
+    auto value_11(T x) { hash<string, T> h = {"a": x}; return map act($1), (map $1, h.a); }
+    auto value_12(T x) { hash<string, T> h = {"a": x}; return map act($1), (select h.a, True); }
+    auto value_14(T x) { hash<string, T> h = {"a": x}; return select (map $1, h.a), True; }
+    auto value_15(T x) { hash<string, T> h = {"a": x}; return map {"k": $1}, (map $1, h.a), False; }
+    auto value_17(T x) { hash<string, T> h = {"a": x}; return {"r": (map $1, h.a), "h": (map {"k": $1}, h.a, False)}; }
+    auto value_18(T x) { hash<string, T> h = {"a": x}; return (1, (map $1, h.a), (select h.a, False)); }
+    auto closure_1(T x) { code c = auto sub () { return map act($1), x, True; }; return c(); }
+    auto closure_2(T x) { code c = auto sub () { return map act($1), x, False; }; return c(); }
+    auto closure_4(T x) { code c = auto sub () { return select x, True; }; return c(); }
+    auto closure_5(T x) { code c = auto sub () { return select x, False; }; return c(); }
+    auto closure_7(T x) { code c = auto sub () { return map {"k": $1}, x, True; }; return c(); }
+    auto closure_8(T x) { code c = auto sub () { return map {"k": $1}, x, False; }; return c(); }
+    auto closure_10(T x) { code c = auto sub () { return foldr act($2), x; }; return c(); }
+    auto closure_11(T x) { code c = auto sub () { return map act($1), (map $1, x); }; return c(); }
+    auto closure_13(T x) { code c = auto sub () { return map act($1), (select x, False); }; return c(); }
+    auto closure_14(T x) { code c = auto sub () { return select (map $1, x), True; }; return c(); }
+    auto closure_16(T x) { code c = auto sub () { return foldl act($2), (map $1, x); }; return c(); }
+    auto closure_17(T x) { code c = auto sub () { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; };
+        return c(); }
+    auto closure_19(T x) { code c = auto sub () { map act($1), x; return calls; }; return c(); }
+    static auto static_0(T x) { return map act($1), x; }
+    static auto static_1(T x) { return map act($1), x, True; }
+    static auto static_3(T x) { return map $#, x; }
+    static auto static_4(T x) { return select x, True; }
+    static auto static_6(T x) { return map {"k": $1}, x; }
+    static auto static_7(T x) { return map {"k": $1}, x, True; }
+    static auto static_9(T x) { return foldl act($2), x; }
+    static auto static_10(T x) { return foldr act($2), x; }
+    static auto static_12(T x) { return map act($1), (select x, True); }
+    static auto static_13(T x) { return map act($1), (select x, False); }
+    static auto static_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    static auto static_16(T x) { return foldl act($2), (map $1, x); }
+    static auto static_18(T x) { return (1, (map $1, x), (select x, False)); }
+    static auto static_19(T x) { map act($1), x; return calls; }
+}
+auto sub function_0<T>(T x) { return map act($1), x; }
+auto sub holder_0<T>(T x) { hash<Holder<T>> h({"a": x}); return map act($1), h.a; }
+auto sub wildcard_0(Box<?> b) { return map act($1), b.m; }
+auto sub function_1<T>(T x) { return map act($1), x, True; }
+auto sub holder_1<T>(T x) { hash<Holder<T>> h({"a": x}); return map act($1), h.a, True; }
+auto sub wildcard_1(Box<?> b) { return map act($1), b.m, True; }
+auto sub function_3<T>(T x) { return map $#, x; }
+auto sub holder_3<T>(T x) { hash<Holder<T>> h({"a": x}); return map $#, h.a; }
+auto sub wildcard_3(Box<?> b) { return map $#, b.m; }
+auto sub function_4<T>(T x) { return select x, True; }
+auto sub holder_4<T>(T x) { hash<Holder<T>> h({"a": x}); return select h.a, True; }
+auto sub wildcard_4(Box<?> b) { return select b.m, True; }
+auto sub function_6<T>(T x) { return map {"k": $1}, x; }
+auto sub holder_6<T>(T x) { hash<Holder<T>> h({"a": x}); return map {"k": $1}, h.a; }
+auto sub wildcard_6(Box<?> b) { return map {"k": $1}, b.m; }
+auto sub function_7<T>(T x) { return map {"k": $1}, x, True; }
+auto sub holder_7<T>(T x) { hash<Holder<T>> h({"a": x}); return map {"k": $1}, h.a, True; }
+auto sub wildcard_7(Box<?> b) { return map {"k": $1}, b.m, True; }
+auto sub function_9<T>(T x) { return foldl act($2), x; }
+auto sub holder_9<T>(T x) { hash<Holder<T>> h({"a": x}); return foldl act($2), h.a; }
+auto sub wildcard_9(Box<?> b) { return foldl act($2), b.m; }
+auto sub function_10<T>(T x) { return foldr act($2), x; }
+auto sub holder_10<T>(T x) { hash<Holder<T>> h({"a": x}); return foldr act($2), h.a; }
+auto sub wildcard_10(Box<?> b) { return foldr act($2), b.m; }
+auto sub function_12<T>(T x) { return map act($1), (select x, True); }
+auto sub holder_12<T>(T x) { hash<Holder<T>> h({"a": x}); return map act($1), (select h.a, True); }
+auto sub wildcard_12(Box<?> b) { return map act($1), (select b.m, True); }
+auto sub function_13<T>(T x) { return map act($1), (select x, False); }
+auto sub holder_13<T>(T x) { hash<Holder<T>> h({"a": x}); return map act($1), (select h.a, False); }
+auto sub wildcard_13(Box<?> b) { return map act($1), (select b.m, False); }
+auto sub function_15<T>(T x) { return map {"k": $1}, (map $1, x), False; }
+auto sub holder_15<T>(T x) { hash<Holder<T>> h({"a": x}); return map {"k": $1}, (map $1, h.a), False; }
+auto sub wildcard_15(Box<?> b) { return map {"k": $1}, (map $1, b.m), False; }
+auto sub function_16<T>(T x) { return foldl act($2), (map $1, x); }
+auto sub holder_16<T>(T x) { hash<Holder<T>> h({"a": x}); return foldl act($2), (map $1, h.a); }
+auto sub wildcard_16(Box<?> b) { return foldl act($2), (map $1, b.m); }
+auto sub function_18<T>(T x) { return (1, (map $1, x), (select x, False)); }
+auto sub holder_18<T>(T x) { hash<Holder<T>> h({"a": x}); return (1, (map $1, h.a), (select h.a, False)); }
+auto sub wildcard_18(Box<?> b) { return (1, (map $1, b.m), (select b.m, False)); }
+auto sub function_19<T>(T x) { map act($1), x; return calls; }
+auto sub holder_19<T>(T x) { hash<Holder<T>> h({"a": x}); map act($1), h.a; return calls; }
+auto sub wildcard_19(Box<?> b) { map act($1), b.m; return calls; }
+
+sub show(string name, code c, auto v) {
+    auto r;
+    for (int i = 0; i < 2; ++i) {
+        calls = 0;
+        try {
+            r = str(c(v));
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+    }
+    printf("%s: %s, %d calls\n", name, r, calls);
+}
+
+sub run_int() {
+    auto v = 5;
+    Box<int> b();
+    show("int parameter map", auto sub (auto v) { return b.parameter_0(v); }, v);
+    show("int parameter map if", auto sub (auto v) { return b.parameter_1(v); }, v);
+    show("int parameter map if not", auto sub (auto v) { return b.parameter_2(v); }, v);
+    show("int parameter map index", auto sub (auto v) { return b.parameter_3(v); }, v);
+    show("int parameter select", auto sub (auto v) { return b.parameter_4(v); }, v);
+    show("int parameter select not", auto sub (auto v) { return b.parameter_5(v); }, v);
+    show("int parameter hash map", auto sub (auto v) { return b.parameter_6(v); }, v);
+    show("int parameter hash map if", auto sub (auto v) { return b.parameter_7(v); }, v);
+    show("int parameter hash map if not", auto sub (auto v) { return b.parameter_8(v); }, v);
+    show("int parameter foldl", auto sub (auto v) { return b.parameter_9(v); }, v);
+    show("int parameter foldr", auto sub (auto v) { return b.parameter_10(v); }, v);
+    show("int parameter map of map", auto sub (auto v) { return b.parameter_11(v); }, v);
+    show("int parameter map of select", auto sub (auto v) { return b.parameter_12(v); }, v);
+    show("int parameter map of select not", auto sub (auto v) { return b.parameter_13(v); }, v);
+    show("int parameter select of map", auto sub (auto v) { return b.parameter_14(v); }, v);
+    show("int parameter hash map of map", auto sub (auto v) { return b.parameter_15(v); }, v);
+    show("int parameter fold of map", auto sub (auto v) { return b.parameter_16(v); }, v);
+    show("int parameter in a hash", auto sub (auto v) { return b.parameter_17(v); }, v);
+    show("int parameter in a list", auto sub (auto v) { return b.parameter_18(v); }, v);
+    show("int parameter not used", auto sub (auto v) { return b.parameter_19(v); }, v);
+    show("int optional map", auto sub (auto v) { return b.optional_0(v); }, v);
+    show("int optional map if", auto sub (auto v) { return b.optional_1(v); }, v);
+    show("int optional map if not", auto sub (auto v) { return b.optional_2(v); }, v);
+    show("int optional map index", auto sub (auto v) { return b.optional_3(v); }, v);
+    show("int optional select", auto sub (auto v) { return b.optional_4(v); }, v);
+    show("int optional select not", auto sub (auto v) { return b.optional_5(v); }, v);
+    show("int optional hash map", auto sub (auto v) { return b.optional_6(v); }, v);
+    show("int optional hash map if", auto sub (auto v) { return b.optional_7(v); }, v);
+    show("int optional hash map if not", auto sub (auto v) { return b.optional_8(v); }, v);
+    show("int optional foldl", auto sub (auto v) { return b.optional_9(v); }, v);
+    show("int optional foldr", auto sub (auto v) { return b.optional_10(v); }, v);
+    show("int optional map of map", auto sub (auto v) { return b.optional_11(v); }, v);
+    show("int optional map of select", auto sub (auto v) { return b.optional_12(v); }, v);
+    show("int optional map of select not", auto sub (auto v) { return b.optional_13(v); }, v);
+    show("int optional select of map", auto sub (auto v) { return b.optional_14(v); }, v);
+    show("int optional hash map of map", auto sub (auto v) { return b.optional_15(v); }, v);
+    show("int optional fold of map", auto sub (auto v) { return b.optional_16(v); }, v);
+    show("int optional in a hash", auto sub (auto v) { return b.optional_17(v); }, v);
+    show("int optional in a list", auto sub (auto v) { return b.optional_18(v); }, v);
+    show("int optional not used", auto sub (auto v) { return b.optional_19(v); }, v);
+    show("int member map", auto sub (auto v) { return b.member_0(v); }, v);
+    show("int member map index", auto sub (auto v) { return b.member_3(v); }, v);
+    show("int member hash map", auto sub (auto v) { return b.member_6(v); }, v);
+    show("int member foldl", auto sub (auto v) { return b.member_9(v); }, v);
+    show("int member map of select", auto sub (auto v) { return b.member_12(v); }, v);
+    show("int member hash map of map", auto sub (auto v) { return b.member_15(v); }, v);
+    show("int member in a list", auto sub (auto v) { return b.member_18(v); }, v);
+    show("int local map if not", auto sub (auto v) { return b.local_2(v); }, v);
+    show("int local select not", auto sub (auto v) { return b.local_5(v); }, v);
+    show("int local hash map if not", auto sub (auto v) { return b.local_8(v); }, v);
+    show("int local map of map", auto sub (auto v) { return b.local_11(v); }, v);
+    show("int local select of map", auto sub (auto v) { return b.local_14(v); }, v);
+    show("int local in a hash", auto sub (auto v) { return b.local_17(v); }, v);
+    show("int list map if", auto sub (auto v) { return b.list_1(v); }, v);
+    show("int list select", auto sub (auto v) { return b.list_4(v); }, v);
+    show("int list hash map if", auto sub (auto v) { return b.list_7(v); }, v);
+    show("int list foldr", auto sub (auto v) { return b.list_10(v); }, v);
+    show("int list map of select not", auto sub (auto v) { return b.list_13(v); }, v);
+    show("int list fold of map", auto sub (auto v) { return b.list_16(v); }, v);
+    show("int list not used", auto sub (auto v) { return b.list_19(v); }, v);
+    show("int element map if", auto sub (auto v) { return b.element_1(v); }, v);
+    show("int element select", auto sub (auto v) { return b.element_4(v); }, v);
+    show("int element hash map if", auto sub (auto v) { return b.element_7(v); }, v);
+    show("int element foldr", auto sub (auto v) { return b.element_10(v); }, v);
+    show("int element map of select not", auto sub (auto v) { return b.element_13(v); }, v);
+    show("int element fold of map", auto sub (auto v) { return b.element_16(v); }, v);
+    show("int element not used", auto sub (auto v) { return b.element_19(v); }, v);
+    show("int value map if not", auto sub (auto v) { return b.value_2(v); }, v);
+    show("int value select not", auto sub (auto v) { return b.value_5(v); }, v);
+    show("int value hash map if not", auto sub (auto v) { return b.value_8(v); }, v);
+    show("int value map of map", auto sub (auto v) { return b.value_11(v); }, v);
+    show("int value select of map", auto sub (auto v) { return b.value_14(v); }, v);
+    show("int value in a hash", auto sub (auto v) { return b.value_17(v); }, v);
+    show("int closure map if", auto sub (auto v) { return b.closure_1(v); }, v);
+    show("int closure select", auto sub (auto v) { return b.closure_4(v); }, v);
+    show("int closure hash map if", auto sub (auto v) { return b.closure_7(v); }, v);
+    show("int closure foldr", auto sub (auto v) { return b.closure_10(v); }, v);
+    show("int closure map of select not", auto sub (auto v) { return b.closure_13(v); }, v);
+    show("int closure fold of map", auto sub (auto v) { return b.closure_16(v); }, v);
+    show("int closure not used", auto sub (auto v) { return b.closure_19(v); }, v);
+    show("int static map", auto sub (auto v) { return Box<int>::static_0(v); }, v);
+    show("int static map index", auto sub (auto v) { return Box<int>::static_3(v); }, v);
+    show("int static hash map", auto sub (auto v) { return Box<int>::static_6(v); }, v);
+    show("int static foldl", auto sub (auto v) { return Box<int>::static_9(v); }, v);
+    show("int static map of select", auto sub (auto v) { return Box<int>::static_12(v); }, v);
+    show("int static hash map of map", auto sub (auto v) { return Box<int>::static_15(v); }, v);
+    show("int static in a list", auto sub (auto v) { return Box<int>::static_18(v); }, v);
+    show("int function map", auto sub (auto v) { return function_0<int>(v); }, v);
+    show("int hashdecl map", auto sub (auto v) { return holder_0<int>(v); }, v);
+    show("int wildcard map", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_0(w); }, v);
+    show("int function map index", auto sub (auto v) { return function_3<int>(v); }, v);
+    show("int hashdecl map index", auto sub (auto v) { return holder_3<int>(v); }, v);
+    show("int wildcard map index", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_3(w); }, v);
+    show("int function hash map", auto sub (auto v) { return function_6<int>(v); }, v);
+    show("int hashdecl hash map", auto sub (auto v) { return holder_6<int>(v); }, v);
+    show("int wildcard hash map", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_6(w); }, v);
+    show("int function foldl", auto sub (auto v) { return function_9<int>(v); }, v);
+    show("int hashdecl foldl", auto sub (auto v) { return holder_9<int>(v); }, v);
+    show("int wildcard foldl", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_9(w); }, v);
+    show("int function map of select", auto sub (auto v) { return function_12<int>(v); }, v);
+    show("int hashdecl map of select", auto sub (auto v) { return holder_12<int>(v); }, v);
+    show("int wildcard map of select", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_12(w); }, v);
+    show("int function hash map of map", auto sub (auto v) { return function_15<int>(v); }, v);
+    show("int hashdecl hash map of map", auto sub (auto v) { return holder_15<int>(v); }, v);
+    show("int wildcard hash map of map", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_15(w); }, v);
+    show("int function in a list", auto sub (auto v) { return function_18<int>(v); }, v);
+    show("int hashdecl in a list", auto sub (auto v) { return holder_18<int>(v); }, v);
+    show("int wildcard in a list", auto sub (auto v) { Box<int> w(); w.m = v; return wildcard_18(w); }, v);
+}
+sub run_string() {
+    auto v = "a string of more than six bytes";
+    Box<string> b();
+    show("string parameter map", auto sub (auto v) { return b.parameter_0(v); }, v);
+    show("string parameter map index", auto sub (auto v) { return b.parameter_3(v); }, v);
+    show("string parameter hash map", auto sub (auto v) { return b.parameter_6(v); }, v);
+    show("string parameter foldl", auto sub (auto v) { return b.parameter_9(v); }, v);
+    show("string parameter map of select", auto sub (auto v) { return b.parameter_12(v); }, v);
+    show("string parameter hash map of map", auto sub (auto v) { return b.parameter_15(v); }, v);
+    show("string parameter in a list", auto sub (auto v) { return b.parameter_18(v); }, v);
+    show("string optional map if not", auto sub (auto v) { return b.optional_2(v); }, v);
+    show("string optional select not", auto sub (auto v) { return b.optional_5(v); }, v);
+    show("string optional hash map if not", auto sub (auto v) { return b.optional_8(v); }, v);
+    show("string optional map of map", auto sub (auto v) { return b.optional_11(v); }, v);
+    show("string optional select of map", auto sub (auto v) { return b.optional_14(v); }, v);
+    show("string optional in a hash", auto sub (auto v) { return b.optional_17(v); }, v);
+    show("string member map", auto sub (auto v) { return b.member_0(v); }, v);
+    show("string member map index", auto sub (auto v) { return b.member_3(v); }, v);
+    show("string member hash map", auto sub (auto v) { return b.member_6(v); }, v);
+    show("string member foldl", auto sub (auto v) { return b.member_9(v); }, v);
+    show("string member map of select", auto sub (auto v) { return b.member_12(v); }, v);
+    show("string member hash map of map", auto sub (auto v) { return b.member_15(v); }, v);
+    show("string member in a list", auto sub (auto v) { return b.member_18(v); }, v);
+    show("string local map if not", auto sub (auto v) { return b.local_2(v); }, v);
+    show("string local select not", auto sub (auto v) { return b.local_5(v); }, v);
+    show("string local hash map if not", auto sub (auto v) { return b.local_8(v); }, v);
+    show("string local map of map", auto sub (auto v) { return b.local_11(v); }, v);
+    show("string local select of map", auto sub (auto v) { return b.local_14(v); }, v);
+    show("string local in a hash", auto sub (auto v) { return b.local_17(v); }, v);
+    show("string list map if", auto sub (auto v) { return b.list_1(v); }, v);
+    show("string list select", auto sub (auto v) { return b.list_4(v); }, v);
+    show("string list hash map if", auto sub (auto v) { return b.list_7(v); }, v);
+    show("string list foldr", auto sub (auto v) { return b.list_10(v); }, v);
+    show("string list map of select not", auto sub (auto v) { return b.list_13(v); }, v);
+    show("string list fold of map", auto sub (auto v) { return b.list_16(v); }, v);
+    show("string list not used", auto sub (auto v) { return b.list_19(v); }, v);
+    show("string element map if", auto sub (auto v) { return b.element_1(v); }, v);
+    show("string element select", auto sub (auto v) { return b.element_4(v); }, v);
+    show("string element hash map if", auto sub (auto v) { return b.element_7(v); }, v);
+    show("string element foldr", auto sub (auto v) { return b.element_10(v); }, v);
+    show("string element map of select not", auto sub (auto v) { return b.element_13(v); }, v);
+    show("string element fold of map", auto sub (auto v) { return b.element_16(v); }, v);
+    show("string element not used", auto sub (auto v) { return b.element_19(v); }, v);
+    show("string value map if not", auto sub (auto v) { return b.value_2(v); }, v);
+    show("string value select not", auto sub (auto v) { return b.value_5(v); }, v);
+    show("string value hash map if not", auto sub (auto v) { return b.value_8(v); }, v);
+    show("string value map of map", auto sub (auto v) { return b.value_11(v); }, v);
+    show("string value select of map", auto sub (auto v) { return b.value_14(v); }, v);
+    show("string value in a hash", auto sub (auto v) { return b.value_17(v); }, v);
+    show("string closure map if", auto sub (auto v) { return b.closure_1(v); }, v);
+    show("string closure select", auto sub (auto v) { return b.closure_4(v); }, v);
+    show("string closure hash map if", auto sub (auto v) { return b.closure_7(v); }, v);
+    show("string closure foldr", auto sub (auto v) { return b.closure_10(v); }, v);
+    show("string closure map of select not", auto sub (auto v) { return b.closure_13(v); }, v);
+    show("string closure fold of map", auto sub (auto v) { return b.closure_16(v); }, v);
+    show("string closure not used", auto sub (auto v) { return b.closure_19(v); }, v);
+    show("string static map", auto sub (auto v) { return Box<string>::static_0(v); }, v);
+    show("string static map index", auto sub (auto v) { return Box<string>::static_3(v); }, v);
+    show("string static hash map", auto sub (auto v) { return Box<string>::static_6(v); }, v);
+    show("string static foldl", auto sub (auto v) { return Box<string>::static_9(v); }, v);
+    show("string static map of select", auto sub (auto v) { return Box<string>::static_12(v); }, v);
+    show("string static hash map of map", auto sub (auto v) { return Box<string>::static_15(v); }, v);
+    show("string static in a list", auto sub (auto v) { return Box<string>::static_18(v); }, v);
+    show("string function map", auto sub (auto v) { return function_0<string>(v); }, v);
+    show("string hashdecl map", auto sub (auto v) { return holder_0<string>(v); }, v);
+    show("string wildcard map", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_0(w); }, v);
+    show("string function map index", auto sub (auto v) { return function_3<string>(v); }, v);
+    show("string hashdecl map index", auto sub (auto v) { return holder_3<string>(v); }, v);
+    show("string wildcard map index", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_3(w); }, v);
+    show("string function hash map", auto sub (auto v) { return function_6<string>(v); }, v);
+    show("string hashdecl hash map", auto sub (auto v) { return holder_6<string>(v); }, v);
+    show("string wildcard hash map", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_6(w); }, v);
+    show("string function foldl", auto sub (auto v) { return function_9<string>(v); }, v);
+    show("string hashdecl foldl", auto sub (auto v) { return holder_9<string>(v); }, v);
+    show("string wildcard foldl", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_9(w); }, v);
+    show("string function map of select", auto sub (auto v) { return function_12<string>(v); }, v);
+    show("string hashdecl map of select", auto sub (auto v) { return holder_12<string>(v); }, v);
+    show("string wildcard map of select", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_12(w); }, v);
+    show("string function hash map of map", auto sub (auto v) { return function_15<string>(v); }, v);
+    show("string hashdecl hash map of map", auto sub (auto v) { return holder_15<string>(v); }, v);
+    show("string wildcard hash map of map", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_15(w); }, v);
+    show("string function in a list", auto sub (auto v) { return function_18<string>(v); }, v);
+    show("string hashdecl in a list", auto sub (auto v) { return holder_18<string>(v); }, v);
+    show("string wildcard in a list", auto sub (auto v) { Box<string> w(); w.m = v; return wildcard_18(w); }, v);
+}
+sub run_list_int_() {
+    auto v = (1, 2);
+    Box<list<int>> b();
+    show("list<int> parameter map", auto sub (auto v) { return b.parameter_0(v); }, v);
+    show("list<int> parameter map if", auto sub (auto v) { return b.parameter_1(v); }, v);
+    show("list<int> parameter map if not", auto sub (auto v) { return b.parameter_2(v); }, v);
+    show("list<int> parameter map index", auto sub (auto v) { return b.parameter_3(v); }, v);
+    show("list<int> parameter select", auto sub (auto v) { return b.parameter_4(v); }, v);
+    show("list<int> parameter select not", auto sub (auto v) { return b.parameter_5(v); }, v);
+    show("list<int> parameter hash map", auto sub (auto v) { return b.parameter_6(v); }, v);
+    show("list<int> parameter hash map if", auto sub (auto v) { return b.parameter_7(v); }, v);
+    show("list<int> parameter hash map if not", auto sub (auto v) { return b.parameter_8(v); }, v);
+    show("list<int> parameter foldl", auto sub (auto v) { return b.parameter_9(v); }, v);
+    show("list<int> parameter foldr", auto sub (auto v) { return b.parameter_10(v); }, v);
+    show("list<int> parameter map of map", auto sub (auto v) { return b.parameter_11(v); }, v);
+    show("list<int> parameter map of select", auto sub (auto v) { return b.parameter_12(v); }, v);
+    show("list<int> parameter map of select not", auto sub (auto v) { return b.parameter_13(v); }, v);
+    show("list<int> parameter select of map", auto sub (auto v) { return b.parameter_14(v); }, v);
+    show("list<int> parameter hash map of map", auto sub (auto v) { return b.parameter_15(v); }, v);
+    show("list<int> parameter fold of map", auto sub (auto v) { return b.parameter_16(v); }, v);
+    show("list<int> parameter in a hash", auto sub (auto v) { return b.parameter_17(v); }, v);
+    show("list<int> parameter in a list", auto sub (auto v) { return b.parameter_18(v); }, v);
+    show("list<int> parameter not used", auto sub (auto v) { return b.parameter_19(v); }, v);
+    show("list<int> optional map", auto sub (auto v) { return b.optional_0(v); }, v);
+    show("list<int> optional map if", auto sub (auto v) { return b.optional_1(v); }, v);
+    show("list<int> optional map if not", auto sub (auto v) { return b.optional_2(v); }, v);
+    show("list<int> optional map index", auto sub (auto v) { return b.optional_3(v); }, v);
+    show("list<int> optional select", auto sub (auto v) { return b.optional_4(v); }, v);
+    show("list<int> optional select not", auto sub (auto v) { return b.optional_5(v); }, v);
+    show("list<int> optional hash map", auto sub (auto v) { return b.optional_6(v); }, v);
+    show("list<int> optional hash map if", auto sub (auto v) { return b.optional_7(v); }, v);
+    show("list<int> optional hash map if not", auto sub (auto v) { return b.optional_8(v); }, v);
+    show("list<int> optional foldl", auto sub (auto v) { return b.optional_9(v); }, v);
+    show("list<int> optional foldr", auto sub (auto v) { return b.optional_10(v); }, v);
+    show("list<int> optional map of map", auto sub (auto v) { return b.optional_11(v); }, v);
+    show("list<int> optional map of select", auto sub (auto v) { return b.optional_12(v); }, v);
+    show("list<int> optional map of select not", auto sub (auto v) { return b.optional_13(v); }, v);
+    show("list<int> optional select of map", auto sub (auto v) { return b.optional_14(v); }, v);
+    show("list<int> optional hash map of map", auto sub (auto v) { return b.optional_15(v); }, v);
+    show("list<int> optional fold of map", auto sub (auto v) { return b.optional_16(v); }, v);
+    show("list<int> optional in a hash", auto sub (auto v) { return b.optional_17(v); }, v);
+    show("list<int> optional in a list", auto sub (auto v) { return b.optional_18(v); }, v);
+    show("list<int> optional not used", auto sub (auto v) { return b.optional_19(v); }, v);
+    show("list<int> member map", auto sub (auto v) { return b.member_0(v); }, v);
+    show("list<int> member map index", auto sub (auto v) { return b.member_3(v); }, v);
+    show("list<int> member hash map", auto sub (auto v) { return b.member_6(v); }, v);
+    show("list<int> member foldl", auto sub (auto v) { return b.member_9(v); }, v);
+    show("list<int> member map of select", auto sub (auto v) { return b.member_12(v); }, v);
+    show("list<int> member hash map of map", auto sub (auto v) { return b.member_15(v); }, v);
+    show("list<int> member in a list", auto sub (auto v) { return b.member_18(v); }, v);
+    show("list<int> local map if not", auto sub (auto v) { return b.local_2(v); }, v);
+    show("list<int> local select not", auto sub (auto v) { return b.local_5(v); }, v);
+    show("list<int> local hash map if not", auto sub (auto v) { return b.local_8(v); }, v);
+    show("list<int> local map of map", auto sub (auto v) { return b.local_11(v); }, v);
+    show("list<int> local select of map", auto sub (auto v) { return b.local_14(v); }, v);
+    show("list<int> local in a hash", auto sub (auto v) { return b.local_17(v); }, v);
+    show("list<int> list map if", auto sub (auto v) { return b.list_1(v); }, v);
+    show("list<int> list select", auto sub (auto v) { return b.list_4(v); }, v);
+    show("list<int> list hash map if", auto sub (auto v) { return b.list_7(v); }, v);
+    show("list<int> list foldr", auto sub (auto v) { return b.list_10(v); }, v);
+    show("list<int> list map of select not", auto sub (auto v) { return b.list_13(v); }, v);
+    show("list<int> list fold of map", auto sub (auto v) { return b.list_16(v); }, v);
+    show("list<int> list not used", auto sub (auto v) { return b.list_19(v); }, v);
+    show("list<int> element map if", auto sub (auto v) { return b.element_1(v); }, v);
+    show("list<int> element select", auto sub (auto v) { return b.element_4(v); }, v);
+    show("list<int> element hash map if", auto sub (auto v) { return b.element_7(v); }, v);
+    show("list<int> element foldr", auto sub (auto v) { return b.element_10(v); }, v);
+    show("list<int> element map of select not", auto sub (auto v) { return b.element_13(v); }, v);
+    show("list<int> element fold of map", auto sub (auto v) { return b.element_16(v); }, v);
+    show("list<int> element not used", auto sub (auto v) { return b.element_19(v); }, v);
+    show("list<int> value map if not", auto sub (auto v) { return b.value_2(v); }, v);
+    show("list<int> value select not", auto sub (auto v) { return b.value_5(v); }, v);
+    show("list<int> value hash map if not", auto sub (auto v) { return b.value_8(v); }, v);
+    show("list<int> value map of map", auto sub (auto v) { return b.value_11(v); }, v);
+    show("list<int> value select of map", auto sub (auto v) { return b.value_14(v); }, v);
+    show("list<int> value in a hash", auto sub (auto v) { return b.value_17(v); }, v);
+    show("list<int> closure map if", auto sub (auto v) { return b.closure_1(v); }, v);
+    show("list<int> closure select", auto sub (auto v) { return b.closure_4(v); }, v);
+    show("list<int> closure hash map if", auto sub (auto v) { return b.closure_7(v); }, v);
+    show("list<int> closure foldr", auto sub (auto v) { return b.closure_10(v); }, v);
+    show("list<int> closure map of select not", auto sub (auto v) { return b.closure_13(v); }, v);
+    show("list<int> closure fold of map", auto sub (auto v) { return b.closure_16(v); }, v);
+    show("list<int> closure not used", auto sub (auto v) { return b.closure_19(v); }, v);
+    show("list<int> static map", auto sub (auto v) { return Box<list<int>>::static_0(v); }, v);
+    show("list<int> static map index", auto sub (auto v) { return Box<list<int>>::static_3(v); }, v);
+    show("list<int> static hash map", auto sub (auto v) { return Box<list<int>>::static_6(v); }, v);
+    show("list<int> static foldl", auto sub (auto v) { return Box<list<int>>::static_9(v); }, v);
+    show("list<int> static map of select", auto sub (auto v) { return Box<list<int>>::static_12(v); }, v);
+    show("list<int> static hash map of map", auto sub (auto v) { return Box<list<int>>::static_15(v); }, v);
+    show("list<int> static in a list", auto sub (auto v) { return Box<list<int>>::static_18(v); }, v);
+    show("list<int> function map", auto sub (auto v) { return function_0<list<int>>(v); }, v);
+    show("list<int> hashdecl map", auto sub (auto v) { return holder_0<list<int>>(v); }, v);
+    show("list<int> wildcard map", auto sub (auto v) { Box<list<int>> w(); w.m = v; return wildcard_0(w); }, v);
+    show("list<int> function map index", auto sub (auto v) { return function_3<list<int>>(v); }, v);
+    show("list<int> hashdecl map index", auto sub (auto v) { return holder_3<list<int>>(v); }, v);
+    show("list<int> wildcard map index", auto sub (auto v) { Box<list<int>> w(); w.m = v; return wildcard_3(w); }, v);
+    show("list<int> function hash map", auto sub (auto v) { return function_6<list<int>>(v); }, v);
+    show("list<int> hashdecl hash map", auto sub (auto v) { return holder_6<list<int>>(v); }, v);
+    show("list<int> wildcard hash map", auto sub (auto v) { Box<list<int>> w(); w.m = v; return wildcard_6(w); }, v);
+    show("list<int> function foldl", auto sub (auto v) { return function_9<list<int>>(v); }, v);
+    show("list<int> hashdecl foldl", auto sub (auto v) { return holder_9<list<int>>(v); }, v);
+    show("list<int> wildcard foldl", auto sub (auto v) { Box<list<int>> w(); w.m = v; return wildcard_9(w); }, v);
+    show("list<int> function map of select", auto sub (auto v) { return function_12<list<int>>(v); }, v);
+    show("list<int> hashdecl map of select", auto sub (auto v) { return holder_12<list<int>>(v); }, v);
+    show("list<int> wildcard map of select", auto sub (auto v) { Box<list<int>> w(); w.m = v;
+        return wildcard_12(w); }, v);
+    show("list<int> function hash map of map", auto sub (auto v) { return function_15<list<int>>(v); }, v);
+    show("list<int> hashdecl hash map of map", auto sub (auto v) { return holder_15<list<int>>(v); }, v);
+    show("list<int> wildcard hash map of map", auto sub (auto v) { Box<list<int>> w(); w.m = v;
+        return wildcard_15(w); }, v);
+    show("list<int> function in a list", auto sub (auto v) { return function_18<list<int>>(v); }, v);
+    show("list<int> hashdecl in a list", auto sub (auto v) { return holder_18<list<int>>(v); }, v);
+    show("list<int> wildcard in a list", auto sub (auto v) { Box<list<int>> w(); w.m = v; return wildcard_18(w); }, v);
+}
+sub run_Item() {
+    auto v = new Item();
+    Box<Item> b();
+    show("Item parameter map if", auto sub (auto v) { return b.parameter_1(v); }, v);
+    show("Item parameter select", auto sub (auto v) { return b.parameter_4(v); }, v);
+    show("Item parameter hash map if", auto sub (auto v) { return b.parameter_7(v); }, v);
+    show("Item parameter foldr", auto sub (auto v) { return b.parameter_10(v); }, v);
+    show("Item parameter map of select not", auto sub (auto v) { return b.parameter_13(v); }, v);
+    show("Item parameter fold of map", auto sub (auto v) { return b.parameter_16(v); }, v);
+    show("Item parameter not used", auto sub (auto v) { return b.parameter_19(v); }, v);
+    show("Item optional map", auto sub (auto v) { return b.optional_0(v); }, v);
+    show("Item optional map index", auto sub (auto v) { return b.optional_3(v); }, v);
+    show("Item optional hash map", auto sub (auto v) { return b.optional_6(v); }, v);
+    show("Item optional foldl", auto sub (auto v) { return b.optional_9(v); }, v);
+    show("Item optional map of select", auto sub (auto v) { return b.optional_12(v); }, v);
+    show("Item optional hash map of map", auto sub (auto v) { return b.optional_15(v); }, v);
+    show("Item optional in a list", auto sub (auto v) { return b.optional_18(v); }, v);
+    show("Item member map if", auto sub (auto v) { return b.member_1(v); }, v);
+    show("Item member select", auto sub (auto v) { return b.member_4(v); }, v);
+    show("Item member hash map if", auto sub (auto v) { return b.member_7(v); }, v);
+    show("Item member foldr", auto sub (auto v) { return b.member_10(v); }, v);
+    show("Item member map of select not", auto sub (auto v) { return b.member_13(v); }, v);
+    show("Item member fold of map", auto sub (auto v) { return b.member_16(v); }, v);
+    show("Item member not used", auto sub (auto v) { return b.member_19(v); }, v);
+    show("Item local map", auto sub (auto v) { return b.local_0(v); }, v);
+    show("Item local map index", auto sub (auto v) { return b.local_3(v); }, v);
+    show("Item local hash map", auto sub (auto v) { return b.local_6(v); }, v);
+    show("Item local foldl", auto sub (auto v) { return b.local_9(v); }, v);
+    show("Item local map of select", auto sub (auto v) { return b.local_12(v); }, v);
+    show("Item local hash map of map", auto sub (auto v) { return b.local_15(v); }, v);
+    show("Item local in a list", auto sub (auto v) { return b.local_18(v); }, v);
+    show("Item list map if not", auto sub (auto v) { return b.list_2(v); }, v);
+    show("Item list select not", auto sub (auto v) { return b.list_5(v); }, v);
+    show("Item list hash map if not", auto sub (auto v) { return b.list_8(v); }, v);
+    show("Item list map of map", auto sub (auto v) { return b.list_11(v); }, v);
+    show("Item list select of map", auto sub (auto v) { return b.list_14(v); }, v);
+    show("Item list in a hash", auto sub (auto v) { return b.list_17(v); }, v);
+    show("Item element map if not", auto sub (auto v) { return b.element_2(v); }, v);
+    show("Item element select not", auto sub (auto v) { return b.element_5(v); }, v);
+    show("Item element hash map if not", auto sub (auto v) { return b.element_8(v); }, v);
+    show("Item element map of map", auto sub (auto v) { return b.element_11(v); }, v);
+    show("Item element select of map", auto sub (auto v) { return b.element_14(v); }, v);
+    show("Item element in a hash", auto sub (auto v) { return b.element_17(v); }, v);
+    show("Item value map", auto sub (auto v) { return b.value_0(v); }, v);
+    show("Item value map index", auto sub (auto v) { return b.value_3(v); }, v);
+    show("Item value hash map", auto sub (auto v) { return b.value_6(v); }, v);
+    show("Item value foldl", auto sub (auto v) { return b.value_9(v); }, v);
+    show("Item value map of select", auto sub (auto v) { return b.value_12(v); }, v);
+    show("Item value hash map of map", auto sub (auto v) { return b.value_15(v); }, v);
+    show("Item value in a list", auto sub (auto v) { return b.value_18(v); }, v);
+    show("Item closure map if not", auto sub (auto v) { return b.closure_2(v); }, v);
+    show("Item closure select not", auto sub (auto v) { return b.closure_5(v); }, v);
+    show("Item closure hash map if not", auto sub (auto v) { return b.closure_8(v); }, v);
+    show("Item closure map of map", auto sub (auto v) { return b.closure_11(v); }, v);
+    show("Item closure select of map", auto sub (auto v) { return b.closure_14(v); }, v);
+    show("Item closure in a hash", auto sub (auto v) { return b.closure_17(v); }, v);
+    show("Item static map if", auto sub (auto v) { return Box<Item>::static_1(v); }, v);
+    show("Item static select", auto sub (auto v) { return Box<Item>::static_4(v); }, v);
+    show("Item static hash map if", auto sub (auto v) { return Box<Item>::static_7(v); }, v);
+    show("Item static foldr", auto sub (auto v) { return Box<Item>::static_10(v); }, v);
+    show("Item static map of select not", auto sub (auto v) { return Box<Item>::static_13(v); }, v);
+    show("Item static fold of map", auto sub (auto v) { return Box<Item>::static_16(v); }, v);
+    show("Item static not used", auto sub (auto v) { return Box<Item>::static_19(v); }, v);
+    show("Item function map if", auto sub (auto v) { return function_1<Item>(v); }, v);
+    show("Item hashdecl map if", auto sub (auto v) { return holder_1<Item>(v); }, v);
+    show("Item wildcard map if", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_1(w); }, v);
+    show("Item function select", auto sub (auto v) { return function_4<Item>(v); }, v);
+    show("Item hashdecl select", auto sub (auto v) { return holder_4<Item>(v); }, v);
+    show("Item wildcard select", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_4(w); }, v);
+    show("Item function hash map if", auto sub (auto v) { return function_7<Item>(v); }, v);
+    show("Item hashdecl hash map if", auto sub (auto v) { return holder_7<Item>(v); }, v);
+    show("Item wildcard hash map if", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_7(w); }, v);
+    show("Item function foldr", auto sub (auto v) { return function_10<Item>(v); }, v);
+    show("Item hashdecl foldr", auto sub (auto v) { return holder_10<Item>(v); }, v);
+    show("Item wildcard foldr", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_10(w); }, v);
+    show("Item function map of select not", auto sub (auto v) { return function_13<Item>(v); }, v);
+    show("Item hashdecl map of select not", auto sub (auto v) { return holder_13<Item>(v); }, v);
+    show("Item wildcard map of select not", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_13(w); }, v);
+    show("Item function fold of map", auto sub (auto v) { return function_16<Item>(v); }, v);
+    show("Item hashdecl fold of map", auto sub (auto v) { return holder_16<Item>(v); }, v);
+    show("Item wildcard fold of map", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_16(w); }, v);
+    show("Item function not used", auto sub (auto v) { return function_19<Item>(v); }, v);
+    show("Item hashdecl not used", auto sub (auto v) { return holder_19<Item>(v); }, v);
+    show("Item wildcard not used", auto sub (auto v) { Box<Item> w(); w.m = v; return wildcard_19(w); }, v);
+}
+sub run_ItemIterator() {
+    auto v = new ItemIterator();
+    Box<ItemIterator> b();
+    show("ItemIterator parameter map", auto sub (auto v) { return b.parameter_0(v); }, v);
+    show("ItemIterator parameter map index", auto sub (auto v) { return b.parameter_3(v); }, v);
+    show("ItemIterator parameter hash map", auto sub (auto v) { return b.parameter_6(v); }, v);
+    show("ItemIterator parameter foldl", auto sub (auto v) { return b.parameter_9(v); }, v);
+    show("ItemIterator parameter map of select", auto sub (auto v) { return b.parameter_12(v); }, v);
+    show("ItemIterator parameter hash map of map", auto sub (auto v) { return b.parameter_15(v); }, v);
+    show("ItemIterator parameter in a list", auto sub (auto v) { return b.parameter_18(v); }, v);
+    show("ItemIterator optional map if not", auto sub (auto v) { return b.optional_2(v); }, v);
+    show("ItemIterator optional select not", auto sub (auto v) { return b.optional_5(v); }, v);
+    show("ItemIterator optional hash map if not", auto sub (auto v) { return b.optional_8(v); }, v);
+    show("ItemIterator optional map of map", auto sub (auto v) { return b.optional_11(v); }, v);
+    show("ItemIterator optional select of map", auto sub (auto v) { return b.optional_14(v); }, v);
+    show("ItemIterator optional in a hash", auto sub (auto v) { return b.optional_17(v); }, v);
+    show("ItemIterator member map", auto sub (auto v) { return b.member_0(v); }, v);
+    show("ItemIterator member map index", auto sub (auto v) { return b.member_3(v); }, v);
+    show("ItemIterator member hash map", auto sub (auto v) { return b.member_6(v); }, v);
+    show("ItemIterator member foldl", auto sub (auto v) { return b.member_9(v); }, v);
+    show("ItemIterator member map of select", auto sub (auto v) { return b.member_12(v); }, v);
+    show("ItemIterator member hash map of map", auto sub (auto v) { return b.member_15(v); }, v);
+    show("ItemIterator member in a list", auto sub (auto v) { return b.member_18(v); }, v);
+    show("ItemIterator local map if not", auto sub (auto v) { return b.local_2(v); }, v);
+    show("ItemIterator local select not", auto sub (auto v) { return b.local_5(v); }, v);
+    show("ItemIterator local hash map if not", auto sub (auto v) { return b.local_8(v); }, v);
+    show("ItemIterator local map of map", auto sub (auto v) { return b.local_11(v); }, v);
+    show("ItemIterator local select of map", auto sub (auto v) { return b.local_14(v); }, v);
+    show("ItemIterator local in a hash", auto sub (auto v) { return b.local_17(v); }, v);
+    show("ItemIterator list map if", auto sub (auto v) { return b.list_1(v); }, v);
+    show("ItemIterator list select", auto sub (auto v) { return b.list_4(v); }, v);
+    show("ItemIterator list hash map if", auto sub (auto v) { return b.list_7(v); }, v);
+    show("ItemIterator list foldr", auto sub (auto v) { return b.list_10(v); }, v);
+    show("ItemIterator list map of select not", auto sub (auto v) { return b.list_13(v); }, v);
+    show("ItemIterator list fold of map", auto sub (auto v) { return b.list_16(v); }, v);
+    show("ItemIterator list not used", auto sub (auto v) { return b.list_19(v); }, v);
+    show("ItemIterator value map if not", auto sub (auto v) { return b.value_2(v); }, v);
+    show("ItemIterator value select not", auto sub (auto v) { return b.value_5(v); }, v);
+    show("ItemIterator value hash map if not", auto sub (auto v) { return b.value_8(v); }, v);
+    show("ItemIterator value map of map", auto sub (auto v) { return b.value_11(v); }, v);
+    show("ItemIterator value select of map", auto sub (auto v) { return b.value_14(v); }, v);
+    show("ItemIterator value in a hash", auto sub (auto v) { return b.value_17(v); }, v);
+    show("ItemIterator closure map if", auto sub (auto v) { return b.closure_1(v); }, v);
+    show("ItemIterator closure select", auto sub (auto v) { return b.closure_4(v); }, v);
+    show("ItemIterator closure hash map if", auto sub (auto v) { return b.closure_7(v); }, v);
+    show("ItemIterator closure foldr", auto sub (auto v) { return b.closure_10(v); }, v);
+    show("ItemIterator closure map of select not", auto sub (auto v) { return b.closure_13(v); }, v);
+    show("ItemIterator closure fold of map", auto sub (auto v) { return b.closure_16(v); }, v);
+    show("ItemIterator closure not used", auto sub (auto v) { return b.closure_19(v); }, v);
+    show("ItemIterator static map", auto sub (auto v) { return Box<ItemIterator>::static_0(v); }, v);
+    show("ItemIterator static map index", auto sub (auto v) { return Box<ItemIterator>::static_3(v); }, v);
+    show("ItemIterator static hash map", auto sub (auto v) { return Box<ItemIterator>::static_6(v); }, v);
+    show("ItemIterator static foldl", auto sub (auto v) { return Box<ItemIterator>::static_9(v); }, v);
+    show("ItemIterator static map of select", auto sub (auto v) { return Box<ItemIterator>::static_12(v); }, v);
+    show("ItemIterator static hash map of map", auto sub (auto v) { return Box<ItemIterator>::static_15(v); }, v);
+    show("ItemIterator static in a list", auto sub (auto v) { return Box<ItemIterator>::static_18(v); }, v);
+    show("ItemIterator function map", auto sub (auto v) { return function_0<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl map", auto sub (auto v) { return holder_0<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard map", auto sub (auto v) { Box<ItemIterator> w(); w.m = v; return wildcard_0(w); }, v);
+    show("ItemIterator function map index", auto sub (auto v) { return function_3<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl map index", auto sub (auto v) { return holder_3<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard map index", auto sub (auto v) { Box<ItemIterator> w(); w.m = v;
+        return wildcard_3(w); }, v);
+    show("ItemIterator function hash map", auto sub (auto v) { return function_6<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl hash map", auto sub (auto v) { return holder_6<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard hash map", auto sub (auto v) { Box<ItemIterator> w(); w.m = v;
+        return wildcard_6(w); }, v);
+    show("ItemIterator function foldl", auto sub (auto v) { return function_9<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl foldl", auto sub (auto v) { return holder_9<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard foldl", auto sub (auto v) { Box<ItemIterator> w(); w.m = v; return wildcard_9(w); }, v);
+    show("ItemIterator function map of select", auto sub (auto v) { return function_12<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl map of select", auto sub (auto v) { return holder_12<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard map of select", auto sub (auto v) { Box<ItemIterator> w(); w.m = v;
+        return wildcard_12(w); }, v);
+    show("ItemIterator function hash map of map", auto sub (auto v) { return function_15<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl hash map of map", auto sub (auto v) { return holder_15<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard hash map of map", auto sub (auto v) { Box<ItemIterator> w(); w.m = v;
+        return wildcard_15(w); }, v);
+    show("ItemIterator function in a list", auto sub (auto v) { return function_18<ItemIterator>(v); }, v);
+    show("ItemIterator hashdecl in a list", auto sub (auto v) { return holder_18<ItemIterator>(v); }, v);
+    show("ItemIterator wildcard in a list", auto sub (auto v) { Box<ItemIterator> w(); w.m = v;
+        return wildcard_18(w); }, v);
+}
+class Bound0<T: int> {
+    auto bound_0(T x) { return map act($1), x; }
+    auto bound_1(T x) { return map act($1), x, True; }
+    auto bound_2(T x) { return map act($1), x, False; }
+    auto bound_3(T x) { return map $#, x; }
+    auto bound_4(T x) { return select x, True; }
+    auto bound_5(T x) { return select x, False; }
+    auto bound_6(T x) { return map {"k": $1}, x; }
+    auto bound_7(T x) { return map {"k": $1}, x, True; }
+    auto bound_8(T x) { return map {"k": $1}, x, False; }
+    auto bound_9(T x) { return foldl act($2), x; }
+    auto bound_10(T x) { return foldr act($2), x; }
+    auto bound_11(T x) { return map act($1), (map $1, x); }
+    auto bound_12(T x) { return map act($1), (select x, True); }
+    auto bound_13(T x) { return map act($1), (select x, False); }
+    auto bound_14(T x) { return select (map $1, x), True; }
+    auto bound_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    auto bound_16(T x) { return foldl act($2), (map $1, x); }
+    auto bound_17(T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto bound_18(T x) { return (1, (map $1, x), (select x, False)); }
+    auto bound_19(T x) { map act($1), x; return calls; }
+}
+sub run_bound0() {
+    auto v = 5;
+    Bound0<int> b();
+    show("bound int map if", auto sub (auto v) { return b.bound_1(v); }, v);
+    show("bound int map if not", auto sub (auto v) { return b.bound_2(v); }, v);
+    show("bound int select", auto sub (auto v) { return b.bound_4(v); }, v);
+    show("bound int select not", auto sub (auto v) { return b.bound_5(v); }, v);
+    show("bound int hash map if", auto sub (auto v) { return b.bound_7(v); }, v);
+    show("bound int hash map if not", auto sub (auto v) { return b.bound_8(v); }, v);
+    show("bound int foldr", auto sub (auto v) { return b.bound_10(v); }, v);
+    show("bound int map of map", auto sub (auto v) { return b.bound_11(v); }, v);
+    show("bound int map of select not", auto sub (auto v) { return b.bound_13(v); }, v);
+    show("bound int select of map", auto sub (auto v) { return b.bound_14(v); }, v);
+    show("bound int fold of map", auto sub (auto v) { return b.bound_16(v); }, v);
+    show("bound int in a hash", auto sub (auto v) { return b.bound_17(v); }, v);
+    show("bound int not used", auto sub (auto v) { return b.bound_19(v); }, v);
+}
+class Bound1<T: list<int>> {
+    auto bound_0(T x) { return map act($1), x; }
+    auto bound_1(T x) { return map act($1), x, True; }
+    auto bound_2(T x) { return map act($1), x, False; }
+    auto bound_3(T x) { return map $#, x; }
+    auto bound_4(T x) { return select x, True; }
+    auto bound_5(T x) { return select x, False; }
+    auto bound_6(T x) { return map {"k": $1}, x; }
+    auto bound_7(T x) { return map {"k": $1}, x, True; }
+    auto bound_8(T x) { return map {"k": $1}, x, False; }
+    auto bound_9(T x) { return foldl act($2), x; }
+    auto bound_10(T x) { return foldr act($2), x; }
+    auto bound_11(T x) { return map act($1), (map $1, x); }
+    auto bound_12(T x) { return map act($1), (select x, True); }
+    auto bound_13(T x) { return map act($1), (select x, False); }
+    auto bound_14(T x) { return select (map $1, x), True; }
+    auto bound_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    auto bound_16(T x) { return foldl act($2), (map $1, x); }
+    auto bound_17(T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto bound_18(T x) { return (1, (map $1, x), (select x, False)); }
+    auto bound_19(T x) { map act($1), x; return calls; }
+}
+sub run_bound1() {
+    auto v = (1, 2);
+    Bound1<list<int>> b();
+    show("bound list<int> map", auto sub (auto v) { return b.bound_0(v); }, v);
+    show("bound list<int> map if not", auto sub (auto v) { return b.bound_2(v); }, v);
+    show("bound list<int> map index", auto sub (auto v) { return b.bound_3(v); }, v);
+    show("bound list<int> select not", auto sub (auto v) { return b.bound_5(v); }, v);
+    show("bound list<int> hash map", auto sub (auto v) { return b.bound_6(v); }, v);
+    show("bound list<int> hash map if not", auto sub (auto v) { return b.bound_8(v); }, v);
+    show("bound list<int> foldl", auto sub (auto v) { return b.bound_9(v); }, v);
+    show("bound list<int> map of map", auto sub (auto v) { return b.bound_11(v); }, v);
+    show("bound list<int> map of select", auto sub (auto v) { return b.bound_12(v); }, v);
+    show("bound list<int> select of map", auto sub (auto v) { return b.bound_14(v); }, v);
+    show("bound list<int> hash map of map", auto sub (auto v) { return b.bound_15(v); }, v);
+    show("bound list<int> in a hash", auto sub (auto v) { return b.bound_17(v); }, v);
+    show("bound list<int> in a list", auto sub (auto v) { return b.bound_18(v); }, v);
+}
+class Bound2<T: object> {
+    auto bound_0(T x) { return map act($1), x; }
+    auto bound_1(T x) { return map act($1), x, True; }
+    auto bound_2(T x) { return map act($1), x, False; }
+    auto bound_3(T x) { return map $#, x; }
+    auto bound_4(T x) { return select x, True; }
+    auto bound_5(T x) { return select x, False; }
+    auto bound_6(T x) { return map {"k": $1}, x; }
+    auto bound_7(T x) { return map {"k": $1}, x, True; }
+    auto bound_8(T x) { return map {"k": $1}, x, False; }
+    auto bound_9(T x) { return foldl act($2), x; }
+    auto bound_10(T x) { return foldr act($2), x; }
+    auto bound_11(T x) { return map act($1), (map $1, x); }
+    auto bound_12(T x) { return map act($1), (select x, True); }
+    auto bound_13(T x) { return map act($1), (select x, False); }
+    auto bound_14(T x) { return select (map $1, x), True; }
+    auto bound_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    auto bound_16(T x) { return foldl act($2), (map $1, x); }
+    auto bound_17(T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto bound_18(T x) { return (1, (map $1, x), (select x, False)); }
+    auto bound_19(T x) { map act($1), x; return calls; }
+}
+sub run_bound2() {
+    auto v = new ItemIterator();
+    Bound2<ItemIterator> b();
+    show("bound object map if", auto sub (auto v) { return b.bound_1(v); }, v);
+    show("bound object select", auto sub (auto v) { return b.bound_4(v); }, v);
+    show("bound object hash map", auto sub (auto v) { return b.bound_6(v); }, v);
+    show("bound object hash map if", auto sub (auto v) { return b.bound_7(v); }, v);
+    show("bound object foldl", auto sub (auto v) { return b.bound_9(v); }, v);
+    show("bound object foldr", auto sub (auto v) { return b.bound_10(v); }, v);
+    show("bound object map of select", auto sub (auto v) { return b.bound_12(v); }, v);
+    show("bound object map of select not", auto sub (auto v) { return b.bound_13(v); }, v);
+    show("bound object hash map of map", auto sub (auto v) { return b.bound_15(v); }, v);
+    show("bound object fold of map", auto sub (auto v) { return b.bound_16(v); }, v);
+}
+class Bound3<T: ItemIterator> {
+    auto bound_0(T x) { return map act($1), x; }
+    auto bound_1(T x) { return map act($1), x, True; }
+    auto bound_2(T x) { return map act($1), x, False; }
+    auto bound_3(T x) { return map $#, x; }
+    auto bound_4(T x) { return select x, True; }
+    auto bound_5(T x) { return select x, False; }
+    auto bound_6(T x) { return map {"k": $1}, x; }
+    auto bound_7(T x) { return map {"k": $1}, x, True; }
+    auto bound_8(T x) { return map {"k": $1}, x, False; }
+    auto bound_9(T x) { return foldl act($2), x; }
+    auto bound_10(T x) { return foldr act($2), x; }
+    auto bound_11(T x) { return map act($1), (map $1, x); }
+    auto bound_12(T x) { return map act($1), (select x, True); }
+    auto bound_13(T x) { return map act($1), (select x, False); }
+    auto bound_14(T x) { return select (map $1, x), True; }
+    auto bound_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    auto bound_16(T x) { return foldl act($2), (map $1, x); }
+    auto bound_17(T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto bound_18(T x) { return (1, (map $1, x), (select x, False)); }
+    auto bound_19(T x) { map act($1), x; return calls; }
+}
+sub run_bound3() {
+    auto v = new ItemIterator();
+    Bound3<ItemIterator> b();
+    show("bound ItemIterator map if", auto sub (auto v) { return b.bound_1(v); }, v);
+    show("bound ItemIterator map if not", auto sub (auto v) { return b.bound_2(v); }, v);
+    show("bound ItemIterator select", auto sub (auto v) { return b.bound_4(v); }, v);
+    show("bound ItemIterator select not", auto sub (auto v) { return b.bound_5(v); }, v);
+    show("bound ItemIterator hash map if", auto sub (auto v) { return b.bound_7(v); }, v);
+    show("bound ItemIterator hash map if not", auto sub (auto v) { return b.bound_8(v); }, v);
+    show("bound ItemIterator foldr", auto sub (auto v) { return b.bound_10(v); }, v);
+    show("bound ItemIterator map of map", auto sub (auto v) { return b.bound_11(v); }, v);
+    show("bound ItemIterator map of select not", auto sub (auto v) { return b.bound_13(v); }, v);
+    show("bound ItemIterator select of map", auto sub (auto v) { return b.bound_14(v); }, v);
+    show("bound ItemIterator fold of map", auto sub (auto v) { return b.bound_16(v); }, v);
+}
+class Bound4<T: Item> {
+    auto bound_0(T x) { return map act($1), x; }
+    auto bound_1(T x) { return map act($1), x, True; }
+    auto bound_2(T x) { return map act($1), x, False; }
+    auto bound_3(T x) { return map $#, x; }
+    auto bound_4(T x) { return select x, True; }
+    auto bound_5(T x) { return select x, False; }
+    auto bound_6(T x) { return map {"k": $1}, x; }
+    auto bound_7(T x) { return map {"k": $1}, x, True; }
+    auto bound_8(T x) { return map {"k": $1}, x, False; }
+    auto bound_9(T x) { return foldl act($2), x; }
+    auto bound_10(T x) { return foldr act($2), x; }
+    auto bound_11(T x) { return map act($1), (map $1, x); }
+    auto bound_12(T x) { return map act($1), (select x, True); }
+    auto bound_13(T x) { return map act($1), (select x, False); }
+    auto bound_14(T x) { return select (map $1, x), True; }
+    auto bound_15(T x) { return map {"k": $1}, (map $1, x), False; }
+    auto bound_16(T x) { return foldl act($2), (map $1, x); }
+    auto bound_17(T x) { return {"r": (map $1, x), "h": (map {"k": $1}, x, False)}; }
+    auto bound_18(T x) { return (1, (map $1, x), (select x, False)); }
+    auto bound_19(T x) { map act($1), x; return calls; }
+}
+sub run_bound4() {
+    auto v = new ItemIterator();
+    Bound4<ItemIterator> b();
+    show("bound Item map if not", auto sub (auto v) { return b.bound_2(v); }, v);
+    show("bound Item select not", auto sub (auto v) { return b.bound_5(v); }, v);
+    show("bound Item hash map", auto sub (auto v) { return b.bound_6(v); }, v);
+    show("bound Item hash map if not", auto sub (auto v) { return b.bound_8(v); }, v);
+    show("bound Item foldl", auto sub (auto v) { return b.bound_9(v); }, v);
+    show("bound Item map of map", auto sub (auto v) { return b.bound_11(v); }, v);
+    show("bound Item map of select", auto sub (auto v) { return b.bound_12(v); }, v);
+    show("bound Item select of map", auto sub (auto v) { return b.bound_14(v); }, v);
+    show("bound Item hash map of map", auto sub (auto v) { return b.bound_15(v); }, v);
+}
+sub run_none() {
+    Box<int> b();
+    show("none optional map", auto sub (auto v) { return b.optional_0(NOTHING); }, 0);
+    show("none optional map if", auto sub (auto v) { return b.optional_1(NOTHING); }, 0);
+    show("none optional map if not", auto sub (auto v) { return b.optional_2(NOTHING); }, 0);
+    show("none optional map index", auto sub (auto v) { return b.optional_3(NOTHING); }, 0);
+    show("none optional select", auto sub (auto v) { return b.optional_4(NOTHING); }, 0);
+    show("none optional select not", auto sub (auto v) { return b.optional_5(NOTHING); }, 0);
+    show("none optional hash map", auto sub (auto v) { return b.optional_6(NOTHING); }, 0);
+    show("none optional hash map if", auto sub (auto v) { return b.optional_7(NOTHING); }, 0);
+    show("none optional hash map if not", auto sub (auto v) { return b.optional_8(NOTHING); }, 0);
+    show("none optional foldl", auto sub (auto v) { return b.optional_9(NOTHING); }, 0);
+    show("none optional foldr", auto sub (auto v) { return b.optional_10(NOTHING); }, 0);
+    show("none optional map of map", auto sub (auto v) { return b.optional_11(NOTHING); }, 0);
+    show("none optional map of select", auto sub (auto v) { return b.optional_12(NOTHING); }, 0);
+    show("none optional map of select not", auto sub (auto v) { return b.optional_13(NOTHING); }, 0);
+    show("none optional select of map", auto sub (auto v) { return b.optional_14(NOTHING); }, 0);
+    show("none optional hash map of map", auto sub (auto v) { return b.optional_15(NOTHING); }, 0);
+    show("none optional fold of map", auto sub (auto v) { return b.optional_16(NOTHING); }, 0);
+    show("none optional in a hash", auto sub (auto v) { return b.optional_17(NOTHING); }, 0);
+    show("none optional in a list", auto sub (auto v) { return b.optional_18(NOTHING); }, 0);
+    show("none optional not used", auto sub (auto v) { return b.optional_19(NOTHING); }, 0);
+}
+run_int();
+run_string();
+run_list_int_();
+run_Item();
+run_ItemIterator();
+run_bound0();
+run_bound1();
+run_bound2();
+run_bound3();
+run_bound4();
+run_none();
+';
+
+        const Expected = 'int parameter map: 5, 1 calls
+int parameter map if: 5, 1 calls
+int parameter map if not: null, 0 calls
+int parameter map index: 0, 0 calls
+int parameter select: 5, 0 calls
+int parameter select not: null, 0 calls
+int parameter hash map: {k=5}, 0 calls
+int parameter hash map if: {k=5}, 0 calls
+int parameter hash map if not: null, 0 calls
+int parameter foldl: 5, 0 calls
+int parameter foldr: 5, 0 calls
+int parameter map of map: 5, 1 calls
+int parameter map of select: 5, 1 calls
+int parameter map of select not: null, 0 calls
+int parameter select of map: 5, 0 calls
+int parameter hash map of map: null, 0 calls
+int parameter fold of map: 5, 0 calls
+int parameter in a hash: {r=5 h=null}, 0 calls
+int parameter in a list: [1 5 null], 0 calls
+int parameter not used: 1, 1 calls
+int optional map: 5, 1 calls
+int optional map if: 5, 1 calls
+int optional map if not: null, 0 calls
+int optional map index: 0, 0 calls
+int optional select: 5, 0 calls
+int optional select not: null, 0 calls
+int optional hash map: {k=5}, 0 calls
+int optional hash map if: {k=5}, 0 calls
+int optional hash map if not: null, 0 calls
+int optional foldl: 5, 0 calls
+int optional foldr: 5, 0 calls
+int optional map of map: 5, 1 calls
+int optional map of select: 5, 1 calls
+int optional map of select not: null, 0 calls
+int optional select of map: 5, 0 calls
+int optional hash map of map: null, 0 calls
+int optional fold of map: 5, 0 calls
+int optional in a hash: {r=5 h=null}, 0 calls
+int optional in a list: [1 5 null], 0 calls
+int optional not used: 1, 1 calls
+int member map: 5, 1 calls
+int member map index: 0, 0 calls
+int member hash map: {k=5}, 0 calls
+int member foldl: 5, 0 calls
+int member map of select: 5, 1 calls
+int member hash map of map: null, 0 calls
+int member in a list: [1 5 null], 0 calls
+int local map if not: null, 0 calls
+int local select not: null, 0 calls
+int local hash map if not: null, 0 calls
+int local map of map: 5, 1 calls
+int local select of map: 5, 0 calls
+int local in a hash: {r=5 h=null}, 0 calls
+int list map if: [5 5], 2 calls
+int list select: [5 5], 0 calls
+int list hash map if: {k=5}, 0 calls
+int list foldr: 5, 1 calls
+int list map of select not: [], 0 calls
+int list fold of map: 5, 1 calls
+int list not used: 2, 2 calls
+int element map if: 5, 1 calls
+int element select: 5, 0 calls
+int element hash map if: {k=5}, 0 calls
+int element foldr: 5, 0 calls
+int element map of select not: null, 0 calls
+int element fold of map: 5, 0 calls
+int element not used: 1, 1 calls
+int value map if not: null, 0 calls
+int value select not: null, 0 calls
+int value hash map if not: null, 0 calls
+int value map of map: 5, 1 calls
+int value select of map: 5, 0 calls
+int value in a hash: {r=5 h=null}, 0 calls
+int closure map if: 5, 1 calls
+int closure select: 5, 0 calls
+int closure hash map if: {k=5}, 0 calls
+int closure foldr: 5, 0 calls
+int closure map of select not: null, 0 calls
+int closure fold of map: 5, 0 calls
+int closure not used: 1, 1 calls
+int static map: 5, 1 calls
+int static map index: 0, 0 calls
+int static hash map: {k=5}, 0 calls
+int static foldl: 5, 0 calls
+int static map of select: 5, 1 calls
+int static hash map of map: null, 0 calls
+int static in a list: [1 5 null], 0 calls
+int function map: 5, 1 calls
+int hashdecl map: 5, 1 calls
+int wildcard map: 5, 1 calls
+int function map index: 0, 0 calls
+int hashdecl map index: 0, 0 calls
+int wildcard map index: 0, 0 calls
+int function hash map: {k=5}, 0 calls
+int hashdecl hash map: {k=5}, 0 calls
+int wildcard hash map: {k=5}, 0 calls
+int function foldl: 5, 0 calls
+int hashdecl foldl: 5, 0 calls
+int wildcard foldl: 5, 0 calls
+int function map of select: 5, 1 calls
+int hashdecl map of select: 5, 1 calls
+int wildcard map of select: 5, 1 calls
+int function hash map of map: null, 0 calls
+int hashdecl hash map of map: null, 0 calls
+int wildcard hash map of map: null, 0 calls
+int function in a list: [1 5 null], 0 calls
+int hashdecl in a list: [1 5 null], 0 calls
+int wildcard in a list: [1 5 null], 0 calls
+string parameter map: "a string of more than six bytes", 1 calls
+string parameter map index: 0, 0 calls
+string parameter hash map: {k="a string of more than six bytes"}, 0 calls
+string parameter foldl: "a string of more than six bytes", 0 calls
+string parameter map of select: "a string of more than six bytes", 1 calls
+string parameter hash map of map: null, 0 calls
+string parameter in a list: [1 "a string of more than six bytes" null], 0 calls
+string optional map if not: null, 0 calls
+string optional select not: null, 0 calls
+string optional hash map if not: null, 0 calls
+string optional map of map: "a string of more than six bytes", 1 calls
+string optional select of map: "a string of more than six bytes", 0 calls
+string optional in a hash: {r="a string of more than six bytes" h=null}, 0 calls
+string member map: "a string of more than six bytes", 1 calls
+string member map index: 0, 0 calls
+string member hash map: {k="a string of more than six bytes"}, 0 calls
+string member foldl: "a string of more than six bytes", 0 calls
+string member map of select: "a string of more than six bytes", 1 calls
+string member hash map of map: null, 0 calls
+string member in a list: [1 "a string of more than six bytes" null], 0 calls
+string local map if not: null, 0 calls
+string local select not: null, 0 calls
+string local hash map if not: null, 0 calls
+string local map of map: "a string of more than six bytes", 1 calls
+string local select of map: "a string of more than six bytes", 0 calls
+string local in a hash: {r="a string of more than six bytes" h=null}, 0 calls
+string list map if: ["a string of more than six bytes" "a string of more than six bytes"], 2 calls
+string list select: ["a string of more than six bytes" "a string of more than six bytes"], 0 calls
+string list hash map if: {k="a string of more than six bytes"}, 0 calls
+string list foldr: "a string of more than six bytes", 1 calls
+string list map of select not: [], 0 calls
+string list fold of map: "a string of more than six bytes", 1 calls
+string list not used: 2, 2 calls
+string element map if: "a string of more than six bytes", 1 calls
+string element select: "a string of more than six bytes", 0 calls
+string element hash map if: {k="a string of more than six bytes"}, 0 calls
+string element foldr: "a string of more than six bytes", 0 calls
+string element map of select not: null, 0 calls
+string element fold of map: "a string of more than six bytes", 0 calls
+string element not used: 1, 1 calls
+string value map if not: null, 0 calls
+string value select not: null, 0 calls
+string value hash map if not: null, 0 calls
+string value map of map: "a string of more than six bytes", 1 calls
+string value select of map: "a string of more than six bytes", 0 calls
+string value in a hash: {r="a string of more than six bytes" h=null}, 0 calls
+string closure map if: "a string of more than six bytes", 1 calls
+string closure select: "a string of more than six bytes", 0 calls
+string closure hash map if: {k="a string of more than six bytes"}, 0 calls
+string closure foldr: "a string of more than six bytes", 0 calls
+string closure map of select not: null, 0 calls
+string closure fold of map: "a string of more than six bytes", 0 calls
+string closure not used: 1, 1 calls
+string static map: "a string of more than six bytes", 1 calls
+string static map index: 0, 0 calls
+string static hash map: {k="a string of more than six bytes"}, 0 calls
+string static foldl: "a string of more than six bytes", 0 calls
+string static map of select: "a string of more than six bytes", 1 calls
+string static hash map of map: null, 0 calls
+string static in a list: [1 "a string of more than six bytes" null], 0 calls
+string function map: "a string of more than six bytes", 1 calls
+string hashdecl map: "a string of more than six bytes", 1 calls
+string wildcard map: "a string of more than six bytes", 1 calls
+string function map index: 0, 0 calls
+string hashdecl map index: 0, 0 calls
+string wildcard map index: 0, 0 calls
+string function hash map: {k="a string of more than six bytes"}, 0 calls
+string hashdecl hash map: {k="a string of more than six bytes"}, 0 calls
+string wildcard hash map: {k="a string of more than six bytes"}, 0 calls
+string function foldl: "a string of more than six bytes", 0 calls
+string hashdecl foldl: "a string of more than six bytes", 0 calls
+string wildcard foldl: "a string of more than six bytes", 0 calls
+string function map of select: "a string of more than six bytes", 1 calls
+string hashdecl map of select: "a string of more than six bytes", 1 calls
+string wildcard map of select: "a string of more than six bytes", 1 calls
+string function hash map of map: null, 0 calls
+string hashdecl hash map of map: null, 0 calls
+string wildcard hash map of map: null, 0 calls
+string function in a list: [1 "a string of more than six bytes" null], 0 calls
+string hashdecl in a list: [1 "a string of more than six bytes" null], 0 calls
+string wildcard in a list: [1 "a string of more than six bytes" null], 0 calls
+list<int> parameter map: [1 2], 2 calls
+list<int> parameter map if: [1 2], 2 calls
+list<int> parameter map if not: [], 0 calls
+list<int> parameter map index: [0 1], 0 calls
+list<int> parameter select: [1 2], 0 calls
+list<int> parameter select not: [], 0 calls
+list<int> parameter hash map: {k=2}, 0 calls
+list<int> parameter hash map if: {k=2}, 0 calls
+list<int> parameter hash map if not: {}, 0 calls
+list<int> parameter foldl: 2, 1 calls
+list<int> parameter foldr: 1, 1 calls
+list<int> parameter map of map: [1 2], 2 calls
+list<int> parameter map of select: [1 2], 2 calls
+list<int> parameter map of select not: [], 0 calls
+list<int> parameter select of map: [1 2], 0 calls
+list<int> parameter hash map of map: {}, 0 calls
+list<int> parameter fold of map: 2, 1 calls
+list<int> parameter in a hash: {r=[1 2] h={}}, 0 calls
+list<int> parameter in a list: [1 [1 2] []], 0 calls
+list<int> parameter not used: 2, 2 calls
+list<int> optional map: [1 2], 2 calls
+list<int> optional map if: [1 2], 2 calls
+list<int> optional map if not: [], 0 calls
+list<int> optional map index: [0 1], 0 calls
+list<int> optional select: [1 2], 0 calls
+list<int> optional select not: [], 0 calls
+list<int> optional hash map: {k=2}, 0 calls
+list<int> optional hash map if: {k=2}, 0 calls
+list<int> optional hash map if not: {}, 0 calls
+list<int> optional foldl: 2, 1 calls
+list<int> optional foldr: 1, 1 calls
+list<int> optional map of map: [1 2], 2 calls
+list<int> optional map of select: [1 2], 2 calls
+list<int> optional map of select not: [], 0 calls
+list<int> optional select of map: [1 2], 0 calls
+list<int> optional hash map of map: {}, 0 calls
+list<int> optional fold of map: 2, 1 calls
+list<int> optional in a hash: {r=[1 2] h={}}, 0 calls
+list<int> optional in a list: [1 [1 2] []], 0 calls
+list<int> optional not used: 2, 2 calls
+list<int> member map: [1 2], 2 calls
+list<int> member map index: [0 1], 0 calls
+list<int> member hash map: {k=2}, 0 calls
+list<int> member foldl: 2, 1 calls
+list<int> member map of select: [1 2], 2 calls
+list<int> member hash map of map: {}, 0 calls
+list<int> member in a list: [1 [1 2] []], 0 calls
+list<int> local map if not: [], 0 calls
+list<int> local select not: [], 0 calls
+list<int> local hash map if not: {}, 0 calls
+list<int> local map of map: [1 2], 2 calls
+list<int> local select of map: [1 2], 0 calls
+list<int> local in a hash: {r=[1 2] h={}}, 0 calls
+list<int> list map if: [[1 2] [1 2]], 2 calls
+list<int> list select: [[1 2] [1 2]], 0 calls
+list<int> list hash map if: {k=[1 2]}, 0 calls
+list<int> list foldr: [1 2], 1 calls
+list<int> list map of select not: [], 0 calls
+list<int> list fold of map: [1 2], 1 calls
+list<int> list not used: 2, 2 calls
+list<int> element map if: [1 2], 2 calls
+list<int> element select: [1 2], 0 calls
+list<int> element hash map if: {k=2}, 0 calls
+list<int> element foldr: 1, 1 calls
+list<int> element map of select not: [], 0 calls
+list<int> element fold of map: 2, 1 calls
+list<int> element not used: 2, 2 calls
+list<int> value map if not: [], 0 calls
+list<int> value select not: [], 0 calls
+list<int> value hash map if not: {}, 0 calls
+list<int> value map of map: [1 2], 2 calls
+list<int> value select of map: [1 2], 0 calls
+list<int> value in a hash: {r=[1 2] h={}}, 0 calls
+list<int> closure map if: [1 2], 2 calls
+list<int> closure select: [1 2], 0 calls
+list<int> closure hash map if: {k=2}, 0 calls
+list<int> closure foldr: 1, 1 calls
+list<int> closure map of select not: [], 0 calls
+list<int> closure fold of map: 2, 1 calls
+list<int> closure not used: 2, 2 calls
+list<int> static map: [1 2], 2 calls
+list<int> static map index: [0 1], 0 calls
+list<int> static hash map: {k=2}, 0 calls
+list<int> static foldl: 2, 1 calls
+list<int> static map of select: [1 2], 2 calls
+list<int> static hash map of map: {}, 0 calls
+list<int> static in a list: [1 [1 2] []], 0 calls
+list<int> function map: [1 2], 2 calls
+list<int> hashdecl map: [1 2], 2 calls
+list<int> wildcard map: [1 2], 2 calls
+list<int> function map index: [0 1], 0 calls
+list<int> hashdecl map index: [0 1], 0 calls
+list<int> wildcard map index: [0 1], 0 calls
+list<int> function hash map: {k=2}, 0 calls
+list<int> hashdecl hash map: {k=2}, 0 calls
+list<int> wildcard hash map: {k=2}, 0 calls
+list<int> function foldl: 2, 1 calls
+list<int> hashdecl foldl: 2, 1 calls
+list<int> wildcard foldl: 2, 1 calls
+list<int> function map of select: [1 2], 2 calls
+list<int> hashdecl map of select: [1 2], 2 calls
+list<int> wildcard map of select: [1 2], 2 calls
+list<int> function hash map of map: {}, 0 calls
+list<int> hashdecl hash map of map: {}, 0 calls
+list<int> wildcard hash map of map: {}, 0 calls
+list<int> function in a list: [1 [1 2] []], 0 calls
+list<int> hashdecl in a list: [1 [1 2] []], 0 calls
+list<int> wildcard in a list: [1 [1 2] []], 0 calls
+Item parameter map if: <Item>, 1 calls
+Item parameter select: <Item>, 0 calls
+Item parameter hash map if: {k=<Item>}, 0 calls
+Item parameter foldr: <Item>, 0 calls
+Item parameter map of select not: null, 0 calls
+Item parameter fold of map: <Item>, 0 calls
+Item parameter not used: 1, 1 calls
+Item optional map: <Item>, 1 calls
+Item optional map index: 0, 0 calls
+Item optional hash map: {k=<Item>}, 0 calls
+Item optional foldl: <Item>, 0 calls
+Item optional map of select: <Item>, 1 calls
+Item optional hash map of map: null, 0 calls
+Item optional in a list: [1 <Item> null], 0 calls
+Item member map if: <Item>, 1 calls
+Item member select: <Item>, 0 calls
+Item member hash map if: {k=<Item>}, 0 calls
+Item member foldr: <Item>, 0 calls
+Item member map of select not: null, 0 calls
+Item member fold of map: <Item>, 0 calls
+Item member not used: 1, 1 calls
+Item local map: <Item>, 1 calls
+Item local map index: 0, 0 calls
+Item local hash map: {k=<Item>}, 0 calls
+Item local foldl: <Item>, 0 calls
+Item local map of select: <Item>, 1 calls
+Item local hash map of map: null, 0 calls
+Item local in a list: [1 <Item> null], 0 calls
+Item list map if not: [], 0 calls
+Item list select not: [], 0 calls
+Item list hash map if not: {}, 0 calls
+Item list map of map: [<Item> <Item>], 2 calls
+Item list select of map: [<Item> <Item>], 0 calls
+Item list in a hash: {r=[<Item> <Item>] h={}}, 0 calls
+Item element map if not: null, 0 calls
+Item element select not: null, 0 calls
+Item element hash map if not: null, 0 calls
+Item element map of map: <Item>, 1 calls
+Item element select of map: <Item>, 0 calls
+Item element in a hash: {r=<Item> h=null}, 0 calls
+Item value map: <Item>, 1 calls
+Item value map index: 0, 0 calls
+Item value hash map: {k=<Item>}, 0 calls
+Item value foldl: <Item>, 0 calls
+Item value map of select: <Item>, 1 calls
+Item value hash map of map: null, 0 calls
+Item value in a list: [1 <Item> null], 0 calls
+Item closure map if not: null, 0 calls
+Item closure select not: null, 0 calls
+Item closure hash map if not: null, 0 calls
+Item closure map of map: <Item>, 1 calls
+Item closure select of map: <Item>, 0 calls
+Item closure in a hash: {r=<Item> h=null}, 0 calls
+Item static map if: <Item>, 1 calls
+Item static select: <Item>, 0 calls
+Item static hash map if: {k=<Item>}, 0 calls
+Item static foldr: <Item>, 0 calls
+Item static map of select not: null, 0 calls
+Item static fold of map: <Item>, 0 calls
+Item static not used: 1, 1 calls
+Item function map if: <Item>, 1 calls
+Item hashdecl map if: <Item>, 1 calls
+Item wildcard map if: <Item>, 1 calls
+Item function select: <Item>, 0 calls
+Item hashdecl select: <Item>, 0 calls
+Item wildcard select: <Item>, 0 calls
+Item function hash map if: {k=<Item>}, 0 calls
+Item hashdecl hash map if: {k=<Item>}, 0 calls
+Item wildcard hash map if: {k=<Item>}, 0 calls
+Item function foldr: <Item>, 0 calls
+Item hashdecl foldr: <Item>, 0 calls
+Item wildcard foldr: <Item>, 0 calls
+Item function map of select not: null, 0 calls
+Item hashdecl map of select not: null, 0 calls
+Item wildcard map of select not: null, 0 calls
+Item function fold of map: <Item>, 0 calls
+Item hashdecl fold of map: <Item>, 0 calls
+Item wildcard fold of map: <Item>, 0 calls
+Item function not used: 1, 1 calls
+Item hashdecl not used: 1, 1 calls
+Item wildcard not used: 1, 1 calls
+ItemIterator parameter map: ["value 1" "value 2"], 2 calls
+ItemIterator parameter map index: [0 1], 0 calls
+ItemIterator parameter hash map: {k="value 2"}, 0 calls
+ItemIterator parameter foldl: "value 2", 1 calls
+ItemIterator parameter map of select: ["value 1" "value 2"], 2 calls
+ItemIterator parameter hash map of map: {}, 0 calls
+ItemIterator parameter in a list: [1 ["value 1" "value 2"] []], 0 calls
+ItemIterator optional map if not: [], 0 calls
+ItemIterator optional select not: [], 0 calls
+ItemIterator optional hash map if not: {}, 0 calls
+ItemIterator optional map of map: ["value 1" "value 2"], 2 calls
+ItemIterator optional select of map: ["value 1" "value 2"], 0 calls
+ItemIterator optional in a hash: {r=["value 1" "value 2"] h={}}, 0 calls
+ItemIterator member map: ["value 1" "value 2"], 2 calls
+ItemIterator member map index: [0 1], 0 calls
+ItemIterator member hash map: {k="value 2"}, 0 calls
+ItemIterator member foldl: "value 2", 1 calls
+ItemIterator member map of select: ["value 1" "value 2"], 2 calls
+ItemIterator member hash map of map: {}, 0 calls
+ItemIterator member in a list: [1 ["value 1" "value 2"] []], 0 calls
+ItemIterator local map if not: [], 0 calls
+ItemIterator local select not: [], 0 calls
+ItemIterator local hash map if not: {}, 0 calls
+ItemIterator local map of map: ["value 1" "value 2"], 2 calls
+ItemIterator local select of map: ["value 1" "value 2"], 0 calls
+ItemIterator local in a hash: {r=["value 1" "value 2"] h={}}, 0 calls
+ItemIterator list map if: [<ItemIterator> <ItemIterator>], 2 calls
+ItemIterator list select: [<ItemIterator> <ItemIterator>], 0 calls
+ItemIterator list hash map if: {k=<ItemIterator>}, 0 calls
+ItemIterator list foldr: <ItemIterator>, 1 calls
+ItemIterator list map of select not: [], 0 calls
+ItemIterator list fold of map: <ItemIterator>, 1 calls
+ItemIterator list not used: 2, 2 calls
+ItemIterator value map if not: [], 0 calls
+ItemIterator value select not: [], 0 calls
+ItemIterator value hash map if not: {}, 0 calls
+ItemIterator value map of map: ["value 1" "value 2"], 2 calls
+ItemIterator value select of map: ["value 1" "value 2"], 0 calls
+ItemIterator value in a hash: {r=["value 1" "value 2"] h={}}, 0 calls
+ItemIterator closure map if: ["value 1" "value 2"], 2 calls
+ItemIterator closure select: ["value 1" "value 2"], 0 calls
+ItemIterator closure hash map if: {k="value 2"}, 0 calls
+ItemIterator closure foldr: <ItemIterator>, 0 calls
+ItemIterator closure map of select not: [], 0 calls
+ItemIterator closure fold of map: "value 2", 1 calls
+ItemIterator closure not used: 2, 2 calls
+ItemIterator static map: ["value 1" "value 2"], 2 calls
+ItemIterator static map index: [0 1], 0 calls
+ItemIterator static hash map: {k="value 2"}, 0 calls
+ItemIterator static foldl: "value 2", 1 calls
+ItemIterator static map of select: ["value 1" "value 2"], 2 calls
+ItemIterator static hash map of map: {}, 0 calls
+ItemIterator static in a list: [1 ["value 1" "value 2"] []], 0 calls
+ItemIterator function map: ["value 1" "value 2"], 2 calls
+ItemIterator hashdecl map: ["value 1" "value 2"], 2 calls
+ItemIterator wildcard map: ["value 1" "value 2"], 2 calls
+ItemIterator function map index: [0 1], 0 calls
+ItemIterator hashdecl map index: [0 1], 0 calls
+ItemIterator wildcard map index: [0 1], 0 calls
+ItemIterator function hash map: {k="value 2"}, 0 calls
+ItemIterator hashdecl hash map: {k="value 2"}, 0 calls
+ItemIterator wildcard hash map: {k="value 2"}, 0 calls
+ItemIterator function foldl: "value 2", 1 calls
+ItemIterator hashdecl foldl: "value 2", 1 calls
+ItemIterator wildcard foldl: "value 2", 1 calls
+ItemIterator function map of select: ["value 1" "value 2"], 2 calls
+ItemIterator hashdecl map of select: ["value 1" "value 2"], 2 calls
+ItemIterator wildcard map of select: ["value 1" "value 2"], 2 calls
+ItemIterator function hash map of map: {}, 0 calls
+ItemIterator hashdecl hash map of map: {}, 0 calls
+ItemIterator wildcard hash map of map: {}, 0 calls
+ItemIterator function in a list: [1 ["value 1" "value 2"] []], 0 calls
+ItemIterator hashdecl in a list: [1 ["value 1" "value 2"] []], 0 calls
+ItemIterator wildcard in a list: [1 ["value 1" "value 2"] []], 0 calls
+bound int map if: 5, 1 calls
+bound int map if not: null, 0 calls
+bound int select: 5, 0 calls
+bound int select not: null, 0 calls
+bound int hash map if: {k=5}, 0 calls
+bound int hash map if not: null, 0 calls
+bound int foldr: 5, 0 calls
+bound int map of map: 5, 1 calls
+bound int map of select not: null, 0 calls
+bound int select of map: 5, 0 calls
+bound int fold of map: 5, 0 calls
+bound int in a hash: {r=5 h=null}, 0 calls
+bound int not used: 1, 1 calls
+bound list<int> map: [1 2], 2 calls
+bound list<int> map if not: [], 0 calls
+bound list<int> map index: [0 1], 0 calls
+bound list<int> select not: [], 0 calls
+bound list<int> hash map: {k=2}, 0 calls
+bound list<int> hash map if not: {}, 0 calls
+bound list<int> foldl: 2, 1 calls
+bound list<int> map of map: [1 2], 2 calls
+bound list<int> map of select: [1 2], 2 calls
+bound list<int> select of map: [1 2], 0 calls
+bound list<int> hash map of map: {}, 0 calls
+bound list<int> in a hash: {r=[1 2] h={}}, 0 calls
+bound list<int> in a list: [1 [1 2] []], 0 calls
+bound object map if: ["value 1" "value 2"], 2 calls
+bound object select: ["value 1" "value 2"], 0 calls
+bound object hash map: {k="value 2"}, 0 calls
+bound object hash map if: {k="value 2"}, 0 calls
+bound object foldl: "value 2", 1 calls
+bound object foldr: <ItemIterator>, 0 calls
+bound object map of select: ["value 1" "value 2"], 2 calls
+bound object map of select not: [], 0 calls
+bound object hash map of map: {}, 0 calls
+bound object fold of map: "value 2", 1 calls
+bound ItemIterator map if: ["value 1" "value 2"], 2 calls
+bound ItemIterator map if not: [], 0 calls
+bound ItemIterator select: ["value 1" "value 2"], 0 calls
+bound ItemIterator select not: [], 0 calls
+bound ItemIterator hash map if: {k="value 2"}, 0 calls
+bound ItemIterator hash map if not: {}, 0 calls
+bound ItemIterator foldr: <ItemIterator>, 0 calls
+bound ItemIterator map of map: ["value 1" "value 2"], 2 calls
+bound ItemIterator map of select not: [], 0 calls
+bound ItemIterator select of map: ["value 1" "value 2"], 0 calls
+bound ItemIterator fold of map: "value 2", 1 calls
+bound Item map if not: [], 0 calls
+bound Item select not: [], 0 calls
+bound Item hash map: {k="value 2"}, 0 calls
+bound Item hash map if not: {}, 0 calls
+bound Item foldl: "value 2", 1 calls
+bound Item map of map: ["value 1" "value 2"], 2 calls
+bound Item map of select: ["value 1" "value 2"], 2 calls
+bound Item select of map: ["value 1" "value 2"], 0 calls
+bound Item hash map of map: {}, 0 calls
+none optional map: null, 0 calls
+none optional map if: null, 0 calls
+none optional map if not: null, 0 calls
+none optional map index: null, 0 calls
+none optional select: null, 0 calls
+none optional select not: null, 0 calls
+none optional hash map: null, 0 calls
+none optional hash map if: null, 0 calls
+none optional hash map if not: null, 0 calls
+none optional foldl: null, 0 calls
+none optional foldr: null, 0 calls
+none optional map of map: null, 0 calls
+none optional map of select: null, 0 calls
+none optional map of select not: null, 0 calls
+none optional select of map: null, 0 calls
+none optional hash map of map: null, 0 calls
+none optional fold of map: null, 0 calls
+none optional in a hash: {r=null h=null}, 0 calls
+none optional in a list: [1 null null], 0 calls
+none optional not used: 0, 0 calls
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-generic-sources-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("MapGenericSourcesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/map-generic-sources.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-generic-sources-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

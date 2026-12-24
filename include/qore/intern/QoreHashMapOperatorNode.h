@@ -93,10 +93,12 @@ public:
         QoreParseContext::expected_type_info) — applied only when
         expTypeInfo2 is auto/untyped so caller-supplied hash targets
         can narrow through maps whose body inference degrades through
-        auto-typed iterators. */
+        auto-typed iterators.
+        @param can_drop true if the operator can give no value for a source with a value (a condition that a single
+        value does not meet, qore#9870) */
     DLLLOCAL static const QoreTypeInfo* setReturnTypeInfo(const QoreTypeInfo*& returnTypeInfo,
             const QoreTypeInfo* expTypeInfo2, const QoreTypeInfo* iteratorTypeInfo,
-            const QoreTypeInfo* expectedTypeInfo = nullptr);
+            const QoreTypeInfo* expectedTypeInfo = nullptr, bool can_drop = false);
 
     DLLLOCAL virtual bool hasEffectAsRoot() const {
         return true;

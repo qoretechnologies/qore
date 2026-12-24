@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class HashMapConditionReleaseTest
+
+#! qore#9870: the result of a hash map with a condition is released as soon as the AST interpreter releases it
+/** The script uses the result as an argument, as the source of another operator and in a loop, with values whose
+    destructors print, or unlock a mutex that the next call locks.
+*/
+class HashMapConditionReleaseTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Item {
+    destructor() { print("released, "); }
+}
+our Mutex m();
+auto sub f(auto v) { print("f, "); return 1; }
+auto sub g() { print("g, "); return 1; }
+auto sub change(hash<auto> h) { remove h.k; print("changed, "); return 1; }
+auto sub lock() { m.lock(); m.unlock(); print("locked, "); return 1; }
+sub use(auto v) { m.lock(); on_exit m.unlock(); printf("%y, ", v); }
+
+sub argument(auto x) { int rv = f(map {"k": new Item()}, x, True) + g(); }
+sub argument_met(auto x) { int rv = f(map {"k": new Item()}, x, $1 > 1) + g(); }
+sub argument_int(int x) { int rv = f(map {"k": new Item()}, x, $1 > 1) + g(); }
+sub changed(auto x) { int rv = change(map {"k": new Item()}, x, $1 > 1) + g(); }
+sub held_lock(auto x) { int rv = f(map {"k": new AutoLock(m)}, x, True) + lock(); }
+sub size(auto x) { int rv = (map {"k": new Item()}, x, True).size() + g(); }
+sub list_source(list<auto> x) { int rv = f(map {"k": new Item()}, x, True) + g(); }
+sub over_keys(auto x) { foreach auto e in (keys (map {"k": new Item()}, x, True)) { print("body, "); } }
+sub source_of_a_map(auto x) { use(map 1, (map {"k": new AutoLock(m)}, x, True)); }
+sub not_met(auto x) { int rv = f(map {"k": new Item()}, x, $1 > 100) + g(); }
+sub assigned(auto x) { auto h = map {"k": new Item()}, x, True; print("assigned, "); remove h; g(); }
+sub in_a_loop(auto x) { for (int i = 0; i < 2; ++i) { f(map {"k": new Item()}, x, True); g(); } }
+
+hash<string, code> all = {
+    "argument": \argument(),
+    "argument_met": \argument_met(),
+    "argument_int": \argument_int(),
+    "changed": \changed(),
+    "held_lock": \held_lock(),
+    "size": \size(),
+    "list_source": \list_source(),
+    "over_keys": \over_keys(),
+    "source_of_a_map": \source_of_a_map(),
+    "not_met": \not_met(),
+    "assigned": \assigned(),
+    "in_a_loop": \in_a_loop(),
+};
+foreach hash<auto> i in (all.pairIterator()) {
+    foreach auto x in ((5, (5, 6))) {
+        if (i.key == "argument_int" && x.typeCode() == NT_LIST || i.key == "list_source" && x.typeCode() != NT_LIST) {
+            continue;
+        }
+        code c = i.value;
+        for (int j = 0; j < 2; ++j) {
+            printf("%s %y: ", i.key, x);
+            try {
+                c(x);
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s, ", ex.err);
+            }
+            print("end\n");
+        }
+    }
+}
+';
+
+        const Expected = 'argument 5: f, released, g, end
+argument 5: f, released, g, end
+argument [5, 6]: released, f, released, g, end
+argument [5, 6]: released, f, released, g, end
+argument_met 5: f, released, g, end
+argument_met 5: f, released, g, end
+argument_met [5, 6]: released, f, released, g, end
+argument_met [5, 6]: released, f, released, g, end
+argument_int 5: f, released, g, end
+argument_int 5: f, released, g, end
+changed 5: released, changed, g, end
+changed 5: released, changed, g, end
+changed [5, 6]: released, released, changed, g, end
+changed [5, 6]: released, released, changed, g, end
+held_lock 5: f, locked, end
+held_lock 5: f, locked, end
+held_lock [5, 6]: LOCK-ERROR, end
+held_lock [5, 6]: LOCK-ERROR, end
+size 5: g, released, end
+size 5: g, released, end
+size [5, 6]: released, g, released, end
+size [5, 6]: released, g, released, end
+list_source [5, 6]: released, f, released, g, end
+list_source [5, 6]: released, f, released, g, end
+over_keys 5: body, released, end
+over_keys 5: body, released, end
+over_keys [5, 6]: released, body, released, end
+over_keys [5, 6]: released, body, released, end
+source_of_a_map 5: 1, end
+source_of_a_map 5: 1, end
+source_of_a_map [5, 6]: LOCK-ERROR, end
+source_of_a_map [5, 6]: LOCK-ERROR, end
+not_met 5: f, g, end
+not_met 5: f, g, end
+not_met [5, 6]: f, g, end
+not_met [5, 6]: f, g, end
+assigned 5: assigned, released, g, end
+assigned 5: assigned, released, g, end
+assigned [5, 6]: released, assigned, released, g, end
+assigned [5, 6]: released, assigned, released, g, end
+in_a_loop 5: f, released, g, f, released, g, end
+in_a_loop 5: f, released, g, f, released, g, end
+in_a_loop [5, 6]: released, f, released, g, released, f, released, g, end
+in_a_loop [5, 6]: released, f, released, g, released, f, released, g, end
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("hash-map-condition-release-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("HashMapConditionReleaseTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/hash-map-condition-release.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/hash-map-condition-release-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
