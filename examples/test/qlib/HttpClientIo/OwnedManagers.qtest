@@ -17,6 +17,7 @@
 %requires json
 %requires UrlDownloader
 %requires A2aServerHandler
+%requires OneRecordClient
 %requires OneRecordServerHandler
 
 %exec-class OwnedManagersTest
@@ -31,6 +32,9 @@ class OkHandler inherits AbstractHttpRequestHandler {
             *data body) {
         if (hdr.path =~ /notify$/) {
             posts.push(hdr.path);
+        }
+        if (hdr.path =~ /token$/) {
+            return makeResponse(200, make_json({"access_token": "made-up", "expires_in": 3600}));
         }
         return makeResponse(200, "ok");
     }
@@ -61,6 +65,18 @@ class NotificationHandler inherits OneRecordServerHandler {
     }
 }
 
+#! Its requests go to another origin than its own, with a manager of their own because of the opt-out
+class NotificationClient {
+    private {
+        OneRecordClient c("https://127.0.0.1:1", <OneRecordClientOptions>{"accept_all_certs": True});
+    }
+
+    int use(string url) {
+        c.sendNotification(url + "/direct", {});
+        return 200;
+    }
+}
+
 class Downloader {
     private {
         UrlDownloader u(<UrlDownloadOptions>{"output": "-"});
@@ -83,6 +99,7 @@ class OwnedManagersTest inherits QUnit::Test {
             "UrlDownloader": object sub () { return new Downloader(); },
             "A2aServerHandler": object sub () { return new PushHandler(logger); },
             "OneRecordServerHandler": object sub () { return new NotificationHandler(logger); },
+            "OneRecordClient": object sub () { return new NotificationClient(); },
         };
     }
 
@@ -90,6 +107,7 @@ class OwnedManagersTest inherits QUnit::Test {
         addTestCase("the first caller is stopped after its request", \afterRequest());
         addTestCase("the first caller is stopped at each check", \atEachCheck());
         addTestCase("the caller that causes the first notification is stopped", \firstNotification());
+        addTestCase("a client gets the same answer whoever is first", \firstOfClient());
         addTestCase("a caller that creates the object is its owner", \sandboxedOwner());
         addTestCase("the first caller is restricted by a functional domain", \restrictedCaller());
         addTestCase("a borrower cannot set the TLS options of the owner's connection manager", \borrowedTlsOptions());
@@ -114,6 +132,9 @@ class OwnedManagersTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE | options);
         p.parse("auto sub use(object o, string url) { return o.use(url); }
         int sub download(object u, string url, object os) { return u.download(url, NOTHING, os).status_code; }
+        nothing sub close(object c) { c.close(); }
+        nothing sub info(object c) { c.getServerInfo(); }
+        nothing sub notify(object c, string url) { c.sendNotification(url, {}); }
         auto sub push(object h, hash<auto> cx, hash<auto> hdr, string body) {
             return h.handleRequest(cx, hdr, body);
         }", name);
@@ -227,6 +248,44 @@ class OwnedManagersTest inherits QUnit::Test {
         assertRegex("notify$", ok.posts.get(30s), "owner again");
         h.stopNotificationWorkers();
         assertEq(0, ok.posts.size(), "the notification of the refused caller did not arrive");
+    }
+
+    firstOfClient() {
+        # the token and notification requests of a client with TLS options for its own origin only
+        code info = string sub (code c) {
+            try {
+                c();
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ": " + ex.desc;
+            }
+        };
+        # code restricted from the NETWORK functional domain may not make a connection manager itself
+        foreach int options in ((0, PO_NO_NETWORK)) {
+            foreach bool owner_first in ((False, True)) {
+                string label = sprintf("%s is first, the borrower %s", owner_first ? "the owner" : "the borrower",
+                    options ? "is restricted from NETWORK" : "is sandboxed");
+                hash<auto> t = tenant("a", True, options);
+                hash<OneRecordClientOptions> opts = <OneRecordClientOptions>{
+                    "accept_all_certs": True,
+                    "tokenEndpoint": url + "/token",
+                    "clientId": "id",
+                    "clientSecret": "made-up",
+                };
+                OneRecordClient c("https://127.0.0.1:1", opts);
+                if (owner_first) {
+                    c.sendNotification(url + "/direct", {});
+                }
+                # the token request is answered; the server of the client's own origin is not there
+                assertRegex("127\\.0\\.0\\.1:1\\D", info(sub () { t.pgm.callFunction("info", c); }), label + ": token");
+                assertEq("ok", info(sub () { t.pgm.callFunction("notify", c, url + "/direct"); }),
+                    label + ": notification");
+                # the borrower cannot close the connections of the owner
+                assertThrows("PERMISSION-DENIED", sub () { t.pgm.callFunction("close", c); });
+                t.sm.requestInterrupt();
+                assertEq("ok", info(sub () { c.sendNotification(url + "/direct", {}); }), label + ": owner");
+            }
+        }
     }
 
     sandboxedOwner() {
