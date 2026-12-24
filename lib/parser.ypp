@@ -3812,7 +3812,7 @@ identifier:
         $$ = strdup("first");
     }
     | TOK_ANY {
-        pop_ignore_numeric_argv_ref();
+        // the scanner starts no operator context for this token, unlike for TOK_ANY_OP and the other operators here
         $$ = strdup("any");
     }
     | TOK_ALL {

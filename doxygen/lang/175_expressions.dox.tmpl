@@ -288,6 +288,9 @@ code closure = int sub (int a) { return a + b; };
     an element in a one-element list. In a fold expression, <tt>$$</tt> is a <tt>list<auto></tt> containing
     both implicit arguments, even when one of them is @ref NOTHING.
 
+    A reference in the expression of such an operator does not make the enclosing function accept excess arguments; see
+    @ref implicit_arguments_in_operators "%strict-args" for the rule.
+
     @anchor implicit_argument_offsets
     The argument number is decimal; leading zeros are ignored: <tt>$08</tt> is <tt>$8</tt> and <tt>$010</tt> is
     <tt>$10</tt>, unlike an integer literal with a leading zero, which is octal.
