@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore ServiceNowRestDataProvider module definition
 
-/** ServiceNowTableDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** ServiceNowTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -318,7 +318,7 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         self.name = name;
         self.access = access;
         self.meta = SysColumns + meta;
-        uri_path += name;
+        uri_path += encode_url(name, True);
         getRecordInfoIntern();
     }
 
@@ -397,16 +397,12 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
     */
     private int updateRecordsImpl(hash<auto> set, hash<DataProviderExpression> where_cond,
             *hash<auto> search_options) {
-        /*
-        if (where_cond.sys_id && where_cond.size() == 1) {
-            updateSingleRecord(where_cond.sys_id, set);
-            return 1;
-        }
-        */
-
-        AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options + {"columns": "sys_id"});
+        list<string> ids = selectRecordIdsForMutation(where_cond, search_options);
         int count = 0;
-        map (updateSingleRecord(i.getValue().sys_id, set), ++count), i;
+        foreach string id in (ids) {
+            updateSingleRecord(id, set);
+            ++count;
+        }
         return count;
     }
 
@@ -418,22 +414,277 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         @return the number of records deleted
     */
     private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
-        /*
-        if (where_cond.sys_id && where_cond.size() == 1) {
-            deleteSingleRecord(where_cond.sys_id);
-            return 1;
-        }
-        */
-
-        AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options + {"columns": "sys_id"});
+        list<string> ids = selectRecordIdsForMutation(where_cond, search_options);
         int count = 0;
-        map (deleteSingleRecord(i.getValue().sys_id), ++count), i;
+        foreach string id in (ids) {
+            deleteSingleRecord(id);
+            ++count;
+        }
         return count;
+    }
+
+    #! Selects record sys_ids for update or delete using strict condition validation
+    private list<string> selectRecordIdsForMutation(*hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        if (!where_cond) {
+            throw "WHERE-ERROR", "ServiceNow update and delete require a non-empty search condition";
+        }
+        if (exists search_options.limit && search_options.limit < 0) {
+            throw "SEARCH-OPTION-ERROR", sprintf("invalid negative limit %d", search_options.limit);
+        }
+        if (exists search_options.offset && search_options.offset < 0) {
+            throw "SEARCH-OPTION-ERROR", sprintf("invalid negative offset %d", search_options.offset);
+        }
+
+        string safe_query = buildSafeMutationQuery(where_cond);
+        if (exists search_options.limit && !search_options.limit) {
+            return ();
+        }
+
+        list<string> query_parts = (safe_query,);
+        if (search_options.orderby) {
+            list<string> cols = validateMutationColumns(search_options.orderby);
+            if (cols) {
+                push query_parts, "ORDERBY" + cols.join(",");
+            }
+        }
+        if (search_options.orderbydesc) {
+            list<string> cols = validateMutationColumns(search_options.orderbydesc);
+            if (cols) {
+                push query_parts, "ORDERBYDESC" + cols.join(",");
+            }
+        }
+        if (search_options.groupby) {
+            list<string> cols = validateMutationColumns(search_options.groupby);
+            if (cols) {
+                push query_parts, "GROUPBY" + cols.join(",");
+            }
+        }
+
+        string filter = "sysparm_exclude_reference_link=true&sysparm_suppress_pagination_header=true"
+            "&sysparm_fields=sys_id&sysparm_query=" + encode_url(query_parts.join("^"), True);
+        if (exists search_options.limit && search_options.limit > 0) {
+            filter += sprintf("&sysparm_limit=%d", search_options.limit);
+        }
+        if (exists search_options.offset && search_options.offset > 0) {
+            filter += sprintf("&sysparm_offset=%d", search_options.offset);
+        }
+
+        string uri = uri_path + "?" + filter;
+        *softlist<auto> rows = rest.restGet(uri).body.response.result;
+        list<string> ids = ();
+        foreach auto row in (rows) {
+            if (row.typeCode() == NT_HASH && row.sys_id.typeCode() == NT_STRING && row.sys_id.val()) {
+                push ids, row.sys_id;
+            }
+        }
+        return ids;
+    }
+
+    #! Validates plain column names on this table for mutation orderby/groupby options
+    private list<string> validateMutationColumns(softlist<auto> coll) {
+        list<string> cols = ();
+        foreach auto c in (coll) {
+            if (c.typeCode() != NT_STRING) {
+                throw "WHERE-ERROR", sprintf("invalid column of type %y (%y)", c.fullType(), c);
+            }
+            validatePlainTableField(c);
+            push cols, c;
+        }
+        return cols;
+    }
+
+    #! Validates that a column name is a known plain field of this table (no dotted paths)
+    private validatePlainTableField(string col) {
+        if (!col.val()) {
+            throw "WHERE-ERROR", "field name cannot be empty";
+        }
+        if (col.find(".") >= 0) {
+            throw "WHERE-ERROR", sprintf("linked field path %y is not allowed for ServiceNow update or delete", col);
+        }
+        if (col !~ /^[A-Za-z_][A-Za-z0-9_]*$/) {
+            throw "WHERE-ERROR", sprintf("invalid ServiceNow field name %y", col);
+        }
+        if (!record_info.record_type.hasKey(col) && col != "sys_id") {
+            throw "WHERE-ERROR", sprintf("unknown ServiceNow field %y; known fields: %y", col,
+                keys record_info.record_type);
+        }
+    }
+
+    #! Builds a safe ServiceNow encoded query for update or delete (accepts only ==, in, and AND)
+    private string buildSafeMutationQuery(hash<DataProviderExpression> exp) {
+        if (exp.exp == DP_OP_AND) {
+            if (!exists exp.args || !exp.args.size()) {
+                throw "WHERE-ERROR", "empty AND condition is not allowed for ServiceNow update or delete";
+            }
+            list<string> parts = ();
+            foreach auto child in (exp.args) {
+                if (!(child instanceof hash<DataProviderExpression>)) {
+                    throw "WHERE-ERROR", sprintf("AND requires expression arguments; got %y", child.fullType());
+                }
+                push parts, buildSafeMutationQuery(cast<hash<DataProviderExpression>>(child));
+            }
+            return parts.join("^");
+        }
+
+        if (exp.exp != QUERY_OP_EQ && exp.exp != QUERY_OP_IN) {
+            throw "WHERE-ERROR", sprintf("operator %y is not allowed for ServiceNow update or delete; only "
+                "'==', 'in', and 'and' are accepted", exp.exp);
+        }
+
+        if (exp.args.size() != 2 || !(exp.args[0] instanceof hash<DataProviderFieldReference>)) {
+            throw "WHERE-ERROR", sprintf("operator %y requires a field reference and a value", exp.exp);
+        }
+        hash<DataProviderFieldReference> fref = cast<hash<DataProviderFieldReference>>(exp.args[0]);
+        if (fref.field_path.val()) {
+            throw "WHERE-ERROR", sprintf("linked field path %y is not allowed for ServiceNow update or delete",
+                fref.field);
+        }
+        validatePlainTableField(fref.field);
+        string col = fref.field;
+
+        if (exp.exp == QUERY_OP_EQ) {
+            if (exp.args[1].typeCode() == NT_LIST) {
+                throw "WHERE-ERROR", "operator '==' does not accept a list value";
+            }
+            return sprintf("%s=%s", col, formatSafeMutationValue(col, exp.args[1]));
+        }
+
+        # QUERY_OP_IN: only a single-element list is accepted in this release (multi-element IN is refused)
+        if (exp.args[1].typeCode() != NT_LIST || exp.args[1].size() != 1) {
+            throw "WHERE-ERROR", sprintf("operator 'in' requires a single-element list for ServiceNow update or "
+                "delete; got %d elements", exp.args[1].typeCode() == NT_LIST ? exp.args[1].size() : 0);
+        }
+        string v = formatSafeMutationValue(col, exp.args[1][0]);
+        if (v.find(",") >= 0) {
+            throw "WHERE-ERROR", sprintf("comma in 'in' list value %y is not allowed for ServiceNow update or "
+                "delete", v);
+        }
+        return sprintf("%sIN%s", col, v);
+    }
+
+    #! Formats and validates a plain value for a safe ServiceNow mutation query
+    private string formatSafeMutationValue(string col, auto val) {
+        if (!exists val || val.typeCode() == NT_NULL) {
+            throw "WHERE-ERROR", sprintf("unset or NULL value is not allowed for field %y in ServiceNow update or "
+                "delete", col);
+        }
+        int tc = val.typeCode();
+        if (tc == NT_HASH || tc == NT_OBJECT || tc == NT_LIST || tc == NT_BINARY) {
+            throw "WHERE-ERROR", sprintf("unsupported value of type %y for field %y in ServiceNow update or delete",
+                val.fullType(), col);
+        }
+        *string raw_type = meta{col}.internal_type.value;
+        if (tc == NT_DATE || record_info.date_time_fields{col}
+                || raw_type == "glide_date" || raw_type == "glide_date_time") {
+            throw "WHERE-ERROR", sprintf("date values and date fields (%y) are not allowed for ServiceNow update or "
+                "delete", col);
+        }
+
+        string s;
+        if (record_info.bool_fields{col} || raw_type == "boolean") {
+            if (tc == NT_BOOLEAN) {
+                s = val ? "true" : "false";
+            } else if (tc == NT_STRING && (val == "true" || val == "false")) {
+                s = val;
+            } else {
+                throw "WHERE-ERROR", sprintf("invalid boolean value %y for field %y; expected True, False, "
+                    "\"true\", or \"false\"", val, col);
+            }
+        } else if (record_info.int_fields{col} || raw_type == "integer") {
+            if (tc == NT_INT) {
+                s = sprintf("%d", val);
+            } else if (tc == NT_STRING && val =~ /^[+-]?[0-9]+$/) {
+                s = val;
+            } else {
+                throw "WHERE-ERROR", sprintf("invalid integer value %y for field %y", val, col);
+            }
+        } else if (raw_type == "float" || raw_type == "double" || raw_type == "decimal"
+                || raw_type == "currency" || raw_type == "price" || tc == NT_FLOAT || tc == NT_NUMBER) {
+            s = formatExactDecimal(val, col);
+        } else if (tc == NT_BOOLEAN) {
+            s = val ? "true" : "false";
+        } else if (tc == NT_INT) {
+            s = sprintf("%d", val);
+        } else if (tc == NT_STRING) {
+            s = val;
+        } else {
+            throw "WHERE-ERROR", sprintf("unsupported value of type %y for field %y", val.fullType(), col);
+        }
+
+        if (!s.val()) {
+            throw "WHERE-ERROR", sprintf("empty value is not allowed for field %y in ServiceNow update or delete", col);
+        }
+        if (s.find("\0") >= 0) {
+            throw "WHERE-ERROR", sprintf("NUL byte in value for field %y is not allowed", col);
+        }
+        if (s.find("^") >= 0) {
+            throw "WHERE-ERROR", sprintf("'^' in value %y for field %y is not allowed: ServiceNow provides no "
+                "escape character for '^' in encoded queries", s, col);
+        }
+        if (s =~ /^\s*javascript:/i) {
+            throw "WHERE-ERROR", sprintf("value %y starting with 'javascript:' is not allowed for field %y", s, col);
+        }
+        if (s =~ /^[=!<>]/) {
+            throw "WHERE-ERROR", sprintf("value %y starting with an operator character ('=', '!', '<', '>') is not "
+                "allowed for field %y", s, col);
+        }
+        return s;
+    }
+
+    #! Formats a float, number, int, or numeric string with every digit and no exponent
+    private static string formatExactDecimal(auto val, string col) {
+        string raw;
+        switch (val.typeCode()) {
+            case NT_INT:
+                return sprintf("%d", val);
+            case NT_FLOAT:
+                if (val != val || val == @inf@ || val == -@inf@) {
+                    throw "WHERE-ERROR", sprintf("non-finite float value %y for field %y", val, col);
+                }
+                raw = sprintf("%.15g", val);
+                break;
+            case NT_NUMBER:
+                if (val.nanp() || val.infp()) {
+                    throw "WHERE-ERROR", sprintf("non-finite number value %y for field %y", val, col);
+                }
+                raw = val.toString();
+                break;
+            case NT_STRING:
+                if (val !~ /^[+-]?([0-9]+(\.[0-9]+)?|\.[0-9]+)$/) {
+                    throw "WHERE-ERROR", sprintf("invalid numeric value %y for field %y", val, col);
+                }
+                return val;
+            default:
+                throw "WHERE-ERROR", sprintf("invalid numeric value of type %y (%y) for field %y", val.fullType(),
+                    val, col);
+        }
+        if (raw !~ /[eE]/) {
+            return raw;
+        }
+        *list<string> m = (raw =~ x/^([+-]?)([0-9]+)(?:\.([0-9]+))?[eE]([+-]?[0-9]+)$/);
+        if (!m) {
+            throw "WHERE-ERROR", sprintf("cannot format numeric value %y without exponent for field %y", val, col);
+        }
+        string sign = m[0];
+        string digits = m[1] + (m[2] ?? "");
+        int exp = m[3].toInt() - (m[2] ?? "").size();
+        if (exp >= 0) {
+            return sign + digits + strmul("0", exp);
+        }
+        int pos = digits.size() + exp;
+        if (pos > 0) {
+            return sign + digits.substr(0, pos) + "." + digits.substr(pos);
+        }
+        return sign + "0." + strmul("0", -pos) + digits;
     }
 
     #! updates a single record
     private updateSingleRecord(string id, hash<auto> set) {
-        string url = sprintf("%s/%s", uri_path, id);
+        if (!id.val()) {
+            throw "UPDATE-RECORDS-ERROR", "missing sys_id for record update";
+        }
+        string url = sprintf("%s/%s", uri_path, encode_url(id, True));
         # the exception argument of an error response includes the response; the response has the actual values
         # set on the server (which might be different from those requested) in response.result, which are not used
         rest.restPatch(url, set);
@@ -441,7 +692,10 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
 
     #! deletes a single record
     private deleteSingleRecord(string id) {
-        string url = sprintf("%s/%s", uri_path, id);
+        if (!id.val()) {
+            throw "DELETE-RECORDS-ERROR", "missing sys_id for record delete";
+        }
+        string url = sprintf("%s/%s", uri_path, encode_url(id, True));
         # the exception argument of an error response includes the response
         rest.restDel(url, NOTHING);
     }
