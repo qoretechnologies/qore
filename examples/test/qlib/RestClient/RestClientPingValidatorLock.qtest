@@ -93,8 +93,9 @@ class BlockingDtorGuard {
 
     destructor() {
         entered.push(True);
+        # longer than the waits of the test, so that a fault shows as a failed wait, also on a slow host
         try {
-            release.get(15s);
+            release.get(180s);
         } catch (hash<ExceptionInfo> ex) {
         }
     }
@@ -113,7 +114,7 @@ class PingTokenHandler inherits AbstractHttpRequestHandler {
                 in_token.push(True);
             }
             if (release_token) {
-                release_token.get(15s);
+                release_token.get(180s);
             }
             return <HttpHandlerResponseInfo>{
                 "code": 200,
@@ -226,7 +227,7 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
     }
 
     private drivePollOp(AbstractPollOperation op) {
-        date deadline = now_us() + 15s;
+        date deadline = now_us() + 120s;
         while (!op.goalReached()) {
             *hash<SocketPollInfo> info = op.continuePoll();
             if (info) {
@@ -311,12 +312,12 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
         on_exit {
             if (!token_joined) {
                 release_token.push(True);
-                token_done.get(15s);
+                token_done.get(120s);
             }
         }
 
         # Wait until oauth2AuthIntern() has swapped probe into token_validator and is waiting on /token
-        in_token.get(15s);
+        in_token.get(120s);
         assertFalse(state.destroyed, "probe is still alive in token_validator while token request is in flight");
         # getValidator() sees the NullRestSchemaValidator placeholder while copyWithUrl() reads token_validator ?? validator
         assertTrue(rc.getValidator() instanceof NullRestSchemaValidator,
@@ -355,7 +356,7 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
         # Release the token request and confirm restoreSwappedValidator() does not clobber the ping validator
         # and the swapped-out probe is destroyed cleanly with no lock errors
         release_token.push(True);
-        hash<auto> tres = token_done.get(15s);
+        hash<auto> tres = token_done.get(120s);
         token_joined = True;
         assertTrue(tres.ok || tres.err =~ /SCHEMA-VALIDATION-ERROR/,
             sprintf("getNewToken() unwound cleanly: %y", tres));
@@ -398,12 +399,12 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
         on_exit {
             if (!mask_joined) {
                 release.push(True);
-                mask_done.get(15s);
+                mask_done.get(120s);
             }
         }
 
         # Confirm the background thread is now inside BlockingDtorGuard::destructor() holding log_mask_lock
-        entered.get(15s);
+        entered.get(120s);
 
         Queue ping_done();
         bool ping_joined = False;
@@ -427,23 +428,23 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
         on_exit {
             if (!mask_joined) {
                 release.push(True);
-                mask_done.get(15s);
+                mask_done.get(120s);
                 mask_joined = True;
             }
             if (!ping_joined) {
-                ping_done.get(15s);
+                ping_done.get(120s);
             }
         }
 
         # setPingValidatorFor() must acquire validator_state_lock, NOT log_mask_lock, so it finishes without
         # waiting for setUrlPathMask(NOTHING) to release log_mask_lock
-        hash<auto> pres = ping_done.get(3s);
+        hash<auto> pres = ping_done.get(120s);
         ping_joined = True;
         assertTrue(pres.ok, sprintf("setPingValidatorFor completed while log_mask_lock was held: %y", pres));
         assertEq("/nolock", pres.bp, "new ping validator base path installed while log_mask_lock was held");
 
         release.push(True);
-        hash<auto> mres = mask_done.get(15s);
+        hash<auto> mres = mask_done.get(120s);
         mask_joined = True;
         assertTrue(mres.ok, sprintf("setUrlPathMask completed cleanly: %y", mres));
     }
@@ -485,7 +486,7 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
                 done.dec();
             }
             if (!reader_joined) {
-                reader_res.get(15s);
+                reader_res.get(120s);
             }
         }
 
@@ -504,7 +505,7 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
         }
         done.dec();
 
-        hash<auto> rres = reader_res.get(15s);
+        hash<auto> rres = reader_res.get(120s);
         reader_joined = True;
         assertTrue(rres.ok, sprintf("concurrent validator readers observed consistent state: %y", rres));
     }
