@@ -5312,6 +5312,12 @@ public:
         }
     }
 
+    //! Returns true if the process ends with the Program (see setProcessEndForeignWait())
+    DLLLOCAL bool endsProcess() const {
+        AutoLocker al(plock);
+        return foreign_wait_deadline_us != 0;
+    }
+
     // called only with plock held
     DLLLOCAL void waitForAllThreadsToTerminateIntern() {
         int tid = q_gettid();

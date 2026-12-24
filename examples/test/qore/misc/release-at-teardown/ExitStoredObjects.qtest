@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ExitStoredObjectsTest
+
+#! Objects that only the application registry or the module options hold are released before their Program (qore#9830)
+class ExitStoredObjectsTest inherits QUnit::Test {
+    private {
+        TmpDir dir("exit-stored-objects");
+        string script = normalize_dir(get_script_dir()) + "/ExitStoredObjects.q";
+        string qore = TestInterpreter::qore_interpreter();
+
+        const End = "end of the script\n";
+
+        #! The output of each case
+        const Cases = {
+            "registry": End + "registry: destructor runs\n",
+            "option": End + "option: destructor runs\n",
+            "nested": End + "nested: destructor runs\n",
+            "closure": End + "closure: destructor runs\n",
+            "nested-closure": End + "nested closure: destructor runs\nclosure without an object: True\n",
+            "removed": "removed: destructor runs\n" + End,
+            "global": End + "the variable's destructor finds: \"T\"\nregistry: destructor runs\n",
+            "reader": End + "the registry has: \"text\"\nreader: destructor runs\n",
+            "late": End + "deep: destructor runs\nhash: {path: \"/x\"}, list: [1, 2], "
+                "option: {a: [\"/x\", \"/y\"]}, big: 2, object: False\n",
+            "child": "after the child: \"T\"\n" + End + "registry: destructor runs\n",
+            "both": End + "option: destructor runs\nregistry: destructor runs\n",
+        };
+    }
+
+    constructor() : QUnit::Test("objects stored at exit", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string m = mode;
+            addTestCase("stored objects: " + m, sub () { storedTest(m); });
+            addTestCase("object of a module's class: " + m, sub () { moduleTest(m); });
+            addTestCase("the cleanup code of a module: " + m, sub () { moduleDelTest(m); });
+            addTestCase("an exception in the destructor: " + m, sub () { errorTest(m); });
+            addTestCase("a destructor that stores again: " + m, sub () { againTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    private storedTest(string mode) {
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            # run_stdout() fails for an exit code other than 0 and for an error on stderr
+            assertEq(i.value, ExecModeHarness::run_stdout(command(mode, script, i.key),
+                ExecModeHarness::NativeCheck::None), i.key);
+        }
+    }
+
+    private moduleTest(string mode) {
+        string mod = write("ExitStored.qm", "%modern\nmodule ExitStored { version = \"1.0\"; desc = \"x\"; "
+            "author = \"x\"; url = \"x\"; license = \"MIT\"; }\npublic const ExitText = \"module's destructor\";\n"
+            "public class ExitStoredClass { destructor() { printf(\"%s\\n\", ExitText); } }\n"
+            "public class ExitLater { destructor() { set_app_registry(\"exit-later\", new ExitStoredClass()); } }\n");
+        # stored by the script, and by the module's own code when the module is initialized
+        string user = write("user.q", sprintf("%%modern\n%%requires %s\n"
+            "set_app_registry(\"exit-mod\", new ExitStoredClass());\nprintf(\"end\\n\");\n", mod));
+        assertEq("end\nmodule's destructor\n", ExecModeHarness::run_stdout(command(mode, user, ""),
+            ExecModeHarness::NativeCheck::None));
+
+        # an object that is stored when the script's Program has already released the stored objects, by the destructor
+        # of a value that a constant holds until then: the Program of the module still exists when it is released
+        string later = write("later.q", sprintf("%%modern\n%%requires %s\nconst Keep = {\"a\": new ExitLater()};\n"
+            "our hash<auto> h = Keep;\nprintf(\"end\\n\");\n", mod));
+        assertEq("end\nmodule's destructor\n", ExecModeHarness::run_stdout(command(mode, later, ""),
+            ExecModeHarness::NativeCheck::None));
+    }
+
+    private moduleDelTest(string mode) {
+        # the del code runs after the script's Program was deleted: the values without an object are still there, and
+        # the object was released before
+        string mod = write("ExitDel.qm", "%modern\nmodule ExitDel { version = \"1.0\"; desc = \"x\"; "
+            "author = \"x\"; url = \"x\"; license = \"MIT\"; del = sub () { ExitDelReport::run(); }; }\n"
+            "class ExitDelReport { static run() { printf(\"option %y, list %y, object %y\\n\", "
+            "get_module_option(\"exit-del\", \"h\"), get_app_registry(\"exit-l\"), "
+            "exists get_app_registry(\"exit-o\")); } }\n");
+        string user = write("user-del.q", sprintf("%%modern\n%%requires %s\nclass C { destructor() { "
+            "printf(\"destructor\\n\"); } }\nset_module_option(\"exit-del\", \"h\", {\"path\": \"/x\"});\n"
+            "set_app_registry(\"exit-l\", (1, 2));\nset_app_registry(\"exit-o\", {\"o\": new C()});\n"
+            "printf(\"end\\n\");\n", mod));
+        assertEq("end\ndestructor\noption {path: \"/x\"}, list [1, 2], object False\n",
+            ExecModeHarness::run_stdout(command(mode, user, ""), ExecModeHarness::NativeCheck::None));
+    }
+
+    private errorTest(string mode) {
+        # an exception in the destructor is reported as for an object of a global variable
+        hash<auto> r = ExecModeHarness::run_command(command(mode, script, "error"));
+        assertEq(End, r.stdout);
+        assertRegex("EXIT-TEST-ERROR: from the destructor", r.stderr);
+        assertNothing(r.stderr =~ x/(PROGRAM-ERROR)/);
+    }
+
+    private againTest(string mode) {
+        # the process ends; the object stored last is left when the limit is reached
+        hash<auto> r = ExecModeHarness::run_command(command(mode, script, "again"));
+        assertEq(End + "again: 0\nagain: 1\nagain: 2\n", r.stdout);
+    }
+
+    private string write(string name, string src) {
+        string path = dir.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(src);
+        f.close();
+        return path;
+    }
+
+    private string command(string mode, string file, string arg) {
+        return sprintf("%s --exec-mode=%s %s %s", shell_quote(qore), mode, shell_quote(file), arg);
+    }
+
+    private static string shell_quote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

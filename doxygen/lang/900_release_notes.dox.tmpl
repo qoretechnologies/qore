@@ -5241,6 +5241,9 @@
       @ref datasourcepool_connection_allocations "DatasourcePool", or an @ref Qore::SQL::SQLStatement "SQLStatement"
       with the transaction lock of its @ref Qore::SQL::Datasource "Datasource"
       (<a href="https://github.com/qoretechnologies/qore/issues/10069">issue 10069</a>)
+    - the destructor of an object that only a module option (see @ref set_module_option()) holds when the script ends now
+      runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3
+      (<a href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
     - a destructor that loads a module while its @ref Qore::Program "Program" is deleted no longer crashes the process
       or leaves the destructors of other variables out
       (<a href="https://github.com/qoretechnologies/qore/issues/9792">issue 9792</a>)

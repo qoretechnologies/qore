@@ -66,6 +66,7 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
+#include "qore/intern/QoreTeardownIteration.h"
 
 #include <algorithm>
 #include <atomic>
@@ -6699,6 +6700,81 @@ void qore_delete_app_registry() {
     ExceptionSink xsink;
     for (auto& i : app_reg_map) {
         i.second.discard(&xsink);
+    }
+}
+
+//! Returns true if releasing the value can run a destructor: it is an object, or it can hold one
+/** An object that a container holds only with an opaque reference does not count: the Program that made the reference
+    releases it before the stored objects (see qore_program_private::clearOpaqueTargets())
+*/
+static bool qore_can_hold_object(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+        case NT_BOOLEAN:
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_NUMBER:
+        case NT_STRING:
+        case NT_DATE:
+        case NT_BINARY:
+            return false;
+        // the count that the container keeps for the garbage collector: no search, whatever its size and depth is
+        case NT_LIST:
+        case NT_HASH:
+            return needs_scan(v);
+        default:
+            return true;
+    }
+}
+
+//! Takes a value that can hold an object from the module options; returns false if there is none
+static bool qore_take_module_option_with_object(QoreValue& val) {
+    AutoLocker al(mod_opt_lock);
+    for (auto& i : mod_opt_map) {
+        for (auto vi = i.second.begin(), ve = i.second.end(); vi != ve; ++vi) {
+            if (qore_can_hold_object(vi->second)) {
+                val = vi->second;
+                i.second.erase(vi);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! Takes a value that can hold an object from the application registry; returns false if there is none
+static bool qore_take_app_registry_entry_with_object(QoreValue& val) {
+    AutoLocker al(app_reg_lock);
+    for (auto i = app_reg_map.begin(), e = app_reg_map.end(); i != e; ++i) {
+        if (qore_can_hold_object(i->second)) {
+            val = i->second;
+            app_reg_map.erase(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+void qore_release_stored_objects(ExceptionSink* xsink) {
+    // each value is taken alone and released without the lock: its destructor can read the other entries, and can store
+    // values again, which are released as well, up to a limit, so that a destructor that always stores a new object
+    // does not keep the process from ending
+    size_t left = QORE_MAX_TEARDOWN_ADDITIONS;
+    {
+        AutoLocker al(mod_opt_lock);
+        for (auto& i : mod_opt_map) {
+            left += i.second.size();
+        }
+    }
+    {
+        AutoLocker al(app_reg_lock);
+        left += app_reg_map.size();
+    }
+    QoreValue val;
+    while (left && (qore_take_module_option_with_object(val) || qore_take_app_registry_entry_with_object(val))) {
+        val.discard(xsink);
+        --left;
     }
 }
 

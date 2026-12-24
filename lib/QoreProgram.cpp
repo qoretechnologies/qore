@@ -3826,6 +3826,13 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         // delete all global variables, etc
         clearNamespaceData(xsink);
 
+        // when the process ends with this Program, the objects that only the application registry or the module options
+        // hold are released while their destructors can still run (qore#9830): after the variables, whose
+        // destructors can read these entries, and before the constants, which the destructors run here can read
+        if (endsProcess()) {
+            qore_release_stored_objects(xsink);
+        }
+
         // the constants are cleared after the variables, whose destructors can read them, also through a reference
         // to a constant compiled into the code (qore#8590); the values are released outside the lock, as releasing
         // one can run a destructor. Keep the entries and their names until thread data is released too: its

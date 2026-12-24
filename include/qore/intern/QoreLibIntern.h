@@ -5133,6 +5133,12 @@ DLLLOCAL QoreHashNode* get_source_location(const QoreProgramLocation* loc);
 DLLLOCAL void qore_delete_module_options();
 DLLLOCAL void qore_delete_app_registry();
 
+//! Releases the values of the module options and the application registry that are or can hold objects (qore#9830)
+/** Called at the end of the process while the Programs of the objects can still run their destructors; the other values
+    stay until qore_delete_module_options() and qore_delete_app_registry() are called.  No lock may be held.
+*/
+DLLLOCAL void qore_release_stored_objects(ExceptionSink* xsink);
+
 DLLLOCAL const QoreTypeInfo* qore_get_type_from_string_intern(const char* str);
 
 //! makes a call reference from a name
