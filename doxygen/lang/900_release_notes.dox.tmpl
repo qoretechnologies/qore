@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par REST Call Data Providers Restrict Schema to Per-Call Options and Validate Applied Values
+    @ref RestClientDataProvider::RestClientCallRequestDataType "RestClientCallRequestDataType" now advertises only the
+    13 per-call options and validates their values (e.g. \c timeout \c <= \c 0, \c max_redirects \c < \c 0), while
+    removed connection-level options remain accepted and are ignored with a warning (see @ref restclientdataprovider_v2_9
+    and @ref restclientio_v1_15; <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>).
+
     @par FTP and SMTP Connections Drop Ignored HTTP-Only Options
     @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref SmtpClient::SmtpConnection "SmtpConnection" now
     enforce \c timeout (and \c connect_timeout on SMTP) and drop ignored HTTP-only options with a warning on stored

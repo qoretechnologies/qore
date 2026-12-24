@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.8
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.22
+%requires(reexport) RestClient >= 2.24
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.16
+%requires(reexport) HttpClientIo >= 1.17
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
@@ -255,6 +255,12 @@ resp = rc.restGet("/api/data");
     - the polling ping of a connection with a schema uses the \c swagger_base_path and \c swagger_lax_parsing options;
       it ignored them and could report a working connection as down
       (<a href="https://github.com/qoretechnologies/qore/issues/9708">issue 9708</a>)
+    - added @ref RestClientIo::RestClientIo::restDoRequestWithOptions() to apply per-call request options without
+      mutating shared client state; options travel in @ref RestClient::RestRequestContext::call_options
+      "RestRequestContext.call_options" and dispatch through subclass overrides of \c restDoRequest(),
+      \c prepareRequest(), \c prepareRequestIntern(), and \c buildResponse() without changing their signatures
+      (requires RestClient 2.24 and HttpClientIo 1.17;
+      <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
 
     @subsection restclientio_v1_14 Version 1.14
     - the code of another %Program of the same @ref Qore::SandboxManager "SandboxManager" (a sibling, a child or the
@@ -1362,6 +1368,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! Global monotonic sequence for fresh-copy verification (qore#8630)
             static Sequence copy_seq(1);
+
+            #! Lock protecting per-thread active call options for restDoRequestWithOptions()
+            transient Mutex call_options_lock();
+
+            #! Per-thread stack of active per-call options (keyed by thread ID string)
+            transient hash<string, list<*hash<auto>>> active_call_options;
+
+            #! Per-thread count of active requests using the top entry of @ref active_call_options
+            transient hash<string, int> options_in_use;
         }
 
         private {
@@ -3999,6 +4014,129 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
                 NOTHING);
         }
 
+        #! Sends a REST request with per-call option overrides without mutating shared client state
+        /** Dispatches through @ref restDoRequest() with per-call options scoped to the current thread and carried
+            in @ref RestClient::RestRequestContext::call_options "RestRequestContext.call_options", so subclass
+            overrides of \c restDoRequest(), \c prepareRequest(), \c prepareRequestIntern(), and \c buildResponse()
+            run normally without signature changes.
+
+            Supported keys in @a call_opts:
+            - \c allow_any_response (\c *bool)
+            - \c assume_encoding (\c *string)
+            - \c content_encoding (\c *string)
+            - \c data (\c *string)
+            - \c encode_chars (\c *string)
+            - \c error_passthru (\c *bool)
+            - \c max_redirects (\c *int)
+            - \c max_response_body_size (\c *int): replaces the client's response body size limit for this call
+              (including when larger than the client's limit or \c 0 for unlimited, matching
+              @ref HttpClientIo::HttpClientRequestOptions::max_response_body_size
+              "HttpClientRequestOptions.max_response_body_size")
+            - \c pre_encoded_urls (\c *bool)
+            - \c redirect_passthru (\c *bool)
+            - \c send_encoding (\c *string)
+            - \c sensitive_headers (\c *softlist<string>)
+            - \c timeout (\c *timeout)
+
+            @note A request that a subclass makes of its own in a \c restDoRequest() override before calling the
+            base method should use @ref restDoCredentialRequest() so it does not inherit the caller's per-call
+            options.  Nested requests made from \c prepareRequest() or other hooks invoked inside
+            \c restDoRequestIntern() automatically run without the outer call's options.
+
+            @throw RESTCLIENTIO-OPTION-ERROR if \c timeout <= 0 or \c max_response_body_size < 0
+            @throw HTTPCLIENT-OPTION-ERROR if \c max_redirects < 0
+
+            @since RestClientIo 1.15
+        */
+        hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
+                *hash<auto> hdr, *hash<auto> call_opts) {
+            if (!call_opts) {
+                return restDoRequest(method, path, body, hdr);
+            }
+            if (exists call_opts.timeout && call_opts.timeout <= 0) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("timeout must be positive; got %y", call_opts.timeout);
+            }
+            if (exists call_opts.max_redirects && call_opts.max_redirects < 0) {
+                throw "HTTPCLIENT-OPTION-ERROR",
+                    sprintf("max_redirects must be non-negative; got %y", call_opts.max_redirects);
+            }
+            if (exists call_opts.max_response_body_size && call_opts.max_response_body_size < 0) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("max_response_body_size must be non-negative; got %y",
+                        call_opts.max_response_body_size);
+            }
+            pushActiveCallOptions(call_opts);
+            on_exit popActiveCallOptions();
+            return restDoRequest(method, path, body, hdr);
+        }
+
+        #! Pushes per-call options (or NOTHING to suppress them) for the current thread on this instance
+        private:internal pushActiveCallOptions(*hash<auto> call_opts) {
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            if (!active_call_options{tid}) {
+                active_call_options{tid} = (call_opts,);
+            } else {
+                push active_call_options{tid}, call_opts;
+            }
+        }
+
+        #! Pops the most recent per-call options entry for the current thread on this instance
+        private:internal popActiveCallOptions() {
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            if (*list<*hash<auto>> stack = active_call_options{tid}) {
+                if (stack.size() <= 1) {
+                    remove active_call_options{tid};
+                } else {
+                    pop stack;
+                    active_call_options{tid} = stack;
+                }
+            }
+        }
+
+        #! Gives the active call options to the first request; any nested request made within it gets none
+        private bool enterRequestOptions() {
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            if (!active_call_options{tid}) {
+                return False;
+            }
+            if (options_in_use{tid}) {
+                push active_call_options{tid}, NOTHING;
+            }
+            options_in_use{tid} = (options_in_use{tid} ?? 0) + 1;
+            return True;
+        }
+
+        #! Ends the scope started by @ref enterRequestOptions()
+        private leaveRequestOptions(bool entered) {
+            if (!entered) {
+                return;
+            }
+            string tid = gettid().toString();
+            {
+                AutoLock al(call_options_lock);
+                if (--options_in_use{tid} == 0) {
+                    remove options_in_use{tid};
+                    return;
+                }
+            }
+            popActiveCallOptions();
+        }
+
+        #! Returns active per-call options from request_context or the current thread's call-option stack
+        private *hash<auto> getActiveCallOptions(*hash<RestClient::RestRequestContext> request_context) {
+            if (request_context.call_options) {
+                return request_context.call_options;
+            }
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            *list<*hash<auto>> stack = active_call_options{tid};
+            return stack ? stack[stack.size() - 1] : NOTHING;
+        }
+
         #! Sends a request with an explicit target; see RestClient::AbstractRestClient::restDoRequestTarget()
         /** @copydoc RestClient::AbstractRestClient::restDoRequestTarget() */
         hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
@@ -4354,6 +4492,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         private hash<RestClient::RestResponseInfo> restDoCredentialRequest(string method, string path, auto body,
                 *hash<auto> hdr) {
+            # Internal credential fetches must never inherit outer per-call options
+            pushActiveCallOptions(NOTHING);
+            on_exit popActiveCallOptions();
             return restDoRequestIntern(method, path, body, hdr, False, NOTHING, NOTHING, NOTHING, 0);
         }
 
@@ -4362,10 +4503,27 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
                 *hash<RestClient::RestRequestContext> request_context, *int max_redirects) {
-            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            bool entered = enterRequestOptions();
+            on_exit leaveRequestOptions(entered);
+            *hash<auto> call_opts = getActiveCallOptions(request_context);
+            *hash<string, bool> call_extra_sens;
+            *list<string> call_sens_list;
+            if (exists call_opts.sensitive_headers) {
+                call_extra_sens = RestClient::RestDiagnostics::normalizeHeaderNames(call_opts.sensitive_headers);
+                if (call_extra_sens) {
+                    call_sens_list = keys call_extra_sens;
+                }
+            }
+            # secret URL path segments and per-call sensitive headers are masked in every exception that leaves
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                    return maskDiagnosticException(ex);
+                    *hash<auto> masked = maskDiagnosticException(ex);
+                    if (call_extra_sens) {
+                        hash<string, bool> extra = getSensitiveHeaderSet() + call_extra_sens;
+                        return RestClient::RestDiagnostics::redact(masked ?? ex, hdr, extra,
+                            getRedactedValueHeaderSet());
+                    }
+                    return masked;
                 });
                 if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
@@ -4389,7 +4547,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Snapshot the per-instance request-timeout override — passed to every
             # mgr.request() call below so setTimeout() state is honored
             *timeout req_to = request_timeout_ms;
-            if (!exists request_timeout_ms) {
+            if (!exists req_to && exists call_opts.timeout) {
+                req_to = call_opts.timeout;
+            }
+            if (!exists req_to) {
                 AutoReadLock al(config_lock);
                 if (request_timeout_override > 0) {
                     req_to = request_timeout_override;
@@ -4397,13 +4558,18 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             # 2. Make HTTP request via multiplexed connection manager
-            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
-            if (max_response_bytes) {
-                req_opts.max_response_body_size = max_response_bytes;
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(call_sens_list);
+            *int eff_max_resp = exists max_response_bytes ? max_response_bytes : call_opts.max_response_body_size;
+            if (exists eff_max_resp) {
+                req_opts.max_response_body_size = eff_max_resp;
             }
             # the limit of a credential request (see restDoCredentialRequest())
-            if (exists max_redirects) {
-                req_opts.max_redirects = max_redirects;
+            *int eff_max_redir = exists max_redirects ? max_redirects : call_opts.max_redirects;
+            if (exists eff_max_redir) {
+                req_opts.max_redirects = eff_max_redir;
+            }
+            if (exists call_opts.redirect_passthru) {
+                req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
             }
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
@@ -5976,14 +6142,22 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Caller holds config_lock; resolving never mutates client configuration
         private hash<RestClient::RestRequestContext> resolveRequestTargetIntern(
                 hash<RestClient::RestRequestTarget> target, string method) {
+            *hash<auto> call_opts = getActiveCallOptions();
+            bool req_pre_encoded = exists call_opts.pre_encoded_urls
+                ? call_opts.pre_encoded_urls.toBool()
+                : pre_encoded_urls;
+            *string req_encode_chars = exists call_opts.encode_chars
+                ? call_opts.encode_chars
+                : encode_chars;
             string path = RestClient::rest_request_path(target, validator.managesUriPath()
                 ? RestClientIo::runInValidatorView(validator, validator_view_base_path, \validator.getBasePath())
                 : connection_path);
             return <RestClient::RestRequestContext>{
                 "path": HttpClientIo::encode_http_request_target(prepareRequestPath(method, path),
-                    pre_encoded_urls, encode_chars),
+                    req_pre_encoded, req_encode_chars),
                 "validator": validator,
                 "validator_base_path": validator_view_base_path,
+                "call_options": call_opts,
             };
         }
 
@@ -6048,6 +6222,74 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # validator meanwhile
                 req_validator = request_context.validator;
                 req_view_base_path = request_context.validator_base_path;
+            }
+
+            # Apply per-call options without mutating shared client state
+            *hash<auto> call_opts = getActiveCallOptions(request_context);
+            if (call_opts) {
+                if (!request_context.call_options) {
+                    request_context.call_options = call_opts;
+                }
+                if (exists call_opts.error_passthru) {
+                    req_error_passthru = call_opts.error_passthru.toBool();
+                }
+                if (exists call_opts.allow_any_response) {
+                    req_allow_any_response = call_opts.allow_any_response.toBool();
+                }
+                if (exists call_opts.data) {
+                    string ds_opt = call_opts.data;
+                    if (!RestClient::RestClient::DataSerializationOptions{ds_opt}) {
+                        throw "RESTCLIENT-ERROR",
+                            sprintf("data serialization option %s is unknown; valid options: %y",
+                                DataProvider::AbstractDataProvider::getErrorValue(ds_opt),
+                                RestClient::RestClient::DataSerializationOptions.keys());
+                    }
+                    if (ds_opt == "auto" && RestClient::RestClient::DataSerializationSupport) {
+                        req_sct = NOTHING;
+                    } else {
+                        if (!RestClient::RestClient::DataSerializationSupport{ds_opt}) {
+                            throw "RESTCLIENT-ERROR",
+                                sprintf("data serialization option %y is not supported; currently supported options: %y",
+                                    ds_opt, keys RestClient::RestClient::DataSerializationSupport);
+                        }
+                        req_sct = RestClient::RestClient::DataSerializationSupport{ds_opt};
+                    }
+                }
+                if (exists call_opts.content_encoding) {
+                    string ce = call_opts.content_encoding;
+                    if (ce == "auto") {
+                        ce = "gzip";
+                    }
+                    if (ce == "identity") {
+                        req_seh = NOTHING;
+                        if (!request_headers.hasKey("Accept-Encoding") && !request_headers.hasKey("accept-encoding")) {
+                            hdr."Accept-Encoding" = "identity";
+                        }
+                    } else {
+                        *hash<auto> es = RestClient::RestClient::EncodingSupport{ce};
+                        if (!es) {
+                            throw "RESTCLIENT-ERROR", sprintf("content_encoding %y is unknown; known encodings: %y",
+                                ce, keys RestClient::RestClient::EncodingSupport + ("identity", "auto"));
+                        }
+                        req_seh = es;
+                        if (!request_headers.hasKey("Accept-Encoding") && !request_headers.hasKey("accept-encoding")) {
+                            hdr."Accept-Encoding" = ce;
+                        }
+                    }
+                }
+                if (exists call_opts.send_encoding) {
+                    string se = call_opts.send_encoding;
+                    if (se == "identity") {
+                        req_seh = NOTHING;
+                    } else {
+                        *hash<auto> es = RestClient::RestClient::EncodingSupport{se};
+                        if (!es) {
+                            throw "RESTCLIENT-ERROR", sprintf("send_encoding %y is unknown; known encodings: %y",
+                                se, keys RestClient::RestClient::EncodingSupport + ("identity",));
+                        }
+                        req_seh = es;
+                    }
+                }
             }
 
             path = request_context.path;
@@ -6656,8 +6898,17 @@ rest.addSensitiveHeaders("Qorus-Token");
                 bool req_error_passthru, bool req_allow_any_response, string method,
                 string path, *hash<auto> request_headers, *data request_body,
                 *hash<RestClient::RestRequestContext> request_context, *string shdr) {
+            *hash<auto> call_opts = getActiveCallOptions(request_context);
             hash<string, bool> extra = getSensitiveHeaderSet();
             hash<string, bool> request_set = getRequestHeaderSet();
+            if (exists call_opts.sensitive_headers) {
+                *hash<string, bool> call_extra_sens =
+                    RestClient::RestDiagnostics::normalizeHeaderNames(call_opts.sensitive_headers);
+                if (call_extra_sens) {
+                    extra += call_extra_sens;
+                    request_set += call_extra_sens;
+                }
+            }
             # the header of a signature authenticates the request that it signs: its value is redacted in the
             # diagnostics of that request (qore#8748); also read from request_context.signer_header so 8-parameter
             # subclass overrides are dispatched for signed requests (qore#9536)
@@ -6708,7 +6959,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             bool content_encoded = resp_body.typeCode() == NT_BINARY && mgr.getEncodingPassthru()
                 && HttpClientIo::HttpClientStreamHandle::getContentCoding(raw.headers."content-encoding");
             if (resp_body && resp_body.typeCode() == NT_BINARY && !content_encoded) {
-                resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw, assume_encoding).body;
+                resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw,
+                    call_opts.assume_encoding ?? assume_encoding).body;
             }
             *data response_body_raw = raw.body;
             if (exists resp_body && content_type && !content_encoded) {

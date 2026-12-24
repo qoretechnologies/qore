@@ -354,6 +354,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+    @section restclientv2_24 RestClient v2.24
+    - added @ref RestClient::RestRequestContext::call_options "RestRequestContext.call_options" to carry per-call
+      option overrides through overridable request preparation and response handling methods without changing their
+      signatures (<a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
 
     @section restclientv2_24 RestClient v2.24
     - the polling ping of a connection with a schema uses the \c swagger_base_path and \c swagger_lax_parsing options;
@@ -3356,6 +3360,14 @@ public hashdecl RestRequestContext {
         @since RestClient 2.12
     */
     *string signer_header;
+    #! Per-call option overrides active for this request, if any
+    /** Set by @ref RestClientIo::RestClientIo::restDoRequestWithOptions() "RestClientIo::restDoRequestWithOptions()"
+        so per-call options travel through subclass overrides of \c prepareRequest(), \c prepareRequestIntern(),
+        and \c buildResponse() without changing their signatures.
+
+        @since RestClient 2.24
+    */
+    *hash<auto> call_options;
 }
 
 #! Composes an API endpoint or accepts an explicit origin-absolute target

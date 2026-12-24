@@ -71,7 +71,7 @@ public class AwsRestClientDeleteDataProvider inherits AwsRestClientDataProviderB
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return RestClientDataProvider::makeRequest(rest, "DELETE", req.body, RestClientDataProviderBase::getRequestPath(req), req.hdr);
+        return makeAwsRequest("DELETE", req.body, req);
     }
 
     #! Returns the description of a successful request message, if any

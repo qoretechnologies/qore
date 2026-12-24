@@ -70,7 +70,7 @@ public class AwsRestClientHeadDataProvider inherits AwsRestClientDataProviderBas
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return RestClientDataProvider::makeRequest(rest, "HEAD", NOTHING, RestClientDataProviderBase::getRequestPath(req), req.hdr);
+        return makeAwsRequest("HEAD", NOTHING, req);
     }
 
     #! Makes a request and returnscallwithoutbody

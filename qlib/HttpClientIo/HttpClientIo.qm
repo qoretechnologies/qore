@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.16";
+    version = "1.17";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_17 Version 1.17
+    - added per-request \c redirect_passthru to @ref HttpClientIo::HttpClientRequestOptions
+      (<a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
 
     @subsection httpclientio_v1_16 Version 1.16
     - the connections that a manager keeps belong to the code that created the manager, not to the sandboxed code whose
@@ -922,6 +926,12 @@ public namespace HttpClientIo {
             request, is made with 0, as a redirect would send the body again to its target (qore#9035).
         */
         *int max_redirects;
+
+        #! If @ref True, redirect responses are returned instead of being followed for this request; if not set,
+        #! the \c redirect_passthru option of the connection manager
+        /** @since HttpClientIo 1.17
+        */
+        *bool redirect_passthru;
     }
 
     #! Credentials for HTTP authentication

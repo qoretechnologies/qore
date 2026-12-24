@@ -1,0 +1,839 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires RestClientDataProvider
+%requires AwsRestClient
+%requires AwsRestClientDataProvider
+%requires AzureOpenAiRestClient
+%requires UnleashedRestClient
+%requires ServiceNowRestClient
+%requires ChargebeeRestClient
+%requires DataStreamClientIo
+%requires BedrockDataProvider
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires json
+%requires yaml
+
+%exec-class RestClientCallOptionsTest
+
+class CapturingAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += string(params);
+        }
+    }
+}
+
+class CallOptionsHandler inherits AbstractHttpRequestHandler {
+    public {
+        hash<auto> last_hdr;
+        *string last_path;
+        *data last_body;
+        Queue slow_release();
+        int retry429_count = 0;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        last_hdr = hdr;
+        last_path = hdr.path;
+        last_body = body;
+
+        if (hdr.path =~ /^\/?slow/) {
+            try {
+                slow_release.get(2s);
+            } catch () {
+            }
+            return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /login-fail/) {
+            return makeResponse(404, make_json({"error": "login failed"}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /login/) {
+            return makeResponse(200, make_json({
+                "token": "tok-9097",
+                "content_type": hdr."content-type",
+            }), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /foundation-models/) {
+            return makeResponse(404, make_json({"error": "ctrl 404"}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /sn-error/) {
+            return makeResponse(400, make_json({"error": {"message": "sn custom failure", "detail": "bad"}}),
+                {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /retry429/) {
+            ++retry429_count;
+            if (retry429_count == 1) {
+                return makeResponse(429, make_json({"error": "rate limited"}),
+                    {"Content-Type": MimeTypeJson, "Retry-After": "0"});
+            }
+            return makeResponse(200, make_json({"retried": retry429_count}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /^\/?echo-secret-header/) {
+            *string echoed = hdr."x-custom-tenant-header";
+            hash<auto> rhdr = {"Content-Type": MimeTypeJson};
+            if (echoed.val()) {
+                rhdr."X-Server-Echo" = echoed;
+            }
+            int code = hdr.path =~ /fail/ ? 404 : 200;
+            return makeResponse(code, make_json({"echoed": echoed, "ok": code == 200}), rhdr);
+        }
+        if (hdr.path =~ /^\/?error404/) {
+            return makeResponse(404, make_json({"error": "not found"}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /^\/?plain-text/) {
+            return makeResponse(200, "not-json-body", {"Content-Type": "application/octet-stream"});
+        }
+        if (hdr.path =~ /^\/?latin1/) {
+            # 0xe9 = 'é' in ISO-8859-1, invalid UTF-8
+            return makeResponse(200, <636166e9>, {"Content-Type": "text/plain"});
+        }
+        if (hdr.path =~ /^\/?large/) {
+            return makeResponse(200, make_json({"pad": strmul("x", 200)}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /^\/?redir/) {
+            return makeResponse(302, "", {"Location": "/target"});
+        }
+        if (hdr.path =~ /^\/?target/) {
+            return makeResponse(200, make_json({"landed": True}), {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, make_json({
+            "path": hdr.path,
+            "content_type": hdr."content-type",
+            "content_encoding": hdr."content-encoding",
+            "accept_encoding": hdr."accept-encoding",
+            "x_custom_hdr": hdr."x-custom-tenant-header",
+            "x_normal": hdr."x-normal",
+            "api_key": hdr."api-key",
+            "api_auth_id": hdr."api-auth-id",
+            "api_auth_signature": hdr."api-auth-signature",
+            "body_size": body.size(),
+        }), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class OverridePrepareRequestClient inherits RestClientIo::RestClientIo {
+    public { int calls = 0; }
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+    private hash<auto> prepareRequest(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        ++calls;
+        return RestClientIo::prepareRequest(method, \path, body, \hdr, request_context);
+    }
+}
+
+class OverridePrepareRequestInternClient inherits RestClientIo::RestClientIo {
+    public { int calls = 0; }
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+    private hash<auto> prepareRequestIntern(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, bool raw, *hash<RestClient::RestRequestContext> request_context) {
+        ++calls;
+        return RestClientIo::prepareRequestIntern(method, \path, body, \hdr, raw, request_context);
+    }
+}
+
+class OverrideBuildResponseClient inherits RestClientIo::RestClientIo {
+    public { int calls = 0; }
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+    private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw,
+            bool req_error_passthru, bool req_allow_any_response, string method,
+            string path, *hash<auto> request_headers, *data request_body,
+            *hash<RestClient::RestRequestContext> request_context) {
+        ++calls;
+        return RestClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
+            request_headers, request_body, request_context);
+    }
+}
+
+class OverrideRestDoRequestClient inherits RestClientIo::RestClientIo {
+    public { int calls = 0; }
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        ++calls;
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+class NestedLoginInPrepareRequestClient inherits RestClientIo::RestClientIo {
+    public {
+        bool fail_login = False;
+        bool bg_login = False;
+        *string last_login_ct;
+        int login_calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+
+    private hash<auto> prepareRequest(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        if (path !~ /login/) {
+            ++login_calls;
+            string lpath = fail_login ? "/login-fail" : "/login";
+            if (bg_login) {
+                Queue q();
+                background sub () {
+                    try {
+                        hash<RestClient::RestResponseInfo> lr = restPost(lpath, {"u": "bg"});
+                        q.push({"ok": True, "ct": lr.body.content_type});
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push({"ok": False, "ex": ex});
+                    }
+                }();
+                hash<auto> res = q.get(10s);
+                if (!res.ok) {
+                    throw res.ex.err, res.ex.desc, res.ex.arg;
+                }
+                last_login_ct = res.ct;
+            } else {
+                hash<RestClient::RestResponseInfo> lr = restPost(lpath, {"u": "same"});
+                last_login_ct = lr.body.content_type;
+            }
+        }
+        return RestClientIo::prepareRequest(method, \path, body, \hdr, request_context);
+    }
+}
+
+public class RestClientCallOptionsTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        CallOptionsHandler handler;
+        int port;
+    }
+
+    constructor() : Test("RestClientCallOptions", "1.0", \ARGV) {
+        addTestCase("schema offers only per-call options, not connection-level options", \schemaTest());
+        addTestCase("per-call options apply to one call only without mutating shared RestClientIo", \perCallOptionsTest());
+        addTestCase("sensitive_headers masks header values in log, debug info, and errors for this call only",
+            \sensitiveHeadersTest());
+        addTestCase("AwsRestClientCallDataProvider applies per-call options without mutating shared client",
+            \awsCallOptionsTest());
+        addTestCase("subclass overrides of every overridable RestClientIo method run with and without options",
+            \subclassOverridesTest());
+        addTestCase("real RestClientIo subclasses (AzureOpenAi, Unleashed, ServiceNow, Chargebee) work with options",
+            \realProviderSubclassesTest());
+        addTestCase("deprecated connection-level options are accepted with one name-only warning; invalid applied fail",
+            \deprecatedCompatibilityTest());
+        addTestCase("path mask, sensitive query args, and echoed sensitive headers are masked in log and debug info",
+            \pathMaskAndEchoedHeaderTest());
+        addTestCase("RestClientDataProvider::makeRequest refuses call_options on non-RestClientIo clients",
+            \nonRestClientIoMakeRequestTest());
+        addTestCase("nested login in prepareRequest (same thread, failure, other thread) does not inherit outer call options",
+            \nestedLoginOptionsIsolationTest());
+        addTestCase("DataStreamClientIo and BedrockEndpointRestClientIo honor per-call options",
+            \dataStreamAndBedrockOptionsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new CallOptionsHandler();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        hash<HttpServerOptionInfo> http_opts = <HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        };
+        srv = new HttpServer(http_opts);
+        srv.setDefaultHandler("default", handler);
+        port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        if (srv) {
+            srv.stop();
+            delete srv;
+        }
+    }
+
+    schemaTest() {
+        hash<string, AbstractDataField> call_fields = RestClientCallWithMethodRequestDataType.getFields();
+        hash<string, AbstractDataField> req_fields = RestClientCallRequestDataType.getFields();
+        hash<string, AbstractDataField> nobody_fields = RestClientCallWithoutBodyRequestDataType.getFields();
+
+        # Connection-level options that must NOT be offered on per-call request types
+        list<string> removed = (
+            "connect_timeout", "http_version", "proxy",
+            "disable_automatic_pings", "ping_method", "ping_path", "ping_headers", "ping_body",
+            "username", "password", "token", "token_type", "token_api_key_header",
+            "custom_token_auth", "custom_token_location", "custom_token_method", "custom_token_path",
+            "rest_body_auth_error_check",
+            "oauth2_client_id", "oauth2_client_secret", "oauth2_grant_type", "oauth2_token_url",
+            "oauth2_auth_url", "oauth2_refresh_token", "oauth2_scopes",
+        );
+        foreach string opt in (removed) {
+            assertFalse(req_fields.hasKey(opt), sprintf("RestClientCallRequestDataType must not offer %y", opt));
+            assertFalse(call_fields.hasKey(opt), sprintf("RestClientCallWithMethodRequestDataType must not offer %y", opt));
+            assertFalse(nobody_fields.hasKey(opt), sprintf("RestClientCallWithoutBodyRequestDataType must not offer %y", opt));
+        }
+
+        # Every offered option must be either a core request field or one of the 13 supported per-call options
+        list<string> expected_per_call = (
+            "allow_any_response", "assume_encoding", "content_encoding", "data", "encode_chars",
+            "error_passthru", "max_redirects", "max_response_body_size", "pre_encoded_urls",
+            "redirect_passthru", "send_encoding", "sensitive_headers", "timeout",
+        );
+        hash<string, bool> allowed = map {$1: True}, ("body", "path", "query_args", "hdr") + expected_per_call;
+        foreach string k in (keys req_fields) {
+            assertTrue(allowed{k}, sprintf("offered field %y must be a core field or per-call option", k));
+        }
+        foreach string opt in (expected_per_call) {
+            assertTrue(req_fields.hasKey(opt), sprintf("per-call option %y must be offered", opt));
+        }
+    }
+
+    perCallOptionsTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        RestClientIo rest({"url": url, "data": "json", "content_encoding": "identity", "assume_encoding": "UTF-8",
+            "max_redirects": 3});
+        RestClientCallDataProvider dp(rest);
+        RestClientPostDataProvider post_dp(rest);
+        RestClientGetDataProvider get_dp(rest);
+
+        # 1. error_passthru: True returns 404 without throwing; next call still throws
+        hash<auto> r404 = dp.doRequest({"method": "GET", "path": "/error404", "error_passthru": True});
+        assertEq(404, r404."status-code", "error_passthru=True returns 404");
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), ({"method": "GET", "path": "/error404"},));
+
+        # 2. timeout: short timeout times out; next call with default timeout succeeds
+        try {
+            dp.doRequest({"method": "GET", "path": "/slow", "timeout": 100});
+            assertTrue(False, "short per-call timeout must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-TIMEOUT", ex.err, "per-call timeout raises HTTPCLIENT-TIMEOUT");
+        }
+        handler.slow_release.push(True);
+        handler.slow_release.push(True);
+        hash<auto> r_ok = dp.doRequest({"method": "GET", "path": "/slow"});
+        assertEq(200, r_ok."status-code", "next call after short timeout still succeeds");
+
+        # 3. max_response_body_size: tight limit fails; next call succeeds
+        try {
+            dp.doRequest({"method": "GET", "path": "/large", "max_response_body_size": 16});
+            assertTrue(False, "per-call max_response_body_size must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", ex.err, "per-call max_response_body_size exact error");
+        }
+        hash<auto> r_large = dp.doRequest({"method": "GET", "path": "/large"});
+        assertEq(200, r_large."status-code", "next call without max_response_body_size succeeds");
+
+        # 4. max_redirects: 0 refuses redirect; next call follows it
+        try {
+            dp.doRequest({"method": "GET", "path": "/redir", "max_redirects": 0});
+            assertTrue(False, "per-call max_redirects=0 must refuse redirect");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err, "per-call max_redirects=0 exact error");
+        }
+        hash<auto> r_followed = dp.doRequest({"method": "GET", "path": "/redir"});
+        assertEq(200, r_followed."status-code", "next call follows redirect");
+        assertEq(True, r_followed."response-body".landed, "next call landed on /target");
+
+        # 5. redirect_passthru: True returns 302 instead of following; next call follows it
+        hash<auto> r_302 = dp.doRequest({"method": "GET", "path": "/redir", "redirect_passthru": True,
+            "error_passthru": True});
+        assertEq(302, r_302."status-code", "per-call redirect_passthru=True returns 302");
+        hash<auto> r_followed2 = dp.doRequest({"method": "GET", "path": "/redir"});
+        assertEq(200, r_followed2."status-code", "next call still follows redirect");
+
+        # 6. data: yaml serialization for one call only; next call still sends JSON
+        hash<auto> r_yaml = post_dp.doRequest({"path": "/echo", "body": {"k": "v"}, "data": "yaml"});
+        assertEq(200, r_yaml."status-code");
+        assertRegex("yaml", r_yaml."response-body".content_type, "per-call data=yaml sent YAML Content-Type");
+        hash<auto> r_json = post_dp.doRequest({"path": "/echo", "body": {"k": "v"}});
+        assertRegex("json", r_json."response-body".content_type, "next call still uses client default json");
+
+        # 7. send_encoding: gzip compresses >1024 B body for one call only; next call uncompressed
+        string big_str = strmul("a", 2048);
+        hash<auto> r_gz = post_dp.doRequest({"path": "/echo", "body": {"s": big_str}, "send_encoding": "gzip"});
+        assertEq("gzip", r_gz."response-body".content_encoding, "per-call send_encoding=gzip compressed body");
+        hash<auto> r_plain = post_dp.doRequest({"path": "/echo", "body": {"s": big_str}});
+        assertNothing(r_plain."response-body".content_encoding, "next call did not compress body");
+
+        # 8. content_encoding: gzip sets Content-Encoding and Accept-Encoding for one call only
+        hash<auto> r_ce = post_dp.doRequest({"path": "/echo", "body": {"s": big_str}, "content_encoding": "gzip"});
+        assertEq("gzip", r_ce."response-body".content_encoding, "per-call content_encoding=gzip compressed body");
+        assertRegex("gzip", r_ce."response-body".accept_encoding, "per-call content_encoding=gzip set Accept-Encoding");
+        hash<auto> r_ce2 = post_dp.doRequest({"path": "/echo", "body": {"s": big_str}});
+        assertNothing(r_ce2."response-body".content_encoding, "next call reverted to identity");
+
+        # 9. allow_any_response: True returns raw binary/text body for non-REST content type
+        hash<auto> r_any = get_dp.doRequest({"path": "/plain-text", "allow_any_response": True});
+        assertEq(200, r_any."status-code", "per-call allow_any_response=True succeeded");
+        assertEq("not-json-body", r_any."response-body".toString(), "per-call allow_any_response returned body");
+
+        # 10. assume_encoding: ISO-8859-1 decodes 0xe9 as ISO-8859-1; shared client stays UTF-8
+        hash<auto> r_enc = get_dp.doRequest({"path": "/latin1", "assume_encoding": "ISO-8859-1"});
+        assertEq("ISO-8859-1", r_enc."response-body".encoding(), "per-call assume_encoding=ISO-8859-1 applied");
+        assertEq("UTF-8", rest.getAssumedEncoding(), "shared client assume_encoding unchanged");
+
+        # 11. pre_encoded_urls: True rejects unencoded space with URL-ENCODING-ERROR; next call encodes it as %20
+        assertThrows("URL-ENCODING-ERROR", \get_dp.doRequest(), ({"path": "/echo/a b", "pre_encoded_urls": True},));
+        hash<auto> r_nopre = get_dp.doRequest({"path": "/echo/a b"});
+        assertEq("/echo/a%20b", r_nopre."request-uri", "next call encoded space as %20");
+
+        # 12. encode_chars: "!" encodes '!' as %21 for one call only
+        hash<auto> r_ec = get_dp.doRequest({"path": "/echo/hi!", "encode_chars": "!"});
+        assertEq("/echo/hi%21", r_ec."request-uri", "per-call encode_chars encoded '!'");
+        hash<auto> r_ec2 = get_dp.doRequest({"path": "/echo/hi!"});
+        assertEq("/echo/hi!", r_ec2."request-uri", "next call left '!' unencoded");
+    }
+
+    sensitiveHeadersTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        RestClientIo rest({"url": url, "data": "json"});
+        RestClientCallDataProvider dp(rest);
+
+        CapturingAppender appender();
+        Logger logger("call-sens-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        dp.setLogger(logger);
+
+        BufferedDebugInfoCollector collector();
+        dp.setDebugCollector(collector);
+
+        string secret_val = "opaque-tenant-9097";
+        string normal_val = "visible-value-9097";
+        list<string> before_sens = rest.getSensitiveHeaders();
+
+        hash<auto> r = dp.doRequest({
+            "method": "GET",
+            "path": "/echo",
+            "hdr": {
+                "X-Custom-Tenant-Header": secret_val,
+                "X-Normal": normal_val,
+            },
+            "sensitive_headers": ("X-Custom-Tenant-Header",),
+        });
+        assertEq(200, r."status-code");
+        # Server received the real header value on the wire
+        assertEq(secret_val, r."response-body".x_custom_hdr, "origin server received real header value");
+        assertEq(normal_val, r."response-body".x_normal, "origin server received normal header value");
+
+        # Log output masked the sensitive header value and kept the normal header value
+        string all_logs = appender.messages.join("\n");
+        assertTrue(all_logs.find(normal_val) >= 0, "log output includes normal header value");
+        assertEq(-1, all_logs.find(secret_val), "log output must NOT contain per-call sensitive header value");
+        assertTrue(all_logs.find("<redacted>") >= 0, "log output masks sensitive header value");
+
+        # Debug info collector also masked the sensitive header value
+        list<hash<DataProviderDebugInfo>> debug_events = collector.getAll();
+        assertEq(1, debug_events.size(), "one debug info event collected");
+        assertEq("<redacted>",
+            debug_events[0].request_headers."x-custom-tenant-header"
+                ?? debug_events[0].request_headers."X-Custom-Tenant-Header",
+            "DataProviderDebugInfo masks per-call sensitive header");
+        assertEq(normal_val, debug_events[0].request_headers."x-normal" ?? debug_events[0].request_headers."X-Normal",
+            "DataProviderDebugInfo preserves normal header");
+
+        # Shared client state was NOT mutated
+        assertEq(before_sens, rest.getSensitiveHeaders(), "shared RestClientIo sensitive_headers unchanged");
+
+        # Error response with per-call sensitive_headers masks the value in the exception
+        try {
+            dp.doRequest({
+                "method": "GET",
+                "path": "/error404",
+                "hdr": {"X-Custom-Tenant-Header": secret_val},
+                "sensitive_headers": ("X-Custom-Tenant-Header",),
+            });
+            assertTrue(False, "404 must throw REST-RESPONSE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            string ex_str = sprintf("%y %y", ex.desc, ex.arg);
+            assertEq(-1, ex_str.find(secret_val), "REST-RESPONSE-ERROR must NOT contain per-call sensitive header");
+        }
+        assertEq(before_sens, rest.getSensitiveHeaders(), "shared RestClientIo sensitive_headers still unchanged");
+
+        # Next call WITHOUT sensitive_headers does NOT mask X-Custom-Tenant-Header
+        appender.messages = ();
+        collector.clear();
+        hash<auto> r2 = dp.doRequest({
+            "method": "GET",
+            "path": "/echo",
+            "hdr": {"X-Custom-Tenant-Header": "plain-after-9097"},
+        });
+        assertEq(200, r2."status-code");
+        assertTrue(appender.messages.join("\n").find("plain-after-9097") >= 0,
+            "subsequent call without sensitive_headers is not affected by prior call");
+    }
+
+    awsCallOptionsTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        AwsRestClientIo aws({
+            "url": url,
+            "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+            "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "aws_region": "us-east-1",
+            "aws_service": "s3",
+            "data": "json",
+        });
+        AwsRestClientCallDataProvider dp(aws);
+
+        # error_passthru applies to this call only; next call still throws
+        hash<auto> r404 = dp.doRequest({"method": "GET", "path": "/error404", "error_passthru": True});
+        assertEq(404, r404."status-code", "AwsRestClientCallDataProvider honors per-call error_passthru");
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), ({"method": "GET", "path": "/error404"},));
+
+        # redirect_passthru applies to this call only
+        hash<auto> r302 = dp.doRequest({"method": "GET", "path": "/redir", "redirect_passthru": True,
+            "error_passthru": True});
+        assertEq(302, r302."status-code", "AwsRestClientCallDataProvider honors per-call redirect_passthru");
+
+        # sensitive_headers masks in exception without mutating shared client
+        list<string> before_sens = aws.getSensitiveHeaders();
+        string secret_val = "aws-opaque-tenant-9097";
+        try {
+            dp.doRequest({
+                "method": "GET",
+                "path": "/error404",
+                "hdr": {"X-Aws-Tenant-Header": secret_val},
+                "sensitive_headers": ("X-Aws-Tenant-Header",),
+            });
+            assertTrue(False, "404 must throw REST-RESPONSE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(-1, sprintf("%y %y", ex.desc, ex.arg).find(secret_val),
+                "AwsRestClientCallDataProvider masks per-call sensitive_headers in exception");
+        }
+        assertEq(before_sens, aws.getSensitiveHeaders(), "shared AwsRestClientIo sensitive_headers unchanged");
+    }
+
+    subclassOverridesTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+
+        OverridePrepareRequestClient c1({"url": url, "data": "json"});
+        RestClientCallDataProvider dp1(c1);
+        dp1.doRequest({"method": "GET", "path": "/echo"});
+        assertEq(1, c1.calls, "prepareRequest override called without option");
+        hash<auto> r1 = dp1.doRequest({"method": "GET", "path": "/error404", "error_passthru": True});
+        assertEq(404, r1."status-code", "prepareRequest override still honors error_passthru");
+        assertEq(2, c1.calls, "prepareRequest override called WITH option");
+
+        OverridePrepareRequestInternClient c2({"url": url, "data": "json"});
+        RestClientCallDataProvider dp2(c2);
+        dp2.doRequest({"method": "GET", "path": "/echo"});
+        assertEq(1, c2.calls, "prepareRequestIntern override called without option");
+        hash<auto> r2 = dp2.doRequest({"method": "GET", "path": "/error404", "error_passthru": True});
+        assertEq(404, r2."status-code", "prepareRequestIntern override still honors error_passthru");
+        assertEq(2, c2.calls, "prepareRequestIntern override called WITH option");
+
+        OverrideBuildResponseClient c3({"url": url, "data": "json"});
+        RestClientCallDataProvider dp3(c3);
+        dp3.doRequest({"method": "GET", "path": "/echo"});
+        assertEq(1, c3.calls, "8-param buildResponse override called without option");
+        hash<auto> r3 = dp3.doRequest({"method": "GET", "path": "/error404", "error_passthru": True,
+            "sensitive_headers": ("x-custom-tenant-header",)});
+        assertEq(404, r3."status-code", "8-param buildResponse override still honors error_passthru");
+        assertEq(2, c3.calls, "8-param buildResponse override called WITH option");
+
+        OverrideRestDoRequestClient c4({"url": url, "data": "json"});
+        RestClientCallDataProvider dp4(c4);
+        dp4.doRequest({"method": "GET", "path": "/echo"});
+        assertEq(1, c4.calls, "restDoRequest override called without option");
+        hash<auto> r4 = dp4.doRequest({"method": "GET", "path": "/error404", "error_passthru": True});
+        assertEq(404, r4."status-code", "restDoRequest override still honors error_passthru");
+        assertEq(2, c4.calls, "restDoRequest override called WITH option");
+    }
+
+    realProviderSubclassesTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+
+        # 1. AzureOpenAiRestClientIo (overrides prepareRequestIntern): api-key header present with error_passthru
+        AzureOpenAiRestClientIo az({"url": url, "api_key": "azure-test-key-9097"});
+        RestClientCallDataProvider az_dp(az);
+        hash<auto> az_r = az_dp.doRequest({"method": "GET", "path": "/echo", "error_passthru": True});
+        assertEq(200, az_r."status-code");
+        assertEq("azure-test-key-9097", az_r."response-body".api_key,
+            "AzureOpenAiRestClientIo sends api-key header when call options are set");
+
+        # 2. UnleashedRestClientIo (overrides prepareRequest): api-auth-id & api-auth-signature present
+        UnleashedRestClientIo unl({"url": url, "api_id": "unl-id-9097", "apikey": "unl-secret-9097"});
+        RestClientCallDataProvider unl_dp(unl);
+        hash<auto> unl_r = unl_dp.doRequest({"method": "GET", "path": "/echo", "error_passthru": True});
+        assertEq(200, unl_r."status-code");
+        assertEq("unl-id-9097", unl_r."response-body".api_auth_id,
+            "UnleashedRestClientIo sends api-auth-id when call options are set");
+        assertTrue(unl_r."response-body".api_auth_signature.val(),
+            "UnleashedRestClientIo sends api-auth-signature when call options are set");
+
+        # 3. ServiceNowRestClientIo (overrides buildResponse): custom error code preserved with sensitive_headers & assume_encoding
+        ServiceNowRestClientIo sn({"url": url, "apikey": "sn-key-9097"});
+        RestClientCallDataProvider sn_dp(sn);
+        string sn_secret = "sn-per-call-secret-9097";
+        try {
+            sn_dp.doRequest({
+                "method": "GET",
+                "path": "/sn-error",
+                "hdr": {"X-Sn-Secret": sn_secret},
+                "sensitive_headers": ("X-Sn-Secret",),
+                "assume_encoding": "UTF-8",
+            });
+            assertTrue(False, "ServiceNow error must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERVICENOW-REST-RESPONSE-ERROR", ex.err,
+                "ServiceNowRestClientIo preserves SERVICENOW-REST-RESPONSE-ERROR with call options");
+            assertEq(-1, sprintf("%y %y", ex.desc, ex.arg).find(sn_secret),
+                "ServiceNowRestClientIo redacts per-call sensitive header");
+        }
+
+        # 4. ChargebeeRestClientIo (overrides restDoRequest): 429 is retried even with timeout option
+        handler.retry429_count = 0;
+        ChargebeeRestClientIo cb({"url": url, "api_key": "cb-key-9097"});
+        RestClientCallDataProvider cb_dp(cb);
+        hash<auto> cb_r = cb_dp.doRequest({"method": "GET", "path": "/retry429", "timeout": 5000});
+        assertEq(200, cb_r."status-code", "ChargebeeRestClientIo retries 429 when call options are set");
+        assertEq(2, cb_r."response-body".retried, "ChargebeeRestClientIo retried once after 429");
+    }
+
+    deprecatedCompatibilityTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        RestClientIo rest({"url": url, "data": "json"});
+        RestClientCallDataProvider dp(rest);
+
+        CapturingAppender appender();
+        Logger logger("compat-test", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        dp.setLogger(logger);
+
+        # Saved request with removed connection-level options MUST succeed with ONE warning naming options only
+        string secret_pw = "never-log-this-pw-9097";
+        string secret_tok = "never-log-this-tok-9097";
+        hash<auto> r = dp.doRequest({
+            "method": "GET",
+            "path": "/echo",
+            "connect_timeout": 5000,
+            "http_version": "1.1",
+            "proxy": "http://proxy.invalid:8080",
+            "username": "saved-user",
+            "password": secret_pw,
+            "token": secret_tok,
+            "ping_path": "/health",
+        });
+        assertEq(200, r."status-code", "saved request with removed connection-level options succeeds");
+        assertEq(1, appender.messages.size(), "exactly one warning logged for ignored deprecated options");
+        string warn_msg = appender.messages[0];
+        assertTrue(warn_msg.find("connect_timeout") >= 0, "warning names connect_timeout");
+        assertTrue(warn_msg.find("http_version") >= 0, "warning names http_version");
+        assertTrue(warn_msg.find("password") >= 0, "warning names password");
+        assertEq(-1, warn_msg.find(secret_pw), "warning must NEVER contain password value");
+        assertEq(-1, warn_msg.find(secret_tok), "warning must NEVER contain token value");
+        assertEq(-1, warn_msg.find("proxy.invalid"), "warning must NEVER contain proxy value");
+
+        # Unknown/typo field is still rejected with TYPE-VALUE-ERROR
+        assertThrows("TYPE-VALUE-ERROR", \dp.doRequest(), ({
+            "method": "GET",
+            "path": "/echo",
+            "totally_unknown_option_9097": 1,
+        },));
+
+        # Invalid values for applied options raise clear errors
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", \dp.doRequest(), ({
+            "method": "GET",
+            "path": "/echo",
+            "timeout": 0,
+        },));
+        assertThrows("HTTPCLIENT-OPTION-ERROR", \dp.doRequest(), ({
+            "method": "GET",
+            "path": "/echo",
+            "max_redirects": -1,
+        },));
+    }
+
+    pathMaskAndEchoedHeaderTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        RestClientIo rest({"url": url, "data": "json"});
+        string path_secret = "path-secret-token-9097";
+        string query_secret = "query-secret-apikey-9097";
+        rest.setUrlPathMask(string sub (string p) {
+            return replace(p, path_secret, "<masked-path>");
+        });
+
+        RestClientCallDataProvider dp(rest);
+        CapturingAppender appender();
+        Logger logger("mask-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        dp.setLogger(logger);
+
+        BufferedDebugInfoCollector collector();
+        dp.setDebugCollector(collector);
+
+        # 200 OK: neither path_secret nor query_secret appears in log or debug info
+        hash<auto> r200 = dp.doRequest({
+            "method": "GET",
+            "path": sprintf("/echo/%s", path_secret),
+            "query_args": {"api_key": query_secret},
+        });
+        assertEq(200, r200."status-code");
+        string logs_200 = appender.messages.join("\n");
+        string dbg_200 = sprintf("%y", collector.getAll());
+        assertEq(-1, logs_200.find(path_secret), "200 log must not contain masked path secret");
+        assertEq(-1, logs_200.find(query_secret), "200 log must not contain sensitive query arg");
+        assertEq(-1, dbg_200.find(path_secret), "200 debug info must not contain masked path secret");
+        assertEq(-1, dbg_200.find(query_secret), "200 debug info must not contain sensitive query arg");
+
+        # 404 error: neither path_secret nor query_secret appears in log or debug info
+        appender.messages = ();
+        collector.clear();
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), ({
+            "method": "GET",
+            "path": sprintf("/error404/%s", path_secret),
+            "query_args": {"api_key": query_secret},
+        },));
+        string logs_404 = appender.messages.join("\n");
+        string dbg_404 = sprintf("%y", collector.getAll());
+        assertEq(-1, logs_404.find(path_secret), "404 log must not contain masked path secret");
+        assertEq(-1, logs_404.find(query_secret), "404 log must not contain sensitive query arg");
+        assertEq(-1, dbg_404.find(path_secret), "404 debug info must not contain masked path secret");
+        assertEq(-1, dbg_404.find(query_secret), "404 debug info must not contain sensitive query arg");
+
+        # Echoed sensitive header value in a response header of another name (200 and 404)
+        string echoed_secret = "echoed-secret-header-val-9097";
+        collector.clear();
+        hash<auto> re200 = dp.doRequest({
+            "method": "GET",
+            "path": "/echo-secret-header",
+            "hdr": {"X-Custom-Tenant-Header": echoed_secret},
+            "sensitive_headers": ("X-Custom-Tenant-Header",),
+        });
+        assertEq(200, re200."status-code");
+        string dbg_echo200 = sprintf("%y", collector.getAll());
+        assertEq(-1, dbg_echo200.find(echoed_secret),
+            "200 debug info must not contain sensitive header value echoed in another response header");
+
+        collector.clear();
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), ({
+            "method": "GET",
+            "path": "/echo-secret-header/fail",
+            "hdr": {"X-Custom-Tenant-Header": echoed_secret},
+            "sensitive_headers": ("X-Custom-Tenant-Header",),
+        },));
+        string dbg_echo404 = sprintf("%y", collector.getAll());
+        assertEq(-1, dbg_echo404.find(echoed_secret),
+            "404 debug info must not contain sensitive header value echoed in another response header");
+    }
+
+    nonRestClientIoMakeRequestTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        RestClient sync_rest({"url": url, "data": "json", "connect_timeout": 5000});
+        assertThrows("RESTCLIENT-OPTION-ERROR", \RestClientDataProvider::makeRequest(),
+            (sync_rest, "GET", NOTHING, "/echo", NOTHING, {"timeout": 5000}));
+    }
+
+    nestedLoginOptionsIsolationTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        NestedLoginInPrepareRequestClient c({"url": url, "data": "json"});
+        RestClientCallDataProvider dp(c);
+
+        # 1. Nested login in prepareRequest() on the SAME client/thread does NOT inherit outer data=yaml or error_passthru
+        hash<auto> r1 = dp.doRequest({
+            "method": "POST",
+            "path": "/echo",
+            "body": {"k": "v"},
+            "data": "yaml",
+            "error_passthru": True,
+        });
+        assertEq(200, r1."status-code");
+        assertTrue(c.last_login_ct =~ /application\/json/,
+            sprintf("nested login body must be application/json (got %y)", c.last_login_ct));
+        assertTrue(r1."response-body".content_type =~ /yaml/,
+            sprintf("outer call body still uses data=yaml (got %y)", r1."response-body".content_type));
+
+        # 2. Nested login answered with 404 MUST still throw REST-RESPONSE-ERROR (not swallowed by outer error_passthru)
+        c.fail_login = True;
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), ({
+            "method": "POST",
+            "path": "/echo",
+            "body": {"k": "v"},
+            "data": "yaml",
+            "error_passthru": True,
+        },));
+
+        # 3. Nested login in ANOTHER thread also does not inherit outer options
+        c.fail_login = False;
+        c.bg_login = True;
+        c.last_login_ct = NOTHING;
+        hash<auto> r3 = dp.doRequest({
+            "method": "POST",
+            "path": "/echo",
+            "body": {"k": "v"},
+            "data": "yaml",
+            "error_passthru": True,
+        });
+        assertEq(200, r3."status-code");
+        assertTrue(c.last_login_ct =~ /application\/json/,
+            sprintf("background-thread login body must be application/json (got %y)", c.last_login_ct));
+
+        c.fail_login = True;
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), ({
+            "method": "POST",
+            "path": "/echo",
+            "body": {"k": "v"},
+            "data": "yaml",
+            "error_passthru": True,
+        },));
+    }
+
+    dataStreamAndBedrockOptionsTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+
+        # 1. DataStreamClientIo honors per-call timeout and max_response_body_size
+        DataStreamClientIo ds({"url": url});
+        RestClientCallDataProvider ds_dp(ds);
+        bool got_to = False;
+        {
+            on_exit handler.slow_release.push(True);
+            try {
+                ds_dp.doRequest({"method": "GET", "path": "/slow", "timeout": 150});
+            } catch (hash<ExceptionInfo> ex) {
+                got_to = (ex.err =~ /TIMEOUT/);
+            }
+        }
+        assertTrue(got_to, "DataStreamClientIo honors per-call timeout");
+
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \ds_dp.doRequest(), ({
+            "method": "GET",
+            "path": "/large",
+            "max_response_body_size": 3,
+        },));
+
+        # 2. BedrockEndpointRestClientIo forwards per-call options to control-plane client
+        BedrockEndpointRestClientIo br({
+            "url": url,
+            "bedrock_control_url": url + "/ctrl",
+            "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+            "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "aws_region": "us-east-1",
+            "aws_service": "bedrock",
+        });
+        RestClientCallDataProvider br_dp(br);
+        hash<auto> br_r = br_dp.doRequest({
+            "method": "GET",
+            "path": "/foundation-models",
+            "error_passthru": True,
+        });
+        assertEq(404, br_r."status-code",
+            "BedrockEndpointRestClientIo forwards per-call error_passthru to control-plane client");
+        assertThrows("REST-RESPONSE-ERROR", \br_dp.doRequest(), ({
+            "method": "GET",
+            "path": "/foundation-models",
+        },));
+    }
+}

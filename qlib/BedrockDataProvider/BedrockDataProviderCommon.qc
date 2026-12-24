@@ -223,7 +223,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        return c.restDoRequest(method, path, body, hdr);
+        *hash<auto> call_opts = getActiveCallOptions();
+        return call_opts
+            ? c.restDoRequestWithOptions(method, path, body, hdr, call_opts)
+            : c.restDoRequest(method, path, body, hdr);
     }
 
     #! Sends a pre-serialized request to the endpoint owning its path

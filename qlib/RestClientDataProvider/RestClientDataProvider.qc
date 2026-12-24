@@ -474,9 +474,32 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
     }
 
     #! Makes a REST request and returns the response
+    /** @param rest the REST client
+        @param meth the HTTP method
+        @param body the request body
+        @param path the request path
+        @param hdr optional request headers
+        @param call_options optional per-call option overrides (only supported with
+        @ref RestClientIo::RestClientIo "RestClientIo" clients)
+
+        @throw RESTCLIENT-OPTION-ERROR if \a call_options is non-empty and \a rest is not a
+        @ref RestClientIo::RestClientIo "RestClientIo" instance
+
+        @since RestClientDataProvider 2.9.0 added \a call_options
+    */
     static hash<auto> makeRequest(RestClient::AbstractRestClient rest, string meth, auto body, string path,
-            *hash<auto> hdr) {
-        hash<RestClient::RestResponseInfo> resp = rest.restDoRequest(meth, path, body, hdr);
+            *hash<auto> hdr, *hash<auto> call_options) {
+        hash<RestClient::RestResponseInfo> resp;
+        if (call_options) {
+            if (!(rest instanceof RestClientIo::RestClientIo)) {
+                throw "RESTCLIENT-OPTION-ERROR", sprintf("per-call options %y are only supported with "
+                    "RestClientIo clients (got %y)", sort(keys call_options), rest.className());
+            }
+            resp = cast<RestClientIo::RestClientIo>(rest).restDoRequestWithOptions(meth, path, body, hdr,
+                call_options);
+        } else {
+            resp = rest.restDoRequest(meth, path, body, hdr);
+        }
         return RestClientDataProviderBase::buildResponseHash(resp);
     }
 

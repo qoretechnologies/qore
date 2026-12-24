@@ -28,7 +28,7 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.4
 %requires HttpUtil
-%requires RestClientIo >= 1.3
+%requires RestClientIo >= 1.15
 %requires RestClient >= 2.12
 %requires ConnectionProvider >= 3.10
 %requires yaml
@@ -39,7 +39,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -125,6 +125,13 @@ ds.recvDataStream(
     the answer has no error.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_6 DataStreamClientIo v1.6
+    - @ref DataStreamClient::DataStreamClientIo "DataStreamClientIo" now honors per-call options from
+      @ref RestClientIo::RestClientIo::restDoRequestWithOptions() "RestClientIo::restDoRequestWithOptions()"
+      (including \c timeout, \c max_response_body_size, \c max_redirects, \c redirect_passthru, and
+      \c sensitive_headers); requires RestClientIo 1.15
+      (<a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
 
     @subsection datastreamclientiov1_5 DataStreamClientIo v1.5
     - an exception that the client cannot mask is raised with its error code and a fixed description,
@@ -399,10 +406,27 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     private hash<RestClient::RestResponseInfo> doDataStreamRequest(string method, string path, auto body,
             *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context) {
-        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        bool entered = enterRequestOptions();
+        on_exit leaveRequestOptions(entered);
+        *hash<auto> call_opts = getActiveCallOptions(request_context);
+        *hash<string, bool> call_extra_sens;
+        *list<string> call_sens_list;
+        if (exists call_opts.sensitive_headers) {
+            call_extra_sens = RestClient::RestDiagnostics::normalizeHeaderNames(call_opts.sensitive_headers);
+            if (call_extra_sens) {
+                call_sens_list = keys call_extra_sens;
+            }
+        }
+        # secret URL path segments and per-call sensitive headers are masked in every exception that leaves
         on_error {
             *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                return maskDiagnosticException(ex);
+                *hash<auto> masked = maskDiagnosticException(ex);
+                if (call_extra_sens) {
+                    hash<string, bool> extra = RestClient::RestDiagnostics::normalizeHeaderNames(getSensitiveHeaders())
+                        + call_extra_sens;
+                    return RestClient::RestDiagnostics::redact(masked ?? ex, hdr, extra);
+                }
+                return masked;
             });
             if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
@@ -423,11 +447,21 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # and doSendRecvDataStream() which call setConnectStreamingHeaders() or
         # ds_set_non_chunked_headers() directly.
 
-        # Honor setTimeout() — pass the per-instance override through to the manager
-        *timeout req_to = getRequestTimeoutOverride();
+        # Honor per-call timeout or setTimeout() override
+        *timeout req_to = exists call_opts.timeout ? call_opts.timeout : getRequestTimeoutOverride();
+        hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(call_sens_list);
+        if (exists call_opts.max_response_body_size) {
+            req_opts.max_response_body_size = call_opts.max_response_body_size;
+        }
+        if (exists call_opts.max_redirects) {
+            req_opts.max_redirects = call_opts.max_redirects;
+        }
+        if (exists call_opts.redirect_passthru) {
+            req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
+        }
 
         hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr,
-            prepared.serialized_body, req_to, True, getCookieRequestOptions());
+            prepared.serialized_body, req_to, True, req_opts);
 
         # Handle DS v1 responses: map DataStream-Content-Type to content-type for deserialization
         if (raw.headers) {
@@ -448,7 +482,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             hdr = save_hdr;
             prepared = prepareRequest(method, \path, save_body, \hdr, prepared.request_context);
             raw = getConnectionManager().request(getUrl(), method, path, hdr,
-                prepared.serialized_body, req_to, True, getCookieRequestOptions());
+                prepared.serialized_body, req_to, True, req_opts);
         }
 
         return buildAndWrapResponse(raw, prepared, method, path, hdr);

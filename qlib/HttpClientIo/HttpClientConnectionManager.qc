@@ -3241,6 +3241,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             "sensitive_headers": options.sensitive_headers,
             # the limit of the request, capped at this manager's; a negative one is refused (qore#9035)
             "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
+            "redirect_passthru": options.redirect_passthru,
         });
         return op.startAsync();
     }
@@ -3354,12 +3355,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 "max_response_body_size": options.max_response_body_size,
                 "sensitive_headers": options.sensitive_headers,
                 "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
+                "redirect_passthru": options.redirect_passthru,
             });
             # the operation raises its own timeout error
             return op.startAsync().get();
         }
         HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers,
-            options.max_redirects);
+            options.max_redirects, options.redirect_passthru);
         *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
         # the body of a redirect that is followed is discarded, and not limited, as by the poll operation
@@ -3884,10 +3886,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         @throw HTTPCLIENT-URL-ERROR the URL is invalid or has no host
     */
     private HttpRedirectFollower newRedirectFollower(string url, string path, string method, *hash<auto> headers,
-            *data body, *softlist<string> sensitive_headers, *int max_redirects) {
+            *data body, *softlist<string> sensitive_headers, *int max_redirects, *bool redirect_passthru) {
         # the URL is validated with the errors of this module before the follower parses it
         parseRequestUrl(url);
-        return getRedirectFollower(url, path, method, headers, body, sensitive_headers, max_redirects);
+        return getRedirectFollower(url, path, method, headers, body, sensitive_headers, max_redirects,
+            redirect_passthru);
     }
 
     #! Logs a redirect that is about to be followed
@@ -11179,7 +11182,7 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     HttpRedirectFollower getRedirectFollower(string url, string path, string method, *hash<auto> headers,
-            *data body, *softlist<string> sensitive_headers, *int max_redirects) {
+            *data body, *softlist<string> sensitive_headers, *int max_redirects, *bool redirect_passthru) {
         *list<string> merged = opts.sensitive_headers;
         if (sensitive_headers) {
             list<string> all = merged ?? ();
@@ -11187,7 +11190,7 @@ printf("%d connection(s) migrated\n", migrated);
             merged = all;
         }
         HttpRedirectFollower rf(url, path, method, headers, body, getRequestMaxRedirects(max_redirects),
-            opts.redirect_passthru, merged);
+            redirect_passthru ?? opts.redirect_passthru, merged);
         # the URLs in its errors are given with their sensitive query values masked
         rf.setDiagnosticMask(\http_client_diagnostic_target());
         return rf;

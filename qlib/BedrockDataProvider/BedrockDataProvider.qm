@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
-%requires RestClientIo
+%requires RestClientIo >= 1.15
 %requires RestSchemaActions
 %requires OpenApi3
 %requires json
@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -193,6 +193,12 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_8 BedrockDataProvider v1.8
+    - @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo" now forwards active per-call
+      options from @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
+      "RestClientIo::restDoRequestWithOptions()" to its control-plane client; requires RestClientIo 1.15
+      (<a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
 
     @subsection bedrockdataprovider_v1_7 BedrockDataProvider v1.7
     - @ref BedrockDataProvider::BedrockDataProviderCommon "BedrockDataProviderCommon" now forwards all AWS credential,

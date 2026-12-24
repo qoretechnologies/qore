@@ -71,7 +71,7 @@ public class AwsRestClientOptionsDataProvider inherits AwsRestClientDataProvider
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return RestClientDataProvider::makeRequest(rest, "OPTIONS", NOTHING, RestClientDataProviderBase::getRequestPath(req), req.hdr);
+        return makeAwsRequest("OPTIONS", NOTHING, req);
     }
 
     #! Makes a request and returnscallwithoutbody

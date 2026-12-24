@@ -32,8 +32,8 @@
 
 %requires(reexport) DataProvider >= 3.5
 %requires Logger >= 1.7
-%requires(reexport) AwsRestClient
-%requires(reexport) RestClientDataProvider
+%requires(reexport) AwsRestClient >= 1.10
+%requires(reexport) RestClientDataProvider >= 2.9.0
 %requires FileLocationHandler
 
 module AwsRestClientDataProvider {
@@ -78,6 +78,11 @@ module AwsRestClientDataProvider {
     @section awsrestclientdataprovider_relnotes Release Notes
 
     @subsection awsrestclientdataprovider_v1_4 AwsRestClientDataProvider v1.4
+    - forwarded per-call options from @ref RestClientDataProvider::RestClientCallRequestDataType
+      "RestClientCallRequestDataType" to @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo" and logged a warning
+      when deprecated connection-level options are ignored (requires AwsRestClient 1.10 and
+      RestClientDataProvider 2.9.0;
+      <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
     - applied \c query_args via @ref RestClientDataProvider::RestClientDataProviderBase::getRequestPath()
       "getRequestPath()" before AWS Signature V4 signing across all eight verb providers and fixed
       @ref AwsRestClientDataProvider::AwsRestClientHeadDataProvider "AwsRestClientHeadDataProvider" to publish its

@@ -32,8 +32,8 @@
 
 %requires(reexport) DataProvider >= 3.5
 %requires Logger >= 1.7
-%requires(reexport) RestClient >= 2.18
-%requires(reexport) RestClientIo
+%requires(reexport) RestClient >= 2.24
+%requires(reexport) RestClientIo >= 1.15
 %requires FileLocationHandler
 
 # optional serializers used by the framework-injected GenericApiCallProvider's body_type handling;
@@ -47,7 +47,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.8.0";
+    version = "2.9.0";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -314,6 +314,15 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_9 RestClientDataProvider v2.9
+    - restricted @ref RestClientDataProvider::RestClientCallRequestDataType "RestClientCallRequestDataType" to the 13
+      per-call options and applied them per request without mutating shared client state; previously-offered
+      connection-level options are no longer advertised in the schema but remain accepted for compatibility with saved
+      requests and are ignored with a warning naming only the option names; invalid applied option values now raise an
+      error; masked diagnostic paths and redacted per-call sensitive header values across log output and collected
+      debug data (requires RestClient 2.24 and RestClientIo 1.15;
+      <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>)
 
     @subsection restclientdataprovider_v2_8 RestClientDataProvider v2.8
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
