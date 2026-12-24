@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+
+%exec-class BuiltinWithoutSerializerTest
+
+class UserJsonRpc inherits JsonRpcClient {
+    public {
+        string tag = "user-tag";
+        static int deserialize_members_calls = 0;
+    }
+
+    constructor(hash<auto> opts) : JsonRpcClient(opts, True) {
+    }
+
+    deserializeMembers(hash<auto> members) {
+        ++deserialize_members_calls;
+    }
+}
+
+class Holder inherits Serializable {
+    public {
+        JsonRpcClient client;
+    }
+
+    constructor(JsonRpcClient c) {
+        client = c;
+    }
+}
+
+public class BuiltinWithoutSerializerTest inherits QUnit::Test {
+    constructor() : Test("BuiltinWithoutSerializer", "1.0", \ARGV) {
+        addTestCase("HTTPClient baseline round-trips cleanly", \httpClientControlTest());
+        addTestCase("serializing JsonRpcClient raises SERIALIZATION-ERROR", \serializeJsonRpcTest());
+        addTestCase("serializing user subclass and holder of JsonRpcClient raises SERIALIZATION-ERROR",
+            \serializeSubclassAndHolderTest());
+        addTestCase("deserializing data that names JsonRpcClient and user subclass raises DESERIALIZATION-ERROR",
+            \deserializeNamedClassTest());
+        set_return_value(main());
+    }
+
+    httpClientControlTest() {
+        # Positive control: parent HTTPClient has a serializer and deserializer and round-trips cleanly
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
+        hash<SerializationInfo> data = hc.serializeToData();
+        object copy = Serializable::deserialize(data);
+        assertTrue(copy instanceof HTTPClient, "HTTPClient round-tripped via serializeToData/deserialize");
+        binary bin = Serializable::serialize(hc);
+        object copy2 = Serializable::deserialize(bin);
+        assertTrue(copy2 instanceof HTTPClient, "HTTPClient round-tripped via serialize/deserialize");
+    }
+
+    serializeJsonRpcTest() {
+        JsonRpcClient c({"url": "http://127.0.0.1:1"}, True);
+
+        # 1. instance serializeToData()
+        try {
+            auto d = c.serializeToData();
+            assertTrue(False, "JsonRpcClient::serializeToData() must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+        }
+
+        # 2. static Serializable::serializeToData()
+        try {
+            auto d = Serializable::serializeToData(c);
+            assertTrue(False, "Serializable::serializeToData(JsonRpcClient) must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+        }
+
+        # 3. binary serialize() and copy-via-serialization
+        try {
+            auto d = Serializable::deserialize(Serializable::serialize(c));
+            assertTrue(False, "copy via serialize/deserialize of JsonRpcClient must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+        }
+
+        # 4. serializeTrusted()
+        try {
+            auto d = Serializable::serializeTrusted(c);
+            assertTrue(False, "Serializable::serializeTrusted(JsonRpcClient) must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+        }
+    }
+
+    serializeSubclassAndHolderTest() {
+        # User subclass inheriting JsonRpcClient
+        UserJsonRpc u({"url": "http://127.0.0.1:1"});
+        try {
+            auto d = u.serializeToData();
+            assertTrue(False, "UserJsonRpc::serializeToData() must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+            assertRegex("UserJsonRpc", ex.desc);
+        }
+
+        try {
+            auto d = Serializable::deserialize(Serializable::serialize(u));
+            assertTrue(False, "copy via serialize/deserialize of UserJsonRpc must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+            assertRegex("UserJsonRpc", ex.desc);
+        }
+
+        # Serializable holder with a JsonRpcClient member
+        Holder h(new JsonRpcClient({"url": "http://127.0.0.1:1"}, True));
+        try {
+            auto d = h.serializeToData();
+            assertTrue(False, "Holder::serializeToData() with JsonRpcClient member must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot serialize class 'JsonRpcClient'", ex.desc);
+        }
+    }
+
+    deserializeNamedClassTest() {
+        # Build a valid HTTPClient serialization hash as the base of the data below
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
+        hash<SerializationInfo> hc_data = hc.serializeToData();
+        hash<auto> hc_class_data = hc_data._index."0"._class_data;
+
+        # 1. Data naming JsonRpcClient with empty _class_data
+        hash<SerializationInfo> data_empty = <SerializationInfo>{
+            "_modules": ("json",),
+            "_index": {
+                "0": <ObjectSerializationInfo>{
+                    "_class": "::Qore::Json::JsonRpcClient",
+                    "_class_data": {},
+                },
+            },
+            "_data": <IndexedObjectSerializationInfo>{"_index": "0"},
+        };
+        try {
+            Serializable::deserialize(data_empty);
+            assertTrue(False, "deserializing JsonRpcClient (empty) must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DESERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot deserialize class 'JsonRpcClient'", ex.desc);
+        }
+
+        # 2. Data naming JsonRpcClient with class data for HTTPClient and JsonRpcClient
+        hash<SerializationInfo> data_full = <SerializationInfo>{
+            "_modules": ("json",),
+            "_index": {
+                "0": <ObjectSerializationInfo>{
+                    "_class": "::Qore::Json::JsonRpcClient",
+                    "_class_data": hc_class_data + {"::Qore::Json::JsonRpcClient": {}},
+                },
+            },
+            "_data": <IndexedObjectSerializationInfo>{"_index": "0"},
+        };
+        try {
+            Serializable::deserialize(data_full);
+            assertTrue(False, "deserializing JsonRpcClient (with class data) must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DESERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot deserialize class 'JsonRpcClient'", ex.desc);
+        }
+
+        # 3. Data via deserializeTrusted()
+        try {
+            Serializable::deserializeTrusted(data_full);
+            assertTrue(False, "deserializeTrusted() of JsonRpcClient must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DESERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot deserialize class 'JsonRpcClient'", ex.desc);
+        }
+
+        # 4. Data naming user subclass UserJsonRpc — must fail WITHOUT calling deserializeMembers()
+        UserJsonRpc::deserialize_members_calls = 0;
+        hash<SerializationInfo> data_user = <SerializationInfo>{
+            "_modules": ("json",),
+            "_index": {
+                "0": <ObjectSerializationInfo>{
+                    "_class": "::UserJsonRpc",
+                    "_class_data": hc_class_data + {"::UserJsonRpc": {"tag": "value"}},
+                },
+            },
+            "_data": <IndexedObjectSerializationInfo>{"_index": "0"},
+        };
+        try {
+            Serializable::deserialize(data_user);
+            assertTrue(False, "deserializing UserJsonRpc must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DESERIALIZATION-ERROR", ex.err);
+            assertRegex("Cannot deserialize class 'JsonRpcClient'", ex.desc);
+            assertRegex("UserJsonRpc", ex.desc);
+        }
+        assertEq(0, UserJsonRpc::deserialize_members_calls,
+            "UserJsonRpc::deserializeMembers() must not run when builtin ancestor lacks a deserializer");
+    }
+}
