@@ -594,10 +594,12 @@ auto sub t(DebugMcpLocalSession s) {
         string out = tmp.path + "/seen";
         string path = writeProgram(tmp.path, sprintf("%%modern\n"
             "Program p(PO_MODERN);\n"
+            # live-provider-optin: only whether the made-up token of the test's own server is there
             "p.parse('bool sub has() { return exists ENV.QDBG_MCP_TOKEN; }', 'child');\n"
             "string child = trim(backquote('printenv QDBG_MCP_TOKEN || echo none'));\n"
             "File f();\n"
             "f.open2('%s', O_CREAT | O_WRONLY | O_TRUNC);\n"
+            # live-provider-optin: only whether the made-up token of the test's own server is there
             "f.printf('%%y %%y %%y %%y', exists ENV.QDBG_MCP_TOKEN, exists getenv('QDBG_MCP_TOKEN'),\n"
             "    child != 'none', p.callFunction('has'));\n"
             "f.close();\n", out));
