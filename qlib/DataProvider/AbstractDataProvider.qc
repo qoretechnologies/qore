@@ -2277,7 +2277,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     if (*list<auto> options = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[2], template_context)) {
                         opts = foldl $1 | $2, (map RegexOpts{$1}, options);
                     }
-                    return regex(str, pattern, opts);
+                    return regex(str, dp_optimize_like_regex(pattern, opts), opts);
                 },
             },
             DP_EXPR_VALUE: {

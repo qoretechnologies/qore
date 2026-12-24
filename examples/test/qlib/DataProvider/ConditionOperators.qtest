@@ -1,0 +1,739 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires SharePointDataProvider
+%requires JsonFileDataProvider
+%requires SqlUtil
+%requires DbDataProvider
+%requires PgsqlSqlUtilBase
+%try-module oracle
+%define NoOracle
+%endtry
+%ifndef NoOracle
+%requires OracleSqlUtilBase
+%endif
+%requires MysqlSqlUtil
+%requires Sqlite3SqlUtil
+%requires json
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ConditionOperatorsTest
+
+class FakeSharePointRestClient inherits RestClientIo::RestClientIo {
+    public {
+        list<string> changes = ();
+        list<hash<auto>> items;
+    }
+
+    constructor(list<hash<auto>> initial_items)
+            : RestClientIo({
+                "url": "https://graph.microsoft.com",
+                "oauth2_client_id": "test",
+                "oauth2_client_secret": "test",
+                "data": "json",
+            }) {
+        items = initial_items;
+    }
+
+    private hash<RestClient::RestResponseInfo> ans(string m, string path) {
+        if (m != "GET") {
+            list<string> parts = path.split("/");
+            changes += m + " " + parts.last()
+                + (path =~ /fields$/ ? " of " + parts[parts.size() - 2] : "");
+        }
+        if (path =~ /columns/) {
+            return <RestClient::RestResponseInfo>{
+                "body": {"value": ({"name": "Title", "text": {}},)},
+                "headers": {},
+            };
+        }
+        return <RestClient::RestResponseInfo>{
+            "body": {"value": items},
+            "headers": {},
+        };
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) { return ans("GET", path); }
+    hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+        return ans("PATCH", path);
+    }
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        return ans("DELETE", path);
+    }
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return ans("POST", path);
+    }
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string m, hash<RestClient::RestRequestTarget> t,
+            *data body, *hash<auto> hdr) {
+        return ans(m, t.path);
+    }
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string m, string path, *data body, *hash<auto> hdr) {
+        return ans(m, path);
+    }
+    hash<RestClient::RestResponseInfo> restDoRequest(string m, string path, auto body, *hash<auto> hdr) {
+        return ans(m, path);
+    }
+}
+
+class OfflineStubDatasource inherits Qore::SQL::AbstractDatasource {
+    private { string drv; }
+    constructor(string d) { drv = d; }
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "testdb"; }
+    *string getUserName() { return "testuser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return drv; }
+    auto getServerVersion() { return "18.0"; }
+    auto getClientVersion() {}
+    string getConfigString() { return ""; }
+    hash<auto> getConfigHash() { return {}; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    auto exec(string sql, ...) { return 0; }
+    auto vexec(string sql, *softlist<auto> vargs) { return 0; }
+    auto execRaw(string sql) { return 0; }
+    auto select(string sql, ...) { return {}; }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRow(string sql, ...) { return {"schema": "dbo", "nspname": "public", "version": "5.0.4", "bpc": 4}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto selectRows(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+}
+
+class OfflineDbTableDataProvider inherits DbTableDataProvider {
+    constructor(AbstractTable tbl) : DbTableDataProvider(tbl) {}
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "id", AbstractDataProviderType::get(IntType)),
+            "s": new QoreDataField("s", "s", AbstractDataProviderType::get(SoftStringOrNothingType)),
+        };
+    }
+}
+
+public class ConditionOperatorsTest inherits QUnit::Test {
+    private {
+        const SiteId = "contoso.sharepoint.com,4a1b2c3d-1111-2222-3333-444455556666,9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
+        const ListId = "6091260c-c6eb-454e-82d9-93b62dde7358";
+    }
+
+    constructor() : QUnit::Test("ConditionOperators", "1.0", \ARGV) {
+        addTestCase("parity between DefaultGenericSearchOpMap and evalGenericExpression", \operatorParityTest());
+        addTestCase("in operator list, empty list, hash, and missing values", \inOperatorEdgeCasesTest());
+        addTestCase("like and regex operators with escaping, line ends, and options", \likeAndRegexTest());
+        addTestCase("public API: SharePointRecordTableDataProvider search, update, delete", \sharePointPublicApiTest());
+        addTestCase("public API: JsonFileReadDataProvider search", \jsonFilePublicApiTest());
+        addTestCase("SQL generation for PostgreSQL, Oracle, MySQL, and SQLite3", \sqlGenerationTest());
+        addTestCase("live SQLite3 DbTableDataProvider search, update, delete", \sqlite3LiveTest());
+        set_return_value(main());
+    }
+
+    private hash<DataProviderExpression> toExpr(string field, hash<auto> cmd) {
+        if (cmd.op == DP_SEARCH_OP_NOT) {
+            return <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT,
+                "args": (toExpr(field, cmd.arg),),
+            };
+        }
+        if (cmd.op == DP_SEARCH_OP_BETWEEN) {
+            return <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_BETWEEN,
+                "args": (<DataProviderFieldReference>{"field": field}, cmd.arg[0], cmd.arg[1]),
+            };
+        }
+        if (cmd.op == DP_SEARCH_OP_REGEX) {
+            string pat = cmd.arg.typeCode() == NT_LIST ? cmd.arg[0] : cmd.arg;
+            *list<auto> opts = cmd.arg.typeCode() == NT_LIST && cmd.arg[1].typeCode() == NT_LIST
+                ? cmd.arg[1] : NOTHING;
+            return <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_REGEX,
+                "args": opts
+                    ? (<DataProviderFieldReference>{"field": field}, pat, opts)
+                    : (<DataProviderFieldReference>{"field": field}, pat),
+            };
+        }
+        return <DataProviderExpression>{
+            "exp": cmd.op,
+            "args": (<DataProviderFieldReference>{"field": field}, cmd.arg),
+        };
+    }
+
+    operatorParityTest() {
+        date d1 = 2026-01-01T00:00:00Z;
+        date d2 = 2026-06-15T12:00:00Z;
+        date d3 = 2026-12-31T23:59:59Z;
+
+        list<hash<auto>> matrix = (
+            # int
+            {"v": 5, "op": dp_op_eq(5), "exp": True, "label": "int eq match"},
+            {"v": 5, "op": dp_op_eq(6), "exp": False, "label": "int eq miss"},
+            {"v": 5, "op": dp_op_ne(5), "exp": False, "label": "int ne miss"},
+            {"v": 5, "op": dp_op_ne(6), "exp": True, "label": "int ne match"},
+            {"v": 5, "op": dp_op_lt(6), "exp": True, "label": "int lt true"},
+            {"v": 5, "op": dp_op_lt(5), "exp": False, "label": "int lt false"},
+            {"v": 5, "op": dp_op_le(5), "exp": True, "label": "int le true"},
+            {"v": 5, "op": dp_op_gt(4), "exp": True, "label": "int gt true"},
+            {"v": 5, "op": dp_op_ge(5), "exp": True, "label": "int ge true"},
+            {"v": 5, "op": dp_op_between(1, 5), "exp": True, "label": "int between true"},
+            {"v": 5, "op": dp_op_between(6, 10), "exp": False, "label": "int between false"},
+            {"v": 5, "op": dp_op_in(1, 5, 9), "exp": True, "label": "int in true"},
+            {"v": 5, "op": dp_op_in(1, 2, 3), "exp": False, "label": "int in false"},
+            {"v": 5, "op": dp_op_in(), "exp": False, "label": "int in empty"},
+            {"v": 5, "op": dp_op_not(dp_op_in(1, 5, 9)), "exp": False, "label": "int not(in) false"},
+            {"v": 5, "op": dp_op_not(dp_op_in(1, 2, 3)), "exp": True, "label": "int not(in) true"},
+            {"v": 5, "op": dp_op_not(dp_op_in()), "exp": True, "label": "int not(in empty) true"},
+            {"v": 5, "op": dp_op_not(dp_op_eq(5)), "exp": False, "label": "int not(eq) false"},
+            {"v": 5, "op": dp_op_not(dp_op_between(6, 10)), "exp": True, "label": "int not(between) true"},
+
+            # string
+            {"v": "keep", "op": dp_op_eq("keep"), "exp": True, "label": "str eq"},
+            {"v": "keep", "op": dp_op_ne("drop"), "exp": True, "label": "str ne"},
+            {"v": "keep", "op": dp_op_lt("z"), "exp": True, "label": "str lt"},
+            {"v": "keep", "op": dp_op_gt("a"), "exp": True, "label": "str gt"},
+            {"v": "keep", "op": dp_op_between("a", "m"), "exp": True, "label": "str between"},
+            {"v": "keep", "op": dp_op_in("keep", "other"), "exp": True, "label": "str in true"},
+            {"v": "keep", "op": dp_op_in("drop", "other"), "exp": False, "label": "str in false"},
+            {"v": "keep", "op": dp_op_not(dp_op_in("keep", "other")), "exp": False, "label": "str not(in) false"},
+            {"v": "keep", "op": dp_op_like("k%p"), "exp": True, "label": "str like true"},
+            {"v": "keep", "op": dp_op_like("d%"), "exp": False, "label": "str like false"},
+            {"v": "keep", "op": dp_op_not(dp_op_like("k%p")), "exp": False, "label": "str not(like) false"},
+            {"v": "keep", "op": dp_op_regex("^ke"), "exp": True, "label": "str regex true"},
+            {"v": "keep", "op": dp_op_not(dp_op_regex("^ke")), "exp": False, "label": "str not(regex) false"},
+
+            # float & number (including float vs number cross-comparison)
+            {"v": 1.5, "op": dp_op_eq(1.5), "exp": True, "label": "float eq"},
+            {"v": 1.5, "op": dp_op_eq(1.5n), "exp": True, "label": "float eq number"},
+            {"v": 1.5, "op": dp_op_in(0.5, 1.5n, 2.5), "exp": True, "label": "float in number"},
+            {"v": 1.5, "op": dp_op_between(1.0n, 2.0n), "exp": True, "label": "float between number"},
+            {"v": 1.5n, "op": dp_op_eq(1.5n), "exp": True, "label": "number eq"},
+            {"v": 1.5n, "op": dp_op_lt(2.0), "exp": True, "label": "number lt float"},
+            {"v": 1.5n, "op": dp_op_in(1.5, 2.5), "exp": True, "label": "number in float"},
+            {"v": 1.5n, "op": dp_op_not(dp_op_in(1.5, 2.5)), "exp": False, "label": "number not(in) false"},
+
+            # bool
+            {"v": True, "op": dp_op_eq(True), "exp": True, "label": "bool eq true"},
+            {"v": False, "op": dp_op_eq(False), "exp": True, "label": "bool eq false"},
+            {"v": True, "op": dp_op_in((True,)), "exp": True, "label": "bool in true"},
+            {"v": True, "op": dp_op_in((False,)), "exp": False, "label": "bool in false"},
+            {"v": False, "op": dp_op_not(dp_op_in((False,))), "exp": False, "label": "bool not(in) false"},
+
+            # date
+            {"v": d2, "op": dp_op_eq(d2), "exp": True, "label": "date eq"},
+            {"v": d2, "op": dp_op_lt(d3), "exp": True, "label": "date lt"},
+            {"v": d2, "op": dp_op_gt(d1), "exp": True, "label": "date gt"},
+            {"v": d2, "op": dp_op_between(d1, d3), "exp": True, "label": "date between"},
+            {"v": d2, "op": dp_op_in(d1, d2), "exp": True, "label": "date in true"},
+            {"v": d2, "op": dp_op_in(d1, d3), "exp": False, "label": "date in false"},
+            {"v": d2, "op": dp_op_not(dp_op_in(d1, d2)), "exp": False, "label": "date not(in) false"},
+        );
+
+        foreach hash<auto> row in (matrix) {
+            hash<auto> rec = {"x": row.v};
+            bool got_map = AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": row.op});
+            bool got_expr = AbstractDataProvider::evalGenericExpression(rec, toExpr("x", row.op));
+            assertEq(row.exp, got_map, row.label + " (DefaultGenericSearchOpMap)");
+            assertEq(row.exp, got_expr, row.label + " (evalGenericExpression)");
+            assertEq(got_expr, got_map, row.label + " (parity)");
+        }
+    }
+
+    inOperatorEdgeCasesTest() {
+        # Hash argument retains key-lookup behaviour
+        hash<SearchOperatorInfo> hash_in = <SearchOperatorInfo>{
+            "op": DP_SEARCH_OP_IN,
+            "arg": {"keep": True, "other": True},
+        };
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "keep"}, {"s": hash_in}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "drop"}, {"s": hash_in}));
+
+        # List field value with an empty hash argument returns False (matching base, no key error)
+        hash<SearchOperatorInfo> empty_hash_in = <SearchOperatorInfo>{
+            "op": DP_SEARCH_OP_IN,
+            "arg": {},
+        };
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": (1, 2)}, {"x": empty_hash_in}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": (1, 2)}, {"x": dp_op_not(empty_hash_in)}));
+
+        # Float vs number in list: dp_inlist() compares float with number like expressions, not like raw ==
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": 0.1}, {"x": dp_op_in((0.1n,))}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": 0.1n}, {"x": dp_op_in((0.1,))}));
+
+        # Empty list matches nothing (False), even for missing / NOTHING / NULL / 0 / "" / False
+        foreach hash<auto> rec in (({}, {"x": NOTHING}, {"x": NULL}, {"x": 0}, {"x": ""}, {"x": False}, {"x": "a"})) {
+            assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_in()}),
+                sprintf("in() empty on %y", rec));
+            assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_in(())}),
+                sprintf("in(()) empty on %y", rec));
+            assertTrue(AbstractDataProviderRecordIterator::matchGeneric(rec, {"x": dp_op_not(dp_op_in())}),
+                sprintf("not(in()) on %y", rec));
+        }
+
+        # Missing / NOTHING / NULL with non-empty in() list (current equality semantics preserved for commit 1)
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({}, {"x": dp_op_in((NOTHING,))}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": NOTHING}, {"x": dp_op_in((NOTHING,))}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": NULL}, {"x": dp_op_in((NOTHING,))}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": NULL}, {"x": dp_op_in((NULL,))}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"x": NOTHING}, {"x": dp_op_in(0, 1)}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"x": NOTHING}, {"x": dp_op_in(1, 2)}));
+    }
+
+    likeAndRegexTest() {
+        # like escapes regex metacharacters so only % is special, and anchors at start and end
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "a.b"}, {"s": dp_op_like("a.b")}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "axb"}, {"s": dp_op_like("a.b")}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "xabc"}, {"s": dp_op_like("abc")}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "100 [ok] (a+b)? $1^2\\z|w"},
+            {"s": dp_op_like("100 [ok] (a+b)? $1^2\\z|w")}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "100 o (aa)? $1^2\\z|w"},
+            {"s": dp_op_like("100 [ok] (a+b)? $1^2\\z|w")}));
+
+        # like with line ends in value: % matches \n across lines
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "line1\nline2"},
+            {"s": dp_op_like("line1%line2")}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "line1\nline2"},
+            {"s": dp_op_like("line1")}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "line1\n"},
+            {"s": dp_op_like("line1%")}));
+
+        # long text with multiple % wildcards must not fail with backtracking REGEX-ERROR in memory
+        string long_no_match = strmul("invoice paid ", 520);
+        hash<auto> multi_like = {"s": dp_op_like("%invoice%paid%refund%")};
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": long_no_match}, multi_like),
+            "long non-matching multi-% like returns False without REGEX-ERROR");
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": long_no_match + "refund"}, multi_like),
+            "long matching multi-% like returns True");
+        hash<DataProviderExpression> multi_expr = toExpr("s", multi_like.s);
+        assertFalse(AbstractDataProvider::evalGenericExpression({"s": long_no_match}, multi_expr),
+            "long non-matching multi-% like via evalGenericExpression");
+        assertTrue(AbstractDataProvider::evalGenericExpression({"s": long_no_match + "refund"}, multi_expr),
+            "long matching multi-% like via evalGenericExpression");
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "foo_bar_bar"},
+            {"s": dp_op_like("%foo%bar")}), "trailing literal matches last occurrence");
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "foo_bar_baz"},
+            {"s": dp_op_like("%foo%bar")}), "trailing literal rejects non-matching suffix");
+
+        # User-written regexes with \Q...\E or RE_Extended (# comment) must NOT be rewritten by dp_optimize_like_regex(),
+        # and multi-% like patterns with overlapping/escaped segments must match accurately in both paths and under not
+        list<hash<auto>> opt_guard_cases = (
+            {
+                "label": "\\Qa.*b.*c\\E on a.*b.*c",
+                "val": "a.*b.*c",
+                "op": dp_make_op(DP_SEARCH_OP_REGEX, ("^\\Qa.*b.*c\\E$", ("s",))),
+                "exp": True,
+            },
+            {
+                "label": "\\Qa.*.*b\\E on a.*b",
+                "val": "a.*b",
+                "op": dp_make_op(DP_SEARCH_OP_REGEX, ("^\\Qa.*.*b\\E$", ("s",))),
+                "exp": False,
+            },
+            {
+                "label": "\\Qa.*.*b\\E on a.*.*b",
+                "val": "a.*.*b",
+                "op": dp_make_op(DP_SEARCH_OP_REGEX, ("^\\Qa.*.*b\\E$", ("s",))),
+                "exp": True,
+            },
+            {
+                "label": "^a.*b#c.*d.*e$ with s,x on a1b",
+                "val": "a1b",
+                "op": dp_make_op(DP_SEARCH_OP_REGEX, ("^a.*b#c.*d.*e$", ("s", "x"))),
+                "exp": True,
+            },
+            {
+                "label": "like %ab%b% on abab",
+                "val": "abab",
+                "op": dp_op_like("%ab%b%"),
+                "exp": True,
+            },
+            {
+                "label": "like %a.c%b% on axc b",
+                "val": "axc b",
+                "op": dp_op_like("%a.c%b%"),
+                "exp": False,
+            },
+        );
+        # RE_Ungreedy flips .* / .*? semantics: dp_optimize_like_regex() must leave it untouched
+        hash<SearchOperatorInfo> ungreedy_op = <SearchOperatorInfo>{
+            "op": DP_SEARCH_OP_REGEX,
+            "arg": ("^a.*b.*b$", RE_DotAll | RE_Ungreedy),
+            "op_args": 2,
+        };
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "abb"}, {"s": ungreedy_op}),
+            "hash: ^a.*b.*b$ with RE_DotAll|RE_Ungreedy on abb");
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "abb"}, {"s": dp_op_not(ungreedy_op)}),
+            "hash not: ^a.*b.*b$ with RE_DotAll|RE_Ungreedy on abb");
+
+        foreach hash<auto> tc in (opt_guard_cases) {
+            hash<auto> rec = {"s": tc.val};
+            hash<auto> not_op = dp_op_not(tc.op);
+            assertEq(tc.exp, AbstractDataProviderRecordIterator::matchGeneric(rec, {"s": tc.op}),
+                "hash: " + tc.label);
+            assertEq(!tc.exp, AbstractDataProviderRecordIterator::matchGeneric(rec, {"s": not_op}),
+                "hash not: " + tc.label);
+            assertEq(tc.exp, AbstractDataProvider::evalGenericExpression(rec, toExpr("s", tc.op)),
+                "expr: " + tc.label);
+            assertEq(!tc.exp, AbstractDataProvider::evalGenericExpression(rec, toExpr("s", not_op)),
+                "expr not: " + tc.label);
+        }
+
+        # regex with 1 arg (string), 2-arg (pattern, int opts), and 2-arg (pattern, list<string> opts)
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "hello"}, {"s": dp_op_regex("^hel")}));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"s": "HELLO"}, {"s": dp_op_regex("^hel")}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "HELLO"},
+            {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": ("^hel", RE_Caseless)}}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "HELLO"},
+            {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": ("^hel", ("RE_Caseless",))}}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "HELLO"},
+            {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": ("^hel", ("i",))}}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "hello"},
+            {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": ("^hel", NOTHING)}}));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"s": "hello"},
+            {"s": <SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": ("^hel", ())}}));
+
+        # Invalid regex options and >2-element argument lists MUST raise REGEX-OPTION-ERROR, both directly and under not
+        list<hash<auto>> bad_regex_cases = (
+            {"label": "plain string option", "arg": ("keep", "i"), "err_match": "i"},
+            {"label": "float option", "arg": ("keep", 8.0), "err_match": "8"},
+            {"label": "number option", "arg": ("keep", 8n), "err_match": "8"},
+            {"label": "bool option", "arg": ("keep", True), "err_match": "True"},
+            {"label": "hash option", "arg": ("keep", {"i": True}), "err_match": "hash"},
+            {"label": "unknown name alone", "arg": ("keep", ("bogus",)), "err_match": "bogus"},
+            {"label": "unknown name first", "arg": ("keep", ("bogus", "i")), "err_match": "bogus"},
+            {"label": "unknown name last", "arg": ("keep", ("i", "bogus")), "err_match": "bogus"},
+            {"label": "unknown name beside known", "arg": ("keep", ("i", "bogus", "m")), "err_match": "bogus"},
+            {"label": "list with NOTHING alone", "arg": ("keep", (NOTHING,)), "err_match": "invalid regex option"},
+            {"label": "list with NOTHING beside known", "arg": ("keep", ("i", NOTHING)), "err_match": "invalid regex option"},
+            {"label": "unknown int option bits", "arg": ("keep", 0x10000), "err_match": "invalid option bits"},
+            {"label": "more than two arguments", "arg": ("keep", ("i",), "extra"), "err_match": "at most 2"},
+        );
+        foreach hash<auto> bc in (bad_regex_cases) {
+            hash<SearchOperatorInfo> op = <SearchOperatorInfo>{
+                "op": DP_SEARCH_OP_REGEX,
+                "arg": bc.arg,
+            };
+            assertThrows("REGEX-OPTION-ERROR", bc.err_match,
+                \AbstractDataProviderRecordIterator::matchGeneric(),
+                ({"s": "KEEP"}, {"s": op}),
+                sprintf("regex %s throws", bc.label));
+            assertThrows("REGEX-OPTION-ERROR", bc.err_match,
+                \AbstractDataProviderRecordIterator::matchGeneric(),
+                ({"s": "KEEP"}, {"s": dp_op_not(op)}),
+                sprintf("not(regex %s) throws", bc.label));
+        }
+    }
+
+    sharePointPublicApiTest() {
+        list<hash<auto>> initial = (
+            {"id": "1", "fields": {"Title": "keep"}},
+            {"id": "2", "fields": {"Title": "drop"}},
+        );
+
+        # searchRecords with in, not(in), like, regex
+        {
+            FakeSharePointRestClient rest(initial);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            assertEq(("1",), (map $1.id, t.searchRecords({"Title": dp_op_in("keep")})), "SP search in");
+            assertEq(("2",), (map $1.id, t.searchRecords({"Title": dp_op_not(dp_op_in("keep"))})),
+                "SP search not(in)");
+            assertEq(("1",), (map $1.id, t.searchRecords({"Title": dp_op_like("k%p")})), "SP search like");
+            assertEq(("2",), (map $1.id, t.searchRecords({"Title": dp_op_regex("^dr")})), "SP search regex");
+            assertEq((), (map $1.id, t.searchRecords({"Title": dp_op_in()})), "SP search in() empty");
+        }
+
+        # updateRecords with in and not(in) — must ONLY patch matching records
+        {
+            FakeSharePointRestClient rest(initial);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            int n = t.updateRecords({"Title": "updated"}, {"Title": dp_op_not(dp_op_in("keep"))});
+            assertEq(1, n, "SP update not(in) count");
+            assertEq(("PATCH fields of 2",), rest.changes, "SP update not(in) must not touch id=1");
+        }
+        {
+            FakeSharePointRestClient rest(initial);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            int n = t.updateRecords({"Title": "updated"}, {"Title": dp_op_in("keep")});
+            assertEq(1, n, "SP update in count");
+            assertEq(("PATCH fields of 1",), rest.changes, "SP update in patches id=1 only");
+        }
+
+        # deleteRecords with in and not(in) — must ONLY delete matching records
+        {
+            FakeSharePointRestClient rest(initial);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            int n = t.deleteRecords({"Title": dp_op_not(dp_op_in("keep"))});
+            assertEq(1, n, "SP delete not(in) count");
+            assertEq(("DELETE 2",), rest.changes, "SP delete not(in) must not delete id=1");
+        }
+        {
+            FakeSharePointRestClient rest(initial);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            int n = t.deleteRecords({"Title": dp_op_in("keep")});
+            assertEq(1, n, "SP delete in count");
+            assertEq(("DELETE 1",), rest.changes, "SP delete in deletes id=1 only");
+        }
+
+        # Invalid regex options under not() on SharePoint update and delete must throw before touching any record
+        {
+            FakeSharePointRestClient rest(initial);
+            SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+            hash<SearchOperatorInfo> bad_not_regex = dp_op_not(<SearchOperatorInfo>{
+                "op": DP_SEARCH_OP_REGEX,
+                "arg": ("keep", "i"),
+            });
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \t.updateRecords(),
+                ({"Title": "updated"}, {"Title": bad_not_regex}),
+                "SP update not(regex invalid opt) throws");
+            assertEq((), rest.changes, "SP update with invalid regex option touches nothing");
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \t.deleteRecords(),
+                ({"Title": bad_not_regex},),
+                "SP delete not(regex invalid opt) throws");
+            assertEq((), rest.changes, "SP delete with invalid regex option touches nothing");
+        }
+
+        # Missing and NOTHING values under like, regex, and not(like/regex): updates and deletes must NEVER
+        # change records without a value (matching SQL three-valued NULL semantics), and bad integer option bits
+        # (e.g. 4294967296, 1073741824, -1) or bad list options must be refused before any record is read
+        {
+            list<hash<auto>> mixed = (
+                {"id": "1", "fields": {"Title": "k\neep"}},
+                {"id": "2", "fields": {"Title": NOTHING}},
+                {"id": "3", "fields": {}},
+                {"id": "4", "fields": {"Title": "keep"}},
+            );
+
+            # like("%") updates/deletes only records with values (1 and 4), never NOTHING/missing (2 and 3)
+            {
+                FakeSharePointRestClient rest(mixed);
+                SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+                assertEq(2, t.updateRecords({"Title": "x"}, {"Title": dp_op_like("%")}),
+                    "SP update like(%) count");
+                assertEq(("PATCH fields of 1", "PATCH fields of 4"), rest.changes,
+                    "SP update like(%) touches 1 and 4 only");
+            }
+            {
+                FakeSharePointRestClient rest(mixed);
+                SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+                assertEq(2, t.deleteRecords({"Title": dp_op_like("%")}),
+                    "SP delete like(%) count");
+                assertEq(("DELETE 1", "DELETE 4"), rest.changes,
+                    "SP delete like(%) touches 1 and 4 only");
+            }
+
+            # not(like("%")) and not(regex(".*", ("s",))) must NEVER touch records with NOTHING or missing field
+            foreach hash<SearchOperatorInfo> neg_all in ((
+                dp_op_not(dp_op_like("%")),
+                dp_op_not(<SearchOperatorInfo>{"op": DP_SEARCH_OP_REGEX, "arg": (".*", ("s",))}),
+            )) {
+                FakeSharePointRestClient rest(mixed);
+                SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+                assertEq((), (map $1.id, t.searchRecords({"Title": neg_all})),
+                    "SP search not(all) returns empty");
+                assertEq(0, t.updateRecords({"Title": "x"}, {"Title": neg_all}),
+                    "SP update not(all) changes 0 records");
+                assertEq(0, t.deleteRecords({"Title": neg_all}),
+                    "SP delete not(all) changes 0 records");
+                assertEq((), rest.changes, "SP not(all) touches neither NOTHING nor missing records");
+            }
+
+            # not(like("keep")) and not(regex("^keep$")) only match id=1 ("k\neep"), never id=2 (NOTHING) or id=3 (missing)
+            foreach hash<SearchOperatorInfo> neg_keep in ((
+                dp_op_not(dp_op_like("keep")),
+                dp_op_not(dp_op_regex("^keep$")),
+            )) {
+                FakeSharePointRestClient rest(mixed);
+                SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+                assertEq(1, t.updateRecords({"Title": "x"}, {"Title": neg_keep}),
+                    "SP update not(keep) touches id=1 only");
+                assertEq(("PATCH fields of 1",), rest.changes,
+                    "SP update not(keep) skips NOTHING and missing");
+            }
+
+            # Bad regex options (list with unknown/non-string, >32-bit int 4294967296, unknown bit 1073741824, -1)
+            # must be refused upfront before any records are read or changed
+            foreach auto bad_opt in ((("bad",), ("s", "bad"), ("s", 1), 1073741824, 4294967296, -1)) {
+                hash<SearchOperatorInfo> bad_op = <SearchOperatorInfo>{
+                    "op": DP_SEARCH_OP_REGEX,
+                    "arg": ("keep", bad_opt),
+                };
+                foreach hash<SearchOperatorInfo> cond_op in ((bad_op, dp_op_not(bad_op))) {
+                    FakeSharePointRestClient rest(mixed);
+                    SharePointRecordTableDataProvider t(rest, "T", SiteId, ListId);
+                    assertThrows("REGEX-OPTION-ERROR",
+                        \AbstractDataProviderRecordIterator::matchGeneric(),
+                        ({"Title": "keep"}, {"Title": cond_op}),
+                        sprintf("matchGeneric rejects bad regex option %y", bad_opt));
+                    assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \t.updateRecords(),
+                        ({"Title": "x"}, {"Title": cond_op}),
+                        sprintf("SP update rejects bad regex option %y", bad_opt));
+                    assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \t.deleteRecords(),
+                        ({"Title": cond_op},),
+                        sprintf("SP delete rejects bad regex option %y", bad_opt));
+                    assertEq((), rest.changes, sprintf("SP bad regex option %y touches nothing", bad_opt));
+                }
+            }
+
+            # Float precision parity between matchGeneric() and DataProviderCondition::prepare().fits()
+            foreach float fval in ((123456789.12, 123456789.13)) {
+                foreach string pat in (("123456789.12", "123456789.13", "123456789.0")) {
+                    hash<auto> cond = {"s": dp_op_like(pat)};
+                    hash<auto> row = {"s": fval};
+                    bool m = AbstractDataProviderRecordIterator::matchGeneric(row, cond);
+                    bool c = DataProviderCondition::prepare(cond).fits(row);
+                    assertEq(c, m, sprintf("float %y like %y parity", fval, pat));
+                }
+            }
+        }
+    }
+
+    jsonFilePublicApiTest() {
+        string json_data = make_json((
+            {"id": 1, "s": "keep"},
+            {"id": 2, "s": "drop"},
+            {"id": 3, "s": "a.b\nc"},
+        ));
+        JsonFileReadDataProvider dp({"data": json_data});
+        assertEq((1,), (map $1.id, dp.searchRecords({"s": dp_op_in("keep")})), "JSON search in");
+        assertEq((2, 3), (map $1.id, dp.searchRecords({"s": dp_op_not(dp_op_in("keep"))})), "JSON search not(in)");
+        assertEq((3,), (map $1.id, dp.searchRecords({"s": dp_op_like("a.b%c")})), "JSON search like multiline");
+        assertEq((2,), (map $1.id, dp.searchRecords({"s": dp_op_regex("^dr")})), "JSON search regex");
+        assertEq((), (map $1.id, dp.searchRecords({"s": dp_op_in()})), "JSON search in() empty");
+    }
+
+    sqlGenerationTest() {
+        hash<auto> cols = {"columns": {"id": {"qore_type": "integer"}, "s": {"qore_type": "string", "size": 40}}};
+        hash<string, AbstractTable> tables = {
+            "pgsql": new PgsqlTable(new OfflineStubDatasource("pgsql"), "public.t1"),
+%ifndef NoOracle
+            "oracle": new OracleTable(new OfflineStubDatasource("oracle"), "t1"),
+%endif
+            "mysql": new MysqlTable(new OfflineStubDatasource("mysql"), "t1"),
+            "sqlite3": new Sqlite3Table(new OfflineStubDatasource("sqlite3"), "t1"),
+        };
+        map $1.setupTable(cols), tables.iterator();
+
+        code genSql = hash<auto> sub (string db, hash<auto> w) {
+            AbstractTable tbl = tables{db};
+            OfflineDbTableDataProvider dp(tbl);
+            *hash<auto> expr = dp.getSearchExpression(w);
+            hash<auto> split = AbstractDataProvider::splitPushdownableExpression(expr, tbl.getExpressionMap());
+            list<auto> args = ();
+            string sql = tbl.getSelectSql({"columns": ("id",), "where": split.pushdown}, \args);
+            return {"sql": sql, "args": args, "client": split.client};
+        };
+
+        # PostgreSQL: portable ^...$ without PCRE-only (?s) or \z
+        hash<auto> r = genSql("pgsql", {"s": dp_op_like("ab%")});
+        assertEq("select id from public.t1 where s ~ %v", r.sql);
+        assertEq(("^ab.*$",), r.args);
+        assertNothing(r.client);
+        r = genSql("pgsql", {"s": dp_op_not(dp_op_like("a.c"))});
+        assertEq("select id from public.t1 where not (s ~ %v)", r.sql);
+        assertEq(("^a\\.c$",), r.args);
+        r = genSql("pgsql", {"s": dp_op_regex("^ab")});
+        assertEq("select id from public.t1 where s ~ %v", r.sql);
+        assertEq(("^ab",), r.args);
+        r = genSql("pgsql", {"s": dp_op_not(dp_op_regex("^ab"))});
+        assertEq("select id from public.t1 where not (s ~ %v)", r.sql);
+        assertEq(("^ab",), r.args);
+        r = genSql("pgsql", {"s": dp_op_in("abc", "xbc")});
+        assertEq("select id from public.t1 where s in (%v,%v)", r.sql);
+        assertEq(("abc", "xbc"), r.args);
+        r = genSql("pgsql", {"s": dp_op_not(dp_op_in("abc", "xbc"))});
+        assertEq("select id from public.t1 where not (s in (%v,%v))", r.sql);
+        assertEq(("abc", "xbc"), r.args);
+
+        # Oracle: regexp_like with 'n' for dotall ("s"), 'i' for caseless, no (?s) or \z
+%ifndef NoOracle
+        r = genSql("oracle", {"s": dp_op_like("ab%")});
+        assertEq("select id from testuser.t1 where regexp_like(s, %v, 'n')", r.sql);
+        assertEq(("^ab.*$",), r.args);
+        r = genSql("oracle", {"s": dp_op_not(dp_op_like("a.c"))});
+        assertEq("select id from testuser.t1 where not (regexp_like(s, %v, 'n'))", r.sql);
+        assertEq(("^a\\.c$",), r.args);
+        r = genSql("oracle", {"s": dp_op_regex("^ab")});
+        assertEq("select id from testuser.t1 where regexp_like(s, %v)", r.sql);
+        assertEq(("^ab",), r.args);
+        r = genSql("oracle", {"s": dp_op_not(dp_op_regex("^ab"))});
+        assertEq("select id from testuser.t1 where not (regexp_like(s, %v))", r.sql);
+        r = genSql("oracle", {"s": dp_make_op(DP_SEARCH_OP_REGEX, ("^ab", ("i",)))});
+        assertEq("select id from testuser.t1 where regexp_like(s, %v, 'i')", r.sql);
+        r = genSql("oracle", {"s": dp_op_in("abc", "xbc")});
+        assertRegex("where s in \\(", r.sql);
+        r = genSql("oracle", {"s": dp_op_not(dp_op_in("abc", "xbc"))});
+        assertRegex("where not \\(s in \\(", r.sql);
+%endif
+
+        # MySQL: portable ^...$ with REGEXP, no (?s) or \z
+        r = genSql("mysql", {"s": dp_op_like("ab%")});
+        assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v", r.sql);
+        assertEq(("^ab.*$",), r.args);
+        r = genSql("mysql", {"s": dp_op_not(dp_op_like("a.c"))});
+        assertEq("select id from testdb.t1 where not (convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v)", r.sql);
+        assertEq(("^a\\.c$",), r.args);
+        r = genSql("mysql", {"s": dp_op_regex("^ab")});
+        assertEq("select id from testdb.t1 where convert(s using utf8mb4) collate utf8mb4_bin REGEXP %v", r.sql);
+        assertEq(("^ab",), r.args);
+        r = genSql("mysql", {"s": dp_op_not(dp_op_in("abc", "xbc"))});
+        assertEq("select id from testdb.t1 where not (s in (%v,%v))", r.sql);
+        assertEq(("abc", "xbc"), r.args);
+
+        # SQLite3: prepends (?s) for dotall ("s")
+        r = genSql("sqlite3", {"s": dp_op_like("ab%")});
+        assertEq("select id from t1 where s REGEXP ('(?s)' || %v)", r.sql);
+        assertEq(("^ab.*$",), r.args);
+        r = genSql("sqlite3", {"s": dp_op_not(dp_op_like("a.c"))});
+        assertEq("select id from t1 where not (s REGEXP ('(?s)' || %v))", r.sql);
+        assertEq(("^a\\.c$",), r.args);
+    }
+
+    sqlite3LiveTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t1 (id int primary key, s varchar(40))");
+        ds.commit();
+        code fill = sub () {
+            ds.exec("delete from t1");
+            int id = 0;
+            foreach auto v in (("abc", "abd", "xbc", "a.c", "abc\n", "ab\nc", NULL)) {
+                ds.exec("insert into t1 values (%v, %v)", ++id, v);
+            }
+            ds.commit();
+        };
+        fill();
+        AbstractDataProvider dp = new DbTableDataProvider((new Table(ds, "t1")).getTable());
+
+        assertEq((1, 2, 5, 6), (map $1.id, dp.searchRecords({"s": dp_op_like("ab%")})), "sqlite3 like ab%");
+        assertEq((4,), (map $1.id, dp.searchRecords({"s": dp_op_like("a.c")})), "sqlite3 like a.c escaped");
+        assertEq((1, 5, 6), (map $1.id, dp.searchRecords({"s": dp_op_like("ab%c")})), "sqlite3 like multiline ab%c");
+        assertEq((3, 4), (map $1.id, dp.searchRecords({"s": dp_op_not(dp_op_like("ab%"))})), "sqlite3 not like ab%");
+        assertEq((1, 3), (map $1.id, dp.searchRecords({"s": dp_op_in("abc", "xbc")})), "sqlite3 in");
+        assertEq((2, 4, 5, 6), (map $1.id, dp.searchRecords({"s": dp_op_not(dp_op_in("abc", "xbc"))})), "sqlite3 not in");
+
+        assertEq(1, dp.updateRecords({"s": "new"}, {"s": dp_op_like("a.c")}), "sqlite3 update like a.c");
+        ds.rollback(); fill();
+        assertEq(2, dp.deleteRecords({"s": dp_op_not(dp_op_like("ab%"))}), "sqlite3 delete not like ab%");
+        ds.rollback();
+%endif
+    }
+}

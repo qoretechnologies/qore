@@ -84,7 +84,8 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
       field, is neither equal nor not equal to the value of the condition, so the condition is refused, also with
       \c "!=" and in \c "not"; a number, a date or a boolean value in the condition is also not compared with a value of
       another type if the type of the field is not known.  Empty text in a record is not equal to a number or a date
-    - \c "<", \c "<=", \c ">", \c ">=", \c "between" and \c "regex" do not fit a field that has no value
+    - \c "<", \c "<=", \c ">", \c ">=", \c "between" and \c "regex" do not fit a field that has no value; neither
+      \c "regex" (including @ref dp_op_like()) nor its negation with \c "not" fits a field that has no value
     - \c "between" includes both bounds; if the first one is greater than the second one, the condition is refused
     - \c "in" compares with each element of its list; an empty list is refused in an update or a delete: skip the
       operation if the selection is empty.  In a search, it fits no record
@@ -220,7 +221,7 @@ public final class DataProviderCondition {
     */
     bool fits(hash<auto> record) {
         foreach hash<DataProviderConditionTerm> term in (terms) {
-            if (!DataProviderCondition::evalTerm(record, term)) {
+            if (!(DataProviderCondition::evalTerm(record, term) ?? False)) {
                 return False;
             }
         }
@@ -572,17 +573,37 @@ public final class DataProviderCondition {
 
             case DP_SEARCH_OP_REGEX: {
                 auto pattern = arg;
-                auto options = 0;
+                auto raw_opts = 0;
                 if (arg.typeCode() == NT_LIST) {
                     pattern = arg[0];
-                    options = arg[1] ?? 0;
+                    raw_opts = arg[1] ?? 0;
                     if (arg.size() > 2) {
                         throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern and optional options; got "
                             "%s", field, op, DataProviderCondition::getArgType(arg));
                     }
                 }
-                if (pattern.typeCode() != NT_STRING || !pattern.val() || options.typeCode() != NT_INT) {
+                if (pattern.typeCode() != NT_STRING || !pattern.val()) {
                     throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern that is not empty; got %s",
+                        field, op, DataProviderCondition::getArgType(arg));
+                }
+                int options = 0;
+                if (raw_opts.typeCode() == NT_INT) {
+                    if (raw_opts < 0 || (raw_opts & ~ValidRegexOptMask)) {
+                        throw "WHERE-ERROR", sprintf("field %y: operator %y has invalid regex option bits",
+                            field, op);
+                    }
+                    options = raw_opts;
+                } else if (raw_opts.typeCode() == NT_LIST) {
+                    foreach auto opt in (raw_opts) {
+                        if (opt.typeCode() != NT_STRING || !RegexOpts.hasKey(opt)
+                                || (RegexOpts{opt} & ~ValidRegexOptMask)) {
+                            throw "WHERE-ERROR", sprintf("field %y: operator %y has an invalid regex option of type %y",
+                                field, op, opt.type());
+                        }
+                        options |= RegexOpts{opt};
+                    }
+                } else {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs integer or list options; got %s",
                         field, op, DataProviderCondition::getArgType(arg));
                 }
                 hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
@@ -590,14 +611,15 @@ public final class DataProviderCondition {
                     throw "WHERE-ERROR", sprintf("field %y of type %y is not text and cannot be used with operator %y",
                         field, type.getName(), op);
                 }
+                string optimized = dp_optimize_like_regex(pattern, options);
                 try {
-                    bool valid = regex("", pattern, options);
+                    bool valid = regex("", optimized, options);
                     remove valid;
                 } catch (hash<ExceptionInfo> ex) {
                     throw "WHERE-ERROR", sprintf("field %y: operator %y has an invalid pattern: %s", field, op,
                         ex.err);
                 }
-                rv.arg = pattern;
+                rv.arg = optimized;
                 rv.regex_options = options;
                 break;
             }
@@ -848,8 +870,8 @@ public final class DataProviderCondition {
         return rv;
     }
 
-    #! Evaluates a term
-    private static bool evalTerm(hash<auto> record, hash<DataProviderConditionTerm> term) {
+    #! Evaluates a term; returns @ref nothing (unknown) when \c regex / \c like is evaluated on an unset field
+    private static *bool evalTerm(hash<auto> record, hash<DataProviderConditionTerm> term) {
         switch (term.op) {
             case DP_SEARCH_OP_EQ:
                 return DataProviderCondition::isAnyEqual(term, DataProviderCondition::getRecordValue(record, term),
@@ -857,27 +879,39 @@ public final class DataProviderCondition {
             case DP_SEARCH_OP_NE:
                 return !DataProviderCondition::isAnyEqual(term, DataProviderCondition::getRecordValue(record, term),
                     (term.arg,));
-            case DP_SEARCH_OP_NOT:
-                return !DataProviderCondition::evalTerm(record, term.parts[0]);
-            case DP_OP_AND:
+            case DP_SEARCH_OP_NOT: {
+                *bool inner = DataProviderCondition::evalTerm(record, term.parts[0]);
+                return exists inner ? !inner : NOTHING;
+            }
+            case DP_OP_AND: {
+                bool has_unknown = False;
                 foreach hash<DataProviderConditionTerm> part in (term.parts) {
-                    if (!DataProviderCondition::evalTerm(record, part)) {
+                    *bool v = DataProviderCondition::evalTerm(record, part);
+                    if (!exists v) {
+                        has_unknown = True;
+                    } else if (!v) {
                         return False;
                     }
                 }
-                return True;
-            case DP_OP_OR:
+                return has_unknown ? NOTHING : True;
+            }
+            case DP_OP_OR: {
+                bool has_unknown = False;
                 foreach hash<DataProviderConditionTerm> part in (term.parts) {
-                    if (DataProviderCondition::evalTerm(record, part)) {
+                    *bool v = DataProviderCondition::evalTerm(record, part);
+                    if (!exists v) {
+                        has_unknown = True;
+                    } else if (v) {
                         return True;
                     }
                 }
-                return False;
+                return has_unknown ? NOTHING : False;
+            }
         }
 
         auto val = DataProviderCondition::getRecordValue(record, term);
         if (DataProviderCondition::isUnset(val)) {
-            return False;
+            return term.op == DP_SEARCH_OP_REGEX ? NOTHING : False;
         }
         switch (term.op) {
             case DP_SEARCH_OP_BETWEEN:

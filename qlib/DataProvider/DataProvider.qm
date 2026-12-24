@@ -2345,6 +2345,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the action catalog records the module of an app or an action with the name that the module loader has for it, also
       for a module loaded from a file with the module API or an optional module in its name; an app that is registered
       with an empty module path belongs to no module
+    - fixed the \c in, \c like and \c regex operators in
+      @ref DataProvider::DefaultGenericSearchOpMap "DefaultGenericSearchOpMap": \c in compares list elements using
+      equality (an empty list evaluates to @ref False, while hash arguments retain key lookup), \c regex accepts a
+      single pattern argument without options as well as a \c (pattern, options) list, and
+      @ref DataProvider::dp_op_like() "dp_op_like()" escapes regex metacharacters so only \c %% is a wildcard and
+      matches line endings
     - added @ref DataProvider::DataProviderCondition "DataProviderCondition", which checks the condition of an update or
       a delete that is compared with the records locally, once and before anything is read or changed, and refuses a
       condition that cannot be evaluated; searches are not changed.  "in" with an empty list is such a condition: skip
