@@ -106,8 +106,17 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
 
     // \C matches one byte, which can be part of a character, and so gives a string that is not valid UTF-8: it is
     // refused when the pattern is compiled (qore#6554)
+    size_t pat_len = pattern ? std::strlen(pattern) : 0;
+    bool can_jit = jit_policy != JitPolicy::Disabled && canJitCompile(pattern, pat_len);
+    uint32_t compile_opts = options | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options();
+    if (!can_jit) {
+        // Patterns that run on PCRE2's interpreter (such as backtracking control verbs on PCRE2 < 10.50 or
+        // anchored (*SKIP) need PCRE2_USE_OFFSET_LIMIT so qore_pcre2_interpreter_match() stays linear on
+        // subjects >= 5,000,000 bytes (qore#8508, qore#9660).
+        compile_opts |= PCRE2_USE_OFFSET_LIMIT;
+    }
     p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), PCRE2_ZERO_TERMINATED,
-        options | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options(), &errorcode, &eo, nullptr);
+        compile_opts, &errorcode, &eo, nullptr);
     if (!p) {
         PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
         pcre2_get_error_message(errorcode, buffer, sizeof(buffer));
@@ -116,14 +125,13 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
             eo, pattern, buffer);
         return;
     }
-    if (jit_policy == JitPolicy::Disabled) {
+    if (!can_jit) {
         return;
     }
-    size_t pat_len = pattern ? std::strlen(pattern) : 0;
     if (jit_policy == JitPolicy::Upfront || patternRequiresUpfrontJit(pattern, pat_len)) {
         jitCompile(pattern, pat_len);
     } else {
-        jit_deferred = canJitCompile(pattern, pat_len);
+        jit_deferred = true;
     }
 }
 

@@ -59,6 +59,7 @@ class TokenizerTest inherits QUnit::Test {
         addTestCase("Unicode Replace patterns", \unicodeReplace());
         addTestCase("decoder chains preserve token boundaries", \decoderChain());
         addTestCase("numAddedTokens and Sequence/Prepend HF reference", \sequenceAndPrependReferenceTest());
+        addTestCase("Split pre-tokenizer with backtracking control verbs (#9660)", \splitControlVerbTest());
 
         set_return_value(main());
     }
@@ -1699,5 +1700,17 @@ class TokenizerTest inherits QUnit::Test {
         assertEq(2, tl_enc.overflowing.size());
         assertEq((1, 1701, 29916, 432, 17204, 975), tl_enc.overflowing[0].input_ids);
         assertEq((1, 17204, 975, 278, 17366, 11203), tl_enc.overflowing[1].input_ids);
+    }
+
+    splitControlVerbTest() {
+        # Backtracking control verbs must give the interpreter result on every PCRE2 version (qore#9660).
+        foreach string pat in (("a*(*SKIP)(*FAIL)|b", "a*(*PRUNE)(*FAIL)|b", "a*(*COMMIT)(*FAIL)|b")) {
+            Tokenizer::HFTokenizer tok({
+                "version": "1.0",
+                "model": {"type": "BPE", "vocab": {"a": 0, "b": 1, "c": 2, "ab": 3, "abc": 4}, "merges": ("a b", "ab c")},
+                "pre_tokenizer": {"type": "Split", "pattern": {"Regex": pat}, "behavior": "Removed"},
+            });
+            assertEq(("abc",), tok.encode("abc").tokens, "SplitPreTokenizer " + pat);
+        }
     }
 }

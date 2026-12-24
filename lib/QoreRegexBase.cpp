@@ -136,6 +136,66 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
 }
 }
 
+//! Returns true if the runtime PCRE2 library is older than 10.50 (affected by PCRE2 #1039/#1050 JIT
+//! single-character optimization bug with backtracking control verbs; qore#9660)
+//! Keep in sync with modules/tokenizer/src/pretokenizers/SplitPreTokenizer.cpp.
+static bool pcre2_version_before_10_50() {
+    static constinit QoreLazyValue<bool> before_10_50([]() -> bool {
+        char buf[64] = {};
+        if (pcre2_config(PCRE2_CONFIG_VERSION, buf) < 0) {
+            return true;
+        }
+        const char* p = buf;
+        unsigned major = 0;
+        if (*p < '0' || *p > '9') {
+            return true;
+        }
+        while (*p >= '0' && *p <= '9') {
+            major = major * 10 + static_cast<unsigned>(*p++ - '0');
+        }
+        if (*p++ != '.' || *p < '0' || *p > '9') {
+            return true;
+        }
+        unsigned minor = 0;
+        while (*p >= '0' && *p <= '9') {
+            minor = minor * 10 + static_cast<unsigned>(*p++ - '0');
+        }
+        return major < 10 || (major == 10 && minor < 50);
+    });
+    return before_10_50.get();
+}
+
+//! Returns true if \a pattern contains any PCRE2 backtracking control verb
+/** Covers (*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*F), (*MARK), and (*:NAME)
+    (including named (*VERB:NAME) forms).  Patterns without "(*" return false in a single scan; non-backtracking
+    (*...) options/assertions such as (*UTF), (*CRLF), (*LIMIT_DEPTH=...), and (*atomic:...) return false and keep
+    JIT (qore#9660).
+*/
+static bool pattern_has_backtracking_control_verb(const char* pattern, size_t len) {
+    if (!pattern) {
+        return true;
+    }
+    std::string_view sv(pattern, len);
+    size_t pos = 0;
+    while ((pos = sv.find("(*", pos)) != std::string_view::npos) {
+        pos += 2;
+        std::string_view rest = sv.substr(pos);
+        if (rest.starts_with("SKIP")
+                || rest.starts_with("PRUNE")
+                || rest.starts_with("COMMIT")
+                || rest.starts_with("THEN")
+                || rest.starts_with("ACCEPT")
+                || rest.starts_with("FAIL")
+                || rest.starts_with("MARK")
+                || rest.starts_with(":")
+                || rest.starts_with("F)")
+                || rest.starts_with("F:")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool anchored_pattern_needs_interpreter(const char* pattern, size_t len) {
     // Fall back conservatively to the interpreter when the compiled source is unavailable.
     if (!pattern) {
@@ -170,6 +230,9 @@ bool QoreRegexBase::canJitCompile(const char* pattern, size_t len) const {
         return false;
     }
     if ((options & PCRE2_ANCHORED) && anchored_pattern_needs_interpreter(pattern, len)) {
+        return false;
+    }
+    if (pcre2_version_before_10_50() && pattern_has_backtracking_control_verb(pattern, len)) {
         return false;
     }
     return true;
