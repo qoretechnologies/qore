@@ -35717,9 +35717,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const AbstractQoreFunctionVariant* candidate = function
                         && function->numVariants() == 1
                     ? function->first() : nullptr;
+                // for a fused aggregate projection, the operands are checked as when the call was fused: the test of the
+                // parsed types of the arguments alone can refuse a call with an untyped parameter (qore#9922)
                 if (candidate
-                        && qore_ir_fast_entry_args_allow_optional_scalar_guard(call_gives_args,
-                            candidate, direct_inst->expr, arg_start, nargs)) {
+                        && (qore_ir_fast_entry_args_allow_optional_scalar_guard(call_gives_args,
+                                candidate, direct_inst->expr, arg_start, nargs)
+                            || (fused_aggregate_projection
+                                && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
+                                    candidate, direct_inst->expr, current_ir_func,
+                                    direct_inst->operands, arg_start, nargs, true)))) {
                     aot_direct_variant = candidate;
                 }
             }

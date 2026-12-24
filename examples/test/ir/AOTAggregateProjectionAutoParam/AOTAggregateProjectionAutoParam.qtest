@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class AOTAggregateProjectionAutoParamTest
+
+#! Tests that qcc compiles the read of a constant element of a list or hash made from an untyped parameter
+/** The read takes the element from the argument, without the call.  qcc refused the program with an internal error when
+    the function had an untyped parameter (qore#9922).
+*/
+class AOTAggregateProjectionAutoParamTest inherits QUnit::Test {
+    public {
+        #! the lines that the program prints
+        const Expected = (
+            'list_element: 1, "long text long text long text ", 1152921504606846976, [1, 2], Counted 5',
+            'list_element_assigned: 1, "long text long text long text ", 1152921504606846976, [1, 2], Counted 5',
+            'list_other_element: "s", "s", "s", "s", "s"',
+            'list_last_element: 1, "long text long text long text ", 1152921504606846976, [1, 2], Counted 5',
+            "list_size: 2, 2, 2, 2, 2",
+            'hash_member: 1, "long text long text long text ", 1152921504606846976, [1, 2], Counted 5',
+            'hash_member_assigned: 1, "long text long text long text ", 1152921504606846976, [1, 2], Counted 5',
+            'hash_brace: 1, "long text long text long text ", 1152921504606846976, [1, 2], Counted 5',
+            "hash_other_member: 2, 2, 2, 2, 2",
+            "hash_missing_member: null, null, null, null, null",
+            "hash_size: 2, 2, 2, 2, 2",
+            "has_member: True, True, True, True, True",
+            "objects left: 0",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("AOTAggregateProjectionAutoParam", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "AOTAggregateProjectionAutoParam-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-aotaggregateprojectionautoparam-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                checkOutput("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                    libqore_dir, exe)));
+            }
+        }
+    }
+
+    private checkOutput(string label, string out) {
+        assertEq(Expected, (select out.split("\n"), $1), label);
+    }
+}
