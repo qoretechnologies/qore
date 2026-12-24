@@ -2199,16 +2199,15 @@ live_provider_enabled() {
     if [ "$_lp_opt" = "1" ] || [ "$_lp_opt" = "all" ]; then
         return 0
     fi
-    _lp_old_ifs=$IFS
-    IFS=,
-    for _lp_id in $_lp_opt; do
+    _lp_rest="${_lp_opt},"
+    while [ -n "$_lp_rest" ]; do
+        _lp_id=${_lp_rest%%,*}
+        _lp_rest=${_lp_rest#*,}
         _lp_id=$(printf '%s' "$_lp_id" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         if [ "$_lp_id" = "$_lp_prov" ]; then
-            IFS=$_lp_old_ifs
             return 0
         fi
     done
-    IFS=$_lp_old_ifs
     return 1
 }
 
@@ -2253,7 +2252,7 @@ clear_ambient_provider_env() {
                 ;;
         esac
     done < "$_lp_ambient_file"
-    unset _lp_ambient_file _lp_script_dir _lp_line _lp_action _lp_provider _lp_entry _lp_var _lp_val _lp_prov _lp_opt _lp_id _lp_old_ifs
+    unset _lp_ambient_file _lp_script_dir _lp_line _lp_action _lp_provider _lp_entry _lp_var _lp_val _lp_prov _lp_opt _lp_id _lp_rest
 }
 clear_ambient_provider_env
 

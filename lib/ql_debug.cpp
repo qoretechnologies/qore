@@ -66494,7 +66494,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_event_loop_unmatched_kernel_events", f_dbg_event_loop_unmatched_kernel_events,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_qoresocket_call_and_destroy", f_dbg_qoresocket_call_and_destroy,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 4,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, stringOrNothingTypeInfo, 4,
         stringTypeInfo, QORE_PARAM_NO_ARG, "call",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "port",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "connected",

@@ -58,10 +58,13 @@ class CaresCloexecTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! Skips the test case if Qore uses a c-ares library of the system: only the bundled one is patched
+    #! Skips the test case without python3, or if Qore uses a c-ares library of the system: only the bundled one is patched
     /** The bundled library is linked statically, so a shared c-ares library in the process is not the bundled one.
     */
-    private checkBundledCares() {
+    private checkPrerequisites() {
+        if (system("command -v python3 >/dev/null 2>&1")) {
+            testSkip("python3 is required for the child process that lists its descriptors");
+        }
         string libs = PlatformOS == "Linux"
             ? ReadOnlyFile::readTextFile("/proc/self/maps")
             : backquote(sprintf("PATH=$PATH:/usr/sbin lsof -p %d", getpid()));
@@ -102,7 +105,7 @@ class CaresCloexecTest inherits QUnit::Test {
         if (PlatformOS == "Windows") {
             testSkip("POSIX descriptors are required");
         }
-        checkBundledCares();
+        checkPrerequisites();
         TmpDir dir("qore-cares-cloexec-");
         string probe_py = dir.path + "/probe.py";
         string base_py = dir.path + "/base.py";
@@ -146,7 +149,7 @@ class CaresCloexecTest inherits QUnit::Test {
         if (PlatformOS == "Windows") {
             testSkip("POSIX descriptors are required");
         }
-        checkBundledCares();
+        checkPrerequisites();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires a debug build for dbg_cares_set_hosts_file()");
         }
