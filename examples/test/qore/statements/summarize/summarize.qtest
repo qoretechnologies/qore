@@ -32,7 +32,8 @@ class SummarizeTest inherits QUnit::Test {
         hash<auto> r = runGroups("ast");
         assertEq(0, r.rc, r.out);
         assertEq("[3:x][1:yw][2:z]\n[1:ab][2:c][3:d]\n[4:abc]\n[7:s]\n\n"
-            "[1:w/yw][3:x/x]\n8:1w:8\n9:1w:9\nGROUP-ERROR\n[3:x][1:yw][2:z]\n51 100\n[xyw][z]\n", r.stdout);
+            "[1:w/yw][3:x/x]\n8:1w:8\n9:1w:9\nGROUP-ERROR\n[3:x][1:yw][2:z]\n51 100\n[xyw][z]\n"
+            "[ac][bd][ef]\nKEY-ERROR:where:42\nKEY-ERROR:sortBy:42\nKEY-ERROR:by:42\n", r.stdout);
     }
 
     testCompiled() {

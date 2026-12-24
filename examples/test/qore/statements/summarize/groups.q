@@ -91,3 +91,45 @@ summarize (rows) by (%a % 2) {
     printf("]");
 }
 printf("\n");
+
+# Compare keys by legacy soft equality. Print the members so equal-looking keys cannot hide a split.
+summarize ({"k": (NOTHING, NULL, NOTHING, NULL, 1, "1"), "id": ("a", "b", "c", "d", "e", "f")}) by (%k) {
+    printf("[");
+    subcontext {
+        printf("%s", %id);
+    }
+    printf("]");
+}
+printf("\n");
+
+# Fail after processing the first row and check that the enclosing context is restored.
+sub checkedKey(int key, string clause) {
+    if (key == 1) {
+        throw "KEY-ERROR", clause;
+    }
+    return key;
+}
+
+context ({"outer": (42,)}) {
+    try {
+        summarize (rows) by (%a) where (checkedKey(%a, "where")) {
+            printf("unexpected");
+        }
+    } catch (hash ex) {
+        printf("%s:%s:%d\n", ex.err, ex.desc, %outer);
+    }
+    try {
+        summarize (rows) by (%a) sortBy (checkedKey(%a, "sortBy")) {
+            printf("unexpected");
+        }
+    } catch (hash ex) {
+        printf("%s:%s:%d\n", ex.err, ex.desc, %outer);
+    }
+    try {
+        summarize (rows) by (checkedKey(%a, "by")) {
+            printf("unexpected");
+        }
+    } catch (hash ex) {
+        printf("%s:%s:%d\n", ex.err, ex.desc, %outer);
+    }
+}
