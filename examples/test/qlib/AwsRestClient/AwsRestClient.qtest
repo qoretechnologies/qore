@@ -99,6 +99,7 @@ class AwsTest inherits QUnit::Test {
         addTestCase("IMDS probe is bounded by its timeout", \imdsTimeoutTest());
         addTestCase("S3 requests carry x-amz-content-sha256", \s3ContentSha256Test());
         addTestCase("I/O client signs raw requests and URL copies", \ioRawCopyTest());
+        addTestCase("canonical query encoding and signatures", \queryEncodingSignatureTest());
         set_return_value(main());
     }
 
@@ -172,6 +173,196 @@ class AwsTest inherits QUnit::Test {
         sig = aws_client.getSignatureTest("GET", "/?Action=ListUsers&Version=2010-05-08", hdr, NOTHING,
             2015-08-30T12:36:00Z, "20150830/us-east-1/iam/aws4_request");
         assertEq(Type::String, sig.type());
+    }
+
+    #! Computes an independent AWS SigV4 signature for a known canonical query string
+    private string computeExpectedSigV4(string method, string uri, string canonical_query, hash<string, string> hdr,
+            string aws_date, string payload_hash) {
+        string gmdate = aws_date.substr(0, 8);
+        string scope = sprintf("%s/%s/%s/aws4_request", gmdate, FakeAwsOptions.aws_region,
+            FakeAwsOptions.aws_service);
+        list<string> hkeys = sort(keys hdr);
+        string canon_hdrs = (foldl $1 + $2, (map sprintf("%s:%s\n", $1, hdr{$1}), hkeys));
+        string signed_hdrs = (foldl $1 + ";" + $2, hkeys);
+        string cstr = method + "\n" + uri + "\n" + canonical_query + "\n" + canon_hdrs + "\n" + signed_hdrs + "\n"
+            + payload_hash;
+        string sts = "AWS4-HMAC-SHA256\n" + aws_date + "\n" + scope + "\n" + digest("sha256", cstr).toHex();
+        binary k = hmac("sha256", gmdate, "AWS4" + FakeAwsOptions.aws_secret);
+        k = hmac("sha256", FakeAwsOptions.aws_region, k);
+        k = hmac("sha256", FakeAwsOptions.aws_service, k);
+        k = hmac("sha256", "aws4_request", k);
+        return hmac("sha256", sts, k).toHex();
+    }
+
+    #! Verifies AWS SigV4 RFC 3986 query-string encoding (~ unencoded, reserved chars encoded) across
+    #! getCanonicalQueryString(), sync AwsRestClient, async AwsRestClientIo, and getPresignedUrl() (qore#9964)
+    queryEncodingSignatureTest() {
+        string unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+
+        # 1. Direct getCanonicalQueryString() checks
+        assertEq(
+            "key~name-._09AZaz=" + unreserved,
+            AwsRestClientBase::getCanonicalQueryString({"key~name-._09AZaz": unreserved}),
+            "all RFC 3986 unreserved characters remain unencoded in canonical query string"
+        );
+        assertEq(
+            "pct7e=%257E&plus=a%2Bb&semi=a%3Bb&slash=a%2Fb&space=a%20b",
+            AwsRestClientBase::getCanonicalQueryString({
+                "semi": "a;b",
+                "slash": "a/b",
+                "plus": "a+b",
+                "space": "a b",
+                "pct7e": "%7E",
+            }),
+            "reserved characters and literal %7E are percent-encoded"
+        );
+        assertEq(
+            "a=1&a-b=1&dup=a~1&dup=b~2&flag=&k%2F=1&k-=1",
+            AwsRestClientBase::getCanonicalQueryString({
+                "a-b": "1",
+                "a": "1",
+                "k/": "1",
+                "k-": "1",
+                "dup": ("b~2", "a~1"),
+                "flag": True,
+            }),
+            "parameters sort by encoded name then encoded value, with duplicate keys and flags supported"
+        );
+
+        # 2. Sync AwsRestClient offline signatures against independently computed known values
+        AwsRestTestClient aws_client({"url": "https://iam.amazonaws.com"} + FakeAwsOptions, True);
+        hash<auto> hdr = {"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"};
+        date fixed_date = 2015-08-30T12:36:00Z;
+        string fixed_scope = "20150830/us-east-1/iam/aws4_request";
+
+        # All unreserved characters A-Z a-z 0-9 - . _ ~ in both parameter name and value
+        string path_unreserved = "/?key~name-._09AZaz=" + unreserved;
+        assertEq(
+            "75961cda08d081363dd9d896fe51076e32cae14f494c9633650c328aea42b7a6",
+            aws_client.getSignatureTest("GET", path_unreserved, hdr, NOTHING, fixed_date, fixed_scope),
+            "sync signature with all RFC 3986 unreserved characters"
+        );
+
+        # Tilde specifically (literal and percent-encoded in input URL)
+        assertEq(
+            "4a8b90fc2d2107b6295d0c654cb9b5557da7b07e5b3c494a0b3ac5d011fec637",
+            aws_client.getSignatureTest("GET", "/?a~b=c~d", hdr, NOTHING, fixed_date, fixed_scope),
+            "sync signature with literal tilde in query key and value"
+        );
+        assertEq(
+            "4a8b90fc2d2107b6295d0c654cb9b5557da7b07e5b3c494a0b3ac5d011fec637",
+            aws_client.getSignatureTest("GET", "/?a%7Eb=c%7Ed", hdr, NOTHING, fixed_date, fixed_scope),
+            "sync signature with %7E in input query normalizes to unencoded tilde"
+        );
+
+        # Reserved characters ; / + space and literal %7E
+        string path_reserved = "/?semi=a%3Bb&slash=a/b&plus=a+b&space=a%20b&pct7e=%257E";
+        assertEq(
+            "92c05dcee4fee09a28579a8c169b3c81d3f1d8c9e3cc2fc7b311a5f4e6009df1",
+            aws_client.getSignatureTest("GET", path_reserved, hdr, NOTHING, fixed_date, fixed_scope),
+            "sync signature with reserved characters and literal %7E"
+        );
+
+        # Sorting edge cases and duplicate parameter names
+        string path_sort = "/?a-b=1&a=1&k/=1&k-=1&dup=b~2&dup=a~1";
+        assertEq(
+            "fd893935a0f036100a63825b60b9b87f8f6394547e181edd72f52782d31affa2",
+            aws_client.getSignatureTest("GET", path_sort, hdr, NOTHING, fixed_date, fixed_scope),
+            "sync signature with encoded-name sorting and duplicate parameter values"
+        );
+
+        # 3. Async AwsRestClientIo offline signatures
+        AwsRestTestClientIo io_client({"url": "https://iam.amazonaws.com"} + FakeAwsOptions);
+        string empty_hash = digest("sha256", "").toHex();
+        list<hash<auto>> io_cases = (
+            {
+                "name": "async unreserved chars",
+                "path": path_unreserved,
+                "cq": "key~name-._09AZaz=" + unreserved,
+            },
+            {
+                "name": "async tilde",
+                "path": "/?a~b=c~d",
+                "cq": "a~b=c~d",
+            },
+            {
+                "name": "async reserved chars and literal %7E",
+                "path": path_reserved,
+                "cq": "pct7e=%257E&plus=a%2Bb&semi=a%3Bb&slash=a%2Fb&space=a%20b",
+            },
+            {
+                "name": "async encoded-name sorting and duplicate keys",
+                "path": path_sort,
+                "cq": "a=1&a-b=1&dup=a~1&dup=b~2&k%2F=1&k-=1",
+            },
+        );
+        foreach hash<auto> tc in (io_cases) {
+            *hash<auto> io_hdr = {"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"};
+            string io_sig = io_client.signRequestTest("GET", tc.path, NOTHING, \io_hdr);
+            string expected_io_sig = computeExpectedSigV4(
+                "GET", "/", tc.cq,
+                {
+                    "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+                    "host": "iam.amazonaws.com",
+                    "x-amz-date": io_hdr."x-amz-date",
+                },
+                io_hdr."x-amz-date",
+                empty_hash
+            );
+            assertEq(expected_io_sig, io_sig, tc.name);
+        }
+
+        # 4. Presigned URLs (both sync AwsRestClient and async AwsRestClientIo)
+        hash<auto> presign_query = {
+            "key~unres": unreserved,
+            "semi": "a;b",
+            "slash": "a/b",
+            "plus": "a+b",
+            "space": "a b",
+            "pct7e": "%7E",
+        };
+        foreach hash<auto> entry in (({"label": "sync", "c": aws_client}, {"label": "async", "c": io_client})) {
+            string url = entry.c.getPresignedUrl("GET", "/bucket/obj", 3600s, presign_query);
+            int qpos = url.find("?");
+            assertTrue(qpos > 0, entry.label + " presigned URL has query string");
+            string raw_qs = url.substr(qpos + 1);
+            int spos = raw_qs.find("&X-Amz-Signature=");
+            assertTrue(spos > 0, entry.label + " presigned URL has X-Amz-Signature");
+            string actual_cq = raw_qs.substr(0, spos);
+            string actual_sig = raw_qs.substr(spos + 17);
+
+            # Verify tilde is unencoded and literal %7E is encoded as %257E in the presigned URL itself
+            assertTrue(actual_cq.find("key~unres=" + unreserved) >= 0,
+                entry.label + " presigned URL keeps RFC 3986 unreserved characters unencoded");
+            assertEq(-1, actual_cq.find("%7E"),
+                entry.label + " presigned URL does not encode tilde as %7E");
+            assertTrue(actual_cq.find("pct7e=%257E") >= 0,
+                entry.label + " presigned URL encodes literal %7E as %257E");
+            assertTrue(actual_cq.find("semi=a%3Bb") >= 0 && actual_cq.find("slash=a%2Fb") >= 0
+                && actual_cq.find("plus=a%2Bb") >= 0 && actual_cq.find("space=a%20b") >= 0,
+                entry.label + " presigned URL encodes reserved characters");
+
+            # Independently verify the presigned URL signature using the stamped X-Amz-Date
+            hash<auto> parsed = parse_uri_query(url).params;
+            string aws_date = parsed."X-Amz-Date";
+            string gmdate = aws_date.substr(0, 8);
+            string scope = sprintf("%s/%s/%s/aws4_request", gmdate, FakeAwsOptions.aws_region,
+                FakeAwsOptions.aws_service);
+            string cred_enc = replace(encode_url(FakeAwsOptions.aws_keyid + "/" + scope, True), "%7E", "~");
+            string expected_cq = sprintf(
+                "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=%s&X-Amz-Date=%s&X-Amz-Expires=3600"
+                "&X-Amz-SignedHeaders=host&key~unres=%s&pct7e=%%257E&plus=a%%2Bb&semi=a%%3Bb&slash=a%%2Fb&space=a%%20b",
+                cred_enc, aws_date, unreserved
+            );
+            assertEq(expected_cq, actual_cq, entry.label + " presigned canonical query string matches RFC 3986");
+            string expected_sig = computeExpectedSigV4(
+                "GET", "/bucket/obj", expected_cq,
+                {"host": "iam.amazonaws.com"},
+                aws_date,
+                "UNSIGNED-PAYLOAD"
+            );
+            assertEq(expected_sig, actual_sig, entry.label + " presigned URL signature matches known value");
+        }
     }
 
     negativeTest() {
@@ -800,6 +991,15 @@ class AwsRestTestClient inherits AwsRestClient {
     string getSignatureTest(string meth, string path, hash<auto> hdr, *data body, date gmdate, string scope) {
         string signed_headers;
         return getSignature(meth, path, \hdr, body, gmdate, scope, \signed_headers);
+    }
+}
+
+class AwsRestTestClientIo inherits AwsRestClientIo {
+    constructor(hash<auto> opts) : AwsRestClientIo(opts) {
+    }
+
+    string signRequestTest(string method, string path, *data body, reference<*hash<auto>> hdr) {
+        return signRequest(method, path, body, \hdr);
     }
 }
 
