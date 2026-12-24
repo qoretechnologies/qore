@@ -1564,14 +1564,16 @@ extern "C" DLLEXPORT void qore_rt_clear_arg_cleanups(uint64_t** arg_cleanups,
     clearConsumedArgCleanups(arg_cleanups, count, xsink);
 }
 
-extern "C" DLLEXPORT void qore_rt_clear_given_arg_cleanups(uint64_t** arg_cleanups, int32_t count,
-        ExceptionSink* xsink) {
-    // with an exception pending, the value of the call is released before the arguments (#6039): the caller releases
-    // them as it releases its temporaries, after the value
-    if (xsink && *xsink) {
-        return;
+extern "C" DLLEXPORT uint64_t qore_rt_clear_given_arg_cleanups_value(uint64_t** arg_cleanups, int32_t count,
+        uint64_t value, ExceptionSink* xsink) {
+    // with an exception pending, the value of the call is released before the arguments (#6039), and both are
+    // released in the frame of the call, where the AST interpreter releases them (#9689)
+    if (xsink && *xsink && value) {
+        fromBits(value).discard(xsink);
+        value = 0;  // VAL_NOTHING
     }
     clearConsumedArgCleanups(arg_cleanups, count, xsink);
+    return value;
 }
 
 // --- Cleanup stack for JIT/AOT compiled functions ---
@@ -18536,10 +18538,11 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_jit_callref_entry_t(const
             fromBits(raw).discard(xsink);
             raw = 0;
         }
-        // the temporaries given to the call are released in its frame
+        // the temporaries given to the call are released in its frame, also with an exception pending: the value of
+        // the call was released before them above (#6039, #9689)
         if constexpr (CONSUME) {
             if (arg_cleanups) {
-                qore_rt_clear_given_arg_cleanups(arg_cleanups, nargs, xsink);
+                qore_rt_clear_given_arg_cleanups_value(arg_cleanups, nargs, 0, xsink);
             }
         }
     }
@@ -19007,9 +19010,10 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_invoke_ente
         fromBits(raw_result).discard(xsink);
         raw_result = 0;
     }
-    // the temporaries given to the call are released in its frame
+    // the temporaries given to the call are released in its frame, also with an exception pending: the value of the
+    // call was released before them above (#6039, #9689)
     if (arg_cleanups) {
-        qore_rt_clear_given_arg_cleanups(arg_cleanups, nargs, xsink);
+        qore_rt_clear_given_arg_cleanups_value(arg_cleanups, nargs, 0, xsink);
     }
     return QoreCallRefOutcome::Called;
 }

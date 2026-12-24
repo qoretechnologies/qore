@@ -21318,17 +21318,28 @@ static bool defineAOTClosureNativeDispatch(llvm::LLVMContext& ctx,
         llvm::Value* fast_result = builder.CreateCall(fast_fn, fast_args);
         {
             // the arguments that the caller gave to the call are released in the closure's frame, as the AST
-            // interpreter's call releases them (issue #6063); a caller that gives none passes null, which a call
-            // that the dispatch is inlined into folds away
+            // interpreter's call releases them (issue #6063), after a boxed value of the call if an exception is
+            // pending (#6039, #9689); a caller that gives none passes null, which a call that the dispatch is inlined
+            // into folds away
+            const bool boxed_fast_result = fast_return_kind == BatchCalleeReturnKind::Boxed;
+            llvm::BasicBlock* entry_bb = builder.GetInsertBlock();
             llvm::BasicBlock* clear_bb = llvm::BasicBlock::Create(ctx, "clear_given_args", dispatch);
             llvm::BasicBlock* pop_bb = llvm::BasicBlock::Create(ctx, "pop_frame", dispatch);
             builder.CreateCondBr(builder.CreateIsNotNull(arg_cleanups), clear_bb, pop_bb);
             builder.SetInsertPoint(clear_bb);
-            builder.CreateCall(module.getOrInsertFunction("qore_rt_clear_given_arg_cleanups",
-                llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {ptr_ty, i32_ty, ptr_ty}, false)),
-                {arg_cleanups, llvm::ConstantInt::get(i32_ty, num_params), xsink});
+            llvm::Value* cleared = builder.CreateCall(module.getOrInsertFunction(
+                    "qore_rt_clear_given_arg_cleanups_value",
+                    llvm::FunctionType::get(i64_ty, {ptr_ty, i32_ty, i64_ty, ptr_ty}, false)),
+                {arg_cleanups, llvm::ConstantInt::get(i32_ty, num_params),
+                 boxed_fast_result ? fast_result : llvm::ConstantInt::get(i64_ty, 0), xsink});
             builder.CreateBr(pop_bb);
             builder.SetInsertPoint(pop_bb);
+            if (boxed_fast_result) {
+                llvm::PHINode* phi = builder.CreatePHI(i64_ty, 2, "fast_result");
+                phi->addIncoming(cleared, clear_bb);
+                phi->addIncoming(fast_result, entry_bb);
+                fast_result = phi;
+            }
         }
         builder.CreateCall(module.getOrInsertFunction("qore_rt_pop_native_call_frame",
             llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {ptr_ty}, false)), {frame_storage});

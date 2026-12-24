@@ -12892,6 +12892,26 @@ bool QoreIRToLLVM::emitStandardEntryWrapper(llvm::Module& module, llvm::Function
             && fast_fn->getCallingConv() == llvm_func->getCallingConv() ? llvm::CallInst::TCK_MustTail
             : llvm::CallInst::TCK_Tail);
     }
+    // with an exception pending, a boxed value of the call is released before the parameters, as the AST interpreter
+    // releases the value of a return that an exception follows before the parameters (#6039, #9689); the fast entry
+    // returns a value with an exception when the destructor of one of its locals or an on_exit handler raised one
+    // after a return
+    llvm::Value* value = rv;
+    if (!loaded.empty() && std_wrapper_return_kind == BatchCalleeReturnKind::Boxed) {
+        llvm::BasicBlock* call_end_bb = builder->GetInsertBlock();
+        llvm::BasicBlock* release_value_bb = llvm::BasicBlock::Create(ctx, "release_value_with_exception", llvm_func);
+        llvm::BasicBlock* params_bb = llvm::BasicBlock::Create(ctx, "release_params", llvm_func);
+        builder->CreateCondBr(emitPendingExceptionTest(), release_value_bb, params_bb,
+            llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+        builder->SetInsertPoint(release_value_bb);
+        builder->CreateCall(decref, {rv, xsink_arg});
+        builder->CreateBr(params_bb);
+        builder->SetInsertPoint(params_bb);
+        llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "value");
+        phi->addIncoming(rv, call_end_bb);
+        phi->addIncoming(llvm::ConstantInt::get(i64_type, VAL_NOTHING), release_value_bb);
+        value = phi;
+    }
     // released in the reverse order of their loads, the last parameter first, as the standard entry's body releases
     // its locals at its exit, so that the destructors of temporary arguments run in the same order
     auto release_real = module.getOrInsertFunction("qore_rt_object_slot_release",
@@ -12948,7 +12968,7 @@ bool QoreIRToLLVM::emitStandardEntryWrapper(llvm::Module& module, llvm::Function
             result = boxBool(rv);
             break;
         default:
-            result = rv;
+            result = value;
             break;
     }
     if (result->getType() != llvm_func->getReturnType()) {
@@ -15097,26 +15117,35 @@ llvm::Value* QoreIRToLLVM::emitGivenOrPlainCall(llvm::Value* arg_cleanups,
     return rv;
 }
 
-void QoreIRToLLVM::emitArgCleanupClear(llvm::Module& module,
-        llvm::Value* arg_cleanups, int nargs, bool callee_proven_nothrow) {
+llvm::Value* QoreIRToLLVM::emitArgCleanupClear(llvm::Module& module,
+        llvm::Value* arg_cleanups, int nargs, bool callee_proven_nothrow, llvm::Value* boxed_value) {
     // an array that buildArgCleanupArray() gives only when a read through a reference holds its value is tested first
     if (nullable_arg_cleanups.count(arg_cleanups)) {
-        llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
+        llvm::BasicBlock* entry_bb = builder->GetInsertBlock();
+        llvm::Function* llvm_func = entry_bb->getParent();
         llvm::BasicBlock* clear_bb = llvm::BasicBlock::Create(ctx, "given_reference_reads_clear", llvm_func);
         llvm::BasicBlock* cont_bb = llvm::BasicBlock::Create(ctx, "given_reference_reads_cont", llvm_func);
         builder->CreateCondBr(builder->CreateIsNotNull(arg_cleanups), clear_bb, cont_bb,
             llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
         builder->SetInsertPoint(clear_bb);
-        emitArgCleanupClearIntern(module, arg_cleanups, nargs, callee_proven_nothrow);
+        llvm::Value* cleared_value = emitArgCleanupClearIntern(module, arg_cleanups, nargs, callee_proven_nothrow,
+            boxed_value);
+        clear_bb = builder->GetInsertBlock();
         builder->CreateBr(cont_bb);
         builder->SetInsertPoint(cont_bb);
-        return;
+        if (!boxed_value) {
+            return nullptr;
+        }
+        llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "given_reference_reads_value");
+        phi->addIncoming(cleared_value, clear_bb);
+        phi->addIncoming(boxed_value, entry_bb);
+        return phi;
     }
-    emitArgCleanupClearIntern(module, arg_cleanups, nargs, callee_proven_nothrow);
+    return emitArgCleanupClearIntern(module, arg_cleanups, nargs, callee_proven_nothrow, boxed_value);
 }
 
-void QoreIRToLLVM::emitArgCleanupClearIntern(llvm::Module& module,
-        llvm::Value* arg_cleanups, int nargs, bool callee_proven_nothrow) {
+llvm::Value* QoreIRToLLVM::emitArgCleanupClearIntern(llvm::Module& module,
+        llvm::Value* arg_cleanups, int nargs, bool callee_proven_nothrow, llvm::Value* boxed_value) {
     if (nargs == 1 && callee_proven_nothrow
             && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SINGLE_ARG_CLEANUP_INLINE")) {
         llvm::Value* cleanup_slot = builder->CreateLoad(
@@ -15130,19 +15159,23 @@ void QoreIRToLLVM::emitArgCleanupClearIntern(llvm::Module& module,
             llvm::FunctionType::get(
                 void_type, {i64_type, ptr_type}, false));
         builder->CreateCall(decref, {cleanup_value, xsink_arg});
-        return;
+        // the callee raises no exception: the value of the call is kept
+        return boxed_value;
     }
-    // the arguments given to the call are released in its frame, unless an exception is pending: then the caller
-    // releases them after the value of the call (see qore_rt_clear_given_arg_cleanups())
+    // the arguments given to the call are released in its frame, also with an exception pending; then the value of
+    // the call is released first and the call's value is NOTHING (see qore_rt_clear_given_arg_cleanups_value(),
+    // #6039, #9689)
     // the addresses of the slots escape here: a cold fallback of the call is given the slots themselves (see
     // giveFallbackArgCleanupCopies())
     runtime_cleared_arg_cleanups.insert(arg_cleanups);
     auto clear_helper = module.getOrInsertFunction(
-        "qore_rt_clear_given_arg_cleanups",
+        "qore_rt_clear_given_arg_cleanups_value",
         llvm::FunctionType::get(
-            void_type, {ptr_type, i32_type, ptr_type}, false));
-    builder->CreateCall(clear_helper, {arg_cleanups,
-        llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+            i64_type, {ptr_type, i32_type, i64_type, ptr_type}, false));
+    llvm::Value* value = builder->CreateCall(clear_helper, {arg_cleanups,
+        llvm::ConstantInt::get(i32_type, nargs),
+        boxed_value ? boxed_value : llvm::ConstantInt::get(i64_type, VAL_NOTHING), xsink_arg});
+    return boxed_value ? value : nullptr;
 }
 
 void QoreIRToLLVM::reloadAllLocalsFromRuntime(llvm::Module& module, llvm::Function* llvm_func,
@@ -20031,7 +20064,8 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
     // path (#6035) must release the arguments after leaving the callee's Program, so it is withheld from the frame
     // teardown here and emitted after emitLeaveCrossModuleCall below
     endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-        (!cross_module && releases_given_slots) ? arg_cleanups : nullptr, nargs, summary_nothrow);
+        (!cross_module && releases_given_slots) ? arg_cleanups : nullptr, nargs, summary_nothrow,
+        callee_info.return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
     if (method_context) {
         auto leave = module.getOrInsertFunction("qore_rt_leave_native_method_v1",
             llvm::FunctionType::get(void_type, {ptr_type}, false));
@@ -20040,8 +20074,12 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
     if (cross_module) {
         fast_result = emitLeaveCrossModuleCall(module, llvm_func, callee_info, fast_result, cross_module_skip_bb);
         if (has_arg_cleanups) {
-            emitArgCleanupClear(
-                module, arg_cleanups, nargs, summary_nothrow);
+            // after the value of the call if an exception is pending (#6039, #9689)
+            llvm::Value* value = emitArgCleanupClear(module, arg_cleanups, nargs, summary_nothrow,
+                callee_info.return_kind == BatchCalleeReturnKind::Boxed ? fast_result : nullptr);
+            if (value) {
+                fast_result = value;
+            }
         }
     }
     const bool box_native_result = box_result && callee_info.return_kind != BatchCalleeReturnKind::Boxed;
@@ -20216,7 +20254,7 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
                 // the frame is kept also for a body that raises no exception: the ordinary call of an override
                 // publishes its frame, which the call stack readers of other threads see
                 endAotInlineCallFrame(override_frame, true, module, releases_given_slots ? arg_cleanups : nullptr,
-                    nargs, override_nothrow);
+                    nargs, override_nothrow, o.info->return_kind == BatchCalleeReturnKind::Boxed ? &value : nullptr);
                 if (box_native_result) {
                     value = boxNative(value);
                     assert(value);
@@ -20667,7 +20705,8 @@ llvm::Value* QoreIRToLLVM::emitJitDebuggerGuardedStaticCall(llvm::Module& module
         call_args.push_back(getFastEntryCallArgument(callee_info, i, raw_args, raw_arg_ids, boxed_args, module));
     }
     call_args.push_back(xsink_arg);
-    llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant, module, llvm_func, "",
+    llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant,
+        callee_info.return_kind == BatchCalleeReturnKind::Boxed, module, llvm_func, "",
         has_arg_cleanups ? arg_cleanups : nullptr, nargs, nullptr);
     builder->CreateBr(merge_bb);
     fast_bb = builder->GetInsertBlock();
@@ -21386,11 +21425,16 @@ void QoreIRToLLVM::AotInlineCallFrame::useCallerStatement(llvm::Module& module) 
 }
 
 void QoreIRToLLVM::endAotInlineCallFrame(AotInlineCallFrame& frame, bool keep, llvm::Module& module,
-        llvm::Value* arg_cleanups, int nargs, bool callee_proven_nothrow) {
+        llvm::Value* arg_cleanups, int nargs, bool callee_proven_nothrow, llvm::Value** boxed_value) {
     assert(frame.push);
     if (arg_cleanups) {
-        // the arguments given to the call are released in the callee's frame
-        emitArgCleanupClear(module, arg_cleanups, nargs, callee_proven_nothrow);
+        // the arguments given to the call are released in the callee's frame, after the value of the call if an
+        // exception is pending (#6039, #9689)
+        llvm::Value* value = emitArgCleanupClear(module, arg_cleanups, nargs, callee_proven_nothrow,
+            boxed_value ? *boxed_value : nullptr);
+        if (boxed_value) {
+            *boxed_value = value;
+        }
         keep = true;
     }
     if (keep) {
@@ -21555,7 +21599,8 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
     }
     call_args.push_back(xsink_arg);
     // the context of the receiver is installed: the call switches to none
-    llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant, module, llvm_func, "",
+    llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant,
+        callee_info.return_kind == BatchCalleeReturnKind::Boxed, module, llvm_func, "",
         arg_cleanups, arg_cleanups ? nargs : 0, nullptr, false, true);
     builder->CreateCall(leave, {native_method_context_storage});
     // the fallback dispatches through the runtime, which can run another method than the variant of the fast entry (an
@@ -21699,8 +21744,8 @@ void QoreIRToLLVM::emitPopNativeFunctionContext(llvm::Module& module) {
         {native_function_context_storage});
 }
 
-llvm::CallInst* QoreIRToLLVM::emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
-        const AbstractQoreFunctionVariant* callee, llvm::Module& module, llvm::Function* llvm_func,
+llvm::Value* QoreIRToLLVM::emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
+        const AbstractQoreFunctionVariant* callee, bool boxed_result, llvm::Module& module, llvm::Function* llvm_func,
         const llvm::Twine& name, llvm::Value* arg_cleanups, int nargs, const FastEntryTakeOver* take_over,
         bool ref_params_bound, bool context_installed) {
     emitPushNativeCallFrame(callee, module, llvm_func);
@@ -21728,25 +21773,35 @@ llvm::CallInst* QoreIRToLLVM::emitNativeCall(llvm::FunctionCallee fn, llvm::Arra
             llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
         builder->CreateCall(unbind_fn, {variant_ptr, xsink_arg});
     }
+    llvm::Value* value = call;
     if (release_slots) {
-        // the arguments given to the call are released in the callee's frame
-        emitArgCleanupClear(module, arg_cleanups, nargs, false);
+        // the arguments given to the call are released in the callee's frame, after the value of the call if an
+        // exception is pending (#6039, #9689)
+        llvm::Value* cleared = emitArgCleanupClear(module, arg_cleanups, nargs, false, boxed_result ? call : nullptr);
+        if (boxed_result) {
+            value = cleared;
+        }
     }
     emitPopNativeCallFrame(module);
-    return call;
+    return value;
 }
 
-llvm::CallInst* QoreIRToLLVM::emitNativeCallAOT(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
-        int32_t target_slot, const QoreIRInstruction* inst, llvm::Module& module, llvm::Function* llvm_func,
-        const llvm::Twine& name, llvm::Value* arg_cleanups, int nargs) {
+llvm::Value* QoreIRToLLVM::emitNativeCallAOT(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
+        int32_t target_slot, const QoreIRInstruction* inst, bool boxed_result, llvm::Module& module,
+        llvm::Function* llvm_func, const llvm::Twine& name, llvm::Value* arg_cleanups, int nargs) {
     emitPushNativeCallFrameAOT(target_slot, inst, module, llvm_func);
-    llvm::CallInst* call = builder->CreateCall(fn, args, name);
+    llvm::Value* value = builder->CreateCall(fn, args, name);
     if (arg_cleanups) {
-        // the arguments given to the call are released in the callee's frame
-        emitArgCleanupClear(module, arg_cleanups, nargs, false);
+        // the arguments given to the call are released in the callee's frame, after the value of the call if an
+        // exception is pending (#6039, #9689)
+        llvm::Value* cleared = emitArgCleanupClear(module, arg_cleanups, nargs, false,
+            boxed_result ? value : nullptr);
+        if (boxed_result) {
+            value = cleared;
+        }
     }
     emitPopNativeCallFrame(module);
-    return call;
+    return value;
 }
 
 llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, const std::string& name,
@@ -33366,7 +33421,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                         boxed_args, module));
                             }
                             call_args.push_back(xsink_arg);
-                            result = emitNativeCall(fast_fn, call_args, call->getVariant(), module,
+                            result = emitNativeCall(fast_fn, call_args, call->getVariant(),
+                                    callee_info.return_kind == BatchCalleeReturnKind::Boxed, module,
                                     llvm_func, "", has_arg_cleanups ? arg_cleanups : nullptr, nargs,
                                     jit_take_over ? &take_over : nullptr);
                             // a native scalar result must not be treated as a NaN-boxed value
@@ -33601,7 +33657,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                     aot_invoke_context_independent_fn, call_args);
                             }
                             endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-                                has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                                has_arg_cleanups ? arg_cleanups : nullptr, nargs, false,
+                                aot_approach_b_callee->return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
                             nothrow = summary_nothrow && !has_arg_cleanups;
                             return fast_result;
                         };
@@ -33664,7 +33721,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         uint64_t self_expr_bits;
                         std::memcpy(&self_expr_bits, &inv->expr, sizeof(self_expr_bits));
                         result = emitNativeCallAOT(fast_fn, call_args,
-                                const_cast<AOTSlotMap*>(aot_slots)->getExprSlot(self_expr_bits), inst, module,
+                                const_cast<AOTSlotMap*>(aot_slots)->getExprSlot(self_expr_bits), inst,
+                                aot_self_recursive_return_kind == BatchCalleeReturnKind::Boxed, module,
                                 llvm_func, "", has_arg_cleanups ? arg_cleanups : nullptr, nargs);
                         invoke_return_kind = aot_self_recursive_return_kind;
                     } else {
@@ -33872,7 +33930,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                     aot_invoke_context_independent_fn, call_args);
                             }
                             endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-                                has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                                has_arg_cleanups ? arg_cleanups : nullptr, nargs, false,
+                                aot_static_batch_callee->return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
                             nothrow = summary_nothrow && !has_arg_cleanups;
                             return fast_result;
                         };
@@ -36172,7 +36231,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!call_result) {
                     return false;
                 }
-                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                // the value is a boxed hash
+                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs, false,
+                    &call_result);
                 call_may_modify_runtime_locals = false;
             } else if (fused_aggregate_projection
                     && aggregate_projection_callee) {
@@ -37207,7 +37268,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 call_result = emitAOTStringProducerConsumer(
                     *aot_approach_b_callee, raw_args,
                     *direct_inst, module, aot_approach_b_fn);
-                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                // the value is boxed only for a substring (see call_return_kind below)
+                llvm::Value* boxed_result = (call_result && direct_inst->aot_string_consumer
+                    == QoreIRCallDirectInstruction::AOTStringConsumerKind::Substr) ? call_result : nullptr;
+                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs, false,
+                    &boxed_result);
+                if (boxed_result) {
+                    call_result = boxed_result;
+                }
                 if (!call_result) {
                     error = "internal error: fused AOT string producer"
                         " summary could not be emitted";
@@ -37260,7 +37328,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             aot_approach_b_fn, call_args);
                     }
                     endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-                        has_arg_cleanups ? arg_cleanups : nullptr, nargs, summary_nothrow);
+                        has_arg_cleanups ? arg_cleanups : nullptr, nargs, summary_nothrow,
+                        aot_approach_b_callee->return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
                     nothrow = summary_nothrow && !has_arg_cleanups;
                     return fast_result;
                 };
@@ -37365,7 +37434,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 call_args.push_back(aot_ctx_arg);
                 call_args.push_back(xsink_arg);
                 call_result = emitNativeCallAOT(fast_fn, call_args, getCallDirectExprSlot(*direct_inst), inst,
-                        module, llvm_func, "", has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                        aot_self_recursive_return_kind == BatchCalleeReturnKind::Boxed, module, llvm_func, "",
+                        has_arg_cleanups ? arg_cleanups : nullptr, nargs);
                 call_return_kind = aot_self_recursive_return_kind;
             } else if (aot_mode) {
                 // AOT: resolve expression slot for this call
@@ -37468,7 +37538,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // approach_b_eligible is false), so jit_take_over is false even for the callee's parameters that
                     // are not references; the call is also made only if the callee does not refuse given arguments
                     assert(!ref_params_bound || !jit_take_over);
-                    return emitNativeCall(fast_fn, call_args, direct_inst->variant, module,
+                    return emitNativeCall(fast_fn, call_args, direct_inst->variant,
+                            callee_info.return_kind == BatchCalleeReturnKind::Boxed, module,
                             llvm_func, "", has_arg_cleanups ? arg_cleanups : nullptr, nargs,
                             jit_take_over && !ref_params_bound ? &jit_slots : nullptr, ref_params_bound);
                 };
@@ -37877,7 +37948,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 call_result = emitAOTStringProducerConsumer(
                     *aot_self_batch_callee, raw_args, *direct_inst, module,
                     aot_self_batch_fn);
-                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                llvm::Value* boxed_result = (call_result && qore_ir_aot_string_consumer_return_kind(
+                    direct_inst->aot_string_consumer) == BatchCalleeReturnKind::Boxed) ? call_result : nullptr;
+                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs, false,
+                    &boxed_result);
+                if (boxed_result) {
+                    call_result = boxed_result;
+                }
                 if (!call_result) {
                     error = "internal error: fused AOT exact-method string"
                         " producer summary could not be emitted";
@@ -38540,7 +38617,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 call_result = emitAOTStringProducerConsumer(
                     *aot_static_batch_callee, raw_args, *direct_inst, module,
                     aot_static_batch_fn);
-                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs);
+                llvm::Value* boxed_result = (call_result && qore_ir_aot_string_consumer_return_kind(
+                    direct_inst->aot_string_consumer) == BatchCalleeReturnKind::Boxed) ? call_result : nullptr;
+                endAotInlineCallFrame(frame, true, module, has_arg_cleanups ? arg_cleanups : nullptr, nargs, false,
+                    &boxed_result);
+                if (boxed_result) {
+                    call_result = boxed_result;
+                }
                 if (!call_result) {
                     error = "internal error: fused AOT static-method string"
                         " producer summary could not be emitted";
@@ -38582,7 +38665,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         fast_result = builder->CreateCall(aot_static_batch_fn, call_args);
                     }
                     endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-                        has_arg_cleanups ? arg_cleanups : nullptr, nargs, summary_nothrow);
+                        has_arg_cleanups ? arg_cleanups : nullptr, nargs, summary_nothrow,
+                        aot_static_batch_callee->return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
                     nothrow = summary_nothrow && !has_arg_cleanups;
                     return fast_result;
                 };
@@ -43155,7 +43239,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 fast_fn, call_args, "known_callref_result");
                         }
                         endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-                            has_arg_cleanups ? arg_cleanups : nullptr, native_nargs);
+                            has_arg_cleanups ? arg_cleanups : nullptr, native_nargs, false,
+                            callee->second.return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
                         llvm::Value* result = fast_result;
                         {
                             builder->CreateBr(guarded_merge_block);
@@ -43472,8 +43557,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             capture_cleanups.push_back(capture_cleanup);
                         }
                         call_args.push_back(xsink_arg);
-                        llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, immediate_variant, module,
-                            llvm_func, "jit_native_closure_result", has_arg_cleanups ? arg_cleanups : nullptr,
+                        llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, immediate_variant,
+                            callee->second.return_kind == BatchCalleeReturnKind::Boxed, module, llvm_func,
+                            "jit_native_closure_result", has_arg_cleanups ? arg_cleanups : nullptr,
                             native_nargs);
                         auto decref = module.getOrInsertFunction("qore_rt_decref",
                             llvm::FunctionType::get(void_type,

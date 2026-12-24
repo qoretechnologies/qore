@@ -51,7 +51,11 @@ missed: the wrapper had not been implemented.
   converted, before the call.  The boxed arguments, which the fast entry borrows, are released after the call; the
   fast entry is check-based (no C++ exception leaves it), so these releases are the only ones, and they are made in
   the reverse order of the parameters, as the standard entry's body released its locals, so that the destructors of
-  temporary arguments run in the order of the AST interpreter.
+  temporary arguments run in the order of the AST interpreter.  With an exception pending (the destructor of a local
+  or an on_exit handler raised one after a return), a boxed value of the call is released before them, and the
+  wrapper returns NOTHING, as the AST interpreter releases the value of a return that an exception follows before the
+  parameters (#6039, #9689); the test of the exception is inline (`emitPendingExceptionTest()`), and the release is
+  in a cold block.
 - A self-recursive call that the fast entry makes through the runtime (`qore_rt_call_self_recursive_aot()`) is given
   the standard entry, whose ABI the runtime calls, never the fast entry being lowered.
 - A native int result is boxed as `boxValue()` boxes it: inline when every return of the function has an inline int

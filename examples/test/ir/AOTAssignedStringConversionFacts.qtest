@@ -149,7 +149,7 @@ int disabled_fallback_calls = int(backquote(sprintf(
         + " '(call|blx?).*qore_rt_call_direct_aot_consume_args'",
     disassemble, disabled)));
 # the cleanup slots of the arguments are cleared by qore_rt_clear_arg_cleanups(), or, for the arguments given to a call
-# that releases them in its frame, by qore_rt_clear_given_arg_cleanups()
+# that releases them in its frame, by qore_rt_clear_given_arg_cleanups_value()
 int enabled_cleanup_calls = int(backquote(sprintf(
     "%s %s | grep -Ec"
         + " '(call|blx?).*qore_rt_clear_(given_)?arg_cleanups'",

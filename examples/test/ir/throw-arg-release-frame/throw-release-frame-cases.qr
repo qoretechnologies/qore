@@ -1,0 +1,253 @@
+# the cases of throw-arg-release-frame.qtest: the call stack when the temporary argument of a call that raises an
+# exception is released, which every execution mode must give as the AST interpreter does: the callee has taken the
+# argument over, and its frame is still on the call stack when the argument is released (qore#9689); the value of a
+# return that an exception follows is released before the arguments (qore#6039)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+class Log {
+    public {
+        list<string> lines;
+    }
+
+    add(string line) {
+        lines += line;
+    }
+}
+
+our Log log();
+
+#! returns the functions of the call stack \a cs up to the frame of the case (\c case_*)
+list<string> sub frames(list<hash<CallStackInfo>> cs) {
+    list<string> rv;
+    foreach hash<CallStackInfo> h in (cs) {
+        rv += h.function;
+        if (h.function =~ /^case_/) {
+            break;
+        }
+    }
+    return rv;
+}
+
+#! logs its release with the call stack at that time, without the frame of get_thread_call_stack()
+class Rec {
+    public {
+        string n;
+    }
+
+    constructor(string nn) {
+        n = nn;
+    }
+
+    destructor() {
+        log.add(sprintf("rel %s %y", n, frames(get_thread_call_stack()[1..])));
+    }
+}
+
+#! raises an exception when it is released
+class Dtor {
+    destructor() {
+        throw "DTOR";
+    }
+}
+
+sub raise_auto(auto a) {
+    throw "X";
+}
+
+sub raise_two(auto a, auto b) {
+    throw "X";
+}
+
+sub raise_typed(Rec a) {
+    throw "X";
+}
+
+sub raise_object(object a) {
+    throw "X";
+}
+
+sub raise_mixed(auto a, int i, Rec b) {
+    throw "X";
+}
+
+sub raise_local(auto a) {
+    auto l = a;
+    Rec own("own");
+    throw "X";
+}
+
+int sub raise_int(auto a) {
+    throw "X";
+}
+
+auto sub raise_value(auto a) {
+    return new Rec("value");
+}
+
+auto sub return_value_raise(auto a) {
+    Dtor d();
+    return new Rec("value");
+}
+
+int sub return_int_raise(auto a) {
+    Dtor d();
+    return 1;
+}
+
+sub raise_on_exit(auto a) {
+    on_exit throw "X";
+}
+
+sub raise_inner(auto a) {
+    raise_auto(new Rec("inner"));
+}
+
+sub no_raise(auto a) {
+}
+
+class C {
+    static raiseStatic(auto a) {
+        throw "X";
+    }
+
+    static auto returnValueRaiseStatic(auto a) {
+        Dtor d();
+        return new Rec("value");
+    }
+
+    raiseMethod(auto a) {
+        throw "X";
+    }
+}
+
+sub case_function() {
+    raise_auto(new Rec("a"));
+}
+
+sub case_function_two() {
+    raise_two(new Rec("a"), new Rec("b"));
+}
+
+sub case_function_typed() {
+    raise_typed(new Rec("a"));
+}
+
+sub case_function_object() {
+    raise_object(new Rec("a"));
+}
+
+sub case_function_mixed() {
+    raise_mixed(new Rec("a"), 1, new Rec("b"));
+}
+
+sub case_function_local() {
+    raise_local(new Rec("a"));
+}
+
+sub case_function_int() {
+    int i = raise_int(new Rec("a"));
+}
+
+sub case_function_value() {
+    # the value is released after the call, which raises no exception
+    auto v = raise_value(new Rec("a"));
+    remove v;
+    throw "X";
+}
+
+sub case_return_value() {
+    auto v = return_value_raise(new Rec("a"));
+}
+
+sub case_return_int() {
+    int i = return_int_raise(new Rec("a"));
+}
+
+sub case_on_exit() {
+    raise_on_exit(new Rec("a"));
+}
+
+sub case_nested() {
+    raise_inner(new Rec("a"));
+}
+
+sub case_no_raise() {
+    no_raise(new Rec("a"));
+}
+
+sub case_static_method() {
+    C::raiseStatic(new Rec("a"));
+}
+
+sub case_static_return_value() {
+    auto v = C::returnValueRaiseStatic(new Rec("a"));
+}
+
+sub case_method(C c) {
+    c.raiseMethod(new Rec("a"));
+}
+
+sub case_closure() {
+    code cl = sub (auto a) { throw "X"; };
+    cl(new Rec("a"));
+}
+
+sub case_closure_return_value() {
+    code cl = auto sub (auto a) { Dtor d(); return new Rec("value"); };
+    auto v = cl(new Rec("a"));
+}
+
+sub case_closure_capture() {
+    string p = "X";
+    code cl = sub (auto a) { throw p; };
+    cl(new Rec("a"));
+}
+
+sub case_closure_capture_return_value() {
+    string p = "value";
+    code cl = auto sub (auto a) { Dtor d(); return new Rec(p); };
+    auto v = cl(new Rec("a"));
+}
+
+sub case_call_reference() {
+    code cr = \raise_auto();
+    cr(new Rec("a"));
+}
+
+#! runs a case and prints its log and the exception that it raised
+sub run(string name, code c) {
+    log.lines = ();
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        log.add("caught " + ex.err);
+    }
+    printf("%s: %s\n", name, log.lines.join("; "));
+}
+
+C c();
+# twice: the second calls are those of native code in the tiered execution mode
+for (int i = 0; i < 2; ++i) {
+    run("function", \case_function());
+    run("function two", \case_function_two());
+    run("function typed", \case_function_typed());
+    run("function object", \case_function_object());
+    run("function mixed", \case_function_mixed());
+    run("function local", \case_function_local());
+    run("function int", \case_function_int());
+    run("function value", \case_function_value());
+    run("return value", \case_return_value());
+    run("return int", \case_return_int());
+    run("on_exit", \case_on_exit());
+    run("nested", \case_nested());
+    run("no raise", \case_no_raise());
+    run("static method", \case_static_method());
+    run("static return value", \case_static_return_value());
+    run("method", sub () { case_method(c); });
+    run("closure", \case_closure());
+    run("closure return value", \case_closure_return_value());
+    run("closure capture", \case_closure_capture());
+    run("closure capture return value", \case_closure_capture_return_value());
+    run("call reference", \case_call_reference());
+}

@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ThrowArgReleaseFrameTest
+
+#! issue #9689: the frame on the call stack when the temporary argument of a call that raised an exception is released
+/** The AST interpreter moves the evaluated arguments of a call into the callee's parameters, so the last reference of
+    a temporary argument is released by the callee while its frame is still on the call stack, also when the callee
+    raised an exception; with an exception pending, the value of a return is released before the arguments (#6039).
+    JIT and tiered code calling the native fast entry of a function, a static method, a closure or a call reference
+    left the temporary arguments of a call that raised an exception to the caller, which released them after the
+    callee's frame had been popped, so their destructors saw the caller as the top of the call stack.
+
+    The script next to the test runs in every execution mode (its functions compiled before they run, with
+    QORE_JIT_SYNC_COMPILE), on the IR tier and as AOT executables, and its output, which shows the call stack of each
+    release, must be that of the AST interpreter.
+*/
+class ThrowArgReleaseFrameTest inherits QUnit::Test {
+    public {
+        #! the script
+        const Script = "throw-release-frame-cases";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("temporary argument release frame after an exception", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the functions are compiled to native code before they run, not in the background
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_SYNC_COMPILE=1", libqore_dir, libqore_dir);
+
+        addTestCase("AST semantics", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which runs each case twice
+    private astTest() {
+        string out = astOutput();
+        list<string> case_lines = select out.split("\n"), $1 =~ /^[a-z_ ]+: /;
+        assertEq(42, case_lines.size(), "cases");
+        hash<string, string> exp = {
+            "function": "rel a [\"Rec::destructor\", \"raise_auto\", \"case_function\"]; caught X",
+            "function two": "rel b [\"Rec::destructor\", \"raise_two\", \"case_function_two\"]; "
+                "rel a [\"Rec::destructor\", \"raise_two\", \"case_function_two\"]; caught X",
+            "function typed": "rel a [\"Rec::destructor\", \"raise_typed\", \"case_function_typed\"]; caught X",
+            "function object": "rel a [\"Rec::destructor\", \"raise_object\", \"case_function_object\"]; caught X",
+            "function mixed": "rel b [\"Rec::destructor\", \"raise_mixed\", \"case_function_mixed\"]; "
+                "rel a [\"Rec::destructor\", \"raise_mixed\", \"case_function_mixed\"]; caught X",
+            "function local": "rel own [\"Rec::destructor\", \"raise_local\", \"case_function_local\"]; "
+                "rel a [\"Rec::destructor\", \"raise_local\", \"case_function_local\"]; caught X",
+            "function int": "rel a [\"Rec::destructor\", \"raise_int\", \"case_function_int\"]; caught X",
+            "function value": "rel a [\"Rec::destructor\", \"raise_value\", \"case_function_value\"]; "
+                "rel value [\"Rec::destructor\", \"case_function_value\"]; caught X",
+            "return value": "rel value [\"Rec::destructor\", \"return_value_raise\", \"case_return_value\"]; "
+                "rel a [\"Rec::destructor\", \"return_value_raise\", \"case_return_value\"]; caught DTOR",
+            "return int": "rel a [\"Rec::destructor\", \"return_int_raise\", \"case_return_int\"]; caught DTOR",
+            "on_exit": "rel a [\"Rec::destructor\", \"raise_on_exit\", \"case_on_exit\"]; caught X",
+            "nested": "rel inner [\"Rec::destructor\", \"raise_auto\", \"raise_inner\", \"case_nested\"]; "
+                "rel a [\"Rec::destructor\", \"raise_inner\", \"case_nested\"]; caught X",
+            "no raise": "rel a [\"Rec::destructor\", \"no_raise\", \"case_no_raise\"]",
+            "static method": "rel a [\"Rec::destructor\", \"C::raiseStatic\", \"case_static_method\"]; caught X",
+            "static return value": ""
+                "rel value [\"Rec::destructor\", \"C::returnValueRaiseStatic\", \"case_static_return_value\"]; "
+                "rel a [\"Rec::destructor\", \"C::returnValueRaiseStatic\", \"case_static_return_value\"]; "
+                "caught DTOR",
+            "method": "rel a [\"Rec::destructor\", \"C::raiseMethod\", \"case_method\"]; caught X",
+            "closure": "rel a [\"Rec::destructor\", \"<anonymous closure>\", \"case_closure\"]; caught X",
+            "closure return value": ""
+                "rel value [\"Rec::destructor\", \"<anonymous closure>\", \"case_closure_return_value\"]; "
+                "rel a [\"Rec::destructor\", \"<anonymous closure>\", \"case_closure_return_value\"]; caught DTOR",
+            "closure capture": "rel a [\"Rec::destructor\", \"<anonymous closure>\", \"case_closure_capture\"]; "
+                "caught X",
+            "closure capture return value": ""
+                "rel value [\"Rec::destructor\", \"<anonymous closure>\", \"case_closure_capture_return_value\"]; "
+                "rel a [\"Rec::destructor\", \"<anonymous closure>\", \"case_closure_capture_return_value\"]; "
+                "caught DTOR",
+            "call reference": "rel a [\"Rec::destructor\", \"raise_auto\", \"case_call_reference\"]; caught X",
+        };
+        assertEq(21, exp.size(), "expected cases");
+        hash<string, list<string>> lines;
+        foreach string line in (case_lines) {
+            int i = line.find(": ");
+            lines{line.substr(0, i)} += line.substr(i + 2);
+        }
+        assertEq(exp.keys(), lines.keys(), "case names");
+        foreach hash<auto> i in (exp.pairIterator()) {
+            # both runs of a case give the same output
+            assertEq((i.value, i.value), lines{i.key}, i.key);
+        }
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = astOutput();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, scriptPath())),
+                mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks that the executables give the output of the AST
+    #! interpreter
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exp = astOutput();
+        TmpDir dir("throw-arg-release-frame-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/%s%s", dir.path, Script, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(exp, ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+        }
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/" + Script + ".qr";
+    }
+
+    #! the output of the script with the AST interpreter
+    private string astOutput() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, scriptPath()));
+    }
+}

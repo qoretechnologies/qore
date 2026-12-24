@@ -1888,9 +1888,9 @@ private:
     //! (giveFallbackArgCleanupCopies()): the fast path empties them, the fallback leaves them as the runtime does,
     //! and the release of a slot tests it inline, so that LLVM removes the release from the fast path (qore#7850)
     std::unordered_set<llvm::Value*> fallback_given_cleanup_slots;
-    //! Argument cleanup arrays that a call gives to qore_rt_clear_given_arg_cleanups() (emitArgCleanupClearIntern()):
-    //! the addresses of their slots escape the function on the fast path too, so the cold fallback of the call is
-    //! given the slots themselves (see giveFallbackArgCleanupCopies())
+    //! Argument cleanup arrays that a call gives to qore_rt_clear_given_arg_cleanups_value()
+    //! (emitArgCleanupClearIntern()): the addresses of their slots escape the function on the fast path too, so the
+    //! cold fallback of the call is given the slots themselves (see giveFallbackArgCleanupCopies())
     std::unordered_set<llvm::Value*> runtime_cleared_arg_cleanups;
     //! Cleanup allocas that the call that uses their value clears when it returns (the slots of the reads of foreach
     //! variables that keep the object of a weak reference for a call, qore#6594): they hold a value only between the
@@ -2676,7 +2676,7 @@ private:
         buildArgCleanupArray() did not make or makes only when a read through a reference holds its value (it may be
         null).  The release of a copied slot tests it inline (fallback_given_cleanup_slots, emitCleanupSlotRelease()).
         Returns @a arg_cleanups itself too for an array that the fast path of the call gives to
-        qore_rt_clear_given_arg_cleanups() (runtime_cleared_arg_cleanups; the fast path is emitted first): the
+        qore_rt_clear_given_arg_cleanups_value() (runtime_cleared_arg_cleanups; the fast path is emitted first): the
         addresses of its slots escape on the fast path too, so the copies would not let LLVM promote the slots or fold
         the tests of their releases, and the tests would only add two blocks for each release, which counts against
         getBigFunctionThreshold() and can keep the exit cleanup calls (inlineExitCleanupCalls(), big-fn).
@@ -4213,14 +4213,20 @@ private:
         @param callee the variant called, which names the frame
         @param arg_cleanups if not null, the cleanup slots of the \a nargs arguments whose references the caller gives
         to the call (buildArgCleanupArray()), which are released when the callee returns, before its frame is popped,
-        as the AST interpreter releases the parameters that took the arguments over in the callee's frame (issue #5882)
+        as the AST interpreter releases the parameters that took the arguments over in the callee's frame (issue #5882);
+        with an exception pending, the value of the call is released before them, also in the frame (#6039, #9689)
+        @param boxed_result true if the native entry returns a boxed value, which is then released before the
+        arguments when an exception is pending; false for a native result (int, float or bool)
+
+        @return the value of the call: the call itself, or with \a arg_cleanups and \a boxed_result, the value that
+        takes its place (NOTHING when an exception is pending)
     */
     //! @param ref_params_bound true if the call is one of a reference parameter fast entry whose reference parameters
     //! the caller bound (qore_rt_bind_fast_entry_ref_params()): they are released in the call's frame once the fast
     //! entry has returned, as AOT code releases them (issue #7271)
-    llvm::CallInst* emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
-            const AbstractQoreFunctionVariant* callee, llvm::Module& module, llvm::Function* llvm_func,
-            const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr, int nargs = 0,
+    llvm::Value* emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
+            const AbstractQoreFunctionVariant* callee, bool boxed_result, llvm::Module& module,
+            llvm::Function* llvm_func, const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr, int nargs = 0,
             const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false,
             bool context_installed = false);
 
@@ -4267,9 +4273,10 @@ private:
     /** As emitNativeCall(); the callee is the call target of \a target_slot in this function's context, and the
         frame is located at \a inst's location (qore_rt_push_native_call_frame_aot()).
     */
-    llvm::CallInst* emitNativeCallAOT(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
-            int32_t target_slot, const QoreIRInstruction* inst, llvm::Module& module, llvm::Function* llvm_func,
-            const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr, int nargs = 0);
+    llvm::Value* emitNativeCallAOT(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
+            int32_t target_slot, const QoreIRInstruction* inst, bool boxed_result, llvm::Module& module,
+            llvm::Function* llvm_func, const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr,
+            int nargs = 0);
 
     //! Emits the push of the frame of a direct native call in JIT code; see emitNativeCall()
     void emitPushNativeCallFrame(const AbstractQoreFunctionVariant* callee, llvm::Module& module,
@@ -4386,9 +4393,13 @@ private:
         to the call, which are released before the frame is popped (see emitNativeCall()); the frame is then kept, as
         the destructor of an argument can see it
         @param callee_proven_nothrow see emitArgCleanupClear()
+        @param boxed_value with \a arg_cleanups, the boxed value of the call, which is released before the arguments
+        when an exception is pending, and replaced by the value that takes its place (see emitArgCleanupClear()); a
+        call with arguments whose value is boxed must give it (#6039, #9689)
     */
     void endAotInlineCallFrame(AotInlineCallFrame& frame, bool keep, llvm::Module& module,
-            llvm::Value* arg_cleanups = nullptr, int nargs = 0, bool callee_proven_nothrow = false);
+            llvm::Value* arg_cleanups = nullptr, int nargs = 0, bool callee_proven_nothrow = false,
+            llvm::Value** boxed_value = nullptr);
     //! Returns the AOT expression slot of a direct function call, whose call target is the callee
     int32_t getCallDirectExprSlot(const QoreIRCallDirectInstruction& call);
     //! Creates the storage of the frames of the native calls of the function being lowered, once
@@ -4727,19 +4738,26 @@ private:
             llvm::Function* llvm_func, int nargs, bool& has_cleanup,
             int borrowed_prefix = 0, std::vector<llvm::Value*>* given_slots = nullptr);
 
-    // Clear ownership slots after a direct fast-entry call.
-    void emitArgCleanupClear(llvm::Module& module,
+    //! Releases the arguments given to a direct fast-entry call in the frame of the call
+    /** With an exception pending, \a boxed_value, the boxed value of the call (nullptr for a native result or none),
+        is released first (qore_rt_clear_given_arg_cleanups_value()), as the AST interpreter releases the value of a
+        return that an exception follows before the parameters, in the callee's frame (#6039, #9689).
+
+        @return the value that takes the place of \a boxed_value (NOTHING if an exception is pending), or nullptr if
+        \a boxed_value is nullptr
+    */
+    llvm::Value* emitArgCleanupClear(llvm::Module& module,
             llvm::Value* arg_cleanups, int nargs,
-            bool callee_proven_nothrow);
+            bool callee_proven_nothrow, llvm::Value* boxed_value);
     //! Emits the call of a call that gives argument slots with \a given, and when buildArgCleanupArray() gave no
     //! array because no slot of a read through a reference holds its value, the call of a call that gives nothing
     //! with \a plain, branched on the array at run time; returns the call's value (issue #6262)
     llvm::Value* emitGivenOrPlainCall(llvm::Value* arg_cleanups, const std::function<llvm::Value*()>& given,
             const std::function<llvm::Value*()>& plain);
     //! emitArgCleanupClear() for an array that is not null
-    void emitArgCleanupClearIntern(llvm::Module& module,
+    llvm::Value* emitArgCleanupClearIntern(llvm::Module& module,
             llvm::Value* arg_cleanups, int nargs,
-            bool callee_proven_nothrow);
+            bool callee_proven_nothrow, llvm::Value* boxed_value);
 
     // Returns true if a local can be lazily reloaded from the runtime stack.
     bool canReloadLocalFromRuntime(const void* key, bool honor_reload_exempt = true) const;
