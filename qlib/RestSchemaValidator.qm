@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,19 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_13 RestSchemaValidator v2.13
+    - @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "getBuiltDataType()" and
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "getBuiltField()" call no method that a
+      subclass of a schema object can override while they hold the type build lock, and read an object of another schema
+      with the lock of that schema; a subclass whose schema makes both variants the same type overrides
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "getTypeRequired()"; overrides of
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "getCachedDataType()" and
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedField() "getCachedField()" are not called by them
+      anymore, and subclasses cannot declare methods with the names of the new final methods
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedTypeRequired() "getCachedTypeRequired()",
+      @ref RestSchemaValidator::AbstractRestSchemaObject::readCachedDataType() "readCachedDataType()" and
+      @ref RestSchemaValidator::AbstractRestSchemaObject::readCachedField() "readCachedField()"
 
     @subsection restschemavalidator_2_12 RestSchemaValidator v2.12
     - a view can give the schema's own base path and logger, also inside the view of another user of the schema (the
@@ -253,17 +266,6 @@ module RestSchemaValidator {
       type build of a schema as one transaction: the type builds of the schema are serialized, and a build that
       fails part of the way through leaves the schema's type caches as they were; OpenAPI 3 schemas build their
       types through it
-    - @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "getBuiltDataType()" and
-      @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "getBuiltField()" call no method that a
-      subclass of a schema object can override while they hold the type build lock, and read an object of another schema
-      with the lock of that schema; a subclass whose schema makes both variants the same type overrides
-      @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "getTypeRequired()"; overrides of
-      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "getCachedDataType()" and
-      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedField() "getCachedField()" are not called by them
-      anymore, and subclasses cannot declare methods with the names of the new final methods
-      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedTypeRequired() "getCachedTypeRequired()",
-      @ref RestSchemaValidator::AbstractRestSchemaObject::readCachedDataType() "readCachedDataType()" and
-      @ref RestSchemaValidator::AbstractRestSchemaObject::readCachedField() "readCachedField()"
     - fixed schema data types and fields depending on the order in which they were first requested: the mandatory
       and optional variants of a type or field are each built from the schema instead of one being copied from the
       other, so their names, null handling, constraints and required attributes are always what the schema
