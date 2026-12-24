@@ -57,6 +57,10 @@ class NumberingServer {
         #! decremented by each request to "/hold" and "/hold-redirect" when it arrives, and by each request to a
         #! "/late-..." path when the first part of its response has been sent
         Counter held();
+        #! the connection of a request to "/large-close" is closed by the server when this is 0
+        Counter close_now();
+        #! decremented when the server has closed the connection of a request to "/large-close"
+        Counter closed();
         #! the target of the redirect of "/away"
         string away;
         #! receives the number of each connection that ended
@@ -233,6 +237,19 @@ class NumberingServer {
                     case "/large":
                         respond(s, 200, {"Content-Type": "text/event-stream"}, "data: " + strmul("x", 1000) + "\n\n");
                         continue;
+                    case "/large-close":
+                        # like "/large"; the server closes the connection when the test asks for it
+                        respond(s, 200, {"Content-Type": "text/event-stream"}, "data: " + strmul("x", 1000) + "\n\n");
+                        close_now.waitForZero();
+                        # closed on this thread: Socket::close() waits for the I/O thread of the socket, which can be
+                        # the one that the test holds for the client.  The response has been sent and nothing reads
+                        # from the socket, so no operation is registered on it that would keep the descriptor open
+                        # debug-builtin-guard: only lastPartCloseTest() requests this path, and it skips without
+                        # library debugging
+                        call_function("dbg_close_socket_directly", s);
+                        # before the end of this thread, which can wait for the I/O thread that is held
+                        closed.dec();
+                        return;
                     case "/status-204":
                     case "/status-304":
                         s.send("HTTP/1.1 " + req.path.substr(8) + " X\r\n\r\n");
@@ -1086,7 +1103,14 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             call_function("dbg_http_hold_clear");
         }
         call_function("dbg_http_hold_at", "h1-last-part", reached, release);
-        hc.sendAndStream("GET", "/large");
+        server.close_now.inc();
+        server.closed.inc();
+        on_exit {
+            if (server.close_now.getCount()) {
+                server.close_now.dec();
+            }
+        }
+        hc.sendAndStream("GET", "/large-close");
         int received = 0;
         while (received < 1008) {
             *data body = hc.readHTTPChunk(ClientTimeout).body;
@@ -1100,7 +1124,10 @@ public class HttpClientPersistentTest inherits QUnit::Test {
         # the error of the connection belongs to no request
         Counter closed(1);
         call_function("dbg_http_hold_at", "connection-closed", closed, new Counter());
-        server.closeConnections();
+        server.close_now.dec();
+        # the I/O thread is still held here: a hold point ends by itself only after 60 seconds, and the guard must stay
+        # shorter, so that a close that waits for the held thread fails here
+        assertEq(0, server.closed.waitForZero(Guard), "the server has closed the connection");
         release.dec();
         assertEq({}, hc.readHTTPChunk(ClientTimeout), "the end of the response, and no error");
         assertEq(0, closed.waitForZero(Guard), "the client saw the close");
