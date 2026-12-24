@@ -802,7 +802,8 @@ class HttpClientUploadSplitResponseTest inherits QUnit::Test {
         }
         assertEq(0, raised.waitForZero(Guard), "the delivery raised an exception");
         assertEq(cancel ? "HTTP2-CANCELLED" : "HTTP2-DELIVERY-ERROR", ch.recv(Guard).err, "the end of the request");
-        assertTrue(ch.isClosed() && ch.empty(), "nothing follows the end");
+        # the channel is closed after its last item was queued: the read waits for that
+        assertEq(NOTHING, ch.recv(Guard), "nothing follows the end");
 
         assertEq({"status": 200, "body": "part-rest"}, results.get(Guard), "the other request");
         assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () {
@@ -841,7 +842,8 @@ class HttpClientUploadSplitResponseTest inherits QUnit::Test {
             call_function("dbg_http_hold_at", "h2-delivery-error", raised, new Counter(), op);
             header_read.dec();
             assertEq("HTTP2-DELIVERY-ERROR", ch.recv(Guard).err, "the end of the request");
-            assertTrue(ch.isClosed() && ch.empty(), "nothing follows the end");
+            # the channel is closed after its last item was queued: the read waits for that
+            assertEq(NOTHING, ch.recv(Guard), "nothing follows the end");
         } else {
             call_function("dbg_http_hold_at", "h2-delivery-error", raised, new Counter(), op);
             Promise p();
@@ -885,7 +887,8 @@ class HttpClientUploadSplitResponseTest inherits QUnit::Test {
             {"status_code": h.status_code, "body": binary(h.body).toString(), "end_stream": h.end_stream}, "the body");
         assertEq({"end_stream": True, "stream_id": id, "protocol": "h2", "trailers": {"x-t": "1"}}, ch.recv(Guard),
             "the end");
-        assertTrue(ch.isClosed() && ch.empty(), "nothing follows the end");
+        # the channel is closed after its last item was queued: the read waits for that
+        assertEq(NOTHING, ch.recv(Guard), "nothing follows the end");
     }
 
     #! The server has answered an upload that is still being sent, and the response cannot be delivered
