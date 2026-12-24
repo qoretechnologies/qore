@@ -929,7 +929,10 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
             GatedHttp1Server http1(TimeoutMs);
             on_exit http1.stop();
             http1.open();
-            hash<auto> race = getRace(parse_url(http1.getUrl()).port, {"connect_timeout": PolicyConnectMs});
+            # use the full TimeoutMs so a slow TLS handshake after openGate() cannot time out before HTTP/2 is
+            # refused via ALPN and HTTP/1.1 starts (qore#9971); race.udp is closed below once HTTP/2 has connected so
+            # HTTP/3 settles via QUIC-CONNECT-REFUSED instead of waiting for TimeoutMs
+            hash<auto> race = getRace(parse_url(http1.getUrl()).port);
             on_exit race.mgr.closeAll();
             race.relay.closeGate();
             on_exit race.relay.openGate();
@@ -946,6 +949,7 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
             }
             race.relay.waitForAccepted(1);
             manager.addNetworkDeniedIPRange("127.0.0.0/8");
+            race.udp.close();
             race.relay.openGate();
             if (async) {
                 assertThrows("NETWORK-ACCESS-DENIED", \f.get());
