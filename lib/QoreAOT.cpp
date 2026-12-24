@@ -1476,7 +1476,9 @@ static bool isAOTFastEntryEligible(const QoreIRFunction* ir_func,
             return false;
         }
     }
-    return true;
+    // a fast entry returns only the result of the function: one that can deoptimize is called through the runtime,
+    // which handles the request (qore#9381)
+    return !qore_ir_function_may_deopt(*ir_func);
 }
 
 //! Returns true if a function can have a reference parameter fast entry (issue #7271)

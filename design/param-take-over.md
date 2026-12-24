@@ -124,12 +124,13 @@ every binding, with no change to the inline, direct-parameter and fast-entry cal
   debug build asserts that no such function has one, so that the debug suites find a lowering that makes it, and a
   release build calls it without the take-over and reports nothing (`printd()` is compiled only in a debug build).
   The IR interpreter makes the same check for its frame's move (`buildInterpreterAnalysis()`: a release build then
-  leaves the parameters on their variables until the frame loads them).  No lowering makes such a guard today: only
-  `GuardNotNothing` is made, and it has a deopt target only in a try block (or the release block of a replaced
-  return), where the values that it would check are made by invokes, which end their block, so
-  `maybeInsertNotNothingGuard()` makes none for them (checked
-  with `QORE_AOT_DUMP_IR` on `ParamReassignRelease.qr` and on probes of slices, ranges, member and key reads in try
-  blocks).  The hand-back helpers of 1d03004059 (`qore_rt_return_param()`) and the `_raw` takes were removed;
+  leaves the parameters on their variables until the frame loads them).  No lowering makes such a guard: only
+  `GuardNotNothing` is made, and `maybeInsertNotNothingGuard()` gives it no deopt target, in a try block as outside
+  one; the operation that uses the value handles NOTHING or raises the exception (qore#9381).  Before, a guard in a
+  try block had one, and the claim that no guard is made there was wrong: a value read by an instruction that is not
+  an invoke, such as an unassigned local or a `thread_local` variable, was guarded.  A function that could deoptimize
+  would get no fast entry either (`isAOTFastEntryEligible()`, `isApproachBEligible()`).  The hand-back helpers of
+  1d03004059 (`qore_rt_return_param()`) and the `_raw` takes were removed;
 - the take-over of a callee's AOT IR, which does not set `param_take_over`, is cached in
   `QoreIRFunction::take_over_params_state` for the fast-entry gates of its callers; every change of the write
   inventories that it is computed from (`computeIROnlyLocals()`, the scalar replacement of containers in

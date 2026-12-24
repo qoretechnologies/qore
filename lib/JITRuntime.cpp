@@ -26540,6 +26540,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                     // MEMORY-ALLOCATION-ERROR in the call's frame, as in the AST retry of the body (qore#8470)
                     ast_return_value = qore_exec_call_body(stmts, xs);
                     saveReturnTypeInfo(old_rti);
+                } else {
+                    // no native code, no IR and no statements (qore#9381)
+                    qore_raise_aot_unbound_body(call_name.c_str(), xs);
                 }
                 return toBits(ast_return_value);
             }, val, xsink, caller_pgm, nullptr, exec_pgm,

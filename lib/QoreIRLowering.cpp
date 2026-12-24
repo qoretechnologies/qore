@@ -2326,19 +2326,14 @@ bool QoreIRLowering::lowerReturnStatement(const ReturnStatement* ret_stmt, std::
     QoreIRBasicBlock* replaced_release_block = replacesPendingReturn() ? createBlock("return.replaced.release")
         : nullptr;
     QoreIRBasicBlock* replaced_saved_target = getCurrentExceptionTarget();
-    QoreIRBasicBlock* replaced_saved_guard_target = guard_exception_target_override;
     if (replaced_release_block) {
         exception_stack.push_back(replaced_release_block);
-        if (guard_exception_target_override) {
-            guard_exception_target_override = replaced_release_block;
-        }
     }
     auto finish_replaced_release = [&]() {
         if (!replaced_release_block) {
             return;
         }
         exception_stack.pop_back();
-        guard_exception_target_override = replaced_saved_guard_target;
         QoreIRBasicBlock* after_block = builder.getBlock();
         builder.getFunction()->moveBlockToEnd(replaced_release_block);
         builder.setBlock(replaced_release_block);
@@ -3168,8 +3163,6 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         builder.setBlock(body_block);
 
         // Push exception handler for body instructions
-        QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
-        guard_exception_target_override = catch_block;
         // a catch block in the body whose statement raises is left at the catch block (qore#6472)
         pushExceptionAnchor(catch_block);
         size_t try_scope_depth = scope_stack.size() - 1;  // depth before try scope
@@ -3252,13 +3245,11 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
             cleanup_stack.pop_back();  // RefForeachRecord
             popExceptionAnchor();
             exception_scope_depth_stack.pop_back();
-            guard_exception_target_override = prev_guard_override;
             scope_stack.pop_back();
             cleanup_stack.pop_back();  // Scope
             cleanup_stack.pop_back();  // RefForeach
             return false;
         }
-        guard_exception_target_override = element_exception_block;
 
         // Lower the loop body: $# in it is this loop's index, also in a foreach nested in the body of another
         // foreach, whose index would otherwise be the virtual implicit element (qore#6383)
@@ -3279,7 +3270,6 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
                 cleanup_stack.pop_back();  // RefForeachRecord
                 popExceptionAnchor();
                 exception_scope_depth_stack.pop_back();
-                guard_exception_target_override = prev_guard_override;
                 scope_stack.pop_back();
                 cleanup_stack.pop_back();  // Scope
                 cleanup_stack.pop_back();  // RefForeach
@@ -3289,7 +3279,6 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         }
         virtual_implicit = saved_implicit;
         popExceptionAnchor();  // element exception block
-        guard_exception_target_override = catch_block;
         emitForeachElementExceptionRestore(element_exception_block, element_exception_next, old_element,
             stmt->loc);
         flow_stack.pop_back();
@@ -3309,7 +3298,6 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         if (!modified.isValid()) {
             popExceptionAnchor();
             exception_scope_depth_stack.pop_back();
-            guard_exception_target_override = prev_guard_override;
             scope_stack.pop_back();
             cleanup_stack.pop_back();  // Scope
             cleanup_stack.pop_back();  // RefForeach
@@ -3339,7 +3327,6 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         // Pop exception handler
         popExceptionAnchor();
         exception_scope_depth_stack.pop_back();
-        guard_exception_target_override = prev_guard_override;
 
         // Pop try scope and RefForeach from cleanup stack
         scope_stack.pop_back();
@@ -4129,8 +4116,6 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
     builder.createScopeEnter(try_scope_id);
 
     // Install exception handler override for the body.
-    QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
-    guard_exception_target_override = catch_block;
     // a catch block in the body whose statement raises is left at the catch block (qore#6472)
     pushExceptionAnchor(catch_block);
     size_t try_scope_depth = scope_stack.size() - 1;
@@ -4173,7 +4158,6 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
         flow_stack.pop_back();
         popExceptionAnchor();
         exception_scope_depth_stack.pop_back();
-        guard_exception_target_override = prev_guard_override;
         scope_stack.pop_back();
         cleanup_stack.pop_back();  // Scope
         cleanup_stack.pop_back();  // Context
@@ -4206,7 +4190,6 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
     // Pop exception handler.
     popExceptionAnchor();
     exception_scope_depth_stack.pop_back();
-    guard_exception_target_override = prev_guard_override;
 
     // Pop try Scope + Context cleanup entries (rest of the lowering
     // emits them explicitly on each exit block).
@@ -4627,10 +4610,8 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
     }
 
     builder.setBlock(try_block);
-    QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
     // the exception target outside the try statement (see BlockCleanupEntry::try_outer_target)
     QoreIRBasicBlock* try_outer_target = getCurrentExceptionTarget();
-    guard_exception_target_override = catch_block;
     exception_stack.push_back(catch_block);
     size_t try_scope_depth = scope_stack.size();
     exception_scope_depth_stack.push_back(try_scope_depth);
@@ -4679,7 +4660,6 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
         exception_stack.pop_back();
         exception_scope_depth_stack.pop_back();
         try_catch_cleanup_depth_stack.pop_back();
-        guard_exception_target_override = prev_guard_override;
         return false;
     }
     AnchorCatchInfo try_catches = std::move(anchor_catch_stack.back());
@@ -4687,7 +4667,6 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
     exception_stack.pop_back();
     exception_scope_depth_stack.pop_back();
     try_catch_cleanup_depth_stack.pop_back();
-    guard_exception_target_override = prev_guard_override;
     if (!blockHasTerminator(builder.getBlock())) {
         // On normal path, emit ScopeExit for the try-level scope (no-op since
         // inner scopes already cleaned up their handlers)
@@ -11510,11 +11489,12 @@ void QoreIRLowering::maybeInsertNotNothingGuard(QoreIRValue value, const QoreVal
     if (!guard_loc && expr) {
         guard_loc = getExpressionLocation(*expr);
     }
-    QoreIRBasicBlock* handler = getGuardExceptionTarget();
-    if (!handler && !exception_stack.empty()) {
-        handler = exception_stack.back();
-    }
-    builder.createGuardNotNothing(value, handler, guard_loc);
+    // The guard only observes the value (for the profile of the function and the analyses of its values): it never has
+    // a deopt target.  The operation that uses the value handles NOTHING or raises the exception of the AST interpreter
+    // itself, in a try block as outside one.  A guard with a deopt target would leave the function for a run of its
+    // statements in the AST interpreter instead, which repeats the effects of the code that ran before the guard, and
+    // which code compiled ahead of time cannot make, as it has no statements (qore#9381).
+    builder.createGuardNotNothing(value, nullptr, guard_loc);
 }
 
 QoreIRInstruction* QoreIRLowering::createDiscardTemps(const QoreProgramLocation* loc) {
@@ -11525,10 +11505,6 @@ QoreIRInstruction* QoreIRLowering::createDiscardTemps(const QoreProgramLocation*
 
 QoreIRBasicBlock* QoreIRLowering::getCurrentExceptionTarget() const {
     return exception_stack.empty() ? nullptr : exception_stack.back();
-}
-
-QoreIRBasicBlock* QoreIRLowering::getGuardExceptionTarget() const {
-    return guard_exception_target_override ? guard_exception_target_override : getCurrentExceptionTarget();
 }
 
 void QoreIRLowering::setLoopCheckpointExceptionTarget(QoreIRInstruction* inst, QoreIRBasicBlock* target,
@@ -11553,18 +11529,6 @@ void QoreIRLowering::setLoopCheckpointExceptionTarget(QoreIRInstruction* inst, Q
         std::swap(current->instructions[current->instructions.size() - 1],
             current->instructions[current->instructions.size() - 2]);
     }
-}
-
-QoreIRLowering::GuardExceptionTargetOverrideScope::GuardExceptionTargetOverrideScope(QoreIRLowering& lowering,
-        QoreIRBasicBlock* target)
-        : lowering(lowering), previous(lowering.guard_exception_target_override) {
-    if (target) {
-        lowering.guard_exception_target_override = target;
-    }
-}
-
-QoreIRLowering::GuardExceptionTargetOverrideScope::~GuardExceptionTargetOverrideScope() {
-    lowering.guard_exception_target_override = previous;
 }
 
 bool QoreIRLowering::needsNotNothingGuard(const QoreValue& expr) const {
@@ -14084,7 +14048,6 @@ QoreIRValue QoreIRLowering::lowerBinaryAnd(const QoreValue& expr, std::string& e
         return QoreIRValue();
     }
 
-    GuardExceptionTargetOverrideScope guard_scope(*this, getGuardExceptionTarget());
     QoreValue left_expr = op->getLeft();
     QoreIRValue left = lowerExpression(left_expr, error);
     if (!left.isValid()) {
@@ -14107,7 +14070,6 @@ QoreIRValue QoreIRLowering::lowerBinaryOr(const QoreValue& expr, std::string& er
         return QoreIRValue();
     }
 
-    GuardExceptionTargetOverrideScope guard_scope(*this, getGuardExceptionTarget());
 
     QoreValue left_expr = op->getLeft();
     QoreIRValue left = lowerExpression(left_expr, error);
@@ -14473,7 +14435,6 @@ QoreIRValue QoreIRLowering::lowerRange(const QoreValue& expr, std::string& error
         return QoreIRValue();
     }
 
-    GuardExceptionTargetOverrideScope guard_scope(*this, getGuardExceptionTarget());
 
     QoreValue left_expr = op->getLeft();
     QoreIRValue left = lowerExpression(left_expr, error);

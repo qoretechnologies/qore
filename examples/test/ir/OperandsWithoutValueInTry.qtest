@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking, and the calls between native functions
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class OperandsWithoutValueInTryTest
+
+#! An operand without a value in a try block gives the same result in every execution mode (qore#9381)
+/** The operand of a slice or a range that has no value (NOTHING) is handled by the operator, or the operator raises an
+    exception, which the function's own catch block can catch.  Compiled code left the function at such an operand in a
+    try block, or in on_exit code that ran for an exit from one, to run its statements again in the AST interpreter.
+
+    OperandsWithoutValueInTryLib.qr has the functions, and OperandsWithoutValueInTryMain.qr a caller of each, which
+    calls it directly.  The program prints the results of the calls and how many times the function ran and its caller
+    went on after the call.
+*/
+class OperandsWithoutValueInTryTest inherits QUnit::Test {
+    public {
+        #! the output of the program in every mode
+        const Expected = "exit_local({ok: True}): null; 1 run, 1 continued; {a: 1}\n"
+            "exit_local({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_local(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_deleted({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_deleted({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_deleted(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_param({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_param({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_param(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_member({ok: True}): null; 1 run, 1 continued; null\n"
+            "exit_member({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_member(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_success({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_success({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_success(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_nested({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_nested({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_nested(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_break({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_break({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_break(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_continue({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_continue({x: 1}): {code: 2}; 1 run, 1 continued; null\n"
+            "exit_continue(null): {code: 2}; 1 run, 1 continued; null\n"
+            "exit_context({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_context({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_context(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_foreach({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_foreach({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_foreach(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_catch({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_catch({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_catch(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_rethrow({ok: True}): null; 1 run, 1 continued; \"unset\"\n"
+            "exit_rethrow({x: 1}): ANY; 1 run, 0 continued; null\n"
+            "exit_rethrow(null): ANY; 1 run, 0 continued; null\n"
+            "exit_cast({ok: True}): RUNTIME-CAST-ERROR; 1 run, 0 continued; \"unset\"\n"
+            "exit_cast({x: 1}): RUNTIME-CAST-ERROR; 1 run, 0 continued; \"unset\"\n"
+            "exit_cast(null): RUNTIME-CAST-ERROR; 1 run, 0 continued; \"unset\"\n"
+            "exit_ternary({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_ternary({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_ternary(null): {code: 1}; 1 run, 1 continued; null\n"
+            "exit_logical({ok: True}): null; 1 run, 1 continued; False\n"
+            "exit_logical({x: 1}): {code: 1}; 1 run, 1 continued; False\n"
+            "exit_logical(null): {code: 1}; 1 run, 1 continued; False\n"
+            "exit_thread({ok: True}): null; 1 run, 1 continued; {}\n"
+            "exit_thread({x: 1}): null; 1 run, 0 continued; null\n"
+            "exit_thread(null): null; 1 run, 0 continued; null\n"
+            "exit_raises({ok: True}): HASHDECL-INIT-ERROR; 1 run, 0 continued; \"unset\"\n"
+            "exit_raises({x: 1}): HASHDECL-INIT-ERROR; 1 run, 0 continued; \"unset\"\n"
+            "exit_raises(null): RUNTIME-CAST-ERROR; 1 run, 0 continued; \"unset\"\n"
+            "range_end({ok: True}): \"abcdef\"; 1 run, 1 continued; \"unset\"\n"
+            "range_end({x: 1}): \"abcdef\"; 1 run, 1 continued; \"unset\"\n"
+            "range_end(null): \"abcdef\"; 1 run, 1 continued; \"unset\"\n"
+            "range_start({ok: True}): \"abc\"; 1 run, 1 continued; \"unset\"\n"
+            "range_start({x: 1}): \"abc\"; 1 run, 1 continued; \"unset\"\n"
+            "range_start(null): \"abc\"; 1 run, 1 continued; \"unset\"\n"
+            "range_list({ok: True}): [1, 2, 3]; 1 run, 1 continued; \"unset\"\n"
+            "range_list({x: 1}): [1, 2, 3]; 1 run, 1 continued; \"unset\"\n"
+            "range_list(null): [1, 2, 3]; 1 run, 1 continued; \"unset\"\n"
+            "range_value({ok: True}): \"caught RANGE-ERROR\"; 1 run, 1 continued; \"unset\"\n"
+            "range_value({x: 1}): \"caught RANGE-ERROR\"; 1 run, 1 continued; \"unset\"\n"
+            "range_value(null): \"caught RANGE-ERROR\"; 1 run, 1 continued; \"unset\"\n"
+            "range_base({ok: True}): \"caught ILLEGAL-EXPRESSION\"; 1 run, 1 continued; \"unset\"\n"
+            "range_base({x: 1}): \"caught ILLEGAL-EXPRESSION\"; 1 run, 1 continued; \"unset\"\n"
+            "range_base(null): \"caught ILLEGAL-EXPRESSION\"; 1 run, 1 continued; \"unset\"\n"
+            "range_foreach({ok: True}): \"abcdef\"; 1 run, 1 continued; \"unset\"\n"
+            "range_foreach({x: 1}): \"abcdef\"; 1 run, 1 continued; \"unset\"\n"
+            "range_foreach(null): \"abcdef\"; 1 run, 1 continued; \"unset\"\n"
+            "static({ok: True}): null; 1 run, 1 continued; {a: 1}\n"
+            "static({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "static(null): {code: 1}; 1 run, 1 continued; null\n"
+            "object({ok: True}): null; 1 run, 1 continued; {a: 1}\n"
+            "object({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "object(null): {code: 1}; 1 run, 1 continued; null\n"
+            "self({ok: True}): null; 1 run, 1 continued; {a: 1}\n"
+            "self({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "self(null): {code: 1}; 1 run, 1 continued; null\n"
+            "internal({ok: True}): null; 1 run, 1 continued; {a: 1}\n"
+            "internal({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "internal(null): {code: 1}; 1 run, 1 continued; null\n"
+            "final({ok: True}): null; 1 run, 1 continued; {a: 1}\n"
+            "final({x: 1}): {code: 1}; 1 run, 1 continued; null\n"
+            "final(null): {code: 1}; 1 run, 1 continued; null\n";
+
+        #! the calls of each function in the run with native code compiled at run time
+        const HotCalls = 20;
+
+        #! functions are compiled to native code at their first calls, before the call goes on
+        const CompileFirst = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+    }
+
+    private {
+        string env;
+        string lib;
+        string main_source;
+    }
+
+    constructor() : QUnit::Test("OperandsWithoutValueInTryTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = realpath(dirname(get_script_path()));
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s", libqore_dir, libqore_dir,
+            realpath(dir + "/../../..") + "/include");
+        lib = ReadOnlyFile::readTextFile(dir + "/OperandsWithoutValueInTryLib.qr");
+        main_source = ReadOnlyFile::readTextFile(dir + "/OperandsWithoutValueInTryMain.qr");
+
+        addTestCase("interpreted and run-time compiled code", \testModes());
+        addTestCase("one compiled program (O0)", \testProgramO0());
+        addTestCase("one compiled program (O3)", \testProgramO3());
+        addTestCase("two linked objects (O0)", \testObjectsO0());
+        addTestCase("two linked objects (O3)", \testObjectsO3());
+        set_return_value(main());
+    }
+
+    #! runs a program; returns its exit status and output
+    private hash<ExecModeHarness::ModeRunResult> runCmd(string cmd) {
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(body);
+    }
+
+    private check(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = runCmd(cmd);
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        assertEq(Expected, r.stdout, label + " output");
+    }
+
+    #! compiles with qcc in the directory; the output file must exist
+    private compile(string dir, string optimization, string args, string output) {
+        hash<ExecModeHarness::ModeRunResult> r = runCmd(sprintf("cd %s && %s %s -%s %s -o %s", dir, env,
+            TestInterpreter::require_qcc_compiler(), optimization, args, output));
+        assertTrue(is_file(dir + "/" + output), optimization + " compiled " + output + ": " + r.out);
+    }
+
+    testModes() {
+        TmpDir tmp("qore-no-value-try-");
+        string script = tmp.path + "/program.q";
+        write(script, "%modern\n" + lib + main_source);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            check(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script), mode + " mode");
+            # with the functions compiled at their first calls
+            check(sprintf("%s %s %s --exec-mode=%s %s %d", env, CompileFirst, qore_bin, mode, script, HotCalls),
+                mode + " mode, repeated calls");
+        }
+    }
+
+    testProgramO0() {
+        runProgram("O0");
+    }
+
+    testProgramO3() {
+        runProgram("O3");
+    }
+
+    testObjectsO0() {
+        runObjects("O0");
+    }
+
+    testObjectsO3() {
+        runObjects("O3");
+    }
+
+    private runProgram(string optimization) {
+        TmpDir tmp("qore-no-value-try-" + optimization.lwr() + "-");
+        write(tmp.path + "/program.q", "%modern\n" + lib + main_source);
+        compile(tmp.path, optimization, "program.q", "program");
+        checkExecutable(tmp.path + "/program", optimization + " program");
+    }
+
+    private runObjects(string optimization) {
+        TmpDir tmp("qore-no-value-try-qo-" + optimization.lwr() + "-");
+        write(tmp.path + "/lib.q", "%modern\n" + lib);
+        write(tmp.path + "/main.q", "%modern\n" + main_source);
+        compile(tmp.path, optimization, "-c lib.q", "lib.qo");
+        compile(tmp.path, optimization, "-c -L . main.q", "main.qo");
+        compile(tmp.path, optimization, "lib.qo main.qo", "program");
+        checkExecutable(tmp.path + "/program", optimization + " objects");
+    }
+
+    private checkExecutable(string exe, string label) {
+        check(sprintf("%s %s", env, exe), label);
+        # the native code never asks for a run of its statements, which it does not have
+        assertEq(-1, ReadOnlyFile::readBinaryFile(exe).find(binary("qore_rt_request_jit_deopt")),
+            label + ": no deoptimization request");
+    }
+}
