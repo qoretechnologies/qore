@@ -32,7 +32,7 @@ public namespace HttpClientIo {
 public class CookieJar {
     private {
         #! Stored cookies: key = "domain:name:path" -> CookieInfo
-        hash<string, hash<HttpUtil::CookieInfo>> cookies;
+        hash<string, hash<HttpUtil::CookieInfo>> cookies();
 
         #! Lock for thread safety
         Mutex m();
@@ -46,7 +46,11 @@ public class CookieJar {
     copy(CookieJar old) {
         m = new Mutex();
         AutoLock al(old.m);
-        cookies = old.cookies;
+        if (exists old.cookies) {
+            cookies = old.cookies;
+        } else {
+            cookies = new hash<string, hash<HttpUtil::CookieInfo>>();
+        }
     }
 
     #! Processes Set-Cookie headers from a response and stores cookies
