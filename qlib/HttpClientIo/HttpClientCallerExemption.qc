@@ -86,8 +86,8 @@ class HttpClientIoSocketAccess {
         this module's code acquires the connection for the request that such code makes with the manager, and keeps it
     */
     static *EventNotifier acquireConnectionAsync(HttpClientConnectionManager mgr, string url,
-            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
-        return mgr.acquireConnectionAsyncFor(token, url, \conn_out, verify_tls);
+            reference<*HttpClientConnection> conn_out, *bool verify_tls, bool alpn_h1_fallback) {
+        return mgr.acquireConnectionAsyncFor(token, url, \conn_out, verify_tls, alpn_h1_fallback);
     }
 
     #! Returns the authenticator that the manager keeps for a request, for the code that makes the request

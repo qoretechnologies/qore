@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.18";
+    version = "1.19";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_19 Version 1.19
+    - automatic protocol selection now falls back to HTTP/1.1 when a request sees HTTP/2 refused via ALPN before
+      the connection manager records the refusal (<a href="https://github.com/qoretechnologies/qore/issues/9979">issue 9979</a>)
 
     @subsection httpclientio_v1_18 Version 1.18
     - @ref HttpClientIo::CookieJar::copy() "CookieJar::copy()" no longer raises \c RUNTIME-TYPE-ERROR when copying a

@@ -2953,6 +2953,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
                         max_retries);
                     evictDeadConnections(url);
+                    # Publish an ALPN refusal before the retry, as in request() (#9979).
+                    if (ex.arg.typeCode() == NT_HASH && isDefinitiveH2AlpnRefusal(ex.arg)) {
+                        handleProtocolFallback(url, ex.err, ex.arg, stream);
+                    }
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
@@ -7900,6 +7904,9 @@ printf("%d connection(s) migrated\n", migrated);
         @param url the target URL (only scheme, host, and port are used)
         @param conn_out set as by acquireConnectionAsync()
 
+        @param verify_tls whether to require verification for the redirect target
+        @param alpn_h1_fallback the request has already seen HTTP/2 refused via ALPN in auto mode
+
         @return as acquireConnectionAsync()
 
         @throw PERMISSION-DENIED the object is not the token
@@ -7907,14 +7914,14 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     final *EventNotifier acquireConnectionAsyncFor(object access, string url,
-            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
+            reference<*HttpClientConnection> conn_out, *bool verify_tls, bool alpn_h1_fallback = False) {
         HttpClientIoSocketAccess::check(access);
-        return acquireConnectionAsyncIntern(url, \conn_out, verify_tls);
+        return acquireConnectionAsyncIntern(url, \conn_out, verify_tls, alpn_h1_fallback);
     }
 
     #! The body of acquireConnectionAsync(), for the callers that were checked
     private:internal *EventNotifier acquireConnectionAsyncIntern(string url,
-            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
+            reference<*HttpClientConnection> conn_out, *bool verify_tls, bool alpn_h1_fallback = False) {
         # a caller that calls again with the connection that it tracked, a candidate of a race that failed, gets the
         # race's error, whichever caller started the race; the connection is cleared, so a caller that tries again
         # starts a new race (qore#8913)
@@ -8002,7 +8009,7 @@ printf("%d connection(s) migrated\n", migrated);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
-                protocol = resolveProtocol(url_info, key);
+                protocol = alpn_h1_fallback ? "h1" : resolveProtocol(url_info, key);
                 # a race is not started for a full pool, as a connection is not created for one in
                 # startSingleConnectionAsync(): the caller gets the pooled connection that can take a request or the
                 # error of a full pool, as a synchronous request would; a race whose winner the full pool refuses would

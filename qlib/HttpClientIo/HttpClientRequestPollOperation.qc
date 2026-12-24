@@ -819,7 +819,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     # (qore#9124)
                     bool verify_tls = mgr.verifiesRedirectTarget(rf);
                     *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked,
-                        verify_tls);
+                        verify_tls, alpn_h1_fallback_done);
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
                         # the connection closed synchronously; the next step counts the failure
@@ -1237,9 +1237,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             proxy_connect_answered = True;
             return;
         }
-        # in automatic protocol selection, HTTP2-ALPN-ERROR means the server only speaks HTTP/1.1 (the manager already
-        # cached "h1" for the host on the I/O thread); fall back to HTTP/1.1 once even when max_connect_retries is 0
-        # (qore#9757)
+        # Fall back once even with no connect retries (#9757). The poll error can precede the manager's
+        # completion callback, so the next acquisition must select HTTP/1.1 itself (#9979).
         if (!alpn_h1_fallback_done && err.err == "HTTP2-ALPN-ERROR" && mgr.getProtocolMode() == "auto") {
             alpn_h1_fallback_done = True;
             return;
