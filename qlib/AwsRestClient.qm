@@ -42,7 +42,7 @@
 %requires Logger >= 1.8
 
 module AwsRestClient {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -157,6 +157,11 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_11 AwsRestClient v1.11
+    - requests and presigned URLs with a tilde in a query parameter are signed as AWS expects, and a query parameter
+      with a list value is signed as one entry for each element
+      (<a href="https://github.com/qoretechnologies/qore/issues/9964">issue 9964</a>)
 
     @subsection awsrestclientv1_10 AwsRestClient v1.10
     - apply per-call request options carried via @ref RestClientIo::RestClientIo::restDoRequestWithOptions()

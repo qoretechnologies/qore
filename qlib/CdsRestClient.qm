@@ -41,7 +41,7 @@
 %requires(reexport) ConnectionProvider >= 3.19
 
 module CdsRestClient {
-    version = "2.4";
+    version = "2.5";
     desc = "user module for calling Microsoft Dynamics 365 Common Data Service REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -147,10 +147,12 @@ printf("%Y\n", ans.body);
 
     @section cdsrestclientrelnotes Release Notes
 
-    @subsection cdsrestclientv2_4 CdsRestClient v2.4
+    @subsection cdsrestclientv2_5 CdsRestClient v2.5
     - @ref CdsRestClient::CdsRestClient::constructor() "CdsRestClient::constructor()" no longer fails with
       \c RUNTIME-TYPE-ERROR for OAuth2 grant types such as \c client_credentials and \c password that do not set
       \c oauth2_auth_url (<a href="https://github.com/qoretechnologies/qore/issues/9883">issue 9883</a>)
+
+    @subsection cdsrestclientv2_4 CdsRestClient v2.4
     - the host of a URL, also the one that is compared with the host of the Global Discovery Service, is the host of the
       reading of @ref Qore::parse_url() "parse_url()", which names the server, and a URL that it refuses has no host
       (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
