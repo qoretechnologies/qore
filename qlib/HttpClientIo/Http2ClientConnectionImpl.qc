@@ -446,6 +446,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
         int stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
             max_concurrent_streams, streaming, notifier, sse_install_eligible);
 
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -487,6 +489,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
         int stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
             max_concurrent_streams, notifier);
 
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }

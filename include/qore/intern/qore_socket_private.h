@@ -7115,6 +7115,15 @@ public:
         sock.priv->getUsageInfo(h, *s.priv);
     }
 
+    //! Appends the state of the TLS connection and of the system's socket to \a str (qore#7826)
+    /** For the error of a request that timed out: what the TLS connection has not sent and has to retry (see
+        SSLSocketHelper::describeIoState()), the sizes of the socket's buffers and the bytes in them and, on Linux,
+        the peer's window and when data was last sent and received.  Numbers only: no data, address or credential.
+        The values are read from the system when this is called.  Can be called from any thread that keeps the
+        socket alive.
+    */
+    DLLLOCAL void describeTransport(QoreString& str);
+
     //! Returns the bytes in the send buffer of \a fd that the peer has not acknowledged, or 0 if unknown
     DLLLOCAL static int64 getUnacknowledgedBytes(int fd);
 

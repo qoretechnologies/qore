@@ -24,7 +24,8 @@
     DEALINGS IN THE SOFTWARE.
 
     The error of an HTTP/2 request whose wait times out describes the state of its stream (qore#7826): whether each
-    side ended it, the request body handed to nghttp2, the response received, a reset, and the flow-control windows;
+    side ended it, the request body handed to nghttp2, the response received, a reset, the flow-control windows, and
+    the state of the connection's transport: the output not sent yet, the TLS connection, and the system's socket;
     with a debug build, dbg_http2_session_states() describes the server's sessions and streams, which a test prints
     when an HTTP/2 request fails
 */
@@ -182,6 +183,18 @@ class Http2RequestTimeoutStateTest inherits QUnit::Test {
         assertRegex("reset: no \\(error code 0\\)", ex.desc);
         assertRegex("; stream window: local [0-9]+, remote [0-9]+; connection window: local [0-9]+, remote [0-9]+",
             ex.desc);
+        # the output that the socket has not taken, and the state of the TLS connection and of the system's socket: the
+        # whole request was sent, and the client only waits for input
+        assertRegex("; send buffer: 0 bytes, 0 bytes of them given to TLS and not yet sent; GOAWAY exchanged: no",
+            ex.desc);
+        assertRegex("; TLS: staged output: 0 bytes, operation to retry: none; socket: receive buffer: [1-9][0-9]* "
+            "bytes, send buffer: [1-9][0-9]* bytes,", ex.desc);
+        assertRegex(" not acknowledged: 0 bytes", ex.desc);
+        if (PlatformOS == "Linux") {
+            assertRegex(", data last sent [0-9]+ ms ago, last received [0-9]+ ms ago$", ex.desc);
+        }
+        # no address, path, header or data of the request
+        assertNRegex("127\\.0\\.0\\.1|/hold|octet-stream|xxxx", ex.desc);
         if (!exists states) {
             return;
         }

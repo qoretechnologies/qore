@@ -26,7 +26,9 @@
 public namespace JsonFileDataProvider {
 #! Data provider for writing standard JSON file data
 /** This data provider accumulates records and writes them as a standard JSON array
-    to a file or stream when commit() is called or the provider is destroyed.
+    to a file or stream when @ref commit() or
+    @ref DataProvider::AbstractDataProvider::finishCreate() "finishCreate()" is called.  Nothing is written without
+    one of these calls: only the caller knows whether all records have been created.
 
     @par Example
     @code{.py}
@@ -35,6 +37,32 @@ public namespace JsonFileDataProvider {
     provider.createRecord({"name": "Bob", "age": 25});
     provider.commit();
     @endcode
+
+    @par Records That Are Not Written
+    If there is an output path or stream, and records were created after which the data were neither written nor
+    returned by any call, the destructor raises a \c JSON-FILE-WRITE-ERROR exception with the number of these records.
+    It raises nothing if the provider is destroyed because of an exception that was raised after the provider was
+    created, so that this exception reaches the caller unchanged.  It never raises an exception for an object of a
+    derived class, as such a class can write the records itself.  Call @ref rollback() to give the records up, for
+    example if the error of their source is handled before the provider is destroyed:
+    @code{.py}
+    JsonFileWriteDataProvider provider({"path": "output.json"});
+    try {
+        map provider.createRecord($1), source;
+        provider.commit();
+    } catch (hash<ExceptionInfo> ex) {
+        # no file is written, and the destructor raises no exception
+        provider.rollback();
+        printf("no output: %s: %s\n", ex.err, ex.desc);
+    }
+    @endcode
+
+    @note
+    - The records of a copy that were created with the original are only reported by the original
+    - The same applies to a provider that was made by deserialization: if it is destroyed without @ref commit() or
+      @ref DataProvider::AbstractDataProvider::finishCreate() "finishCreate()", the records that it was made with are
+      not written, and it raises no exception for them, also if the original gave them up with @ref rollback() or does
+      not exist any more
 */
 public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -158,6 +186,21 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
         */
         transient UrlParseMode creator_url_mode = get_url_parse_mode();
+
+        #! The number of records that the destructor does not report
+        /** They are in data that were generated for a call, were given up, or belong to another object.  It is set by
+            the constructor, so that a provider that was deserialized has no value until it gets a record
+        */
+        transient *int known_records;
+
+        #! The number of exceptions that were already active when the provider was created and are still active
+        /** They do not lead to the destruction of the provider: it is created and destroyed while they unwind, for
+            example in an \c on_error statement
+        */
+        transient int exception_count = active_exception_count();
+
+        #! The thread that created the provider; @ref exception_count applies only to it
+        transient int exception_tid = gettid();
     }
 
     #! Creates the provider from constructor options
@@ -180,16 +223,41 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         }
         encoding = copts.encoding ?? DefaultEncoding;
         pretty_print = copts.pretty_print ?? True;
+        known_records = 0;
     }
 
-    #! Destroys the provider and commits any uncommitted data
+    #! Copies the provider
+    /** Both have the same records then, and the same output stream, if any
+    */
+    copy(JsonFileWriteDataProvider old) {
+        setKnown();
+        exception_count = active_exception_count();
+        exception_tid = gettid();
+    }
+
+    #! Destroys the provider; nothing is written
+    /** @throw JSON-FILE-WRITE-ERROR there is an output path or stream, and records were created after which the data were
+        neither written nor returned by any call, and which were not given up with @ref rollback(); not raised for an
+        object of a derived class, nor if an exception raised after the creation of the provider is active in the
+        current thread, or any exception if another thread created the provider
+
+        @note if the provider and its records were created while an older exception was active, for example in an
+        \c on_error statement, and no method that creates or writes records was called after that exception was
+        handled, a new exception cannot be told from the older one: the exception of the destructor is then added to it
+    */
     destructor() {
-        if (!committed && records.size() > 0) {
-            try {
-                commit();
-            } catch (hash<ExceptionInfo> ex) {
-                # ignore errors in destructor
-            }
+        int lost = exists known_records ? records.size() - known_records : 0;
+        if (lost <= 0 || !(exists path || exists output_stream)) {
+            return;
+        }
+        # an exception that ends the scope of the provider must reach the caller alone (qore#9761); exceptions are
+        # counted for each thread.  A derived class can have written the records, also one without a method of its own:
+        # in its constructor, or with a closure or an object in a member
+        if (active_exception_count() <= (gettid() == exception_tid ? exception_count : 0)
+            && Class::getClass(self).getPathName() == "JsonFileDataProvider::JsonFileWriteDataProvider") {
+            throw "JSON-FILE-WRITE-ERROR", sprintf("%d record%s created with data provider %y %s lost: the provider "
+                "was destroyed without a call to commit() or finishCreate() after the last record was created; call "
+                "rollback() to discard records", lost, lost == 1 ? "" : "s", getName(), lost == 1 ? "is" : "are");
         }
     }
 
@@ -215,24 +283,59 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        if (exception_count) {
+            updateExceptionCount();
+        }
+        if (!exists known_records) {
+            # the records of a provider that was deserialized are those of the original
+            setKnown();
+        }
         records += rec;
         return rec;
     }
 
-    #! Commits all accumulated records to the output
-    /** Serializes all accumulated records as a JSON array and writes to the configured output.
+    #! Writes all accumulated records to the output
+    /** Serializes all accumulated records as a JSON array and writes it to the configured output; without any records,
+        an empty array is written.  All errors of the output are raised, also those of a transfer in the background,
+        such as an HTTP error response.  If the call fails, the location of the \c path option does not get a part of
+        the data as complete data (see @ref filelocationhandler_cancel), with two exceptions: a server can keep a part
+        of a failed \c ftp(s):// upload, and data already added to a local file with the \c append option stay there.
 
-        @throw JSON-FILE-WRITE-ERROR if no output destination is configured
+        Each call writes the array of all records, also those written before:
+        - with the \c path option, it is written to the location again; also a failed call can be repeated
+        - with the \c stream option, the stream is closed after the array, so that another call only succeeds if the
+          stream can be used after it was closed.  If writing to the stream fails, it may have a part of the array: only
+          the code that owns the stream can know whether the call can be repeated
+
+        Without the \c path and \c stream options, nothing is written; call @ref getData() or
+        @ref DataProvider::AbstractDataProvider::finishCreate() "finishCreate()" to get the data.
+
+        A record that is created by code of the output while this method writes needs another call.
     */
     commit() {
+        updateExceptionCount();
         binary json_data = getJsonData();
         if (exists path) {
-            # the destructor does not send complete data again, also if the receiver answers with an error
             ProviderOutputStream::writeAll(prepared_path == path ? opener() : openChangedPath(path), json_data,
                 sub () { committed = True; });
         } else if (exists output_stream) {
-            output_stream.write(json_data);
-            output_stream.close();
+            # code of the stream can delete the provider
+            Qore::OutputStream stream = output_stream;
+            stream.write(json_data);
+            if (stream instanceof OutputStreamWrapper) {
+                OutputStreamWrapper location = cast<OutputStreamWrapper>(stream);
+                {
+                    # another call must not add the array again and complete both
+                    on_error {
+                        location.cancel($1);
+                    }
+                    location.close();
+                }
+                # raises the error of a transfer in the background
+                location.waitForIo();
+            } else {
+                stream.close();
+            }
         }
         committed = True;
     }
@@ -244,6 +347,17 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         return call_with_url_parse_mode_floor(creator_url_mode, OutputStreamWrapper sub () {
             return FileLocationHandler::getOutputStreamForLocation(location);
         });
+    }
+
+    #! Gives up the records created until now: the destructor does not report them
+    /** Nothing is written.  Call this method if not all records can be created and the error is handled before the
+        provider is destroyed.  The records are not removed: a later @ref commit() or
+        @ref DataProvider::AbstractDataProvider::finishCreate() "finishCreate()" writes them.
+
+        @since %JsonFileDataProvider 1.3
+    */
+    rollback() {
+        setKnown();
     }
 
     #! Completes the create operations: writes the JSON array to its path or stream, if any
@@ -285,15 +399,30 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         return ProviderInfo;
     }
 
+    #! The destructor does not report the records created until now
+    private:internal setKnown() {
+        known_records = records.size();
+    }
+
+    #! Forgets exceptions that were active when the provider was created and have been handled since
+    private:internal updateExceptionCount() {
+        if (gettid() == exception_tid) {
+            exception_count = min(exception_count, active_exception_count());
+        }
+    }
+
     #! Generates JSON binary data from accumulated records
     /** @return the JSON data as binary
     */
     private binary getJsonData() {
+        # another thread or code of the output can create records meanwhile
+        list<hash<auto>> l = records;
+        known_records = l.size();
         string json_str;
         if (pretty_print) {
-            json_str = make_json(records, JGF_ADD_FORMATTING);
+            json_str = make_json(l, JGF_ADD_FORMATTING);
         } else {
-            json_str = make_json(records);
+            json_str = make_json(l);
         }
         return binary(json_str);
     }

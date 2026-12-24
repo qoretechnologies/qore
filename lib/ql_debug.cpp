@@ -30860,15 +30860,37 @@ class DLLLOCAL TlsDuplexPollTest {
         int write_wait = 0;
         unsigned reads = 0;
         unsigned writes = 0;
+        //! the bytes that the transport has given and taken since the gate was installed
+        size_t in = 0;
+        size_t out = 0;
+        //! a write of more bytes than are left finds the send buffer full, as does every later write
+        size_t write_budget = SIZE_MAX;
     };
 
-    static long beforeIo(BIO* bio, int op, const char*, size_t, int, long, int ret, size_t*) {
+    static long beforeIo(BIO* bio, int op, const char*, size_t len, int, long, int ret, size_t* processed) {
+        if (op == (BIO_CB_READ | BIO_CB_RETURN) || op == (BIO_CB_WRITE | BIO_CB_RETURN)) {
+            if (ret > 0 && processed) {
+                Gate& gate = *reinterpret_cast<Gate*>(BIO_get_callback_arg(bio));
+                if (op == (BIO_CB_READ | BIO_CB_RETURN)) {
+                    gate.in += *processed;
+                } else {
+                    gate.out += *processed;
+                    if (gate.write_budget != SIZE_MAX) {
+                        gate.write_budget -= *processed;
+                    }
+                }
+            }
+            return ret;
+        }
         if (op != BIO_CB_READ && op != BIO_CB_WRITE) {
             return ret;
         }
         Gate& gate = *reinterpret_cast<Gate*>(BIO_get_callback_arg(bio));
         bool read = op == BIO_CB_READ;
         ++(read ? gate.reads : gate.writes);
+        if (!read && len > gate.write_budget) {
+            gate.write_wait = SOCK_POLLOUT;
+        }
         int wait = read ? gate.read_wait : gate.write_wait;
         if (!wait) {
             return ret;
@@ -30881,6 +30903,789 @@ class DLLLOCAL TlsDuplexPollTest {
         }
         errno = EAGAIN;
         return -1;
+    }
+
+    //! The number of bytes of a TLS record that a full transport still takes in these tests
+    /** More than the header of the record (5 bytes), so that the peer has begun to read the record itself
+    */
+    static constexpr size_t PartialRecord = 10;
+
+    //! Whose transport takes data again first, when both peers have sent only a part of a record
+    enum class Order { Together, ClientFirst, ServerFirst };
+
+    //! A Qore socket with a TLS connection on the loopback interface, whose transport the test controls (qore#9719)
+    struct End {
+        ExceptionSink* xsink;
+        const char* name;
+        ReferenceHolder<QoreObject> obj;
+        QoreSocketObject* sock = nullptr;
+        qore_socket_private* priv = nullptr;
+        BIO* transport = nullptr;
+        Gate gate;
+        size_t draining = 0;
+        size_t io = 0;
+        char out = 'a';
+        char in[16 * 1024];
+
+        End(ExceptionSink* xsink, const char* name) : xsink(xsink), name(name), obj(xsink) {
+        }
+
+        End(const End&) = delete;
+        End& operator=(const End&) = delete;
+
+        ~End() {
+            if (transport) {
+                BIO_set_callback_ex(transport, nullptr);
+                BIO_set_callback_arg(transport, nullptr);
+                BIO_free(transport);
+            }
+            if (sock) {
+                sock->close();
+            }
+        }
+
+        //! Takes over the reference to \a s
+        void adopt(QoreSocketObject* s) {
+            obj = new QoreObject(QC_SOCKET, getProgram(), s);
+            sock = s;
+            priv = qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket);
+        }
+
+        SSLSocketHelper* tls() const {
+            return priv->ssl.load();
+        }
+
+        //! The TLS connection on the socket itself
+        SSLSocketHelper* wire() const {
+            return tls()->wireTls();
+        }
+
+        bool staged() const {
+            return wire()->staged != nullptr;
+        }
+
+        //! Puts the gate on the transport of the TLS connection; the connection must have no data in flight
+        void watch() {
+            transport = SSL_get_rbio(wire()->ssl);
+            BIO_up_ref(transport);
+            BIO_set_callback_arg(transport, reinterpret_cast<char*>(&gate));
+            BIO_set_callback_ex(transport, beforeIo);
+        }
+
+        int read(SslAction action = READ, size_t size = 1) {
+            io = 0;
+            qore_socket_private::IoUseHelper use(*priv);
+            OptionalNonBlockingHelper nonblock(*priv, true, xsink);
+            return use.getSsl()->doNonBlockingIo(xsink, "read", in, size, action, io);
+        }
+
+        int write(const void* data, size_t size) {
+            io = 0;
+            qore_socket_private::IoUseHelper use(*priv);
+            OptionalNonBlockingHelper nonblock(*priv, true, xsink);
+            return use.getSsl()->sendNonBlocking(xsink, "write", const_cast<void*>(data), size, io, draining);
+        }
+
+        int write() {
+            return write(&out, 1);
+        }
+
+        //! Sends the first bytes of the staged ciphertext, as a transport does that has room for no more
+        bool sendPartialRecord() {
+            char* data = nullptr;
+            int size = BIO_nread(wire()->staged->network, &data, PartialRecord);
+            if (size != static_cast<int>(PartialRecord)
+                    || ::send(priv->sock, data, size, 0) != static_cast<ssize_t>(PartialRecord)) {
+                return false;
+            }
+            gate.out += PartialRecord;
+            return true;
+        }
+
+        //! Reads until \a size bytes have arrived; false if the connection stalls
+        bool readAll(size_t size) {
+            size_t got = 0;
+            while (got < size) {
+                int rc = read(READ, size - got);
+                if (*xsink || rc < 0 || (!rc && !io)) {
+                    return false;
+                }
+                got += io;
+                if (rc && !wait(*this, rc)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+
+    //! Waits for what the ends wait for; false if nothing comes: the connection is stalled
+    /** The loopback interface delivers what was sent without any further action, so the time limit is reached only
+        when neither end has sent anything that the other one waits for.  The transport of a closed gate is not
+        waited for: its socket is writable.
+    */
+    static bool wait(const End& a, int a_events, const End* b = nullptr, int b_events = 0) {
+        struct pollfd fds[2] = {};
+        int count = 0;
+        auto add = [&](const End& end, int events) {
+            fds[count].fd = end.priv->sock;
+            fds[count].events = ((events & SOCK_POLLIN) ? POLLIN : 0)
+                | ((events & SOCK_POLLOUT) && !end.gate.write_wait ? POLLOUT : 0);
+            ++count;
+        };
+        add(a, a_events);
+        if (b) {
+            add(*b, b_events);
+        }
+        int rc;
+        do {
+            rc = ::poll(fds, count, 5000);
+        } while (rc < 0 && errno == EINTR);
+        return rc > 0;
+    }
+
+    //! Connects two Qore sockets without TLS on 127.0.0.1; false if that fails
+    static bool connectPlain(End& client, End& server) {
+        ExceptionSink* xsink = client.xsink;
+        QoreSocketObject* l = new QoreSocketObject;
+        ReferenceHolder<QoreObject> listener(new QoreObject(QC_SOCKET, getProgram(), l), xsink);
+        if (l->bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, xsink) || *xsink || l->listen(1)) {
+            return false;
+        }
+        client.adopt(new QoreSocketObject);
+        if (client.sock->connectINET("127.0.0.1", l->getPort(), 5000, xsink) || *xsink) {
+            return false;
+        }
+        QoreSocketObject* accepted = l->accept(5000, xsink);
+        if (!accepted) {
+            return false;
+        }
+        server.adopt(accepted);
+        client.sock->setNoDelay(1);
+        server.sock->setNoDelay(1);
+        return true;
+    }
+
+    //! Connects two Qore sockets with TLS on 127.0.0.1; false if that fails or if another TLS version is negotiated
+    /** Every record of the handshake has been read by its receiver, including the session tickets of the server
+        @param version the TLS version to negotiate, or 0 for the newest one that both ends allow
+    */
+    static bool connect(End& client, End& server, int version = 0) {
+        ExceptionSink* xsink = client.xsink;
+        if (!connectPlain(client, server)) {
+            return false;
+        }
+        // the certificate is not verified: the tests are not about peer verification (qore#8721)
+        client.sock->setSslVerifyMode(SSL_VERIFY_NONE);
+        EVP_PKEY* key = ut_tls_make_key();
+        X509* cert = key ? ut_tls_make_cert(key) : nullptr;
+        if (!cert) {
+            EVP_PKEY_free(key);
+            return false;
+        }
+        server.sock->setCertificateAndPrivateKey(new QoreSSLCertificate(cert), new QoreSSLPrivateKey(key));
+        {
+            std::unique_ptr<AbstractPollState> connecting(client.sock->startSslConnect(xsink));
+            std::unique_ptr<AbstractPollState> accepting(*xsink ? nullptr : server.sock->startSslAccept(xsink));
+            if (*xsink || !connecting || !accepting) {
+                return false;
+            }
+            // the client has sent nothing yet
+            if (version && SSL_set_max_proto_version(client.tls()->ssl, version) != 1) {
+                return false;
+            }
+            int client_events = SOCK_POLLOUT;
+            int server_events = SOCK_POLLIN;
+            while (true) {
+                if (client_events) {
+                    client_events = connecting->continuePoll(xsink);
+                }
+                if (server_events && !*xsink) {
+                    server_events = accepting->continuePoll(xsink);
+                }
+                if (*xsink) {
+                    return false;
+                }
+                if (!client_events && !server_events) {
+                    break;
+                }
+                if (!wait(client, client_events, &server, server_events)) {
+                    return false;
+                }
+            }
+        }
+        if (version && (SSL_version(client.tls()->ssl) != version || SSL_version(server.tls()->ssl) != version)) {
+            return false;
+        }
+        if (server.write() || !client.readAll(1) || client.write() || !server.readAll(1)) {
+            return false;
+        }
+        client.watch();
+        server.watch();
+        return true;
+    }
+
+    //! The TLS version for the names of the checks
+    static const char* versionName(int version) {
+        return version == TLS1_2_VERSION ? "TLS 1.2, " : "";
+    }
+
+    //! Both ends have sent only a part of a record that the other end is reading
+    static bool crossRecords(End& a, End& b) {
+        for (End* end : {&a, &b}) {
+            end->gate.write_wait = SOCK_POLLOUT;
+            if (end->write() != SOCK_POLLOUT || end->io || end->draining != 1 || !end->staged()
+                    || !end->sendPartialRecord()) {
+                return false;
+            }
+        }
+        for (End* end : {&a, &b}) {
+            if (!wait(*end, SOCK_POLLIN) || end->read() != SOCK_POLLIN || end->io || !end->tls()->mustRetryRead()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //! Two peers that each hold the rest of the record that the other peer is reading (qore#9719)
+    /** Each end sends its rest while its own read has to be retried, whichever transport takes data first
+    */
+    static void runCrossedRecords(UnitTestCounters& c, Order order, int version) {
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        if (!connect(client, server, version) || !crossRecords(client, server) || xsink) {
+            UT_ASSERT(c, false, version == TLS1_2_VERSION
+                ? "TLS 1.2, crossed TLS records: both ends read a part of a record and stage the rest of theirs"
+                : "crossed TLS records: both ends read a part of a record and stage the rest of theirs");
+            xsink.clear();
+            return;
+        }
+        End& first = order == Order::ServerFirst ? server : client;
+        End& second = order == Order::ServerFirst ? client : server;
+        std::string what = std::string(versionName(version)) + "crossed TLS records, " + first.name + " first: ";
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (what + msg).c_str());
+            return ok;
+        };
+
+        check(first.write() == SOCK_POLLOUT && !first.io && first.draining == 1 && first.staged()
+            && first.tls()->mustRetryRead(),
+            "a write with staged ciphertext waits for output, not for the read that must be retried");
+        first.gate.write_wait = 0;
+        if (!check(!first.write() && first.io == 1 && !first.draining && !first.staged()
+                && first.tls()->mustRetryRead(),
+                "the rest of the record is sent while the read must still be retried")) {
+            xsink.clear();
+            return;
+        }
+        // SSL_get_error(3): no other TLS operation before the retry of the read
+        unsigned writes = first.gate.writes;
+        check(first.write() == SOCK_POLLIN && !first.io && !first.draining && !first.staged()
+            && writes == first.gate.writes && first.tls()->mustRetryRead(),
+            "a new write waits for the retry of the read and makes no record");
+        check(second.readAll(1) && !second.tls()->mustRetryRead() && second.staged(),
+            "the other end reads the whole record while its own output is still blocked");
+        second.gate.write_wait = 0;
+        check(!second.write() && second.io == 1 && !second.draining && !second.staged(),
+            "the other end sends the rest of its record");
+        check(first.readAll(1) && !first.tls()->mustRetryRead(), "the read that waited gets its record");
+        check(!first.write() && first.io == 1 && second.readAll(1), "the write that waited for the read is made");
+        check(first.gate.in == second.gate.out && second.gate.in == first.gate.out && !xsink,
+            "every byte arrives exactly once");
+        xsink.clear();
+    }
+
+    //! The transport state in the error of a request that timed out (qore#7826)
+    static void runDescribeTransport(UnitTestCounters& c) {
+        auto describe = [](const End& end) {
+            QoreString str;
+            end.priv->describeTransport(str);
+            return std::string(str.c_str(), str.size());
+        };
+        auto has = [](const std::string& str, const std::string& text) {
+            return str.find(text) != std::string::npos;
+        };
+        // the number after the text, or -1 without the text
+        auto number = [](const std::string& str, const char* text) -> long long {
+            size_t pos = str.find(text);
+            return pos == std::string::npos ? -1 : strtoll(str.c_str() + pos + strlen(text), nullptr, 10);
+        };
+        ExceptionSink xsink;
+        {
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            if (!connect(client, server) || xsink) {
+                UT_ASSERT(c, false, "transport state: the TLS connection is made");
+                xsink.clear();
+                return;
+            }
+            std::string idle = describe(client);
+            UT_ASSERT(c, has(idle, "; TLS: staged output: 0 bytes, operation to retry: none; socket: "),
+                "transport state: an idle TLS connection");
+            if (!crossRecords(client, server) || xsink) {
+                UT_ASSERT(c, false, "transport state: both ends read a part of a record and stage the rest of theirs");
+                xsink.clear();
+                return;
+            }
+            // the size of the staged output is that of the last attempt to send it
+            client.write();
+            for (const End* end : {&client, &server}) {
+                std::string state = describe(*end);
+                UT_ASSERT(c, number(state, "; TLS: staged output: ") > 0
+                    && has(state, " bytes, operation to retry: SSL_read (waits for input); socket: "),
+                    "transport state: staged output and a read to retry");
+            }
+            UT_ASSERT_EQ(c, static_cast<long long>(BIO_ctrl_pending(client.wire()->staged->network)),
+                number(describe(client), "; TLS: staged output: "), "transport state: the size of the staged output");
+            client.gate.write_wait = 0;
+            client.write();
+            UT_ASSERT_EQ(c, 0, number(describe(client), "; TLS: staged output: "),
+                "transport state: nothing is staged after the output was sent");
+            client.gate.write_wait = SOCK_POLLOUT;
+            client.gate.read_wait = SOCK_POLLOUT;
+            server.gate.write_wait = 0;
+            server.write();
+            UT_ASSERT(c, client.read() == SOCK_POLLOUT
+                && has(describe(client), "operation to retry: SSL_read (waits for output)"),
+                "transport state: a read that waits for output");
+            client.gate.read_wait = 0;
+            UT_ASSERT(c, client.readAll(1) && has(describe(client), "operation to retry: none"),
+                "transport state: no operation to retry after the read");
+            client.write();
+            client.gate.write_wait = 0;
+            client.wire()->dbg_fail_next_drain = true;
+            client.write();
+#if QORE_TLS_READ_AFTER_WRITE_FAILURE
+            UT_ASSERT(c, xsink && has(describe(client), "operation to retry: none, a write failed; socket: "),
+                "transport state: a failed write");
+#else
+            // the socket is closed after the failed write
+            UT_ASSERT(c, xsink && describe(client) == "; socket: closed", "transport state: a failed write");
+#endif
+            xsink.clear();
+        }
+        {
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            if (!connectPlain(client, server) || xsink) {
+                UT_ASSERT(c, false, "transport state: the connection without TLS is made");
+                xsink.clear();
+                return;
+            }
+            std::string state = describe(client);
+            UT_ASSERT(c, !has(state, "TLS") && number(state, "; socket: receive buffer: ") > 0
+                && number(state, " send buffer: ") > 0 && !number(state, " not read: ")
+                && !number(state, " not acknowledged: "), "transport state: an idle connection without TLS");
+#ifdef __linux__
+            UT_ASSERT(c, number(state, ", send segment size: ") > 0 && !number(state, ", window probes: ")
+                && number(state, ", data last sent ") >= 0 && number(state, ", last received ") >= 0,
+                "transport state: the state of TCP on Linux");
+#endif
+            // the server does not read: the client fills both buffers; the transport can deliver what was sent after
+            // the send has returned (macOS), which makes room again: the buffers are full when no more room is made
+            std::string data(256 * 1024, 'x');
+            {
+                qore_socket_private::IoUseHelper use(*client.priv);
+                OptionalNonBlockingHelper nonblock(*client.priv, true, &xsink);
+                struct pollfd room = {client.priv->sock, POLLOUT, 0};
+                int rc;
+                do {
+                    while (::send(client.priv->sock, data.data(), data.size(), 0) > 0) {
+                    }
+                    rc = ::poll(&room, 1, 50);
+                } while ((rc < 0 && errno == EINTR) || (rc == 1 && room.revents == POLLOUT));
+            }
+            UT_ASSERT(c, wait(server, SOCK_POLLIN), "transport state: the peer has input");
+            state = describe(client);
+            UT_ASSERT(c, number(state, " not acknowledged: ") > 0, "transport state: output that the peer did not take");
+#ifdef HAVE_TCP_INFO_TCPI_SND_WND
+            UT_ASSERT(c, number(state, ", not sent: ") > 0 && number(state, ", window of the peer: ") >= 0,
+                "transport state: output that the peer's window does not allow");
+#endif
+            UT_ASSERT(c, number(describe(server), " not read: ") > 0, "transport state: input that was not read");
+            server.sock->close();
+            UT_ASSERT(c, describe(server) == "; socket: closed", "transport state: a closed socket");
+        }
+        UT_ASSERT(c, !xsink, "transport state: no exception");
+        xsink.clear();
+    }
+
+    //! A read and a peek for which OpenSSL has to write first send the staged ciphertext themselves (qore#9719)
+    /** The staging BIO has no room for what OpenSSL writes until its ciphertext has reached the transport
+    */
+    static void runReadWaitsForOutput(UnitTestCounters& c, int version) {
+        for (SslAction action : {READ, PEEK}) {
+            ExceptionSink xsink;
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            std::string what = std::string(versionName(version)) + get_action_method(action)
+                + " that waits for output: ";
+            auto check = [&](bool ok, const char* msg) {
+                UT_ASSERT(c, ok, (what + msg).c_str());
+                return ok;
+            };
+            if (!check(connect(client, server, version) && !xsink, "the sockets are connected")) {
+                xsink.clear();
+                continue;
+            }
+            client.gate.write_wait = SOCK_POLLOUT;
+            client.gate.read_wait = SOCK_POLLOUT;
+            check(client.write() == SOCK_POLLOUT && client.draining == 1 && client.staged(), "a record is staged");
+            check(client.read(action) == SOCK_POLLOUT && !client.io, "the operation waits for output");
+            unsigned reads = client.gate.reads;
+            check(client.read(action) == SOCK_POLLOUT && !client.io && client.staged()
+                && reads == client.gate.reads, "the operation is not retried while the staged record blocks it");
+            client.gate.write_wait = 0;
+            client.gate.read_wait = 0;
+            check(client.read(action) == SOCK_POLLIN && !client.io && !client.staged(),
+                "the retry sends the staged record and then waits for input");
+            check(client.draining == 1 && server.readAll(1), "the peer has the record before its writer runs again");
+            size_t out = client.gate.out;
+            check(!client.write() && client.io == 1 && !client.draining && out == client.gate.out && !xsink,
+                "the writer gets the acknowledgement of the record once and sends nothing again");
+            xsink.clear();
+        }
+    }
+
+    //! The transport fails for staged ciphertext while a read must be retried (qore#9719)
+    static void runFailedDrain(UnitTestCounters& c, int version) {
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        std::string what = std::string(versionName(version)) + "failed drain: ";
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (what + msg).c_str());
+            return ok;
+        };
+        if (!check(connect(client, server, version) && crossRecords(client, server) && !xsink,
+                "both ends read a part of a record and stage the rest of theirs")) {
+            xsink.clear();
+            return;
+        }
+        client.gate.write_wait = 0;
+        client.wire()->dbg_fail_next_drain = true;
+        int rc = client.write();
+        check(rc < 0 && !client.io && xsink, "the write fails although a read must be retried");
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            check(!strcmp(err->c_str(), "SOCKET-SSL-ERROR"), "the error is SOCKET-SSL-ERROR");
+            xsink.clear();
+        }
+#if QORE_TLS_READ_AFTER_WRITE_FAILURE
+        server.gate.write_wait = 0;
+        check(server.write() == SOCK_POLLIN || server.io == 1, "the peer sends its rest");
+        check(client.readAll(1) && !xsink, "what the peer sent can still be read");
+#endif
+        xsink.clear();
+    }
+
+    //! The same crossed records on a TLS connection that another TLS connection carries (qore#9719)
+    /** As for a connection through a tunnel of an HTTPS proxy: the read that must be retried is one of the inner
+        connection, and the ciphertext is staged by the outer one.  The peer of the inner connection is made with
+        OpenSSL directly, and the test carries its records over the outer connection of the server.
+    */
+    static void runLayered(UnitTestCounters& c) {
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, msg);
+            return ok;
+        };
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(ut_tls_make_key(), EVP_PKEY_free);
+        std::unique_ptr<X509, decltype(&X509_free)> cert(key ? ut_tls_make_cert(key.get()) : nullptr, X509_free);
+        if (!check(ctx && cert && SSL_CTX_use_certificate(ctx.get(), cert.get()) == 1
+                && SSL_CTX_use_PrivateKey(ctx.get(), key.get()) == 1 && connect(client, server) && !xsink,
+                "layered TLS: the outer connection is made")) {
+            xsink.clear();
+            return;
+        }
+        SSL_CTX_set_num_tickets(ctx.get(), 0);
+        std::unique_ptr<SSL, decltype(&SSL_free)> inner(SSL_new(ctx.get()), SSL_free);
+        BIO* from_client = BIO_new(BIO_s_mem());
+        BIO* to_client = BIO_new(BIO_s_mem());
+        BIO_set_mem_eof_return(from_client, -1);
+        SSL_set_bio(inner.get(), from_client, to_client);
+
+        // carries the records of the inner server over the outer connection; false if the connection stalls or fails
+        auto carry = [&]() -> bool {
+            char* data;
+            long size = BIO_get_mem_data(to_client, &data);
+            size_t sent = 0;
+            while (sent < static_cast<size_t>(size)) {
+                int rc = server.write(data + sent, size - sent);
+                if (xsink || rc < 0) {
+                    return false;
+                }
+                sent += server.io;
+                if (rc && !wait(server, rc)) {
+                    return false;
+                }
+            }
+            (void)BIO_reset(to_client);
+            return true;
+        };
+        {
+            std::unique_ptr<AbstractPollState> connecting(qore_socket_ops(
+                my_socket_priv::getPriv(*client.sock)->socket).startLayeredSslConnect(&xsink));
+            bool accepted = false;
+            int client_events = SOCK_POLLOUT;
+            bool ok = connecting && !xsink;
+            while (ok) {
+                if (client_events) {
+                    client_events = connecting->continuePoll(&xsink);
+                }
+                int server_events = server.read(READ, sizeof server.in);
+                if (xsink || server_events < 0) {
+                    ok = false;
+                    break;
+                }
+                if (server.io) {
+                    BIO_write(from_client, server.in, static_cast<int>(server.io));
+                }
+                if (!accepted) {
+                    accepted = SSL_accept(inner.get()) == 1;
+                    ERR_clear_error();
+                    ok = carry();
+                }
+                if (accepted && !client_events) {
+                    break;
+                }
+                if (ok && !server.io) {
+                    ok = wait(client, client_events, &server, SOCK_POLLIN);
+                }
+            }
+            if (!check(ok && client.tls()->isLayered() && client.wire() != client.tls(),
+                    "layered TLS: the inner connection is made")) {
+                xsink.clear();
+                return;
+            }
+        }
+
+        // the client has read the first bytes of an inner record, and the rest is staged by the server
+        size_t written = 0;
+        SSL_write_ex(inner.get(), "z", 1, &written);
+        char* record;
+        long size = BIO_get_mem_data(to_client, &record);
+        bool ok = written == 1 && size > static_cast<long>(PartialRecord) && !server.write(record, PartialRecord)
+            && server.io == PartialRecord;
+        server.gate.write_wait = SOCK_POLLOUT;
+        const char* rest = record + PartialRecord;
+        size_t rest_size = size - PartialRecord;
+        ok = ok && server.write(rest, rest_size) == SOCK_POLLOUT && server.draining == rest_size && server.staged()
+            && server.sendPartialRecord();
+        // the client has staged an outer record, of which the server has read the first bytes
+        client.gate.write_wait = SOCK_POLLOUT;
+        ok = ok && client.write() == SOCK_POLLOUT && client.draining == 1 && client.staged()
+            && client.sendPartialRecord();
+        ok = ok && wait(client, SOCK_POLLIN) && client.read() == SOCK_POLLIN && client.tls()->mustRetryRead();
+        ok = ok && wait(server, SOCK_POLLIN) && server.read(READ, sizeof server.in) == SOCK_POLLIN
+            && server.tls()->mustRetryRead();
+        if (!check(ok && !xsink, "layered TLS: both ends read a part of a record and stage the rest of theirs")) {
+            xsink.clear();
+            return;
+        }
+
+        check(client.write() == SOCK_POLLOUT && !client.io && client.staged(),
+            "layered TLS: a write with staged ciphertext waits for output");
+        {
+            // the output is staged by the outer connection, and the read is one of the inner connection (qore#7826)
+            QoreString str;
+            client.priv->describeTransport(str);
+            long long size = 0;
+            check(sscanf(str.c_str(), "; TLS: staged output: %lld bytes, operation to retry: SSL_read", &size) == 1
+                && size == static_cast<long long>(BIO_ctrl_pending(client.wire()->staged->network))
+                && strstr(str.c_str(), "SSL_read (waits for input); socket: "),
+                "layered TLS: the state of both connections is described");
+        }
+        client.gate.write_wait = 0;
+        if (!check(!client.write() && client.io == 1 && !client.draining && !client.staged()
+                && client.tls()->mustRetryRead(),
+                "layered TLS: the rest of the outer record is sent while the inner read must be retried")) {
+            xsink.clear();
+            return;
+        }
+        check(client.write() == SOCK_POLLIN && !client.io && !client.draining && client.tls()->mustRetryRead(),
+            "layered TLS: a new write waits for the retry of the inner read");
+        ok = wait(server, SOCK_POLLIN) && !server.read(READ, sizeof server.in) && server.io;
+        if (ok) {
+            BIO_write(from_client, server.in, static_cast<int>(server.io));
+        }
+        char got = 0;
+        size_t got_size = 0;
+        check(ok && SSL_read_ex(inner.get(), &got, 1, &got_size) == 1 && got == client.out,
+            "layered TLS: the inner server gets the byte of the client");
+        server.gate.write_wait = 0;
+        check(!server.write(rest, rest_size) && server.io == rest_size && !server.staged(),
+            "layered TLS: the server sends the rest of its record");
+        check(client.readAll(1) && client.in[0] == 'z' && !client.tls()->mustRetryRead() && !xsink,
+            "layered TLS: the client gets the byte of the inner server");
+        xsink.clear();
+        ERR_clear_error();
+    }
+
+    //! An HTTP/2 upload whose client waits for a WINDOW_UPDATE frame of which it has received only a part (qore#9719)
+    /** The client has used the whole window of its stream, and the last of its records is staged with a part sent.
+        The server has read all of the others, reads that part, and has staged its WINDOW_UPDATE with a part sent.
+        Before the fix, each end waited for input only, and the request stalled until it timed out.
+    */
+    static void runHttp2Upload(UnitTestCounters& c, Order order, int version) {
+        // the window of a stream of a Qore server
+        static constexpr size_t Window = 1024 * 1024;
+        std::string what = std::string(versionName(version)) + "HTTP/2 upload with crossed TLS records, "
+            + (order == Order::Together ? "both transports free: " : order == Order::ClientFirst
+                ? "client's transport free first: " : "server's transport free first: ");
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (what + msg).c_str());
+            return ok;
+        };
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        if (!check(connect(client, server, version) && !xsink, "the sockets are connected")) {
+            xsink.clear();
+            return;
+        }
+
+        client.sock->ref();
+        SocketHttp2ClientMultiplexPollOperation* cop = new SocketHttp2ClientMultiplexPollOperation(&xsink,
+            client.sock);
+        ReferenceHolder<QoreObject> cop_obj(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), cop), &xsink);
+        cop->setSelf(*cop_obj);
+        qore_poll_op_set_member(*cop_obj, "sock", client.obj->refSelf(), &xsink);
+        server.sock->ref();
+        SocketHttp2ServerPollOperation* sop = new SocketHttp2ServerPollOperation(&xsink, server.sock);
+        ReferenceHolder<QoreObject> sop_obj(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), sop), &xsink);
+        sop->setSelf(*sop_obj);
+        qore_poll_op_set_member(*sop_obj, "sock", server.obj->refSelf(), &xsink);
+        ON_BLOCK_EXIT([&]() {
+            ExceptionSink xs;
+            cop->abort(&xs);
+            sop->abort(&xs);
+            xs.clear();
+        });
+
+        // the events that a pass of the operation waits for
+        auto pass = [&](SocketPollOperationBase& op) -> int {
+            ReferenceHolder<QoreHashNode> info(op.continuePoll(&xsink), &xsink);
+            return info ? static_cast<int>(info->getKeyValue("events").getAsBigInt()) : 0;
+        };
+        // runs both ends until done() is true; false if both wait and nothing comes
+        auto drive = [&](auto done) -> bool {
+            while (!done()) {
+                int client_events = pass(*cop);
+                int server_events = xsink ? 0 : pass(*sop);
+                if (xsink) {
+                    return false;
+                }
+                if (!done() && !wait(client, client_events, &server, server_events)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto all_read = [&]() {
+            return server.gate.in == client.gate.out && client.gate.in == server.gate.out;
+        };
+
+        Http2SessionPtr ch2 = client.priv->h2_session.get();
+        Http2SessionPtr sh2 = server.priv->h2_session.get();
+        if (!check(!xsink && ch2 && sh2, "the sessions are made")) {
+            xsink.clear();
+            return;
+        }
+        // the answer to a frame is made by the read, after the write of the same pass: the pass asks for another one
+        int events = pass(*sop);
+        check(!xsink && (events & SOCK_POLLIN) && wait(client, SOCK_POLLIN), "the server sends its SETTINGS");
+        events = pass(*cop);
+        check(!xsink && cop->isRemoteSettingsReceived() && (events & SOCK_POLLOUT) && ch2->wantWrite(),
+            "the pass that reads the SETTINGS asks for output for the acknowledgement");
+        if (!check(drive([&]() {
+                    return all_read() && !ch2->wantWrite() && !ch2->hasPendingData() && !sh2->wantWrite()
+                        && !sh2->hasPendingData();
+                }), "the connection is idle after the exchange of the settings")) {
+            xsink.clear();
+            return;
+        }
+
+        std::string body(3 * Window, 'x');
+        strcase_str_map_t headers;
+        headers[":authority"] = "127.0.0.1";
+        int32_t stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink);
+        server.gate.write_wait = SOCK_POLLOUT;
+        // the last record of the window (16 KiB) is not sent any more
+        client.gate.write_budget = Window - 8 * 1024;
+        bool ok = stream_id > 0 && drive([&]() {
+            return client.gate.write_wait && client.staged() && server.staged() && server.gate.in == client.gate.out;
+        });
+        ok = ok && client.sendPartialRecord() && server.sendPartialRecord() && drive([&]() {
+            return client.tls()->mustRetryRead() && server.tls()->mustRetryRead() && all_read();
+        });
+        std::string state = qore_socket_object_private(client.sock).describeHttp2Stream(stream_id);
+        // the state that the error of the failed request reported (qore#7826)
+        ok = ok && state.find(", remote 0; connection window: ") != std::string::npos;
+        {
+            size_t pos = state.find("; send buffer: ");
+            size_t buffered = 0, in_tls = 0;
+            check(pos != std::string::npos && sscanf(state.c_str() + pos,
+                    "; send buffer: %zu bytes, %zu bytes of them given to TLS", &buffered, &in_tls) == 2
+                && in_tls && buffered >= in_tls && buffered < 64 * 1024
+                && state.find("operation to retry: SSL_read (waits for input); socket: ") != std::string::npos,
+                "the error of the request would describe the output that is not sent");
+        }
+        if (!check(ok && !xsink, "the client has used the window, and both ends hold a part of a record")) {
+            printf("  client: %s\n  server: %s\n", state.c_str(), sh2->describeStream(stream_id).c_str());
+            xsink.clear();
+            return;
+        }
+
+        auto open = [](End& end) {
+            end.gate.write_budget = SIZE_MAX;
+            end.gate.write_wait = 0;
+        };
+        if (order != Order::Together) {
+            End& first = order == Order::ClientFirst ? client : server;
+            End& second = order == Order::ClientFirst ? server : client;
+            open(first);
+            check(drive([&]() { return !second.tls()->mustRetryRead(); }),
+                "the end whose transport is free sends the rest of its record");
+            open(second);
+        } else {
+            open(client);
+            open(server);
+        }
+        bool complete = drive([&]() { return sop->goalReached(); });
+        if (!check(complete && !xsink, "the upload does not stall")) {
+            printf("  client: %s\n  server: %s\n", ch2->describeStream(stream_id).c_str(),
+                sh2->describeStream(stream_id).c_str());
+            xsink.clear();
+            return;
+        }
+        ValueHolder request(sop->getOutput(), &xsink);
+        const QoreHashNode* h = request->getType() == NT_HASH ? request->get<const QoreHashNode>() : nullptr;
+        QoreValue received = h ? h->getKeyValue("body") : QoreValue();
+        check(received.getType() == NT_BINARY && received.get<const BinaryNode>()->size() == body.size()
+            && !memcmp(received.get<const BinaryNode>()->getPtr(), body.data(), body.size()),
+            "the server has the whole body");
+        if (order != Order::Together) {
+            return;
+        }
+
+        // the socket of an HTTP/2 connection stays open after a failed write, whatever the OpenSSL version (qore#7826)
+        client.gate.write_wait = SOCK_POLLOUT;
+        stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink);
+        pass(*cop);
+        ok = stream_id > 0 && !xsink && client.staged();
+        client.gate.write_wait = 0;
+        client.wire()->dbg_fail_next_drain = true;
+        pass(*cop);
+        ok = ok && xsink;
+        xsink.clear();
+        state = qore_socket_object_private(client.sock).describeHttp2Stream(stream_id);
+        check(ok && state.find("operation to retry: none, a write failed; socket: ") != std::string::npos,
+            "the error of a request would tell that a write failed");
     }
 
 public:
@@ -30969,6 +31774,24 @@ public:
         UT_ASSERT_EQ(c, 3, peer.received, "peer receives exactly the acknowledged bytes before abort");
         UT_ASSERT_EQ(c, UtTlsPeer::NO_CLOSE_NOTIFY, peer.result.load(),
             "close discards the undrained record without a premature close_notify");
+
+        std::vector<int> versions = {0};
+        // the options of the library can require TLS 1.3
+        if (!(qore_library_options & QLO_MINIMUM_TLS_13)) {
+            versions.push_back(TLS1_2_VERSION);
+        }
+        for (int version : versions) {
+            for (Order order : {Order::ClientFirst, Order::ServerFirst}) {
+                runCrossedRecords(c, order, version);
+            }
+            runReadWaitsForOutput(c, version);
+            runFailedDrain(c, version);
+            for (Order order : {Order::Together, Order::ClientFirst, Order::ServerFirst}) {
+                runHttp2Upload(c, order, version);
+            }
+        }
+        runLayered(c);
+        runDescribeTransport(c);
     }
 };
 #endif
@@ -37007,6 +37830,17 @@ static QoreValue f_dbg_quic_pause_bound_checks(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Debug-only: removes the closed sessions of the QUIC servers in every pass of the I/O thread (True) instead of in
+//! every 100th, or as usual again (False) (qore#9740)
+/** Makes the cleanup run in every pass, for tests.
+
+    @param every_pass True to remove them in every pass, False to restore the usual interval
+*/
+static QoreValue f_dbg_quic_cleanup_every_pass(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_quic_cleanup_every_pass.store(get_param_value(params, 0).getAsBool(), std::memory_order_release);
+    return QoreValue();
+}
+
 //! Debug-only: the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a
 //! closed QUIC session; see qore_dbg_h3_client_closed_sends (qore#9267)
 /** @return the number of such calls in the process so far; a test compares it before and after the step it checks
@@ -37082,6 +37916,28 @@ static QoreValue f_dbg_quic_server_active_cid_limit(const QoreListNode* params, 
         return QoreValue();
     }
     return qore_quic_test_server_active_cid_limit(limit);
+}
+
+//! Debug-only: makes the server send interim responses before its next final response over HTTP/3 (qore#9803)
+/** @param status the status of the interim responses, from 100 to 199
+    @param count the number of interim responses, up to 1000; 0 for none
+    @param end_stream if @ref True, the last one ends the stream, and the final response is not sent
+    @param hold_final if @ref True, the final response is not sent, and the stream stays open until it is reset
+
+    See qore_quic_test_server_interim_responses()
+*/
+static QoreValue f_dbg_quic_server_interim_responses(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t status = get_param_value(params, 0).getAsBigInt();
+    int64_t count = get_param_value(params, 1).getAsBigInt();
+    if (status < 100 || status > 199 || count < 0 || count > 1000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_server_interim_responses(): invalid status %lld or "
+            "count %lld", (long long)status, (long long)count);
+        return QoreValue();
+    }
+    qore_quic_test_server_interim_responses(static_cast<uint16_t>(status), static_cast<uint16_t>(count),
+        get_param_value(params, 2).getAsBool(), get_param_value(params, 3).getAsBool());
+    return QoreValue();
 }
 
 //! Debug-only: holds back the server's HTTP/3 SETTINGS from the client sessions, or releases them
@@ -53130,6 +53986,21 @@ static QoreValue f_dbg_sandbox_interrupt_request_window(const QoreListNode* para
     return sandbox_interrupt_window_count;
 }
 
+//! requests the interrupt of a sandbox manager at the given cancellation check of the current thread (qore#9806)
+/** Only the checks that would raise the interrupt are counted (see q_dbg_sandbox_interrupt_at_check()), so that a test
+    can interrupt restricted code at each of its checks in turn; 0 for the check ends the count
+*/
+static QoreValue f_dbg_sandbox_interrupt_at_check(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (sm) {
+        q_dbg_sandbox_interrupt_at_check(*sm, get_param_value(params, 1).getAsBigInt());
+    }
+    return QoreValue();
+}
+
 //! returns the number of times a cancellation request woke a registered wait of a thread (default: the current one)
 /** A wait that a request wakes through the thread's registered condition or wakeup channel is counted once per
     request, so a test can verify which path ended a cancelled wait: a wait that only noticed the request at a
@@ -56882,6 +57753,9 @@ static QoreValue f_dbg_hold_http1_send_failure_recovery(const QoreListNode* para
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreDbgStreamCreditStats> qore_dbg_stream_credit_stats_storage;
 QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats = qore_dbg_stream_credit_stats_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgQuicBodyCreditStats> qore_dbg_quic_body_credit_stats_storage;
+QoreDbgQuicBodyCreditStats& qore_dbg_quic_body_credit_stats = qore_dbg_quic_body_credit_stats_storage.value;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
@@ -57129,6 +58003,8 @@ void qore_dbg_quic_unregister_session(int64_t session_id) noexcept {
     } catch (const std::exception& e) {
         printd(0, "qore_dbg_quic_unregister_session() session %lld: %s\n", (long long)session_id, e.what());
     }
+    // dbg_quic_wait_session() (qore#9740)
+    qore_dbg_quic_notify_idle_waiters();
 }
 
 //! waits until the predicate is true; it is checked again whenever qore_dbg_quic_notify_idle_waiters() is called
@@ -57152,7 +58028,9 @@ static bool dbg_quic_wait_until(const std::function<bool()>& pred, int timeout_m
         }
         std::unique_lock<std::mutex> lk(dbg_quic_idle_m);
         if (!dbg_quic_idle_cv.wait_until(lk, deadline, [gen] { return dbg_quic_idle_gen != gen; })) {
-            return false;
+            // the state is checked once more at the deadline
+            lk.unlock();
+            return pred();
         }
     }
 }
@@ -57251,6 +58129,125 @@ static QoreValue f_dbg_quic_wait_idle(const QoreListNode* params, RuntimeConfig&
         return QoreValue();
     }
     return dbg_quic_wait_until([&session]() { return session->isSendIdle(); }, static_cast<int>(timeout_ms));
+}
+
+// an anonymous namespace, so that the library does not export the std::vector functions for this type
+namespace {
+//! a cancel or a release of a stream of a client's QUIC session
+struct DbgQuicClientStreamCall {
+    const char* call;
+    int64_t session_id;
+    int64_t stream_id;
+};
+}
+
+// a leaf lock: it is taken with the lock of a session held
+static QoreNeverDestroyed<std::mutex> dbg_quic_client_stream_calls_m;
+static bool dbg_quic_client_stream_calls_on = false;
+static QoreNeverDestroyed<std::vector<DbgQuicClientStreamCall>> dbg_quic_client_stream_calls;
+
+void qore_dbg_quic_client_stream_call(const char* call, int64_t session_id, int64_t stream_id) {
+    std::lock_guard<std::mutex> l(dbg_quic_client_stream_calls_m.value);
+    if (dbg_quic_client_stream_calls_on) {
+        dbg_quic_client_stream_calls.value.push_back({call, session_id, stream_id});
+    }
+}
+
+//! starts or ends the record of the cancels and releases of the streams of the client QUIC sessions (qore#9723)
+/** Tests use it to show that a client that cancels a stream releases it once, after the cancel
+
+    @param on True to start a new record, False to end it
+
+    @return the record until now: a list of hashes with \c call ("cancel" or "release"), \c stream_id, and \c records,
+    the number of records of cancelled and of released streams that the session has at the time of this call
+*/
+static QoreValue f_dbg_quic_client_stream_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<DbgQuicClientStreamCall> calls;
+    {
+        std::lock_guard<std::mutex> l(dbg_quic_client_stream_calls_m.value);
+        calls.swap(dbg_quic_client_stream_calls.value);
+        dbg_quic_client_stream_calls_on = HARD_QORE_VALUE_BOOL(params, 0);
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    for (const DbgQuicClientStreamCall& c : calls) {
+        std::shared_ptr<QuicSession> session;
+        {
+            std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+            auto i = dbg_quic_sessions.find(c.session_id);
+            if (i != dbg_quic_sessions.end()) {
+                session = i->second.lock();
+            }
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("call", new QoreStringNode(c.call), xsink);
+        h->setKeyValue("stream_id", static_cast<int64>(c.stream_id), xsink);
+        if (session) {
+            ReferenceHolder<QoreHashNode> counts(session->dbgGetStreamRecordCounts(), xsink);
+            h->setKeyValue("records", counts->getKeyValue("locally_cancelled_streams").getAsBigInt()
+                + counts->getKeyValue("released_open_streams").getAsBigInt(), xsink);
+        }
+        rv->push(h.release(), xsink);
+    }
+    return rv.release();
+}
+
+//! waits until a QUIC session has reached a state on its way to its removal (qore#9740)
+/** A session that is gone has reached every state.
+
+    @param session_id the QUIC session ID
+    @param state "returned": no dispatch of a stream runs; "reset": the peer has reset a stream with an error;
+    "closed": the connection has closed; "kept": a cleanup of the server has run since and left the session in place;
+    "unused": it has closed, and no handler uses a stream of it any more
+    (QuicSession::hasHandlerStreams()), so that the next cleanup removes it; "gone": the session was removed and
+    deleted
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return True if the session has reached the state, False if the wait timed out
+*/
+static QoreValue f_dbg_quic_wait_session(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    QoreStringValueHelper state(get_param_value(params, 1));
+    int64_t timeout_ms = get_param_value(params, 2).getAsBigInt();
+    // checks the state of a session that is not gone; empty for "gone"
+    std::function<bool(const QuicSession&)> check;
+    if (!strcmp(state->c_str(), "returned")) {
+        check = [](const QuicSession& s) { return !s.dbgHasRunningDispatch(); };
+    } else if (!strcmp(state->c_str(), "reset")) {
+        check = [](const QuicSession& s) { return s.dbgHasPeerReset(); };
+    } else if (!strcmp(state->c_str(), "closed")) {
+        check = [](const QuicSession& s) { return s.isClosed(); };
+    } else if (!strcmp(state->c_str(), "kept")) {
+        check = [](const QuicSession& s) { return s.dbgWasKept(); };
+    } else if (!strcmp(state->c_str(), "unused")) {
+        check = [](const QuicSession& s) { return s.isClosed() && !s.hasHandlerStreams(); };
+    }
+    if (session_id <= 0 || timeout_ms < 0 || timeout_ms > INT_MAX
+            || (!check && strcmp(state->c_str(), "gone"))) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_wait_session(): invalid session ID %lld, state \"%s\" or "
+            "timeout %lld", (long long)session_id, state->c_str(), (long long)timeout_ms);
+        return QoreValue();
+    }
+    SocketSyncPoll::assertNotOnIoThread("Qore", "dbg_quic_wait_session", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return dbg_quic_wait_until([session_id, &check]() {
+        std::shared_ptr<QuicSession> session;
+        {
+            std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+            auto i = dbg_quic_sessions.find(session_id);
+            if (i == dbg_quic_sessions.end()) {
+                return true;
+            }
+            // a session that is being deleted is gone
+            if (!check) {
+                return i->second.expired();
+            }
+            session = i->second.lock();
+        }
+        // the reference is released without a lock held
+        return !session || check(*session);
+    }, static_cast<int>(timeout_ms));
 }
 
 //! Debug-only: waits until a QUIC session has no data in flight and can send at once (qore#7638)
@@ -58258,6 +59255,116 @@ static QoreValue f_dbg_quic_server_session_packets(const QoreListNode* params, R
     return rv.release();
 }
 
+//! returns the bytes that each open QUIC client session of the process can send now in its server's connection window
+/** As a hash keyed by session ID; never more than the server's connection window, unless the server credited data twice
+    (issue #9822)
+*/
+static QoreValue f_dbg_quic_client_connection_data_left(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::vector<std::shared_ptr<QuicSession>> sessions;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        for (auto& i : dbg_quic_sessions) {
+            std::shared_ptr<QuicSession> session = i.second.lock();
+            if (session && !session->isServer()) {
+                sessions.push_back(std::move(session));
+            }
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(bigIntTypeInfo), xsink);
+    for (auto& session : sessions) {
+        uint64_t bytes;
+        if (session->isClosed() || !session->getConnectionDataLeft(bytes)) {
+            continue;
+        }
+        QoreStringMaker key("%lld", (long long)session->getSessionId());
+        rv->setKeyValue(key.c_str(), static_cast<int64_t>(bytes), xsink);
+    }
+    return rv.release();
+}
+
+//! returns the open QUIC session with the given ID, or raises an exception
+static std::shared_ptr<QuicSession> dbg_quic_get_session(int64_t session_id, const char* func, ExceptionSink* xsink) {
+    std::shared_ptr<QuicSession> session;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        auto i = dbg_quic_sessions.find(session_id);
+        if (i != dbg_quic_sessions.end()) {
+            session = i->second.lock();
+        }
+    }
+    if (!session) {
+        xsink->raiseException("QUIC-ERROR", "%s(): no QUIC session with id %lld", func, (long long)session_id);
+    }
+    return session;
+}
+
+//! returns the bytes that a QUIC session of a client or a server can send now in its peer's connection window
+/** As dbg_quic_client_connection_data_left(), for one session (issue #9822)
+
+    @param session_id the QUIC session ID
+
+    @throw QUIC-ERROR there is no such QUIC session, or it is closed
+*/
+static QoreValue f_dbg_quic_connection_data_left(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::shared_ptr<QuicSession> session = dbg_quic_get_session(get_param_value(params, 0).getAsBigInt(),
+        "dbg_quic_connection_data_left", xsink);
+    if (!session) {
+        return QoreValue();
+    }
+    uint64_t bytes = 0;
+    if (session->isClosed() || !session->getConnectionDataLeft(bytes)) {
+        xsink->raiseException("QUIC-ERROR", "dbg_quic_connection_data_left(): the session is closed");
+        return QoreValue();
+    }
+    return static_cast<int64>(bytes);
+}
+
+//! waits until the peer of a QUIC session has received as much data as its connection window allows (issue #9822)
+/** The session can then send no more data before it gets credit; the wait is woken when the session reads packets, as
+    in dbg_quic_wait_idle(), which does not return True for a session with data that waits for credit.
+
+    @param session_id the QUIC session ID
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return True if the window is used up, False if the wait timed out
+
+    @throw QUIC-ERROR there is no such QUIC session
+*/
+static QoreValue f_dbg_quic_wait_window_used(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_wait_window_used(): invalid timeout %lld",
+            (long long)timeout_ms);
+        return QoreValue();
+    }
+    SocketSyncPoll::assertNotOnIoThread("Qore", "dbg_quic_wait_window_used", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::shared_ptr<QuicSession> session = dbg_quic_get_session(get_param_value(params, 0).getAsBigInt(),
+        "dbg_quic_wait_window_used", xsink);
+    if (!session) {
+        return QoreValue();
+    }
+    return dbg_quic_wait_until([&session]() { return session->isConnectionWindowUsed(); },
+        static_cast<int>(timeout_ms));
+}
+
+//! returns the connection credit that QUIC server sessions gave for received body data (issue #9822)
+/** @return a hash with keys \c received, \c arrival, \c read and \c removal (bytes); see QoreDbgQuicBodyCreditStats
+*/
+static QoreValue f_dbg_quic_body_credit_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    QoreDbgQuicBodyCreditStats& s = qore_dbg_quic_body_credit_stats;
+    h->setKeyValue("received", s.received.load(), xsink);
+    h->setKeyValue("arrival", s.arrival.load(), xsink);
+    h->setKeyValue("read", s.read.load(), xsink);
+    h->setKeyValue("removal", s.removal.load(), xsink);
+    return h.release();
+}
+
 namespace {
 //! the HTTP/2 stream whose buffered data is held back, set by dbg_http2_hold_stream_data(); -1: none
 std::atomic<int64_t> dbg_h2_hold_stream{-1};
@@ -58818,7 +59925,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
 
 //! holds the next HTTP client thread that reaches the given point until \a release reaches zero (one-shot)
 /** @param point \c "submit": HTTPClient::startPollSendRecv() has checked out its connection and is about to submit
-    the request; \c "close": an HTTP/1 or HTTP/2 client connection that is being closed has been invalidated (new
+    the request; \c "close": an HTTP client connection that is being closed has been invalidated (new
     calls on it are refused) and is not closed yet; \c "submit-failed": the submit of a request on a ready connection
     raised an exception, which is about to be classified; \c "finalize": HTTPClient::startPollSendRecv() found an
     ALPN-negotiating connection ready and is about to hand it over to a concrete connection (while it is armed, the
@@ -58850,6 +59957,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h3-before-submit-ok": the submitting thread has a QUIC stream ID and has not recorded it yet;
     \c "h3-delivery-error": after delivering a non-final HTTP/3 body chunk, raise \c HTTP3-DELIVERY-ERROR on
     the dispatching thread (both points hold no lock; qore#8769);
+    \c "h2-delivery-error": raise \c HTTP2-DELIVERY-ERROR on the I/O thread instead of delivering an HTTP/2 response
+    or a part of it (armed for the client poll operation's object; no lock held; qore#9779);
     \c "h3-response-buffered": an HTTP/3 client poll operation received the response of a request that is not
     registered yet and kept it for the registration (with a release Counter of 0, it only reports it; with another, it
     holds the I/O thread with no lock held, as described below; qore#8819);
@@ -58896,7 +60005,36 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     has its connection handed over and is about to read its state; \c "poll-submit": it found its connection ready and
     is about to submit the request (all with the operation's lock held, so its other methods wait; qore#9663);
     \c "conn-mgr-retire": a request of an HTTPClient took the client's connection managers to retire them and has not
-    retired them yet (with no lock held; qore#9663); \c "stream-end-close": an
+    retired them yet (with no lock held; qore#9663); \c "idle-held": the idle timeout of an HTTP client connection expired
+    and does not close it, as the connection is held (to be armed only with a release Counter of 0, so that it only
+    reports it; qore#9677); \c "h2-register": an HTTP/2 client poll operation submitted a request to its session and is
+    about to register it (the submitting thread, with the operation's submission lock held: read passes of the I/O
+    thread are skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677);
+    \c "h2-draining": an HTTP/2 client poll operation received GOAWAY and marked its connection as draining (to be armed
+    only with a release Counter of 0, so that it only reports it; qore#9677); \c "h2-submit": an HTTP/2 client poll
+    operation is about to submit a request: it found itself open, and checks this again with its lock held after this
+    point (the submitting thread, with no lock held; qore#9677); \c "h2-wake-error": simulates an
+    error of the wake of the I/O thread, which raises none today, after an HTTP/2 client poll operation registered a
+    request (qore#9677);
+    \c "operation-closed": an HTTP/1.1, HTTP/2 or HTTP/3
+    client poll operation ended with an error and takes no request any more, and its connection is not marked as closed
+    yet (the I/O thread; the read pass of an HTTP/2 operation holds its submission lock; qore#9677);
+    \c "h1-last-part": an HTTP/1.1 client poll operation delivered the last part of a streamed response (the header of a
+    response without a body, or the data that completes its Content-Length), and not its end yet (the I/O thread, with
+    no lock held; qore#9677); \c "h1-cancel-in-flight": an HTTP/1.1 client poll operation gave up a request in progress
+    and has not closed its connection yet (the cancelling thread, with no lock held; qore#9723);
+    \c "stream-cancel-error": simulates an error of the reset of a stream of an HTTP/2 or HTTP/3 client connection whose
+    request is given up (qore#9723); \c "h1-stream-released": an HTTP/1.1 client poll operation received a whole response
+    and released its stream, so that another thread can submit the next request, and has not reset its own state yet
+    (the I/O thread, with no lock held; qore#9729); \c "h1-body-end-queued": the end of a streamed request body was
+    queued for the I/O thread of an HTTP/1.1 client poll operation (the sending thread, with no lock held; qore#9729);
+    \c "stream-read-failed": a read of the whole body of a streamed response of an HTTPClient failed and has not decided
+    yet whether the data that it received is kept for the next read, and \c "stream-part-taken": a read of the whole
+    body or of the events of such a response took a part of it and has not used it yet (both the reading thread, with no
+    lock held; qore#9718); \c "stream-read-wait": a read of such a response is about to wait for its next part (the
+    reading thread, with no lock held; qore#9828); \c "stream-given-up": such a response was given up, its channel is
+    closed and the client still holds it (with the client's lock held; qore#9828);
+    \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -58970,6 +60108,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
+    \c "h2-register", \c "h2-submit", \c "h2-wake-error", \c "operation-closed", \c "h1-last-part",
+    \c "h1-cancel-in-flight", \c "h1-stream-released", \c "h1-body-end-queued",
     \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
     \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
     must be one; without one, the point holds the first thread that reaches it for any operation), the
@@ -58978,8 +60118,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
-    (\c "create-wait", \c "connection-closed", \c "client-stream-closed" or \c "quic-streaming-response-full") was
-    given a release Counter that is not 0
+    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed" or
+    \c "quic-streaming-response-full") was given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -59026,6 +60166,26 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
     } else if (!strcmp(name->c_str(), "h2-read-closed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ReadClosed);
+    } else if (!strcmp(name->c_str(), "h2-register")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Register);
+    } else if (!strcmp(name->c_str(), "h2-submit")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Submit);
+    } else if (!strcmp(name->c_str(), "h2-wake-error")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2WakeError);
+    } else if (!strcmp(name->c_str(), "operation-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::OperationClosed);
+    } else if (!strcmp(name->c_str(), "h1-last-part")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1LastPart);
+    } else if (!strcmp(name->c_str(), "h1-cancel-in-flight")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1CancelInFlight);
+    } else if (!strcmp(name->c_str(), "stream-cancel-error")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamCancelError);
+    } else if (!strcmp(name->c_str(), "h1-stream-released")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1StreamReleased);
+    } else if (!strcmp(name->c_str(), "h1-body-end-queued")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1BodyEndQueued);
+    } else if (!strcmp(name->c_str(), "h2-draining")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining);
     } else if (!strcmp(name->c_str(), "h2-client-send")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ClientSend);
     } else if (!strcmp(name->c_str(), "h3-read-closed")) {
@@ -59072,6 +60232,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1IoDispatch);
     } else if (!strcmp(name->c_str(), "h2-io-dispatch")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2IoDispatch);
+    } else if (!strcmp(name->c_str(), "h2-delivery-error")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2DeliveryError);
     } else if (!strcmp(name->c_str(), "channel-error-delivered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
     } else if (!strcmp(name->c_str(), "h3-end-unclaimed")) {
@@ -59138,6 +60300,16 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::PollSubmit);
     } else if (!strcmp(name->c_str(), "conn-mgr-retire")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetire);
+    } else if (!strcmp(name->c_str(), "stream-read-failed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadFailed);
+    } else if (!strcmp(name->c_str(), "stream-part-taken")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamPartTaken);
+    } else if (!strcmp(name->c_str(), "stream-read-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadWait);
+    } else if (!strcmp(name->c_str(), "stream-given-up")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamGivenUp);
+    } else if (!strcmp(name->c_str(), "idle-held")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -59155,6 +60327,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     // thread that reaches them, including an I/O thread
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
@@ -65414,6 +66588,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id",
         boolTypeInfo, QORE_PARAM_NO_ARG, "pause");
+    qns.addBuiltinVariant("dbg_quic_cleanup_every_pass", f_dbg_quic_cleanup_every_pass,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "every_pass");
     qns.addBuiltinVariant("dbg_h3_client_closed_sends", f_dbg_h3_client_closed_sends,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_quic_wait_clock_parking", f_dbg_quic_wait_clock_parking,
@@ -65431,6 +66608,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_server_active_cid_limit", f_dbg_quic_server_active_cid_limit,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_quic_server_interim_responses", f_dbg_quic_server_interim_responses,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "status",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", boolTypeInfo, QORE_PARAM_NO_ARG, "end_stream", boolTypeInfo,
+        QoreValue(false), "hold_final");
     qns.addBuiltinVariant("dbg_quic_hold_client_settings", f_dbg_quic_hold_client_settings,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
@@ -65448,6 +66629,7 @@ void init_debug_functions(QoreNamespace& qns) {
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_datagram_totals", f_dbg_quic_datagram_totals,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    // debug-network-domain: waits on an in-memory QUIC packet counter only; performs no network I/O
     qns.addBuiltinVariant("dbg_quic_wait_received_from", f_dbg_quic_wait_received_from,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 3,
         stringTypeInfo, QORE_PARAM_NO_ARG, "addr",
@@ -65999,6 +67181,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_interrupt_request_window", f_dbg_sandbox_interrupt_request_window,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_interrupt_at_check", f_dbg_sandbox_interrupt_at_check, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "manager", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "check");
     qns.addBuiltinVariant("dbg_get_cancel_wake_count", f_dbg_get_cancel_wake_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_cancel_in_cancellable_wait", f_dbg_cancel_in_cancellable_wait, QCF_NO_FLAGS,
@@ -66292,6 +67477,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 5, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", boolTypeInfo, QORE_PARAM_NO_ARG, "by_peer",
         listTypeInfo, QORE_PARAM_NO_ARG, "datagrams", bigIntTypeInfo, QORE_PARAM_NO_ARG, "err", boolTypeInfo,
         QoreValue(false), "flush_only");
+    qns.addBuiltinVariant("dbg_quic_client_stream_calls", f_dbg_quic_client_stream_calls, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_quic_fail_sends_end", f_dbg_quic_fail_sends_end, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_server_session_packets", f_dbg_quic_server_session_packets, QCF_NO_FLAGS,
@@ -66305,6 +67492,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "stream_id", bigIntTypeInfo, QORE_PARAM_NO_ARG, "more_than", timeoutTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_quic_wait_session", f_dbg_quic_wait_session, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", stringTypeInfo, QORE_PARAM_NO_ARG, "state",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_all_idle", f_dbg_quic_wait_all_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_set_client_peer_response_timeout", f_dbg_quic_set_client_peer_response_timeout,
@@ -66406,6 +67596,15 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_http_stream_credit_stats", f_dbg_http_stream_credit_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_body_credit_stats", f_dbg_quic_body_credit_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_client_connection_data_left", f_dbg_quic_client_connection_data_left,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoHashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_connection_data_left", f_dbg_quic_connection_data_left, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id");
+    qns.addBuiltinVariant("dbg_quic_wait_window_used", f_dbg_quic_wait_window_used, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", timeoutTypeInfo, QORE_PARAM_NO_ARG,
+        "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_connect_buffered_bytes", f_dbg_quic_connect_buffered_bytes, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_http_stream_credit_wait_deferred", f_dbg_http_stream_credit_wait_deferred,
@@ -66438,7 +67637,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http1_send_failure_result", f_dbg_http1_send_failure_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_release_http1_connection_on_close", f_dbg_release_http1_connection_on_close,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "host",
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "host",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "released");
     qns.addBuiltinVariant("dbg_cares_lose_query", f_dbg_cares_lose_query, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
@@ -66585,9 +67784,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_unresolve_program", f_dbg_sandbox_unresolve_program, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
-    qns.addBuiltinVariant("dbg_socket_start_send_to", f_dbg_socket_start_send_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "ip",
-        bigIntTypeInfo, QORE_PARAM_NO_ARG, "port");
+    qns.addBuiltinVariant("dbg_socket_start_send_to", f_dbg_socket_start_send_to, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "ip", bigIntTypeInfo, QORE_PARAM_NO_ARG, "port");
     qns.addBuiltinVariant("dbg_file_stream_io_flags", f_dbg_file_stream_io_flags, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_parse_with_cxx_exception", f_dbg_parse_with_cxx_exception, QCF_NO_FLAGS,

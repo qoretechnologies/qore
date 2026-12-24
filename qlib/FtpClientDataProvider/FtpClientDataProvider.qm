@@ -31,12 +31,12 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.27
-%requires FileLocationHandler
+%requires FileLocationHandler >= 3.10
 
 module FtpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.1";
+    version = "2.2";
     desc = "user module providing a data provider API for FTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -147,6 +147,11 @@ module FtpClientDataProvider {
     - @ref FtpClientDataProvider::FtpClientStatResponseDataType "FtpClientStatResponseDataType"
 
     @section ftpclientdataprovider_relnotes Release Notes
+
+    @subsection ftpclientdataprovider_v2_2 FtpClientDataProvider v2.2
+    - the \c get-file-location action gives up the write to its target if the FTP transfer fails, so that the target
+      does not get a part of the file as a complete file (see @ref filelocationhandler_cancel)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
 
     @subsection ftpclientdataprovider_v2_1 FtpClientDataProvider v2.1
     - \c stat and \c delete now read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I

@@ -46,7 +46,7 @@ public namespace QoreRagUtils {
     cheap and validation of the model file is deferred until the first
     @ref encode() / @ref encodeBatch() call.
 */
-public class LocalOnnxEmbedder inherits AbstractEmbedder {
+public class LocalOnnxEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<EmbedderConfig> config;
@@ -151,23 +151,29 @@ public class LocalOnnxEmbedder inherits AbstractEmbedder {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!model) {
-                hash<QoreTokenizerUtils::EmbeddingConfig> emb_cfg = <QoreTokenizerUtils::EmbeddingConfig>{
-                    "mode": "onnx",
-                    "model_path": config.model_path,
-                    "tokenizer_config": config.options.tokenizer_config,
-                };
-                if (config.options.max_tokens) {
-                    emb_cfg.max_tokens = config.options.max_tokens;
-                }
-                if (config.options.pooling_strategy.val()) {
-                    emb_cfg.pooling_strategy = config.options.pooling_strategy;
-                }
-                if (config.options.session_config) {
-                    emb_cfg.session_config = config.options.session_config;
-                }
-                model = new QoreTokenizerUtils::EmbeddingModel(emb_cfg);
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("model");
             }
         }
+    }
+
+    #! Makes the model; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        hash<QoreTokenizerUtils::EmbeddingConfig> emb_cfg = <QoreTokenizerUtils::EmbeddingConfig>{
+            "mode": "onnx",
+            "model_path": config.model_path,
+            "tokenizer_config": config.options.tokenizer_config,
+        };
+        if (config.options.max_tokens) {
+            emb_cfg.max_tokens = config.options.max_tokens;
+        }
+        if (config.options.pooling_strategy.val()) {
+            emb_cfg.pooling_strategy = config.options.pooling_strategy;
+        }
+        if (config.options.session_config) {
+            emb_cfg.session_config = config.options.session_config;
+        }
+        model = new QoreTokenizerUtils::EmbeddingModel(emb_cfg);
     }
 }
 }

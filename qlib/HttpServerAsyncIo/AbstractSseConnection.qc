@@ -1155,12 +1155,12 @@ public class AbstractSseConnection {
     @ref AbstractSseConnection::notifyPeerClosed() runs the SSE handler's
     deregistration exactly once.
 
-    @note \c notifyIo() runs on an async I/O controller worker thread, or — when the peer
-    reset was already recorded before this listener was registered — inline on the
-    registering handler thread as the replay from
+    @note \c notifyIo() runs on an async I/O controller worker thread, and also inline on the registering handler
+    thread:
     @ref HttpServerAsyncIo::Http2PollOperation::registerStreamListener() "Http2PollOperation::registerStreamListener()"
-    / @ref Qore::Http3ServerPollOperation::registerStreamListener() "Http3ServerPollOperation::registerStreamListener()".
-    It never runs on the I/O thread.
+    always calls it once, and
+    @ref Qore::Http3ServerPollOperation::registerStreamListener() "Http3ServerPollOperation::registerStreamListener()"
+    calls it when something has happened on the stream before.  It never runs on the I/O thread.
 */
 public class SseStreamCloseNotifier {
     private {

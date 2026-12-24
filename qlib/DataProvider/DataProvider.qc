@@ -252,6 +252,13 @@ public class PublishedSchemaObject inherits Qore::Serializable {
         @since DataProvider 3.31
     */
     private static enterSchemaLock() {
+        # counted in a call of its own, which needs more of the stack than leaveSchemaLock(): the lock is never recorded
+        # where the caller's stack is too short to end the record
+        countSchemaLock();
+    }
+
+    #! Counts a lock that the calling thread holds; only for enterSchemaLock()
+    private:internal static countSchemaLock() {
         _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
     }
 
@@ -668,11 +675,16 @@ public class DataProvider {
         the modules that log through it produce for every caller, which can name host information (ex: the modules of
         \c QORE_DATA_PROVIDERS, the paths of the data provider index; see @ref sandbox_ambient_host_data)
 
-        @note the messages that the module produces for any caller, also for sandboxed code, go to this logger
-        @note a process-wide registration accepts the logger, so its appenders are changed in the call chains of all
-        callers, also of code that a sandbox with an isolation domain governs, which cannot change a registered object:
-        a custom appender that keeps state shares itself (@ref Qore::SandboxManager::shareObject()
-        "SandboxManager::shareObject()") and changes that state only in an update scope of its own methods
+        @note the messages that the module produces for any caller, also for sandboxed code, go to this logger; the
+        logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also behind one
+        or more @ref Logger::LoggerWrapper "LoggerWrapper" instances) are shared via
+        @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" so that restricted callers
+        (including sandboxes with an isolation domain) can write log lines through it while remaining unable to change
+        levels, appenders, layouts, filters, queues, thread pools or files.  An appender attached after
+        setGlobalLogger() is not shared automatically; share it with @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()" or call setGlobalLogger() again.  An error raised by an appender itself (such
+        as a write or disk-full error) propagates to the caller rather than being silently dropped.  A custom appender
+        that keeps state in its own members changes that state only in an update scope of its own methods
         (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"); see
         @ref logger_registered_appenders
 
@@ -689,6 +701,9 @@ public class DataProvider {
                 "(PO_NO_EXTERNAL_INFO)";
         }
         DataProvider::checkNotRestricted("set the global logger", logger);
+        if (logger) {
+            LoggerWrapper::shareLoggerGraph(logger);
+        }
         DataProviderGlobalLogger::logger = logger;
     }
 

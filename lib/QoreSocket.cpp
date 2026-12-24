@@ -7006,7 +7006,7 @@ int SSLSocketHelper::startShutdown(ExceptionSink* xsink) {
         return QSE_SSL_ERR;
     }
 
-    if (retry_events) {
+    if (retry_events.load(std::memory_order_relaxed)) {
         xsink->raiseException("SOCKET-SSL-ERROR", "cannot shut down TLS during an incomplete TLS operation");
         return QSE_SSL_ERR;
     }
@@ -7072,7 +7072,7 @@ void SSLSocketHelper::sendCloseNotify(int fd) {
     // not resume sessions, so no session cache is affected)
     // A best-effort close must never send close_notify ahead of buffered records or
     // call SSL_shutdown while OpenSSL requires a retry of a different operation.
-    if (wireTls()->staged || retry_events) {
+    if (wireTls()->staged || retry_events.load(std::memory_order_relaxed)) {
         return;
     }
     if (!write_failed.load(std::memory_order_acquire) && !(SSL_get_shutdown(ssl) & SSL_SENT_SHUTDOWN)
@@ -7114,7 +7114,7 @@ void SSLSocketHelper::sendCloseNotify(int fd) {
 
 // returns 0 for success
 int SSLSocketHelper::shutdown(ExceptionSink* xsink) {
-    if (wireTls()->staged || retry_events) {
+    if (wireTls()->staged || retry_events.load(std::memory_order_relaxed)) {
         xsink->raiseException("SOCKET-SSL-ERROR", "cannot shut down TLS with incomplete I/O");
         return -1;
     }
@@ -14156,6 +14156,26 @@ void SSLSocketHelper::stopStaging() {
     BIO_free(staged->network);
     delete staged;
     staged = nullptr;
+    staged_bytes.store(0, std::memory_order_relaxed);
+}
+
+void SSLSocketHelper::describeIoState(QoreString& str) const {
+    const SSLSocketHelper* wire = this;
+    while (wire->outer) {
+        wire = wire->outer;
+    }
+    str.sprintf("; TLS: staged output: %zu bytes, operation to retry: ",
+        wire->staged_bytes.load(std::memory_order_relaxed));
+    int events = retry_events.load(std::memory_order_relaxed);
+    if (events) {
+        str.sprintf("%s (waits for %s)", get_action_method(retry_action.load(std::memory_order_relaxed)),
+            events == SOCK_POLLIN ? "input" : "output");
+    } else {
+        str.concat("none");
+    }
+    if (wire->write_failed.load(std::memory_order_relaxed)) {
+        str.concat(", a write failed");
+    }
 }
 
 int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
@@ -14167,7 +14187,8 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
         return -1;
     }
     unsigned writes = 0;
-    while (BIO_ctrl_pending(staged->network)) {
+    while (size_t pending = BIO_ctrl_pending(staged->network)) {
+        staged_bytes.store(pending, std::memory_order_relaxed);
         if (writes++ == max_nonblock_ops) {
             return SOCK_POLLOUT;
         }
@@ -14222,12 +14243,32 @@ static constexpr int TLS_IO_READY = INT_MAX;
 
 __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xsink, const char* mname,
         SslAction action, size_t& real_io, size_t* awaiting_drain) {
+    // Staged ciphertext goes out first, also while another TLS operation must be retried: the drain writes finished
+    // records to the transport and calls no SSL I/O function, so it does not come between a failed operation and its
+    // retry. If the write waited for the read here, two peers that each read a record whose rest the other peer has
+    // staged would both wait for input for ever (qore#9719). A read (or peek) that waits for output needs the drain
+    // as well: OpenSSL writes to the staging BIO, which has no room until its ciphertext has reached the transport.
+    const int events = retry_events.load(std::memory_order_relaxed);
+    if (awaiting_drain || events == SOCK_POLLOUT) {
+        auto* wire = wireTls();
+        if (wire->staged) {
+            int rc = wire->drainStaged(xsink);
+            if (rc) {
+                return rc;
+            }
+        }
+        if (awaiting_drain && *awaiting_drain) {
+            real_io = *awaiting_drain;
+            *awaiting_drain = 0;
+            return 0;
+        }
+    }
     // SSL_get_error(3): retry an unfinished write before another TLS operation. A speculative
     // read that simply wants input must leave an idle client free to send its next request.
-    if (retry_events && action != retry_action) {
+    if (events && action != retry_action.load(std::memory_order_relaxed)) {
         // A readiness probe can finish its pending peek here. No application bytes are consumed.
-        if (retry_action != PEEK) {
-            return retry_events;
+        if (retry_action.load(std::memory_order_relaxed) != PEEK) {
+            return events;
         }
         size_t peeked = 0;
         int rc = doNonBlockingIo(xsink, mname, qs.rbuf, 1, PEEK, peeked);
@@ -14242,24 +14283,10 @@ __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xs
             return 0;
         }
     }
-    if (awaiting_drain && (*awaiting_drain || staged || outer)) {
-        auto* wire = wireTls();
-        if (wire->staged) {
-            int rc = wire->drainStaged(xsink);
-            if (rc) {
-                return rc;
-            }
-        }
-        if (*awaiting_drain) {
-            real_io = *awaiting_drain;
-            *awaiting_drain = 0;
-            return 0;
-        }
-    }
     // A raw BIO drain can still be blocked. Release a matching TLS retry only when
     // control actually reaches OpenSSL with the original arguments.
-    if (retry_events) {
-        retry_events = 0;
+    if (events) {
+        retry_events.store(0, std::memory_order_relaxed);
     }
     return TLS_IO_READY;
 }
@@ -14289,7 +14316,8 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         return SOCK_POLLIN;
     }
 #endif
-    if (retry_events || (awaiting_drain && (*awaiting_drain || staged || outer))) {
+    if (retry_events.load(std::memory_order_relaxed)
+            || (awaiting_drain && (*awaiting_drain || staged || outer))) {
         int rc = resumePendingIo(xsink, mname, action, real_io, awaiting_drain);
         if (rc != TLS_IO_READY) {
             return rc;
@@ -14431,8 +14459,8 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             }
             rc = err == SSL_ERROR_WANT_READ ? SOCK_POLLIN : SOCK_POLLOUT;
             if (action == WRITE || err == SSL_ERROR_WANT_WRITE || SSL_in_init(ssl) || SSL_has_pending(ssl)) {
-                retry_events = rc;
-                retry_action = action;
+                retry_action.store(action, std::memory_order_relaxed);
+                retry_events.store(rc, std::memory_order_relaxed);
             }
             break;
         }
@@ -27038,6 +27066,56 @@ QoreHashNode* SocketSendToPollOperation::continuePoll(ExceptionSink* xsink) {
         return getSocketPollInfoHash(xsink, rc);
     }
     return nullptr;
+}
+
+void qore_socket_private::describeTransport(QoreString& str) {
+    // keeps the descriptor and the TLS connection while another thread closes the socket
+    IoUseHelper use(*this);
+    const int fd = use.getDescriptor();
+    if (fd == QORE_INVALID_SOCKET) {
+        str.concat("; socket: closed");
+        return;
+    }
+    if (const SSLSocketHelper* ssl = use.getSsl()) {
+        ssl->describeIoState(str);
+    }
+    str.concat("; socket:");
+    auto buffer_size = [&](int opt, const char* name) {
+        int size = 0;
+        socklen_t len = sizeof size;
+        if (!getsockopt(fd, SOL_SOCKET, opt, reinterpret_cast<char*>(&size), &len)) {
+            str.sprintf(" %s buffer: %d bytes,", name, size);
+        }
+    };
+    buffer_size(SO_RCVBUF, "receive");
+    buffer_size(SO_SNDBUF, "send");
+#if defined(FIONREAD) && !defined(_Q_WINDOWS)
+    {
+        int unread = 0;
+        if (!::ioctl(fd, FIONREAD, &unread)) {
+            str.sprintf(" not read: %d bytes,", unread);
+        }
+    }
+#endif
+    str.sprintf(" not acknowledged: " QLLD " bytes", getUnacknowledgedBytes(fd));
+#if defined(__linux__) && defined(TCP_INFO)
+    // fails for a socket that is not a TCP socket; a kernel older than the headers fills in less
+    struct tcp_info ti = {};
+    socklen_t len = sizeof ti;
+    if (!getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &len)) {
+#ifdef HAVE_TCP_INFO_TCPI_SND_WND
+        // the window tells a connection that sends only when the kernel's timer probes the window: the peer's receive
+        // buffer is smaller than a segment (qore#7826)
+        if (len >= offsetof(struct tcp_info, tcpi_snd_wnd) + sizeof ti.tcpi_snd_wnd) {
+            str.sprintf(", not sent: %u bytes, window of the peer: %u bytes",
+                static_cast<unsigned>(ti.tcpi_notsent_bytes), static_cast<unsigned>(ti.tcpi_snd_wnd));
+        }
+#endif
+        str.sprintf(", send segment size: %u bytes, window probes: %u, data last sent %u ms ago, last received %u ms "
+            "ago", static_cast<unsigned>(ti.tcpi_snd_mss), static_cast<unsigned>(ti.tcpi_probes),
+            static_cast<unsigned>(ti.tcpi_last_data_sent), static_cast<unsigned>(ti.tcpi_last_data_recv));
+    }
+#endif
 }
 
 int64 qore_socket_private::getUnacknowledgedBytes(int fd) {

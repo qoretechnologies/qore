@@ -236,12 +236,8 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         @return the record that was written
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        buffer += "---\n";
-        if (opts.flow_style) {
-            buffer += make_yaml(rec);
-        } else {
-            buffer += make_yaml(rec, YAML::BlockStyle);
-        }
+        # nothing is added if the record cannot be converted
+        buffer += "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
         ++created;
         return rec;
     }
@@ -264,9 +260,12 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     }
 
     #! Commits the buffer to the configured output path or stream
-    /** Writes the accumulated YAML document stream to the output destination.
-
-        @throw YAML-WRITE-ERROR if writing to path or stream fails
+    /** Writes the accumulated YAML document stream to the output destination.  Each call writes all the data that
+        @ref getData() returns, also those written before.  Any exception of the output destination is raised:
+        - if the location of the \c path option cannot be written, it does not get a part of the data as complete data
+          (see @ref filelocationhandler_cancel), and the call can be repeated
+        - if writing to the output stream of the \c stream option fails, the stream may have a part of the data: only
+          the code that owns the stream can know whether the call can be repeated
     */
     commit() {
         binary data = getData();

@@ -1,0 +1,45 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class HaveHttpClientPersistentConnectionTest
+
+#! The HAVE_HTTPCLIENT_PERSISTENT_CONNECTION option marks the binding of a persistent HTTPClient (qore#9677)
+/** The probe (have-httpclient-persistent-connection/probe.q) runs in each execution mode in a child process and prints the
+    parse defines seen by %ifdef, %ifndef and %if defined(), the Option constant, the entries of get_qore_option_list() and
+    get_qore_option_hash(), and the parse define as a Program created at run time sees it; and the same for the name that
+    the option had before it was released, which must not exist.
+*/
+class HaveHttpClientPersistentConnectionTest inherits QUnit::Test {
+    public {
+        const Expected = "ifdef: True, ifndef: False, if defined: True, constant: True, "
+            "list: [{option: \"httpclient persistent connection\", constant: \"HAVE_HTTPCLIENT_PERSISTENT_CONNECTION\", "
+            "type: \"OPTION\", value: True}], "
+            "hash: {option: \"httpclient persistent connection\", constant: \"HAVE_HTTPCLIENT_PERSISTENT_CONNECTION\", "
+            "type: \"OPTION\", value: True}, child: True, defined in child: True\n"
+            "old name: ifdef: False, constants: [True, False], list: [], hash: False, defined in child: False\n";
+    }
+
+    constructor() : QUnit::Test("HaveHttpClientPersistentConnection", "1.0", \ARGV) {
+        addTestCase("HAVE_HTTPCLIENT_PERSISTENT_CONNECTION is an option, a constant and a parse define in every mode",
+            \testModes());
+        set_return_value(main());
+    }
+
+    testModes() {
+        string qore = TestInterpreter::qore_interpreter();
+        string probe = get_script_dir() + DirSep + "have-httpclient-persistent-connection" + DirSep + "probe.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run_stdout(sprintf("%s --exec-mode=%s %s", qore, mode, probe)),
+                mode);
+        }
+    }
+}

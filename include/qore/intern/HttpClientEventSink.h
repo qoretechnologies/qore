@@ -46,6 +46,17 @@
 #include <unordered_map>
 #include <vector>
 
+//! The number of interim (1xx other than 101) responses that a client accepts before the final response to a request
+/** Each one is read with the size limit of a response header, so the bytes a server can send before the final response
+    are bounded too; the limit is the same for HTTP/1.x, HTTP/2 and HTTP/3
+*/
+constexpr int QORE_HTTP_MAX_INTERIM_RESPONSES = 16;
+
+//! Returns true if the status is that of an interim response: 1xx other than 101 (RFC 9110 section 15.2)
+constexpr bool qore_http_is_interim_status(int code) {
+    return code >= 100 && code < 200 && code != 101;
+}
+
 #ifndef DEFAULT_SOCKET_MIN_THRESHOLD_BYTES
 #define DEFAULT_SOCKET_MIN_THRESHOLD_BYTES 1024
 #endif

@@ -81,9 +81,9 @@ public:
     //! Constructor: reads config and creates child decoders
     /** @param config the Qore hash with decoders list
         @param xsink exception sink
-        @param depth the number of \c Sequence components around this one
+        @param parent the \c Sequence component around this one or nullptr
     */
-    SequenceDecoder(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth);
+    SequenceDecoder(const QoreHashNode* config, ExceptionSink* xsink, SequenceScope* parent);
 
     //! Constructor: takes ownership of pre-built child decoders
     /** @param decoders the child decoders to apply in sequence

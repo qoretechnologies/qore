@@ -32,6 +32,7 @@
 #include "qore/intern/LexicalReflection.h"
 #include "qore/Qore.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/Function.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -535,6 +536,12 @@ int QoreExternalStaticMember::setValue(const QoreValue val, const QoreProgram* w
     if (reinterpret_cast<const QoreVarInfo*>(this)->checkTrustedModuleWriter(writer, xsink)) {
         return -1;
     }
+    // the value is stored in the Program that defines the class, which was entered: a registered handle refuses the
+    // code of a sandbox, which makes the call itself or through the handle, which is then the writer (qore#9790)
+    QoreProgram* owner = getProgram();
+    if (owner && qore_program_check_governed_store_value(owner, writer, val, "set a static class member of", xsink)) {
+        return -1;
+    }
     return setValue(val, xsink);
 }
 
@@ -973,6 +980,11 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, const QoreProgram* writ
     // decided on the Program of the code that asks for the write: the write itself can run in the Program that
     // holds the variable (qore#5664)
     if (reinterpret_cast<const Var*>(this)->checkModuleStateWriter(writer, owner, xsink)) {
+        return -1;
+    }
+    // as for a static class member (qore#9790)
+    if (owner && qore_program_check_governed_store_value(const_cast<QoreProgram*>(owner), writer, val,
+            "set a global variable of", xsink)) {
         return -1;
     }
     return setValue(val, xsink);

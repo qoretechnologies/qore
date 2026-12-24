@@ -1,0 +1,44 @@
+# Ambient provider credential environment variables cleared for tests unless
+# QORE_TEST_LIVE_PROVIDERS enables that provider (qore#9108).
+#
+# Single source of truth shared by run_tests.sh and examples/test/LiveProviderTest.qm.
+#
+# Format (whitespace-separated, '#' comments):
+#   unset <provider> <VAR>
+#   set <provider> <VAR>=<VALUE>
+
+unset aws AWS_ACCESS_KEY_ID
+unset aws AWS_SECRET_ACCESS_KEY
+unset aws AWS_SESSION_TOKEN
+unset aws AWS_SECURITY_TOKEN
+unset aws AWS_PROFILE
+unset aws AWS_DEFAULT_PROFILE
+unset aws AWS_SHARED_CREDENTIALS_FILE
+unset aws AWS_CONFIG_FILE
+unset aws AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+unset aws AWS_CONTAINER_CREDENTIALS_FULL_URI
+unset aws AWS_CONTAINER_AUTHORIZATION_TOKEN
+unset aws AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE
+unset aws AWS_WEB_IDENTITY_TOKEN_FILE
+unset aws AWS_ROLE_ARN
+unset aws AWS_ROLE_SESSION_NAME
+set aws AWS_EC2_METADATA_DISABLED=true
+
+unset google GOOGLE_APPLICATION_CREDENTIALS
+unset google GOOGLE_CLOUD_QUOTA_PROJECT
+unset google CLOUDSDK_CONFIG
+unset google CLOUDSDK_AUTH_ACCESS_TOKEN_FILE
+set google QORE_GCP_ADC_DISABLED=1
+
+unset azure AZURE_CLIENT_ID
+unset azure AZURE_CLIENT_SECRET
+unset azure AZURE_TENANT_ID
+unset azure AZURE_CLIENT_CERTIFICATE_PATH
+unset azure AZURE_CLIENT_CERTIFICATE_PASSWORD
+unset azure AZURE_FEDERATED_TOKEN_FILE
+unset azure AZURE_USERNAME
+unset azure AZURE_PASSWORD
+unset azure IDENTITY_ENDPOINT
+unset azure IDENTITY_HEADER
+unset azure MSI_ENDPOINT
+unset azure MSI_SECRET

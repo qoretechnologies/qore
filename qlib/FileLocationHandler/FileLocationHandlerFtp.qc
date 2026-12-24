@@ -24,27 +24,54 @@
 
 #! Contains all public definitions in the FileLocationHandler module
 public namespace FileLocationHandler {
+#! Collects the data and uploads them when the stream is closed; a stream that is cancelled or dropped uploads nothing
 class FileLocationHandlerFtpOutputStreamWrapper inherits OutputStreamWrapper {
     private {
         FtpClient client;
+        #! the directory of the file
+        string dir;
         string file;
-        bool closed = False;
     }
 
-    constructor(FtpClient client, string file) : OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup()) {
+    constructor(FtpClient client, string dir, string file)
+            : OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup()) {
         self.client = client;
+        self.dir = dir;
         self.file = file;
     }
 
+    #! Uploads the data; has no effect if they were already uploaded
     close() {
-        if (closed) {
-            return;
+        if (!isCompleted()) {
+            OutputStreamWrapper::close();
         }
+    }
 
+    #! Uploads the data
+    /** If this fails, @ref close() can be called again, also that of a copy: it uploads all data then
+    */
+    private completeImpl() {
         BinaryOutputStream bos = cast<BinaryOutputStream>(getStream());
-        client.put(input_stream: new BinaryInputStream(source: bos.getData()), remote_path: file);
+        # another thread can delete this object during the upload, but a copy can still use the client
+        FtpClient ftp = client;
+        # this empties the stream
+        binary data = bos.getData();
+        bool ok = False;
+        on_exit if (!ok) {
+            # nothing can be written meanwhile, so the data stay in their order
+            bos.write(data);
+            ftp.disconnect();
+        }
+        if (!ftp.isConnected()) {
+            # an upload has failed before: put() would connect as well, but not change to the directory of the file
+            ftp.connect();
+            if (dir) {
+                ftp.cwd(path: dir);
+            }
+        }
+        ftp.put(input_stream: new BinaryInputStream(source: data), remote_path: file);
+        ok = True;
         bos.close();
-        closed = True;
     }
 }
 
@@ -339,16 +366,18 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
         @return an output stream for writing to the file
 
         @note
-        - OutputStream::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
-        - The data written to the OutputStreamWrapper object is uploaded when OutputStreamWrapper::close() is called;
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
+        - The data written to the OutputStreamWrapper object is uploaded when OutputStreamWrapper::close() is called; if
+          the upload fails, another call uploads all data again;
           OutputStreamWrapper::waitForIo() is retained for API compatibility
         - This method can throw any exception related to making an FTP transfer
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
         string file;
         FtpClient f = getFtpClient(scheme, location, opts, \file);
-        return new FileLocationHandlerFtpOutputStreamWrapper(f, file);
+        string dir = dirname(parse_url(scheme + "://" + location).path);
+        return new FileLocationHandlerFtpOutputStreamWrapper(f, dir, file);
     }
 
     #! Gets supported read options

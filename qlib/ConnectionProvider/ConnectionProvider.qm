@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Util >= 3.10
-%requires Logger >= 1.7
+%requires Logger >= 1.8
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
 %requires FtpClientIo
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.19";
+    version = "3.20";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -277,8 +277,8 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - the query, the fragment and the \c ";" parameters of the path, the user name and the host (the text after their
       first \c ";") are sections of parameters separated by \c "&" (query and fragment) or \c ";"
     - a parameter is sensitive if its name is one that
-      @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()" (the rule of
-      @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()") calls sensitive, also with each
+      @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()" calls sensitive (the rule of
+      @ref Logger::LogUrlNameChecker "LogUrlNameChecker", which masks the logged request targets too), also with each
       \c "+" read as a space, or if a part of a name split at its \c "[", \c "]", \c ".", \c "+", space and NUL
       characters is such a name, or two adjacent parts joined with \c "_" (ex: <tt>?sess[id]=s</tt> is read as
       \c "sess_id"): every run of text between these characters, also a text after a \c "]", which PHP, Rails,
@@ -428,6 +428,13 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_20 ConnectionProvider 3.20
+    - the rule for the sensitive parameters of safe URLs is implemented by the @ref loggerintro "Logger" module
+      (@ref Logger::LogUrlNameChecker "LogUrlNameChecker"), which masks logged request targets with it too
+      (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
+    - the parameters whose name ends in \c headers are masked in safe URLs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9690">issue 9690</a>)
 
     @section connectionprovider_3_19 ConnectionProvider 3.19
     - the code that a connection's client is created for, such as sandboxed code or a tenant that was lent the

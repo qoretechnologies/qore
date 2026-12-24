@@ -526,6 +526,20 @@ struct QoreDbgStreamCreditStats {
     std::atomic<int64_t> orphaned{0};
 };
 DLLLOCAL extern QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats;
+//! the connection credit that QUIC server sessions give for received body data, for dbg_quic_body_credit_stats()
+//! (issue #9822): received == arrival + read + removal once every request has ended whose connection is still open; the
+//! data of a stream that is removed while its connection closes is not credited
+struct QoreDbgQuicBodyCreditStats {
+    //! bytes of DATA payload received
+    std::atomic<int64_t> received{0};
+    //! bytes credited when they were received, also for streams that were removed before
+    std::atomic<int64_t> arrival{0};
+    //! bytes credited when a handler read them
+    std::atomic<int64_t> read{0};
+    //! bytes credited when their stream was removed before a handler read them
+    std::atomic<int64_t> removal{0};
+};
+DLLLOCAL extern QoreDbgQuicBodyCreditStats& qore_dbg_quic_body_credit_stats;
 //! the bytes held by the extended-CONNECT stream buffers of all QUIC sessions (QuicSession::connect_stream_data_),
 //! for dbg_quic_connect_buffered_bytes() (issue #5821)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_connect_buffered;
@@ -547,6 +561,13 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error
 //! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with the error code
 //! of the cancel (RESET_STREAM without STOP_SENDING; issue #8113); see dbg_quic_next_cancel_resets_send_only()
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_only;
+
+//! records a cancel or a release of a stream of a client's QUIC session for dbg_quic_client_stream_calls() (qore#9723)
+/** Called with the lock of the session held
+
+    @param call "cancel" or "release"
+*/
+DLLLOCAL void qore_dbg_quic_client_stream_call(const char* call, int64_t session_id, int64_t stream_id);
 //! the TLS writes of HTTP/2 client sessions still to be refused as when a TLS read retry is pending: the write waits
 //! for SOCK_POLLIN without writing (qore#8058); see dbg_http2_client_tls_write_waits_read()
 DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
@@ -708,7 +729,7 @@ DLLLOCAL void qore_dbg_http_wait_submit_after_close();
 enum class QoreDbgHttpHoldPoint : unsigned char {
     //! HTTPClient::startPollSendRecv() has checked out its connection and is about to submit the request
     Submit,
-    //! an HTTP/1 or HTTP/2 client connection's closeConnection() has invalidated it and is about to close it
+    //! an HTTP/1, HTTP/2 or HTTP/3 client connection's closeConnection() has invalidated it and is about to close it
     CloseAfterInvalidate,
     //! HTTPClient::startPollSendRecv() submitted the request on a ready connection, the submit raised an exception, and
     //! the error is about to be classified (whether it is reported through the poll operation)
@@ -847,6 +868,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
     //! the operation's object (qore#8552)
     Http2IoDispatch,
+    //! raise an exception instead of delivering a response or a part of it; armed for the operation's object
+    //! (qore#9779)
+    Http2DeliveryError,
     //! a streamed request's action delivered its error to the request's Channel, which is closed with it, and has
     //! not released its lock yet (the thread that delivered the error); armed for the Channel's object (qore#8675)
     ChannelErrorDelivered,
@@ -965,6 +989,55 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a request of an HTTPClient took the client's connection manager, or managers of older settings, to retire them,
     //! and has not retired them yet (the thread of the request, with no lock of the client held; qore#9663)
     ConnMgrRetire,
+    //! the idle timeout of an HTTP client connection expired and does not close the connection, as it is held
+    //! (HttpClientConnectionBase::setIdleCloseHold(); the I/O thread, with no lock of the connection held; the point
+    //! only reports it; qore#9677)
+    IdleHeld,
+    //! an HTTP/2 client poll operation submitted a request to its session and is about to register it (the submitting
+    //! thread, which holds the operation's submission lock and not its stream lock: a read pass of the I/O thread is
+    //! skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677)
+    Http2Register,
+    //! an HTTP/2 client poll operation received GOAWAY and marked its connection as draining (the I/O thread; the point
+    //! only reports it; qore#9677)
+    Http2Draining,
+    //! an HTTP/2 client poll operation is about to submit a request: it found itself open, and checks this again with
+    //! its lock held after this point (the submitting thread, with no lock held; qore#9677)
+    Http2Submit,
+    //! simulate an error of the wake of the I/O thread, which raises none today, after an HTTP/2 client poll operation
+    //! registered a request (the submitting thread, with the operation's submission lock held; qore#9677)
+    Http2WakeError,
+    //! an HTTP/1.1, HTTP/2 or HTTP/3 client poll operation ended with an error and takes no request any more, and its
+    //! connection is not marked as closed yet (the I/O thread; the read pass of an HTTP/2 operation holds its
+    //! submission lock; qore#9677)
+    OperationClosed,
+    //! an HTTP/1.1 client poll operation delivered the last part of a streamed response (the header of a response
+    //! without a body, or the data that completes its Content-Length), and not its end yet (the I/O thread, with no
+    //! lock held; qore#9677)
+    Http1LastPart,
+    //! an HTTP/1.1 client poll operation gave up a request in progress and has not closed its connection yet (the
+    //! cancelling thread, with no lock held; qore#9723)
+    Http1CancelInFlight,
+    //! simulate an error of the reset of a stream of an HTTP/2 or HTTP/3 client connection whose request is given up
+    //! (the cancelling thread, with no lock of the connection held; qore#9723)
+    StreamCancelError,
+    //! an HTTP/1.1 client poll operation received a whole response and released its stream, so that another thread can
+    //! submit the next request, and has not reset its own state yet (the I/O thread, with no lock held; qore#9729)
+    Http1StreamReleased,
+    //! the end of a streamed request body was queued for the I/O thread of an HTTP/1.1 client poll operation (the
+    //! sending thread, with no lock held; qore#9729)
+    Http1BodyEndQueued,
+    //! a read of the whole body of a streamed response of an HTTPClient failed, and has not decided yet whether the
+    //! data that it received is kept for the next read (the reading thread, with no lock held; qore#9718)
+    StreamReadFailed,
+    //! a read of the whole body or of the events of a streamed response of an HTTPClient took a part of the response,
+    //! and has not used it yet (the reading thread, with no lock held; qore#9718)
+    StreamPartTaken,
+    //! a read of a streamed response of an HTTPClient is about to wait for the next part of the response (the reading
+    //! thread, with no lock held; qore#9828)
+    StreamReadWait,
+    //! a streamed response of an HTTPClient was given up: its channel is closed and marked, and the client still holds
+    //! it (the thread that gives up the response, with the client's lock held; qore#9828)
+    StreamGivenUp,
     //! the number of hold points
     Count,
 };

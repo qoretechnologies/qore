@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** Code of the output, such as a file location handler or the methods of a stream, can use the JSON file writer while
+    the output is written, end the thread or raise an exception: no data are lost without an error, and no part of the
+    data looks complete (qore#9761)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+%requires JsonFileDataProvider
+
+%exec-class JsonFileWriteReentrancyTest
+
+class Hooks {
+    public {
+        #! the code to run once: "open", "write" (after half of the data), "close"
+        static hash<string, code> hooks();
+        #! what each output has got
+        static list<string> ends = ();
+    }
+
+    static run(string place) {
+        if (*code c = remove Hooks::hooks{place}) {
+            c();
+        }
+    }
+}
+
+class HookStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+    }
+
+    write(binary data) {
+        int half = data.size() / 2;
+        self.data += data.substr(0, half);
+        Hooks::run("write");
+        self.data += data.substr(half);
+    }
+
+    close() {
+        Hooks::run("close");
+        Hooks::ends += "completed: " + data.toString();
+    }
+}
+
+class HookWrapper inherits OutputStreamWrapper {
+    constructor() : OutputStreamWrapper(new HookStream(), new WaitGroup()) {
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        Hooks::ends += "cancelled: " + ex.err;
+    }
+}
+
+class HookHandler inherits AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        Hooks::run("open");
+        return new HookWrapper();
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+public class JsonFileWriteReentrancyTest inherits QUnit::Test {
+    private {
+        const Two = '[{"id":1},{"id":2}]';
+        const Three = '[{"id":1},{"id":2},{"id":3}]';
+
+        #! the outputs, and where their code runs
+        const Places = {
+            "path": ("open", "write", "close"),
+            "stream": ("write", "close"),
+            "wrapper": ("write", "close"),
+        };
+
+        const LostErr = "JSON-FILE-WRITE-ERROR";
+    }
+
+    constructor() : Test("JsonFileWriteReentrancyTest", "1.0", \ARGV) {
+        addTestCase("a record is created", \createTest());
+        addTestCase("the provider is used, copied or deleted", \useTest());
+        addTestCase("the output is written again", \nestedTest());
+        addTestCase("an exception is raised", \exceptionTest());
+        addTestCase("the thread is ended", \threadExitTest());
+        addTestCase("the thread is cancelled", \threadCancelTest());
+        addTestCase("another thread creates records", \creatingThreadTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        FileLocationHandler::registerHandler("hooks", new HookHandler());
+    }
+
+    #! runs the test for each output, place and call
+    private each(code test) {
+        foreach hash<auto> i in (Places.pairIterator()) {
+            foreach string place in (i.value) {
+                foreach string how in ("commit", "finishCreate") {
+                    Hooks::ends = ();
+                    Hooks::hooks = cast<hash<string, code>>({});
+                    JsonFileWriteDataProvider prov({"pretty_print": False} + (i.key == "path" ? {"path": "hooks://x"}
+                        : {"stream": i.key == "stream" ? new HookStream() : new HookWrapper()}));
+                    map prov.createRecord({"id": $1}), (1, 2);
+                    test(prov, i.key, place, how, sprintf("%s %s %s", i.key, place, how));
+                }
+            }
+        }
+    }
+
+    private static *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    createTest() {
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            Hooks::hooks{place} = sub () { prov.createRecord({"id": 3}); };
+            call_object_method(prov, how);
+            assertEq(("completed: " + Two,), Hooks::ends, label);
+            if (type == "path") {
+                call_object_method(prov, how);
+                assertEq("completed: " + Three, Hooks::ends[1], label);
+                assertNothing(getError(sub () { delete prov; }), label);
+            } else {
+                assertEq(LostErr, getError(sub () { delete prov; }).err, label);
+            }
+        });
+    }
+
+    useTest() {
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            Hooks::hooks{place} = sub () {
+                assertEq(Two, prov.getData().toString(), label);
+                prov.rollback();
+                JsonFileWriteDataProvider other = prov.copy();
+                assertEq(Two, other.getData().toString(), label);
+                delete other;
+            };
+            call_object_method(prov, how);
+            assertEq(("completed: " + Two,), Hooks::ends, label);
+            assertNothing(getError(sub () { delete prov; }), label);
+        });
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            Hooks::hooks{place} = sub () { delete prov; };
+            # the output is complete, and the caller gets the error of its own mistake
+            assertEq("OBJECT-ALREADY-DELETED", getError(sub () { call_object_method(prov, how); }).err, label);
+            assertEq(("completed: " + Two,), Hooks::ends, label);
+        });
+    }
+
+    #! a location is written twice, each time completely
+    nestedTest() {
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            if (type != "path") {
+                # the stream decides where the data of its own calls go
+                prov.rollback();
+                return;
+            }
+            *hash<ExceptionInfo> ex;
+            Hooks::hooks{place} = sub () { ex = getError(sub () { prov.commit(); }); };
+            call_object_method(prov, how);
+            assertNothing(ex, label);
+            assertEq(("completed: " + Two, "completed: " + Two), Hooks::ends, label);
+            delete prov;
+        });
+    }
+
+    #! Returns @ref True if a failure at the given place gives up the location
+    /** The caller owns a stream, and can still use it after a write that has failed
+    */
+    private static bool isCancelled(string type, string place) {
+        return type == "path" ? place != "open" : type == "wrapper" && place == "close";
+    }
+
+    exceptionTest() {
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            Hooks::hooks{place} = sub () { throw "HOOK-ERROR", "error of the output"; };
+            assertThrows("HOOK-ERROR", \call_object_method(), (prov, how), label);
+            assertEq(isCancelled(type, place) ? ("cancelled: HOOK-ERROR",) : (), Hooks::ends, label);
+            # a path can be tried again, and a stream of the caller as well; the stream of a location cannot
+            if (type == "wrapper") {
+                assertThrows("HOOK-ERROR", \call_object_method(), (prov, how), label);
+            } else {
+                call_object_method(prov, how);
+                string part = type == "path" ? "" : place == "write" ? Two.substr(0, Two.size() / 2) : Two;
+                assertEq("completed: " + part + Two, Hooks::ends.last(), label);
+            }
+            assertNothing(getError(sub () { delete prov; }), label);
+        });
+    }
+
+    #! code of the output has ended the thread: nobody knows what was written, so the destructor raises nothing
+    threadExitTest() {
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            Counter ended(1);
+            Hooks::hooks{place} = sub () { thread_exit; };
+            background sub () {
+                on_exit ended.dec();
+                call_object_method(prov, how);
+            }();
+            ended.waitForZero();
+            assertEq(type != "path" || place == "open" ? () : ("cancelled: STREAM-"
+                + (place == "write" ? "INTERRUPTED" : "CANCELLED") + "-ERROR",), Hooks::ends, label);
+            assertNothing(getError(sub () { delete prov; }), label);
+        });
+    }
+
+    threadCancelTest() {
+        each(sub (JsonFileWriteDataProvider prov, string type, string place, string how, string label) {
+            Counter inside(1);
+            Queue result();
+            Hooks::hooks{place} = sub () {
+                inside.dec();
+                (new Queue()).get();
+            };
+            int tid = background sub () {
+                result.push(getError(sub () { call_object_method(prov, how); }));
+            }();
+            inside.waitForZero();
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", result.get().err, label);
+            assertEq(isCancelled(type, place) ? ("cancelled: THREAD-CANCELLED",) : (), Hooks::ends, label);
+            assertNothing(getError(sub () { delete prov; }), label);
+        });
+    }
+
+    #! a provider must not be used like this, but a mistake must not lose data without an error
+    creatingThreadTest() {
+        const int Count = 300;
+        JsonFileWriteDataProvider prov({"path": "hooks://x", "pretty_print": False});
+        Hooks::ends = ();
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            map prov.createRecord({"id": $1}), xrange(Count);
+        }();
+        while (ended.getCount()) {
+            prov.commit();
+        }
+        *hash<ExceptionInfo> ex;
+        string last = Hooks::ends.last() ?? "";
+        string expected = "completed: [" + (map sprintf('{"id":%d}', $1), xrange(Count)).join(",") + "]";
+        # either the last call has written all records, or the destructor reports the others
+        ex = getError(sub () { delete prov; });
+        assertEq(last == expected ? NOTHING : LostErr, ex.err);
+    }
+}

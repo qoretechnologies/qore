@@ -119,6 +119,9 @@
 // TLS certificate pinning is always available (qore#8723)
 #define QORE_CONST_HAVE_SSL_PINNED_CERT 1
 
+// HTTPClient::setPersistent() binds the client to its connection (qore#9677)
+#define QORE_CONST_HAVE_HTTPCLIENT_PERSISTENT_CONNECTION 1
+
 // Per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource (qore#9337)
 #define QORE_CONST_HAVE_DATASOURCE_TRANSACTION_ID 1
 
@@ -328,6 +331,20 @@ const HAVE_LZ4 = bool(QORE_CONST_HAVE_LZ4);
     @since %Qore 3.0
  */
 const HAVE_SSL_PINNED_CERT = bool(QORE_CONST_HAVE_SSL_PINNED_CERT);
+
+//! Indicates if @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its connection
+/** Always @ref True "True": while an @ref Qore::HTTPClient "HTTPClient" object is persistent, a request that it starts
+    is sent on the one connection that it had when @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()"
+    was called, or fails.  Only the caller ends this, with
+    @ref Qore::HTTPClient::clearPersistent() "HTTPClient::clearPersistent()" (when the count is 0),
+    @ref Qore::HTTPClient::connect() "HTTPClient::connect()",
+    @ref Qore::HTTPClient::disconnect() "HTTPClient::disconnect()" or the deletion of the client; nothing that the
+    server does ends it.  Code that relies on this can test the \c HAVE_HTTPCLIENT_PERSISTENT_CONNECTION parse define
+    with @ref ifdef "%ifdef" or @ref ifndef "%ifndef".
+
+    @since %Qore 3.0
+ */
+const HAVE_HTTPCLIENT_PERSISTENT_CONNECTION = bool(QORE_CONST_HAVE_HTTPCLIENT_PERSISTENT_CONNECTION);
 
 //! Indicates if per-allocation transaction IDs are available on DatasourcePool, Datasource, and AbstractDatasource
 /** Always @ref True "True": @ref Qore::SQL::DatasourcePool::currentThreadTransactionId()

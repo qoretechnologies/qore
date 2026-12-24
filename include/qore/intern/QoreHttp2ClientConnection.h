@@ -37,6 +37,7 @@
 #include <qore/ReferenceHolder.h>
 #include "qore/intern/QoreHttp1ClientConnection.h"
 
+#include <atomic>
 #include <string>
 
 class QoreSocketObject;
@@ -227,6 +228,9 @@ public:
 
     DLLEXPORT void closeConnection(ExceptionSink* xsink) override;
 
+    //! Returns true if the poll operation is closed, which it is before the connection is marked as closed (qore#9677)
+    DLLLOCAL bool isOperationClosed() const;
+
     //! Returns the raw poll-op priv pointer (for setIdleTimeout from the
     //! connection manager, etc.).  Null until @ref buildAndSubmit completes.
     DLLLOCAL Http2ClientPollOperationPriv* getPollOpPriv() const {
@@ -297,7 +301,10 @@ private:
     std::string owner_str;
 
     //! Stream ID for the active streaming send request (-1 = none)
-    int64_t streaming_send_stream_id = -1;
+    /** Set and used by the thread that has the streaming-send slot; cancelRequest(), which any thread can call, clears it
+        if it is the ID of the cancelled request, and leaves that of a request submitted since (qore#9734)
+    */
+    std::atomic<int64_t> streaming_send_stream_id{-1};
 
     //! Sends data on the stream, waiting for the stream's send buffer to drain while it is full (see pushSendData())
     DLLLOCAL void sendStreamDataWaitingForDrain(int64_t stream_id, const BinaryNode* data, bool end_stream,

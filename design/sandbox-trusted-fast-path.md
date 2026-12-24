@@ -45,6 +45,15 @@ so an answer kept with an epoch is invalidated as before.
 A process that creates a manager for any purpose, also a confinement of `SandboxManager::callWithFilesystemRoot()`,
 loses the fast path: the flag only skips work in a process that never had a sandbox.
 
+## The stores in a Program
+
+`qore_program_change_allowed()` (lib/QoreObject.cpp), the test of the changes of a Program that a process-wide
+registration may accept as a handle (qore#9790), needs a second flag: code that may not read external information
+(`PO_NO_EXTERNAL_INFO`) counts as governed code there also when no sandbox exists.  Its fast path therefore needs both
+`qore_sandbox_seen_flag` and `qore_program_restrictions_seen` not set (`qore_no_governed_code_seen()`).  Such a store is
+recorded for a registration that can follow it, when a sandbox exists.  Test:
+examples/test/qore/security/sandbox-governed-store-first.qtest.
+
 ## The invariant and the fail-closed policy lookups
 
 The invariant: **the flag is set while a sandbox manager exists, and once a Program is marked sandboxed.**  The only

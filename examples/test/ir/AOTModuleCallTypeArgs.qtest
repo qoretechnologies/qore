@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - checks run in child interpreters and qcc executables
+# test-platform: macos - qcc links and loads native modules and executables
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTModuleCallTypeArgsTest
+
+#! A module class reference contains a newline, including inside another type argument (qore#9907).
+class AOTModuleCallTypeArgsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+
+        const Other = "%modern
+module ArgOther { version = \"1.0\"; desc = \"imported type\"; author = \"Qore\"; }
+public class Imported { public { int value = 7; } }
+";
+        const Header = "%modern
+%requires ArgOther
+module ArgCalls { version = \"1.0\"; desc = \"explicit types\"; author = \"Qore\"; }
+";
+        const Types = "public class Item { public { int value = 5; } }
+public namespace Nested {
+    public class Item { public { int value = 6; } }
+}
+public class Box<T> {
+    public { T item; }
+    constructor(T x) { item = x; }
+}
+public auto sub identity<T>(T x) { return x; }
+public auto sub second<A, B>(A a, B b) { return b; }
+public class Calls {
+    public { int value; }
+    constructor() { value = identity<Item>(new Item()).value; }
+    static auto echoStatic<T>(T x) { return x; }
+    auto echoInstance<T>(T x) { return x; }
+    int own() { return echoInstance<Item>(new Item()).value; }
+}
+public namespace Records {
+    public hashdecl Item { int value; }
+}
+";
+        const Functions = "public int sub withDefault(int n = identity<Item>(new Item()).value) { return n; }
+public sub probe() {
+    printf(\"%d\\n\", identity<Item>(new Item()).value);
+    printf(\"%d\\n\", identity<Nested::Item>(new Nested::Item()).value);
+    printf(\"%d\\n\", identity<Imported>(new Imported()).value);
+    printf(\"%d\\n\", identity<Box<Item>>(new Box<Item>(new Item())).item.value);
+    list<Item> l = (new Item(),);
+    printf(\"%d\\n\", identity<list<Item>>(l)[0].value);
+    hash<string, Item> h = {\"key\": new Item()};
+    printf(\"%d\\n\", identity<hash<string, Item>>(h).key.value);
+    printf(\"%d\\n\", second<Item, Imported>(new Item(), new Imported()).value);
+    hash<Records::Item> record = <Records::Item>{\"value\": 8};
+    printf(\"%d\\n\", identity<hash<Records::Item>>(record).value);
+    # Without the explicit second argument this returns a string.
+    printf(\"%y\\n\", second<Item, softint>(new Item(), \"17\"));
+    Calls c();
+    printf(\"%d %d %d %d %d\\n\", c.value, c.own(), Calls::echoStatic<Item>(new Item()).value,
+        c.echoInstance<Imported>(new Imported()).value, withDefault());
+}
+";
+        const Main = "%modern
+%requires ArgCalls
+class Local { public { int value = 9; } }
+probe();
+printf(\"%d %d\\n\", identity<Local>(new Local()).value, identity<Item>(new Item()).value);
+";
+        const Expected = "5\n6\n7\n5\n5\n5\n7\n8\n17\n5 5 5 7 5\n9 5\n";
+    }
+
+    constructor() : Test("AOTModuleCallTypeArgsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+        string lib = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%y DYLD_LIBRARY_PATH=%y QORE_LIBDIR=%y", lib, lib, lib);
+        addTestCase("explicit call arguments in modules and executables", \testCalls());
+        set_return_value(main());
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    private check(string dir, string cmd, *string expected, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s QORE_MODULE_DIR=%y %s", env, dir, cmd), NOTHING, "QORE_JIT_TIMING=1");
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, label + ": " + r.out);
+        assertEq("", r.stderr, label + " stderr");
+        if (exists expected) {
+            assertEq(expected, r.stdout, label + " stdout");
+        }
+    }
+
+    testCalls() {
+        TmpDir tmp("qore-call-types-");
+        string src = tmp.path + "/src";
+        string split = tmp.path + "/split/ArgCalls";
+        mkdir(src);
+        mkdir(split, 0755, True);
+        write(src + "/ArgOther.qm", Other);
+        write(src + "/ArgCalls.qm", Header + Types + Functions);
+        write(split + "/ArgCalls.qm", Header);
+        write(split + "/types.qc", "%modern\n" + Types);
+        write(split + "/functions.qc", "%modern\n" + Functions);
+        string script = tmp.path + "/main.q";
+        write(script, Main);
+        check(src, sprintf("%y -b --exec-mode=ast %y", qore_bin, script), Expected, "source");
+        foreach string opt in ("-O0", "-O3") {
+            string out = tmp.path + "/" + opt;
+            mkdir(out);
+            string cc = sprintf("%y %s", qcc_bin, opt);
+            check(out, sprintf("%s -m -o %y %y", cc, out + "/ArgOther.qmod", src + "/ArgOther.qm"),
+                NOTHING, opt + " dependency");
+            foreach string dir in (src, split) {
+                string label = opt + (dir == src ? " single" : " split");
+                string mod = out + "/ArgCalls.qmod";
+                check(out, sprintf("%s -m -o %y %y", cc, mod, dir + "/ArgCalls.qm"), NOTHING, label);
+                assertTrue(is_file(mod), label);
+                # Only compiled modules are on the search path.
+                foreach string mode in ("ast", "ir", "jit", "tiered") {
+                    check(out, sprintf("%y -b --exec-mode=%s %y", qore_bin, mode, script), Expected, label + " " + mode);
+                }
+                string exe = out + "/main";
+                check(out, sprintf("%s -o %y %y", cc, exe, script), NOTHING, label + " compile main");
+                check(out, sprintf("%y -b", exe), Expected, label + " executable");
+                unlink(exe);
+                unlink(mod);
+            }
+        }
+    }
+}

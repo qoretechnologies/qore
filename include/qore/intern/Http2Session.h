@@ -117,6 +117,9 @@ struct Http2StreamInfo {
     //! True when receiving trailer headers (after initial headers + body)
     bool receiving_trailers = false;
 
+    //! client: the number of interim (1xx) responses received; none of them is returned (qore#9803)
+    int interim_response_count = 0;
+
     //! The size of the header list received so far in the current header block (RFC 9113 section 6.5.2: the length
     //! of each name and value plus 32 bytes) (qore#6867)
     size_t header_list_size = 0;
@@ -193,7 +196,8 @@ struct Http2StreamInfo {
         tells whether the peer sent its complete message body.
     */
     bool end_stream_received = false;
-    bool streaming = false;        //!< True for streaming requests (bidi/client-streaming) on client side
+    //! True if a client's response is delivered in parts as it arrives; false if it is returned whole
+    bool streaming = false;
     //! The stream credit of the stream's data is granted when the data is consumed, not when it is received
     /** Set by setStreamCreditOnConsume(): on a client once a consume hook reports the stream's consumption (issue
         #5820), or once a stream queue is registered for it; on a server once a bounded stream queue is registered
@@ -388,12 +392,14 @@ public:
         @param body_len Length of request body
         @param xsink Exception sink for error reporting
         @param streaming if true, the request body will be sent in streaming mode
+        @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
+        a request without it, and not delivered in parts as it arrives (qore#9779)
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const strcase_str_map_t& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false);
+        bool streaming = false, bool whole_response = false);
 
     //! Submit a request with support for duplicate header names (client-side)
     /** Uses a vector of pairs to allow multiple entries with the same header name,
@@ -405,12 +411,14 @@ public:
         @param body_len Length of request body
         @param xsink Exception sink for error reporting
         @param streaming If true, keep the stream open for subsequent sendStreamData() calls
+        @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
+        a request without it, and not delivered in parts as it arrives (qore#9779)
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const std::vector<std::pair<std::string, std::string>>& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false);
+        bool streaming = false, bool whole_response = false);
 
     //! Submit a response (server-side)
     /** @param stream_id Stream ID for the response
@@ -1017,8 +1025,8 @@ public:
 
     //! Returns a description of the state of a stream, for the error of a request whose wait timed out (qore#7826)
     /** Built only when it is called (no state is kept for it): the stream's state in nghttp2 and whether each side
-        has ended it, the request body handed to nghttp2, the response received, a reset and its error code, and the
-        flow-control windows of the stream and of the connection.
+        has ended it, the request body handed to nghttp2, the response received, a reset and its error code, the
+        flow-control windows of the stream and of the connection, and the output that the socket has not taken.
 
         @param stream_id the HTTP/2 stream ID
 
@@ -1240,6 +1248,25 @@ public:
     //! Records the response header of a stream if recording is enabled; called on the I/O thread
     DLLLOCAL void recordResponseHeaderEvent(const Http2StreamInfo& stream);
 
+    //! Returns true if a HEADERS frame carries the trailers of its stream
+    /** nghttp2 gives the category \c NGHTTP2_HCAT_RESPONSE to the first header block of a response, also when it is an
+        interim (1xx) response, and \c NGHTTP2_HCAT_HEADERS to every later one: on a client, such a block is the
+        trailers only once the header of the final response has been received (qore#9803)
+
+        @param frame a HEADERS frame
+        @param stream the stream of the frame
+    */
+    DLLLOCAL bool isTrailerBlock(const nghttp2_frame& frame, const Http2StreamInfo& stream) const;
+
+    //! Client: skips an interim (1xx) response, whose header block has been received
+    /** An interim response (RFC 9110 section 15.2) is not the response to the request: its header is reported to the
+        event sink only, and the stream waits for the header of the final response.  The stream is failed with
+        \c HTTP2-RECV-ERROR when more than @ref QORE_HTTP_MAX_INTERIM_RESPONSES of them are received (qore#9803).
+
+        @param stream the stream, whose status code and headers are those of the interim response
+    */
+    DLLLOCAL void skipInterimResponse(Http2StreamInfo& stream);
+
     //! Sets the stream completion callback for HTTP/2 client multiplexing
     /** When set, this callback is invoked each time a stream completes (response received,
         stream reset, or error). This enables multiplexed response routing in client scenarios.
@@ -1445,7 +1472,7 @@ private:
     template<typename HeaderRange>
     DLLLOCAL int32_t submitRequestImpl(const char* method, const char* path,
         const HeaderRange& headers, const void* body, size_t body_len,
-        ExceptionSink* xsink, bool streaming);
+        ExceptionSink* xsink, bool streaming, bool whole_response);
     //! Answers a request with a fast route of the socket, if one qualifies (see design/http-server-fast-routes.md)
     /** Called from onFrameRecvCallback() for a server session when the HEADERS frame of a request without a body has
         been received, on the thread that is reading the connection, with the session lock held.  Nothing here runs

@@ -418,6 +418,9 @@ public:
         observed a fatal error).  Closes the underlying poll op and the
         controller submission, then removes from the pool and derefs.
 
+        A cancellation of the calling thread is deferred until the connection is closed (see
+        @ref QoreCancelDeferralHelper).
+
         @param conn the connection to close and evict
         @param xsink exception sink
     */
@@ -444,7 +447,9 @@ public:
         actually left it unusable: HTTP/1.1 cannot resynchronize in the
         middle of a response, so an exchange already on the wire closes the
         connection, while multiplexed protocols reset just the one stream
-        and keep serving their other streams.  A request that completed
+        and keep serving their other streams.  A multiplexed connection is
+        closed only if the stream could not be reset, as the peer would go on
+        sending the response.  A request that completed
         while the caller was leaving its wait cancels nothing and the
         connection is left in the pool.
 

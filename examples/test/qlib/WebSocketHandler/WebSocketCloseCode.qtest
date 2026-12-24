@@ -1,0 +1,358 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  WebSocketCloseCode.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The server side of the WebSocket close handshake (RFC 6455 sections 5.5.1, 7.1.1, 7.1.5, 7.1.6 and 7.4.1, RFC 8441
+    section 5, RFC 9220 section 3):
+    A server closes a WebSocket connection with a close code and a reason (qore#9874), over HTTP/1.1, HTTP/2 and HTTP/3:
+    - the client gets the messages sent before, then the close frame with the code and the reason
+    - the first call of a stop method decides the code and the reason
+    - a code that may not be sent and a reason that is too long are errors that leave the connection open
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketCloseCodeTest
+
+#! The bound on a blocking wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A server connection that reports its life to the test
+class CloseConnection inherits WebSocketConnection {
+    private {
+        CloseHandler test_handler;
+    }
+
+    constructor(CloseHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    registered() {
+        if (test_handler.on_registered) {
+            test_handler.on_registered(self);
+        }
+        test_handler.registered_queue.push(self);
+    }
+
+    gotMessage(string msg) {
+        send("ECHO:" + msg);
+    }
+
+    connectionClosed() {
+        test_handler.closed_queue.push({"code": getCloseCode(), "reason": getCloseReason()});
+    }
+}
+
+#! A connection that overrides only stop() without arguments, as code written for earlier versions does
+class StopObserver inherits CloseConnection {
+    public {
+        int stops = 0;
+    }
+
+    constructor(CloseHandler handler) : CloseConnection(handler) {
+    }
+
+    stop() {
+        ++stops;
+        CloseConnection::stop();
+    }
+}
+
+#! The handler of the test's server connections
+class CloseHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered_queue();
+        #! gets the close code and reason of each connection that has closed
+        Queue closed_queue();
+        #! called while the connection is set up, before its transport is ready
+        *code<nothing(CloseConnection)> on_registered;
+        bool observer = False;
+    }
+
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return observer ? new StopObserver(self) : new CloseConnection(self);
+    }
+}
+
+class WebSocketCloseCodeTest inherits QUnit::Test {
+    public {
+        const Protocols = {"h1": "HTTP/1.1", "h2": "HTTP/2", "h3": "HTTP/3"};
+        #! codes that may not be sent in a close frame (RFC 6455 section 7.4)
+        const InvalidCodes = (-1, 0, 1, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000, 65535, 65536 + 1000);
+        #! 123 bytes in UTF-8, the maximum: 61 characters of two bytes and one of one byte
+        const MaxReason = strmul("ü", 61) + "x";
+    }
+
+    private {
+        Logger logger;
+    }
+
+    constructor() : Test("WebSocketCloseCodeTest", "1.0") {
+        addTestCase("the codes that may be sent in a close frame", \codeRuleTest());
+        foreach string protocol in (keys Protocols) {
+            string name = Protocols{protocol};
+            addTestCase(name + ": the client gets the messages, then the code and the reason", \stopTest(),
+                (protocol,));
+            addTestCase(name + ": the first call decides", \firstCallTest(), (protocol,));
+            addTestCase(name + ": a close in the setup of the connection", \setupTest(), (protocol,));
+            addTestCase(name + ": forceStop() after a close with a code", \forceStopTest(), (protocol,));
+            addTestCase(name + ": invalid arguments leave the connection open", \invalidTest(), (protocol,));
+            addTestCase(name + ": the longest reason, and other encodings", \reasonTest(), (protocol,));
+            addTestCase(name + ": stopOne()", \stopOneTest(), (protocol,));
+            addTestCase(name + ": a subclass that overrides stop() without arguments", \observerTest(), (protocol,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("ws-close-code", m_options.verbose > 2
+            ? LoggerLevel::getLevelInfo()
+            : LoggerLevel::getLevelWarn());
+        logger.addAppender(new StdoutAppender());
+    }
+
+    codeRuleTest() {
+        list<int> valid = (map $1, xrange(1000, 1003)) + (map $1, xrange(1007, 1014)) + (3000, 3999, 4000, 4999);
+        assertEq(valid, (select valid, ws_close_code_valid($1)), "the valid codes");
+        assertEq((), (select InvalidCodes, ws_close_code_valid($1)), "the invalid codes");
+    }
+
+    #! Runs the code with a server connection and its client
+    private withConnection(string protocol, code<nothing(CloseHandler, CloseConnection, WebSocketClient, Queue)> c,
+            *hash<auto> setup) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        CloseHandler handler({"logger": logger});
+        if (setup.on_registered) {
+            handler.on_registered = setup.on_registered;
+        }
+        handler.observer = setup.observer ?? False;
+        int port = startServer(server, handler);
+        Queue queue();
+        WebSocketClient wsc = connect(protocol, port, queue);
+        on_exit try { wsc.disconnect(); } catch () {}
+        c(handler, handler.registered_queue.get(HangGuard), wsc, queue);
+    }
+
+    #! Checks the close that the client and the server connection report
+    private checkClose(int code, string reason, CloseHandler handler, WebSocketClient wsc, string label) {
+        assertEq(code, wsc.getCloseCode(), label + ": the client gets the code");
+        assertEq(reason, wsc.getCloseReason(), label + ": the client gets the reason");
+        assertEq({"code": code, "reason": reason}, handler.closed_queue.get(HangGuard),
+            label + ": the server's connection reports the same code and reason");
+    }
+
+    stopTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.send("one");
+            conn.send("two");
+            conn.stop(4001, "login expired");
+            assertTrue(conn.isClosing(), "the connection is closing");
+            assertThrows("WEBSOCKET-CLOSING-ERROR", \conn.send(), "after the stop");
+            assertEq(("one", "two"), untilClosed(queue), "the messages sent before arrive first");
+            checkClose(4001, "login expired", h, wsc, "code and reason");
+        });
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop(WSCC_PolicyViolation);
+            assertEq((), untilClosed(queue));
+            checkClose(WSCC_PolicyViolation, "", h, wsc, "without a reason");
+        });
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop();
+            assertEq((), untilClosed(queue));
+            checkClose(WSCC_GoingAway, "", h, wsc, "stop() is unchanged");
+        });
+    }
+
+    firstCallTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop(4001, "first");
+            conn.stop(4002, "second");
+            conn.stop();
+            untilClosed(queue);
+            checkClose(4001, "first", h, wsc, "a code first");
+        });
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop();
+            conn.stop(4002, "second");
+            untilClosed(queue);
+            checkClose(WSCC_GoingAway, "", h, wsc, "stop() first");
+        });
+    }
+
+    #! The transport is not ready while registered() runs: the close is recorded, and sent later with the first code
+    setupTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            assertEq(("welcome",), untilClosed(queue), "the message sent before the close arrives");
+            checkClose(4003, "not now", h, wsc, "in the setup");
+        }, {
+            "on_registered": sub (CloseConnection conn) {
+                conn.send("welcome");
+                conn.stop(4003, "not now");
+                conn.stop(4004, "later");
+            },
+        });
+    }
+
+    #! forceStop() ends a connection that is closing with a code
+    forceStopTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop(4001, "first");
+            conn.forceStop();
+            assertTrue(conn.isForceStopped(), "the connection is stopped at once");
+            untilClosed(queue);
+            assertTrue(h.closed_queue.get(HangGuard).hasKey("code"), "the server's connection ends");
+        });
+    }
+
+    invalidTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            foreach int code in (InvalidCodes) {
+                assertThrows("WEBSOCKET-CLOSE-ERROR", string(code), \conn.stop(), (code, "reason"));
+            }
+            assertThrows("WEBSOCKET-CLOSE-ERROR", "124 bytes", \conn.stop(), (4001, strmul("x", 124)));
+            # 62 characters, 124 bytes
+            assertThrows("WEBSOCKET-CLOSE-ERROR", "124 bytes", \conn.stop(), (4001, strmul("ü", 62)));
+            # 70 bytes in ISO-8859-1, 140 bytes in the close frame
+            assertThrows("WEBSOCKET-CLOSE-ERROR", "140 bytes", \conn.stop(),
+                (4001, convert_encoding(strmul("ü", 70), "ISO-8859-1")));
+            assertThrows("WEBSOCKET-CLOSE-ERROR", "not valid UTF-8", \conn.stop(),
+                (4001, binary_to_string(<61ff62>, "UTF-8")));
+            assertFalse(conn.isClosing(), "the connection is not closing");
+            wsc.send("still open");
+            assertEq("ECHO:still open", queue.get(HangGuard), "the connection is still open");
+            # a refused call does not count as the first one
+            conn.stop(4005, "valid");
+            untilClosed(queue);
+            checkClose(4005, "valid", h, wsc, "after the refused calls");
+        });
+    }
+
+    reasonTest(string protocol) {
+        assertEq(123, MaxReason.size(), "the test's reason has the maximum size");
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop(4999, MaxReason);
+            untilClosed(queue);
+            checkClose(4999, MaxReason, h, wsc, "the longest reason");
+        });
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            # 100 bytes in ISO-8859-1 and 101 in UTF-8
+            string reason = convert_encoding("ü" + strmul("x", 99), "ISO-8859-1");
+            assertEq(100, reason.size(), "the reason in ISO-8859-1");
+            conn.stop(3000, reason);
+            untilClosed(queue);
+            checkClose(3000, "ü" + strmul("x", 99), h, wsc, "a reason in another encoding");
+        });
+    }
+
+    stopOneTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            string id = h.getConnectionIds()[0];
+            assertThrows("WEBSOCKET-CONNECTION-ERROR", \h.stopOne(), ("no-such-id", 4001, "reason"));
+            assertThrows("WEBSOCKET-CLOSE-ERROR", \h.stopOne(), (id, 1005, "reason"));
+            assertThrows("WEBSOCKET-CLOSE-ERROR", \h.stopOne(), (id, 4001, strmul("x", 124)));
+            assertFalse(conn.isClosing(), "the connection is not closing");
+            h.stopOne(id, WSCC_PolicyViolation, "access rights changed");
+            untilClosed(queue);
+            checkClose(WSCC_PolicyViolation, "access rights changed", h, wsc, "stopOne()");
+        });
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            h.stopOne(h.getConnectionIds()[0]);
+            untilClosed(queue);
+            checkClose(WSCC_GoingAway, "", h, wsc, "stopOne() without a code is unchanged");
+        });
+    }
+
+    observerTest(string protocol) {
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            conn.stop(4006, "new variant");
+            untilClosed(queue);
+            checkClose(4006, "new variant", h, wsc, "the variant with a code");
+            assertEq(0, cast<StopObserver>(conn).stops, "the override of the other variant is not called");
+        }, {"observer": True});
+        withConnection(protocol, sub (CloseHandler h, CloseConnection conn, WebSocketClient wsc, Queue queue) {
+            h.stopOne(h.getConnectionIds()[0]);
+            untilClosed(queue);
+            checkClose(WSCC_GoingAway, "", h, wsc, "the overridden variant");
+            assertEq(1, cast<StopObserver>(conn).stops, "the override is called");
+        }, {"observer": True});
+    }
+
+    #! Starts a TLS server with HTTP/1.1, HTTP/2 and HTTP/3 and the handler; returns its port
+    private int startServer(HttpServer server, WebSocketHandler handler) {
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    #! Connects a client over the given protocol; its messages, and NOTHING when it closes, are pushed to the queue
+    private WebSocketClient connect(string protocol, int port, Queue queue) {
+        hash<auto> opts = {"url": "wss://127.0.0.1:" + port, "ssl_verify_cert": False, "logger": logger};
+        if (protocol == "h3") {
+            opts.http3_mode = "required";
+        } else {
+            opts.http_version = protocol == "h1" ? "1.1" : "2.0";
+        }
+        WebSocketClient wsc(sub (*data msg) {
+            queue.push(msg);
+        }, opts);
+        wsc.connect();
+        assertEq(protocol == "h2", wsc.isHttp2(), "HTTP/2 negotiation");
+        assertEq(protocol == "h3", wsc.isHttp3(), "HTTP/3 negotiation");
+        return wsc;
+    }
+
+    #! Returns the messages that the client received before the connection closed
+    private static list<auto> untilClosed(Queue queue) {
+        list<auto> rv = ();
+        while (True) {
+            auto msg = queue.get(HangGuard);
+            if (!exists msg) {
+                return rv;
+            }
+            rv += msg;
+        }
+    }
+}

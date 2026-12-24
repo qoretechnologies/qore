@@ -1,0 +1,718 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires ConnectionProvider
+
+%exec-class LoggerUrlNamesTest
+
+#! a connection with the masking of the base class
+class UrlNamesConn inherits AbstractConnection {
+    constructor(string url) : AbstractConnection({"name": "c", "url": url}, {"monitor": False}) {
+    }
+
+    string getType() {
+        return "gen";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        throw "UNSUPPORTED", "no client";
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{"cls": Class::forName("UrlNamesConn"), "schemes": {"gen": True}};
+    }
+}
+
+#! The masking of the names of URL parameters by the rule that Logger and ConnectionProvider share (qore#9628)
+public class LoggerUrlNamesTest inherits QUnit::Test {
+    public {
+        #! the text of all secrets
+        const Secret = "ZQX";
+
+        #! names that are sensitive on their own
+        const SensitiveNames = ("pwd", "password", "token", "secret", "api_key", "key", "sig", "code", "state",
+            "session", "jwt", "auth", "client_secret", "X-Amz-Signature", "sess_id", "passphrase", "bearer");
+
+        #! names that are not sensitive in any shape
+        const PlainNames = ("page", "sort", "q", "author", "limit", "items");
+
+        #! the shapes of a name; the "%s" is the name
+        const NameShapes = ("%s", "%s[]", "%s[a]", "a[%s]", "a[b][%s]", "%s[a][b]", "a.%s", "%s.a", "%s+a", "a+%s",
+            "%s%%20a", "a%%20%s", "%s%%00", "%s%%2Ba", "%s%%5Ba%%5D", "a%%5B%s%%5D", "a%%255B%s%%255D", "]%s", "%s[a");
+
+        #! the positions of a parameter in a request target; the "%s" is the name
+        const Positions = (
+            "/p?%s=ZQX", "/p?a=1&%s=ZQX&b=2", "/p#%s=ZQX", "/p?a=1#x=2&%s=ZQX", "/p;%s=ZQX", "/p;a=1;%s=ZQX/x?b=2",
+            "/p?%s&ZQX", "/p?a&%s&ZQX&b", "/p?%s#ZQX", "/p#%s&ZQX", "/p;%s;ZQX", "/p;%s?ZQX",
+            "/p?u=x?%s=ZQX", "/p?u=%s=ZQX", "/p?u=/cb/%s=ZQX", "/p?u=/cb?%s&ZQX",
+            "/p?u=x%%3F%s%%3DZQX", "/p?u=x%%26%s%%3DZQX&b=1", "/p?u=x%%2526%s%%253DZQX", "/p?u=x%%26%s&ZQX",
+            "/p?u=x%%26%s%%26ZQX", "/p?x%%26%s%%3DZQX", "/p?x%%26%s&ZQX", "/p#u=x%%3F%s%%3DZQX", "/p;u=x%%3B%s%%3DZQX",
+            "/%s=ZQX?u=http://h/a", "/cb%%3F%s%%3DZQX?u=http://h/", "/a;v=1/%s=ZQX", "/a;v=1/cb%%3F%s%%3DZQX/b",
+            "/a;%s/ZQX", "/p?x%%26%s%%3DZQX=1",
+            "/cb%%3F%s%%3DZQX", "/cb%%3F%s?ZQX", "/a/%s=ZQX", "/a/%s%%3DZQX/b?c=1",
+        );
+
+        #! request targets with their masked form
+        const Rows = {
+            # brackets, dots, "+" and spaces
+            "/p?session[token]=ZQX&page=2": "/p?session[token]=<masked>&page=2",
+            "/p?pwd[a]=ZQX&page=2": "/p?pwd[a]=<masked>&page=2",
+            "/p?key[]=ZQX&key[]=ZQX&page=2": "/p?key[]=<masked>&key[]=<masked>&page=2",
+            "/p?sess[id]=ZQX": "/p?sess[id]=<masked>",
+            "/p?auth.a=ZQX;page=2": "/p?auth.a=<masked>;page=2",
+            "/p?pwd+a=ZQX": "/p?pwd+a=<masked>",
+            "/p?pwd%5Ba%5D=ZQX&page=2": "/p?pwd%5Ba%5D=<masked>&page=2",
+            "/p?pass%2577ord=ZQX&page=2": "/p?pass%2577ord=<masked>&page=2",
+            # a name without a value: the text after it can be its value
+            "/p?pwd&ZQX&b=2#c": "/p?pwd&<masked>",
+            "/p?pwd&ZQX": "/p?pwd&<masked>",
+            "/p?a=pwd=ZQX&b=2": "/p?a=<masked>&b=2",
+            "/p?a=1&pwd": "/p?a=1&pwd",
+            "/p?a=1&pwd&": "/p?a=1&pwd&",
+            "/p?pass%77ord&ZQX": "/p?pass%77ord&<masked>",
+            "/p?x%26state&ZQX": "/p?x%26state&<masked>",
+            "/p?x%26pwd%3DZQX&page=2": "/p?<masked>&<masked>",
+            "/p;pwd;ZQX/x?ZQX": "/p;pwd;<masked>?<masked>",
+            # nested names and user information
+            "/p?next=http%3A%2F%2Fh%2F%3Ftoken%3DZQX&page=2": "/p?next=<masked>&page=2",
+            # the parameters after a value that is masked, each by its own name
+            "/p?path=/guide/token&lang=en&v=3": "/p?path=<masked>&lang=en&v=3",
+            "/p?name=a.b.c&dir=/home/x/keys&show=1": "/p?name=a.b.c&dir=<masked>&show=1",
+            "/p?q=how+to/reset/password&page=2": "/p?q=<masked>&page=2",
+            "/p?url=https%3A%2F%2Fexample.com%2Fkey&x=2": "/p?url=<masked>&x=2",
+            "/p?mail=a:joe@example.com&x=1;y=2#z=3": "/p?mail=<masked>&x=1;y=2#z=3",
+            "/p?path=/guide/token&pwd=ZQX&v=3": "/p?path=<masked>&pwd=<masked>&v=3",
+            "/p?path=/guide/token&u=/a/pwd=ZQX&v=3": "/p?path=<masked>&u=<masked>&v=3",
+            # an unencoded URL as a parameter
+            "/p?http://h/cb?code=ZQX&v=3": "/p?http://h/cb?code=<masked>&v=3",
+            "/p?http://h/cb?a=1&code=ZQX&v=3": "/p?http://h/cb?a=1&code=<masked>&v=3",
+            "/p?http://h/cb?code&ZQX": "/p?http://h/cb?code&<masked>",
+            "/p?http://h/cb?code?ZQX=1&v=3": "/p?<masked>=<masked>&<masked>",
+            "/p?http://h/cb?code?ZQX&v=3": "/p?<masked>&<masked>",
+            "/p?http://h%20/cb?code=ZQX&v=3": "/p?http://h%20/cb?code=<masked>&v=3",
+            # those without a "=" can belong to the value
+            "/p?path=/guide/token&ZQX&v=3&w": "/p?path=<masked>&<masked>&v=3&w",
+            "/p?path=/guide/token&ZQX&&ZQX;ZQX#ZQX": "/p?path=<masked>&<masked>&&<masked>;<masked>#<masked>",
+            "/p?u=x%26pwd&ZQX&v=3": "/p?u=<masked>&<masked>&v=3",
+            # an unencoded URL or query in the value can go on with any of them
+            "/p?u=http://h/token&a=ZQX&v=3": "/p?u=<masked>&<masked>",
+            "/p?u=/cb?pwd&a=ZQX&v=3": "/p?u=<masked>&<masked>",
+            "/p?u=%zz/token&v=3": "/p?u=<masked>&v=3",
+            "/p?next=/cb?token=ZQX&page=2": "/p?next=<masked>&<masked>",
+            "/p?next=https://u:ZQX@h/": "/p?next=<masked>",
+            "/p?next=https%3A%2F%2Fu%3AZQX%40h%2F": "/p?next=<masked>",
+            "/p?u:ZQX@h": "/p?<masked>",
+            "/p?a=%25252525252577": "/p?a=<masked>",
+            # path segments
+            "/a/cb%3Ftoken%3DZQX?page=2": "/a/<masked>",
+            "/a/token=ZQX/b": "/a/<masked>",
+            "https://h:80/a/cb%3Ftoken%3DZQX": "https://h:80/a/<masked>",
+            "token=ZQX": "<masked>",
+            # a URL in the query or in a path parameter gives the target no scheme
+            "/token=ZQX?next=http://h/a": "/<masked>",
+            "/cb%3Ftoken%3DZQX?next=http://h/": "/<masked>",
+            "/a/token=ZQX#http://h/": "/a/<masked>",
+            "/a/token=ZQX;u=http://h/": "/a/<masked>",
+            "/http://h/token=ZQX": "/http://h/<masked>",
+            "a/token=ZQX?next=http://h/a": "a/<masked>",
+            "token=ZQX?next=http://h/a": "<masked>",
+            "http://token=h/a/token=ZQX?next=http://h/a": "http://token=h/a/<masked>",
+            # the segments after a path parameter
+            "/a;v=1/token=ZQX": "/a;v=1/<masked>",
+            "/a;v=1/b/token=ZQX/c?d=1": "/a;v=1/b/<masked>?<masked>",
+            "/a;v=1/cb%3Ftoken%3DZQX": "/a;v=1/<masked>",
+            "/a;v=1/b;w=2/cb%3Fpwd;ZQX": "/a;v=1/b;w=2/<masked>",
+            "/a;v=1/cb%3Fpwd?ZQX": "/a;v=1/<masked>?<masked>",
+            "/a;pwd/ZQX": "/a;pwd/<masked>",
+            "/a;pwd/;ZQX": "/a;pwd/;<masked>",
+            "/a;pwd=ZQX/b;v=1": "/a;pwd=<masked>/b;v=1",
+            # a name that holds a value
+            "/a?x%26pwd%3DZQX=1&b=2": "/a?<masked>=<masked>&<masked>",
+            "/a?http%3A%2F%2Fu%3AZQX%40h=1": "/a?<masked>=<masked>",
+            "/a;x%26pwd%3DZQX=1/b": "/a;<masked>=<masked>/<masked>",
+        };
+
+        #! request targets that are not masked
+        const Shown = (
+            "", "/", "/p", "/p?", "/p?&", "/p?=", "/p?a", "/p?a&b&c=1", "/p?items[0][sku]=a&items[1][sku]=b",
+            "/p?q=password&page=2", "/p?q=reset%20password&page=2", "/p?filter%5Bname%5D=x&page=2", "/p?a.b.c=1",
+            "/users/a%40b/tokens?page=2", "/reset/password", "/reset/password?page=2", "/p?next=%2Fhome%3Fpage%3D2",
+            "/p?next=https%3A%2F%2Fh%3A80%2Fx", "/p?b64=YWJj==&page=2", "https://h:80/users/a%40b.c?page=2",
+            "https://h:80/users/a@b.c", "/p?at=10:30&page=2", "/p?email=a@b.c", "/p?a=ä&b=%C3%A4", "/p;v=1.2/x;w=2?a=1",
+            "/p?code=&page=2",
+            "/a;v=1/users/a%40b/tokens?page=2", "/a;v=1/reset/password", "/a;v=1/b;w=2/c", "/a?x%26y=1&b=2",
+            "/users/1?next=http://h/a", "http://h/a;v=1/b?next=http://h/",
+            "/p?http://h/cb?status_code=1&v=3", "/p?http://h/code/cb?a=1", "/p?a?b=1",
+        );
+    }
+
+    constructor() : Test("LoggerUrlNamesTest", "1.0") {
+        addTestCase("parameters that hold request headers", \headerNamesTest());
+        addTestCase("names of parameters", \nameTest());
+        addTestCase("masked targets", \rowTest());
+        addTestCase("shown targets", \shownTest());
+        addTestCase("masks what the safe URL masks", \parityTest());
+        addTestCase("masking modes and added names", \modeTest());
+        addTestCase("repeated names", \repeatedTest());
+        addTestCase("values in names", \valueInNameTest());
+        addTestCase("text before ://", \schemeTest());
+        addTestCase("words of the rules", \ruleWordTest());
+        addTestCase("parts of names", \partTest());
+        addTestCase("cancelled threads", \cancelTest());
+        addTestCase("known names", \knownTest());
+        addTestCase("known names in threads", \knownThreadsTest());
+        addTestCase("known names and restricted code", \knownRestrictedTest());
+        addTestCase("encodings", \encodingTest());
+        addTestCase("the checker", \checkerTest());
+        addTestCase("limits", \limitTest());
+        addTestCase("sandboxed callers", \sandboxTest());
+        set_return_value(main());
+    }
+
+    nameTest() {
+        foreach string name in (("session[token]", "db[password]", "auth.secret", "pwd[a]", "a[pwd]", "pwd.a", "pwd+a",
+            "pwd a", "pwd\0a", "sess[id]", "sess[]id", "sess[id", "api.key", "a[b][c][key]")) {
+            assertTrue(log_is_sensitive_query_param(name), name);
+            assertTrue(http_is_sensitive_query_param(name), name);
+        }
+        foreach string name in (("", ".", "[]", "+", "page[a]", "items[0][sku]", "a.b.c", "conn[ection][str]", "a b",
+            "a\0b", "keyboard.layout", "page.size")) {
+            assertFalse(log_is_sensitive_query_param(name), name);
+            assertFalse(http_is_sensitive_query_param(name), name);
+        }
+        # the added names apply to the parts too
+        assertFalse(log_is_sensitive_query_param("tenant[ref]"));
+        assertTrue(log_is_sensitive_query_param("tenant[ref]", "tenant-ref"));
+        assertTrue(log_is_sensitive_query_param("a[tenant]", "Tenant"));
+        # a "+" in a name is a space too
+        foreach string name in (("acme bank", "acme+bank")) {
+            assertTrue(log_is_sensitive_query_param(name, "acme bank"), name);
+            assertFalse(log_is_sensitive_query_param(name), name);
+        }
+        # names with bytes that are not valid text, before, in and after the parts
+        foreach string sep in (("[", "]", ".", "+", " ", "\0")) {
+            foreach hash<auto> i in ((
+                {"name": binary("pwd" + sep) + <e9>, "sensitive": True},
+                {"name": <e9> + binary(sep + "pwd"), "sensitive": True},
+                {"name": binary("a" + sep) + <e9> + binary(sep + "pwd"), "sensitive": True},
+                {"name": binary("page") + <e9> + binary(sep + "a"), "sensitive": False},
+                {"name": <e9> + binary(sep), "sensitive": False},
+            )) {
+                string name = binary_to_string(i.name, "UTF-8");
+                string desc = i.name.toHex();
+                assertFalse(name.isEncodingValid(), desc);
+                assertEq(i.sensitive, log_is_sensitive_query_param(name), desc);
+                assertEq(i.sensitive, http_is_sensitive_query_param(name), desc);
+                LogUrlNameChecker c();
+                assertEq(i.sensitive, c.isSensitiveName(name), desc);
+                # the kept result
+                assertEq(i.sensitive, c.isSensitiveName(name), desc);
+            }
+        }
+        # the arguments of a request
+        assertEq({"pwd[a]": "<masked>", "page[a]": "1"}, log_mask_query_args({"pwd[a]": Secret, "page[a]": "1"}));
+    }
+
+    rowTest() {
+        foreach hash<auto> i in (Rows.pairIterator()) {
+            assertEq(i.value, log_mask_url_query_values(i.key), i.key);
+            assertEq(i.value, mask_sensitive_url_query_values(i.key), i.key + " HttpServerUtil");
+            assertEq(i.value, (new LogQueryMask()).maskTarget(i.key), i.key + " LogQueryMask");
+            # a masked target is not changed when it is masked again, except that a rest can be masked
+            assertFalse(log_mask_url_query_values(i.value).find(Secret) >= 0, i.key + " again");
+        }
+    }
+
+    shownTest() {
+        foreach string target in (Shown) {
+            assertEq(target, log_mask_url_query_values(target), target);
+        }
+    }
+
+    parityTest() {
+        int masked = 0;
+        list<string> leaks = ();
+        list<string> plain_changed = ();
+        foreach string shape in (NameShapes) {
+            foreach string pos in (Positions) {
+                foreach string name in (SensitiveNames) {
+                    string target = sprintf(pos, sprintf(shape, name));
+                    string safe = (new UrlNamesConn("gen://h" + target)).getSafeUrl();
+                    if (safe.find(Secret) >= 0) {
+                        continue;
+                    }
+                    ++masked;
+                    foreach string t in ((target, "gen://h" + target)) {
+                        string log = log_mask_url_query_values(t);
+                        if (log.find(Secret) >= 0) {
+                            push leaks, t + " -> " + log;
+                        }
+                    }
+                }
+                foreach string name in (PlainNames) {
+                    string target = sprintf(pos, sprintf(shape, name));
+                    if (log_mask_url_query_values(target) != target) {
+                        push plain_changed, target + " -> " + log_mask_url_query_values(target);
+                    }
+                }
+            }
+        }
+        # the safe URL masks nearly all of them, so that the comparison means something
+        int total = NameShapes.size() * Positions.size() * SensitiveNames.size();
+        assertGt(total * 9 / 10, masked, "targets that the safe URL masks");
+        assertEq((), leaks[0..9], sprintf("%d leaks", leaks.size()));
+        assertEq((), plain_changed[0..9], sprintf("%d targets with plain names changed", plain_changed.size()));
+    }
+
+    #! Each value is checked, also if its name was found to be shown before
+    repeatedTest() {
+        foreach hash<auto> i in ({
+            "/p?a[]=1&a[]=2&a[]=3": "/p?a[]=1&a[]=2&a[]=3",
+            "/p?a[]=1&a[]=%3Fpwd%3DZQX&a[]=2": "/p?a[]=1&a[]=<masked>&a[]=2",
+            "/p?a[]=1&a[]=u:ZQX@h&a[]=2": "/p?a[]=1&a[]=<masked>&a[]=2",
+            "/p?a[]=1&a[]=x=y;pwd=ZQX": "/p?a[]=1&a[]=x=y;pwd=<masked>",
+            "/p?a[]=1&a[]=pwd=ZQX": "/p?a[]=1&a[]=<masked>",
+            "/p?a[]=1&a[]=/cb/pwd&ZQX": "/p?a[]=1&a[]=<masked>&<masked>",
+            "/p?a[]=1&a[]=/cb?pwd&ZQX=1": "/p?a[]=1&a[]=<masked>&<masked>",
+            "/p?a[]=1&a[]&a[]=2": "/p?a[]=1&a[]&a[]=2",
+            "/p?a[]=1&pwd[]=ZQX&a[]=2&pwd[]=ZQX": "/p?a[]=1&pwd[]=<masked>&a[]=2&pwd[]=<masked>",
+            "/p?pwd[]=ZQX&pwd[]=ZQX": "/p?pwd[]=<masked>&pwd[]=<masked>",
+            "/p?a%5B%5D=1&a%5B%5D=%3Fpwd%3DZQX": "/p?a%5B%5D=1&a%5B%5D=<masked>",
+            "/p;a.b=1;a.b=u:ZQX@h;c=1/x?a.b=1": "/p;a.b=1;a.b=<masked>;<masked>?<masked>",
+        }.pairIterator()) {
+            assertEq(i.value, log_mask_url_query_values(i.key), i.key);
+        }
+    }
+
+    #! The results for the names are kept for later targets: they do not depend on the targets before, on added names or
+    #! on the number of names
+    knownTest() {
+        # an added name is masked only where it is added
+        string path = "/p?kn_ref=ZQX&kn[ref]=ZQX&page=2";
+        string shown = path;
+        string masked = "/p?kn_ref=<masked>&kn[ref]=<masked>&page=2";
+        for (int i = 0; i < 2; ++i) {
+            assertEq(shown, log_mask_url_query_values(path), "not added");
+            assertEq(masked, log_mask_url_query_values(path, LogQueryMasking::NameMasked, "kn_ref"), "added");
+            assertEq(False, log_is_sensitive_query_param("kn_ref"));
+            assertEq(True, log_is_sensitive_query_param("kn_ref", "kn_ref"));
+            assertEq(True, log_is_sensitive_query_param("kn_token", "kn_ref"));
+            assertEq(True, log_is_sensitive_query_param("kn_token"));
+        }
+        # names in different encodings, and names that cannot be kept
+        foreach string name in (("kn_é", convert_encoding("kn_é", "ISO-8859-1"), "kn" + chr(0) + "x",
+                force_encoding(binary_to_string(<6b6eff>), "UTF-8"), strmul("kn_", 50))) {
+            for (int i = 0; i < 2; ++i) {
+                assertEq(False, log_is_sensitive_query_param(name), name.size().toString());
+                assertEq(True, log_is_sensitive_query_param(name + "_token"), name.size().toString());
+            }
+        }
+        # more names than are kept
+        int wrong = 0;
+        for (int i = 0; i < 2; ++i) {
+            for (int n = 0; n < 1500; ++n) {
+                if (log_is_sensitive_query_param("kn" + n) || !log_is_sensitive_query_param("kn" + n + "_pwd")) {
+                    ++wrong;
+                }
+            }
+        }
+        assertEq(0, wrong, "many names");
+    }
+
+    #! Threads use and drop the kept results at the same time
+    knownThreadsTest() {
+        Counter done();
+        Queue errors();
+        code check = sub (int t) {
+            on_exit done.dec();
+            try {
+                for (int n = 0; n < 1000; ++n) {
+                    string name = "kt" + ((n * (t + 1)) % 700);
+                    string log = log_mask_url_query_values("/p?" + name + "[x]=1&" + name + "[pwd]=ZQX");
+                    if (log != "/p?" + name + "[x]=1&" + name + "[pwd]=<masked>") {
+                        errors.push(log);
+                        return;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err + ": " + ex.desc);
+            }
+        };
+        for (int t = 0; t < 6; ++t) {
+            done.inc();
+            on_error done.dec();
+            background check(t);
+        }
+        done.waitForZero();
+        assertEq(0, errors.size(), errors.empty() ? "no errors" : errors.get());
+    }
+
+    #! Restricted code gets the same results, but does not use or change those kept for other code
+    knownRestrictedTest() {
+        string code = "string sub mask(string path) { return log_mask_url_query_values(path); }
+            bool sub check(string name) { return log_is_sensitive_query_param(name); }";
+        hash<string, Program> programs;
+        # a sandbox
+        programs."sandbox" = new Program(PO_NEW_STYLE);
+        programs."sandbox".loadModule("Logger");
+        programs."sandbox".setSandboxManager(new SandboxManager());
+        # no external information
+        programs."info" = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        programs."info".loadModule("Logger");
+        foreach hash<auto> i in (programs.pairIterator()) {
+            i.value.parse(code, "restricted");
+            string name = "kr_" + i.key;
+            assertEq("/p?" + name + "[a]=1&" + name + "[pwd]=<masked>",
+                i.value.callFunction("mask", "/p?" + name + "[a]=1&" + name + "[pwd]=ZQX"), i.key);
+            assertEq(False, i.value.callFunction("check", name), i.key);
+            assertEq(True, i.value.callFunction("check", name + "_pwd"), i.key);
+%ifdef QoreDebug
+            assertEq((False, False, False), map log_dbg_is_known_name($1), (name, name + "[a]", name + "_pwd"),
+                i.key + ": not kept");
+%endif
+            # each name is checked at once: all kept names are dropped when there are too many, also by the next one
+            foreach hash<auto> n in ({"name": name, "masked": False}, {"name": name + "_pwd", "masked": True}) {
+                assertEq(n.masked, log_is_sensitive_query_param(n.name), i.key);
+%ifdef QoreDebug
+                assertEq(True, log_dbg_is_known_name(n.name), i.key + ": kept");
+%endif
+            }
+            assertEq(False, i.value.callFunction("check", name), i.key);
+            assertEq(True, i.value.callFunction("check", name + "_pwd"), i.key);
+        }
+    }
+
+    #! a name that holds a value itself is masked, whatever the value of the parameter is
+    valueInNameTest() {
+        # target: (masked by name, all masked)
+        foreach hash<auto> i in ({
+            "/p?x%26pwd%3DZQX=": ("/p?<masked>=", "/p?<masked>="),
+            "/p?pwd%3DZQX=": ("/p?<masked>=", "/p?<masked>="),
+            "/p?http%3A%2F%2Fu%3AZQX%40h=": ("/p?<masked>=", "/p?<masked>="),
+            "/p?http://h/cb?code?ZQX=": ("/p?<masked>=", "/p?<masked>="),
+            "/p?u:ZQX@h=": ("/p?<masked>=", "/p?<masked>="),
+            "/p;x%26pwd%3DZQX=": ("/p;<masked>=", "/p;<masked>="),
+            "/p;u:ZQX@h=": ("/p;<masked>=", "/p;<masked>="),
+            "/p?a=1&x%26pwd%3DZQX=&b=2": ("/p?a=1&<masked>=&<masked>", "/p?a=<masked>&<masked>=&<masked>"),
+            "/p?u:ZQX@h=1": ("/p?<masked>=<masked>", "/p?<masked>=<masked>"),
+            "/p?http://u:ZQX@h/cb?a=1&b=2": ("/p?<masked>=<masked>&<masked>", "/p?<masked>=<masked>&<masked>"),
+            "/p;u:ZQX@h=1": ("/p;<masked>=<masked>", "/p;<masked>=<masked>"),
+            "/p#u:ZQX@h=1": ("/p#<masked>=<masked>", "/p#<masked>=<masked>"),
+            # an empty value of a name that holds none
+            "/p?pwd=&b=2": ("/p?pwd=&b=2", "/p?pwd=&b=<masked>"),
+            "/p?a%20b=1&pwd=": ("/p?a%20b=1&pwd=", "/p?a%20b=<masked>&pwd="),
+            "/p?a%20b=&b=2": ("/p?a%20b=&b=2", "/p?a%20b=&b=<masked>"),
+            "/p?u:v=&b=2": ("/p?u:v=&b=2", "/p?u:v=&b=<masked>"),
+        }.pairIterator()) {
+            assertEq(i.value[0], log_mask_url_query_values(i.key), i.key);
+            assertEq(i.value[1], log_mask_url_query_values(i.key, LogQueryMasking::MaskAll), i.key);
+        }
+    }
+
+    schemeTest() {
+        foreach hash<auto> i in ({
+            "pwd=ZQX://h/a": "<masked>",
+            "pwd=ZQX://h/a?b=1": "<masked>",
+            "a&pwd=ZQX://h/a": "<masked>",
+            "1pwd=ZQX://h/a": "<masked>",
+            # a scheme starts with a letter
+            "1a://pwd=ZQX/b": "1a://<masked>",
+            # schemes; the host after one is not a parameter
+            "s3://pwd=1/b": "s3://pwd=1/b",
+            "a+b-c.d1://pwd=1/b": "a+b-c.d1://pwd=1/b",
+            "http://h/a?b=1": "http://h/a?b=1",
+            "a+b-c.d1://h/a?b=1&pwd=ZQX": "a+b-c.d1://h/a?b=1&pwd=<masked>",
+        }.pairIterator()) {
+            string rv = log_mask_url_query_values(i.key);
+            assertEq(i.value, rv, i.key);
+            assertFalse(log_mask_url_query_values(i.key, LogQueryMasking::MaskAll).find(Secret) >= 0, i.key);
+        }
+    }
+
+    #! each word of the rules is found in a target, in any case and once or more often encoded
+    ruleWordTest() {
+        list<string> words = LogSensitiveQueryParamNames + (
+            "pass", "pw", "otp", "totp", "hotp", "hmac", "pin", "cred", "creds", "dsn", "sid", "passphrase",
+            "passcode", "credential", "cookie", "authorization", "bearer", "assertion", "verifier", "sensitive",
+            "saml", "mnemonic", "private_key", "sess_id", "wallet_seed", "seed_phrase", "conn_str",
+            "connectionString", "database_url", "jdbc_uri", "client_keys", "db_pw", "user_code", "headers",
+            "request_headers", "mytoken", "sess[id]", "conn.str", "db+url", "user.pw", "otp[seed]", "pass.word",
+        );
+        foreach string word in (words) {
+            foreach string name in ((word, word.upr(), "x[" + word + "]")) {
+                # the words of the rule for camel case are not found in capitals after another word
+                if (!log_is_sensitive_query_param(name)) {
+                    assertNeq(word, name);
+                    continue;
+                }
+                assertEq("/p?a=1&" + name + "=<masked>", log_mask_url_query_values("/p?a=1&" + name + "=ZQX"), name);
+            }
+            string encoded = "";
+            for (int i = 0; i < word.size(); ++i) {
+                encoded += sprintf("%%%02x", ord(word, i));
+            }
+            for (int i = 0; i < LogUrlNameChecker::MaximumDecodings; ++i) {
+                string target = "/p?" + encoded + "=ZQX";
+                assertFalse(log_mask_url_query_values(target).find(Secret) >= 0, target);
+                encoded = replace(encoded, "%", "%25");
+            }
+        }
+        # not in the search for the words: characters that lower case makes ASCII, and names of many parts
+        foreach string name in (("\xe2\x84\xaaey", "s\xc4\xb0g", strmul("a.", 40) + "b")) {
+            assertEq(log_is_sensitive_query_param(name),
+                log_mask_url_query_values("/p?" + name + "=ZQX").find(Secret) < 0, name);
+        }
+        assertEq("api_key <masked>", log_mask_data("api_key ZQX"));
+        assertEq("api_key=<masked>", log_mask_data("api_key=ZQX").substr(0, 16));
+        assertFalse(log_mask_data("\"api_key\": \"ZQX\"").find(Secret) >= 0);
+    }
+
+    #! a name with parts is sensitive exactly if one of its parts, or two adjacent ones joined, are
+    partTest() {
+        list<string> parts = (
+            "a", "0", "p1", "user", "api", "client", "id", "sess", "seed", "conn", "db", "pass", "word", "wd",
+            "phrase", "code", "codeValue", "Code", "key", "keys", "keyName", "public", "token", "tokens", "max",
+            "str", "url", "uri", "urls", "pw", "signed", "headers", "value", "sig", "nature", "-key", "_code",
+            "1code", "otp", "Id",
+        );
+        LogUrlNameChecker single();
+        hash<string, bool> known = map {$1: single.isSensitiveSingleName($1)}, parts;
+        list<string> separators = ("[", ".", "+", " ", "][", "\0");
+        list<string> errors = ();
+        foreach string a in (parts) {
+            foreach string b in (parts) {
+                bool expected = known{a} || known{b} || single.isSensitiveSingleName(a + "_" + b);
+                string name = a + separators[($#) % separators.size()] + b;
+                if ((new LogUrlNameChecker()).isSensitiveName(name) != expected) {
+                    errors += sprintf("%y: expected %y", name, expected);
+                }
+            }
+        }
+        assertEq((), errors);
+        # a part with neither letters nor digits is no word between two others
+        foreach string name in (("user.-.codeValue", "conn[_][str]", "user.pwXyz", "wallet.seed")) {
+            assertTrue(log_is_sensitive_query_param(name), name);
+            # without the check of the whole name that the function makes first
+            assertTrue((new LogUrlNameChecker()).isSensitiveName(name), name);
+        }
+        foreach string name in (("user.0.codeValue", "conn[1][str]", "items[0][sku]")) {
+            assertFalse(log_is_sensitive_query_param(name), name);
+            assertFalse((new LogUrlNameChecker()).isSensitiveName(name), name);
+        }
+        # added names are compared with the name, its parts and two of them joined
+        foreach string name in (("ten.ant", "x[tenant]", "tenant[0]", "ten[ant]", "5.x", "x.5", "p.5")) {
+            assertEq(name != "p.5", log_is_sensitive_query_param(name, ("tenant", "ten_ant", "5_x", "x_5")), name);
+            assertFalse(log_is_sensitive_query_param(name), name);
+        }
+        assertTrue(log_is_sensitive_query_param("x[5]", "5"));
+        assertTrue(log_is_sensitive_query_param("a+b", "a b"));
+    }
+
+    #! the end of a thread is raised again, and is not kept as the result for a name
+    cancelTest() {
+        string name = "unusedpagename";
+        foreach hash<auto> i in ({
+            "single name": bool sub () { return log_is_sensitive_query_param(name); },
+            "parts": bool sub () { return log_is_sensitive_query_param("a[" + name + "]"); },
+            "target": string sub () { return log_mask_url_query_values("/p?token[" + name + "b]=1"); },
+        }.pairIterator()) {
+            Queue results();
+            Counter ready(1);
+            Queue never();
+            code check = i.value;
+            int tid = background sub () {
+                on_exit clear_thread_cancel();
+                try {
+                    ready.dec();
+                    never.get();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the request is pending until it is cleared
+                }
+                try {
+                    results.push(sprintf("%y", check()));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            }();
+            ready.waitForZero();
+            cancel_thread(tid, "test");
+            assertEq("THREAD-CANCELLED", results.get(), i.key);
+        }
+        assertFalse(log_is_sensitive_query_param(name));
+        assertFalse(log_is_sensitive_query_param("a[" + name + "]"));
+    }
+
+    modeTest() {
+        assertEq("/p?pwd[a]=ZQX&u=%3Fpwd%3DZQX", log_mask_url_query_values("/p?pwd[a]=ZQX&u=%3Fpwd%3DZQX",
+            LogQueryMasking::Full));
+        assertEq("/p?a=<masked>&<masked>&c=#<masked>", log_mask_url_query_values("/p?a=1&b&c=#d",
+            LogQueryMasking::MaskAll));
+        assertEq("/p;<masked>;a=<masked>/x?<masked>", log_mask_url_query_values("/p;v;a=1/x?b",
+            LogQueryMasking::MaskAll));
+        assertEq("/<masked>", log_mask_url_query_values("/cb%3Fpwd%3DZQX?a=1", LogQueryMasking::MaskAll));
+        # what the default mode hides of a name, "mask-all" hides too
+        foreach hash<auto> i in ({
+            "/p?x%26pwd%3DZQX=1": "/p?<masked>=<masked>",
+            "/p?a=1&x%253Dpwd%253DZQX=1": "/p?a=<masked>&<masked>=<masked>",
+            "/p?http%3A%2F%2Fh%2F%3Fcode%3DZQX=1": "/p?<masked>=<masked>",
+            "/p;x%26pwd%3DZQX=1": "/p;<masked>=<masked>",
+            "/p;x%26pwd%3DZQX=1?a=1": "/p;<masked>=<masked>?<masked>",
+            "/p#x%26pwd%3DZQX=1": "/p#<masked>=<masked>",
+            "/p?x%26pwd%3DZQX=": "/p?<masked>=",
+            "/p?x%26pwd%3Da=1&ZQX=2": "/p?<masked>=<masked>&<masked>",
+            "/p?u=/cb?token=a&ZQX=1": "/p?u=<masked>&<masked>",
+            "/p?token&ZQX=1": "/p?<masked>&<masked>",
+            "/p?page%3D1=1&b=2": "/p?page%3D1=<masked>&b=<masked>",
+        }.pairIterator()) {
+            assertEq(i.value, log_mask_url_query_values(i.key, LogQueryMasking::MaskAll), i.key);
+        }
+        foreach string target in (("/p?tenant[a]=ZQX", "/p?tenant&ZQX", "/p?u=%26tenant%3DZQX", "/cb%3Ftenant%3DZQX")) {
+            assertEq(target, log_mask_url_query_values(target), target);
+            assertFalse(log_mask_url_query_values(target, LogQueryMasking::NameMasked, "tenant").find(Secret) >= 0,
+                target);
+            assertFalse((new LogQueryMask(LogQueryMasking::NameMasked, "tenant")).maskTarget(target).find(Secret) >= 0,
+                target);
+        }
+    }
+
+    encodingTest() {
+        foreach string enc in (("UTF-8", "ISO-8859-1")) {
+            string target = convert_encoding("/ä?ö[pwd]=ZQX&ü=é&next=ß/cb?token=ZQX", enc);
+            string rv = log_mask_url_query_values(target);
+            assertEq(convert_encoding("/ä?ö[pwd]=<masked>&ü=é&next=<masked>", enc), rv, enc);
+            assertEq(enc, rv.encoding(), enc);
+        }
+        # bytes that are not valid text
+        foreach binary b in ((binary("/p?") + <ff> + binary("[pwd]=ZQX"), binary("/p?pwd[") + <ff> + binary("]=ZQX"),
+            binary("/p?pwd&") + <ff> + binary("ZQX"), binary("/p?u=") + <ff> + binary("?pwd=ZQX"),
+            binary("/p?page") + <ff> + binary("[a]=1&pwd=ZQX"), binary("/p?a.") + <ff> + binary(".pwd=ZQX"))) {
+            string rv = log_mask_url_query_values(binary_to_string(b, "UTF-8"));
+            assertTrue(rv.isEncodingValid());
+            assertFalse(rv.find(Secret) >= 0, rv);
+        }
+    }
+
+    checkerTest() {
+        LogUrlNameChecker c();
+        assertTrue(c.isSensitiveName("user[pwd][x]"));
+        # a result that is kept is the same
+        assertTrue(c.isSensitiveName("user[pwd][x]"));
+        assertFalse(c.isSensitiveName("user[name]"));
+        assertTrue(c.isSensitiveSingleName("pwd"));
+        assertFalse(c.isSensitiveSingleName("pwd[a]"));
+        assertTrue(c.hasSensitiveParamName("u=password=p"));
+        assertFalse(c.hasSensitiveParamName("password"));
+        assertTrue(c.hasValuelessSensitiveName("/cb?password&t"));
+        assertFalse(c.hasValuelessSensitiveName("/reset/password"));
+        assertTrue(c.hasValuelessSensitiveName("/reset/password", True));
+        assertFalse(c.hasValuelessSensitiveName("/reset/password", True, True));
+        assertTrue(c.hasValuelessSensitiveName("/cb?pwd", True, True));
+        assertFalse(c.hasValuelessSensitiveName("password", True));
+        # the kept results are the same
+        for (int i = 0; i < 2; ++i) {
+            assertTrue(c.hasEncodedSensitiveParam("a%3Fpwd%3D1"));
+            assertEq(LogEncodedItem::Name, c.checkEncodedItem("%70wd"));
+            assertEq(LogEncodedItem::Value, c.checkEncodedItem("a%3Fpwd%3D1"));
+            assertEq(LogEncodedItem::Shown, c.checkEncodedItem("a%2Fb"));
+        }
+        # the results are kept for each set of flags
+        assertFalse(c.hasEncodedSensitiveParam("%2Freset%2Fpassword"));
+        assertTrue(c.hasEncodedSensitiveParam("%2Freset%2Fpassword", True));
+        assertFalse(c.hasEncodedSensitiveParam("%2Freset%2Fpassword", True, True));
+        assertFalse(c.hasEncodedSensitiveParam("%2Freset%2Fpassword"));
+        assertEq(LogEncodedItem::Name, c.checkEncodedItem("pass%77ord"));
+        assertEq(LogEncodedItem::Name, c.checkEncodedItem("x%26state"));
+        assertEq(LogEncodedItem::Value, c.checkEncodedItem("x%26state%3D1"));
+        assertEq(LogEncodedItem::Shown, c.checkEncodedItem("a%20b"));
+        assertEq(-1, c.findSensitiveSegmentText("/a/b%20c", True));
+        assertEq(5, c.findSensitiveSegmentText("/a/cb%3Fpwd", True));
+        assertEq(-1, c.findSensitiveSegmentText("/a/cb%3Fpwd", False));
+        assertEq(8, c.findSensitiveSegmentText("/a/token=x", False));
+        # the first position with which a parameter is found, whatever comes first
+        assertEq(2, c.findSensitiveSegmentText("/a%20b/pwd=1", False));
+        assertEq(4, c.findSensitiveSegmentText("/pwd%3Dp/pwd=1", False));
+        assertEq(2, c.findSensitiveSegmentText("/a%3Dx%26pwd%3Dp/pwd=1", False));
+        assertTrue(LogUrlNameChecker::hasUserInfo("http://u:p@h"));
+        assertFalse(LogUrlNameChecker::hasUserInfo("a@b:1"));
+        LogUrlNameChecker added("Tenant-Ref");
+        assertTrue(added.isSensitiveName("a[tenant_ref]"));
+        assertFalse(c.isSensitiveName("a[tenant_ref]"));
+    }
+
+    limitTest() {
+        # more parts than any name has: not checked, and taken as sensitive
+        string parts = strmul("[a]", LogUrlNameChecker::MaximumNameParts - 1);
+        assertFalse(log_is_sensitive_query_param("a" + parts));
+        assertTrue(log_is_sensitive_query_param("a" + parts + "[a]"));
+
+        # the checks are bounded for a URL; the texts that are not checked are taken as sensitive
+        LogUrlNameChecker c();
+        for (int i = 0; i < LogUrlNameChecker::MaximumNameChecks; ++i) {
+            c.isSensitiveName(sprintf("n%d", i));
+        }
+        assertEq(LogUrlNameChecker::MaximumNameChecks, c.getChecks());
+        assertFalse(c.isSensitiveName("n0"));
+        assertTrue(c.isSensitiveName("other"));
+        assertEq(LogUrlNameChecker::MaximumNameChecks, c.getChecks());
+
+        # the number of plain parameters is not limited
+        string target = "/p?" + foldl $1 + "&" + $2, (map sprintf("n%d=%d", $1, $1), xrange(0, 3000));
+        assertEq(target, log_mask_url_query_values(target));
+
+        # the work is linear in the size of the text
+        int last = 0;
+        foreach int n in ((1000, 2000, 4000)) {
+            LogUrlNameChecker lc();
+            lc.hasEncodedSensitiveParam(strmul("%26a%5Bb%5D%3D1", n), True);
+            if (last) {
+                assertLe(last * 21 / 10, lc.getUnits(), sprintf("%d parameters", n));
+            }
+            last = lc.getUnits();
+        }
+    }
+
+    sandboxTest() {
+        # the masking is pure computation: code that a sandbox restricts gets the same results
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.loadModule("Logger");
+        p.setParseOptions(PO_NO_IO | PO_NO_EXTERNAL_ACCESS | PO_NO_THREAD_CONTROL);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("string sub mask(string t) { return log_mask_url_query_values(t); }
+bool sub check(string n) { LogUrlNameChecker c(); return c.isSensitiveName(n) && log_is_sensitive_query_param(n); }",
+            "sandboxed");
+        foreach hash<auto> i in (Rows.pairIterator()) {
+            assertEq(i.value, p.callFunction("mask", i.key), i.key);
+        }
+        assertTrue(p.callFunction("check", "a[pwd]"));
+    }
+
+    #! The parameters whose last word is "headers" can hold an Authorization value (qore#9690)
+    headerNamesTest() {
+        LogUrlNameChecker c();
+        foreach string name in (("headers", "Headers", "HEADERS", "oauth2_headers", "oauth2-headers", "oauth2Headers",
+                "request_headers", "X-Request-Headers", "requestHeaders", "headers[x]", "opts[headers]", "opts.headers",
+                "a+headers", "customheaders", "REQUESTHEADERS", "HttpHeaders", "httpheaders[x]", "myheaders",
+                "subheaders")) {
+            assertTrue(log_is_sensitive_query_param(name), name);
+            assertTrue(c.isSensitiveName(name), name + ": checker");
+            assertEq("/x?" + name + "=<masked>&page=2", log_mask_url_query_values("/x?" + name + "=v1&page=2"), name);
+        }
+        foreach string name in (("header", "csv_header", "headers_only", "header_names", "headersize",
+                "signed_headers", "signed-headers", "SignedHeaders", "X-Amz-SignedHeaders", "x-amz-signedheaders",
+                "SIGNEDHEADERS", "page")) {
+            assertFalse(log_is_sensitive_query_param(name), name);
+            assertFalse(c.isSensitiveName(name), name + ": checker");
+            assertEq("/x?" + name + "=v1&page=2", log_mask_url_query_values("/x?" + name + "=v1&page=2"), name);
+        }
+        # encoded in the value of another parameter
+        assertEq("/x?u=<masked>", log_mask_url_query_values("/x?u=http%3A%2F%2Fh%2F%3Foauth2_headers%3Dv1"));
+    }
+}

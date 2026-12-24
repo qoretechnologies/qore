@@ -84,6 +84,38 @@ enum class QuicStreamState {
     Closed,
 };
 
+//! Received body bytes of a stream whose flow-control credit has not been given back to the peer yet (issue #9822)
+/** Each byte is counted in one object only: a copy of a stream's information owes no credit, and a move takes the count
+    with it.
+*/
+class QuicUncreditedBytes {
+public:
+    DLLLOCAL QuicUncreditedBytes() = default;
+
+    DLLLOCAL QuicUncreditedBytes(const QuicUncreditedBytes&) noexcept {
+    }
+
+    DLLLOCAL QuicUncreditedBytes(QuicUncreditedBytes&& other) noexcept : bytes(other.take()) {
+    }
+
+    QuicUncreditedBytes& operator=(const QuicUncreditedBytes&) = delete;
+    QuicUncreditedBytes& operator=(QuicUncreditedBytes&&) = delete;
+
+    DLLLOCAL void add(uint64_t n) noexcept {
+        bytes += n;
+    }
+
+    //! Returns the count and sets it to 0: the caller gives the credit
+    DLLLOCAL uint64_t take() noexcept {
+        uint64_t rv = bytes;
+        bytes = 0;
+        return rv;
+    }
+
+private:
+    uint64_t bytes = 0;
+};
+
 //! Per-stream state (parallel to Http2StreamInfo)
 struct QuicStreamInfo {
     int64_t stream_id = -1;
@@ -122,6 +154,10 @@ struct QuicStreamInfo {
         return hdr_bytes + client_recv_body_bytes;
     }
     std::vector<char> body;
+    //! server: the bytes received after the dispatch, credited when they are read or when the stream is removed
+    /** All other body data is credited when it is received, also if it stays in @ref body (issue #9822)
+    */
+    QuicUncreditedBytes uncredited;
     bool headers_complete = false;
     bool body_complete = false;
     //! True once the peer ended the stream with FIN (on HEADERS or after the body)
@@ -155,6 +191,10 @@ struct QuicStreamInfo {
     //! The header list exceeded the maximum header size of the socket; the stream was rejected and error_message says
     //! so (qore#6867)
     bool header_too_large = false;
+    //! client: the number of interim (1xx) responses received; none of them is returned (qore#9803)
+    int interim_response_count = 0;
+    //! client: more interim responses than accepted were received; the stream was rejected and error_message says so
+    bool too_many_interim_responses = false;
     //! true if stream received data in 0-RTT (for server-side logging/auditing)
     bool received_0rtt_data = false;
 
@@ -295,6 +335,10 @@ struct QuicStreamingBodyData {
     //! true once this side reset/cancelled the stream via cancelStream(): further writes and trailers are refused
     //! until streamCloseCallback() erases the entry (qore#9829)
     bool locally_cancelled = false;
+    //! true once a send was refused because the send buffer was full: its sender can be waiting for room
+    bool send_refused = false;
+    //! true once the I/O thread has cancelled the stream (QuicSession::cancelStreamOnIoThreadLocked(); qore#9740)
+    bool engine_cancelled = false;
 };
 
 class qore_socket_private;
@@ -870,18 +914,67 @@ public:
         @ref takeHeadersReadyStreamCopy() (or the CONNECT-tunnel path in
         h3EndHeadersCallback) flips @c QuicStreamInfo::dispatched to true
         until @ref cleanupStream() / @ref resetStream() / @ref cancelStream()
-        / @ref takeCompletedStream() erases it from @c streams_.  While this
-        count is non-zero, the server poll op's @c cleanupClosedSessions()
-        must keep the session in the socket's session map — otherwise a
-        handler thread about to call
-        @c Socket::readQuicStreamDataBlock(session_id, stream_id) would hit
-        @c QUIC-ERROR because @c getQuicSession(session_id) returns null.
+        / @ref takeCompletedStream() erases it from @c streams_.  A drain
+        waits for these streams; whether a closed session is still used by a
+        handler is told by @ref hasHandlerStreams().
         Atomic so the server's I/O-thread poll loop can read it without
         taking @c mtx_.
     */
     DLLLOCAL bool hasDispatchedStreams() const {
         return dispatched_stream_count_.load(std::memory_order_acquire) > 0;
     }
+
+    //! Returns true if a handler can still use a stream of the session
+    /** A closed session stays in the socket's session map while this returns true, so that a handler that uses its
+        stream is told that the stream is closed (QUIC-STREAM-CLOSED), and not that the session does not exist
+        (qore#9740).  A stream is used:
+        - while its dispatch runs: it is dispatched, or the I/O thread cancelled it meanwhile, which released its record
+          (@ref engine_cancelled_streams_); cleanupStream() ends this, which the server calls when the dispatch returns
+        - while its WebSocket connection has not ended it: the connection's stream context holds the stream's record
+          (@ref ws_close_records_), which outlives the dispatch.  noteHandlerDone() ends this, and the destruction of
+          the context does if the connection never ended its stream
+
+        hasDispatchedStreams() serves the drain; this method serves the removal of closed sessions.
+
+        Only the removal of a closed session depends on it: a drain does not wait for these streams, as nothing more
+        is sent on them, and the removals of all sessions (the abort of the listener's operation, the close of the
+        socket) do not either.
+
+        Locks: takes @ref mtx_, and may be called with the socket's lock held (the order is the one of
+        qore_socket_private::quic_sessions_lock: the socket's lock, the lock of the session map, mtx_).  It neither
+        takes nor releases a reference of a record, so no destructor runs under mtx_ here; the last reference of a
+        record is released by a context without these locks, or by the destructor of the session, which runs without
+        mtx_ held.  The last reference of a session must not be released with its own mtx_ held.
+
+        A context gets its record while the dispatch of its stream runs, when the session is kept already, so a
+        record that only the session holds here gets no new user after this has returned false.
+    */
+    DLLLOCAL bool hasHandlerStreams() const;
+
+#ifdef DEBUG
+    //! Debug-only: returns true while the dispatch of a stream runs (see hasHandlerStreams())
+    DLLLOCAL bool dbgHasRunningDispatch() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return hasRunningDispatchLocked();
+    }
+
+    //! Debug-only: records that a cleanup of the server found the connection closed and left the session in place
+    DLLLOCAL void dbgNoteKept();
+
+    //! Debug-only: returns true once dbgNoteKept() was called
+    DLLLOCAL bool dbgWasKept() const {
+        return dbg_kept_.load(std::memory_order_acquire);
+    }
+
+    //! Debug-only: returns true if the peer has reset a stream with an error, and the reset is still recorded
+    DLLLOCAL bool dbgHasPeerReset() const;
+#endif
+
+    //! Records that the application has ended its use of a server stream: it ended, cancelled or reset the stream
+    /** Ends the use that the record of the stream's WebSocket connection stands for (hasHandlerStreams(); qore#9740);
+        other streams have no record, and their use ends with cleanupStream()
+    */
+    DLLLOCAL void noteHandlerDone(int64_t stream_id);
 
     //! Check if a dispatched stream has received all body data (END_STREAM)
     /** @param stream_id the HTTP/3 stream ID
@@ -950,6 +1043,16 @@ public:
     /** @return false if the connection is not set up
     */
     DLLLOCAL bool getPacketCounts(uint64_t& sent, uint64_t& lost) const;
+
+    //! Debug-only, for tests: the bytes that the peer's connection window lets this side send now (issue #9822)
+    /** @return false if the connection is not set up
+    */
+    DLLLOCAL bool getConnectionDataLeft(uint64_t& bytes) const;
+
+    //! Debug-only, for tests: true if the peer has received as much data as its connection window allows (issue #9822)
+    /** All that this side sent is acknowledged, and it can send no more data before the peer gives credit
+    */
+    DLLLOCAL bool isConnectionWindowUsed() const;
 #endif
 
     //! Remove a dispatched stream from the session map
@@ -957,7 +1060,8 @@ public:
         @param stream_id the HTTP/3 stream ID
 
         @return true if a frame for the peer was queued (STOP_SENDING for a request that the handler did not read
-        to the end), which is only written once the I/O thread handles the session, so the caller must wake it
+        to the end, or the connection credit of data that it did not read), which is only written once the I/O thread
+        handles the session, so the caller must wake it
     */
     DLLLOCAL bool cleanupStream(int64_t stream_id);
 
@@ -968,6 +1072,25 @@ public:
         @param stream_id the HTTP/3 stream ID
     */
     DLLLOCAL void stopReadingStreamLocked(int64_t stream_id);
+
+    //! Gives the connection the credit of the stream's received data that was never read (issue #9822)
+    /** Called with the session's mutex held, before a stream is removed from the session map: the credit of the data
+        that is discarded with it would be lost for all streams of the connection otherwise.  The stream itself gets no
+        credit, as it receives nothing more.
+
+        @return true if credit was given, which is sent once the I/O thread handles the session
+    */
+    DLLLOCAL bool settleStreamCreditLocked(QuicStreamInfo& stream);
+
+    //! When received body data is credited
+    enum class BodyCredit {
+        Arrival,    //!< when it was received
+        Read,       //!< when the handler read it
+        Removal,    //!< when its stream was removed before the handler read it
+    };
+
+    //! Gives the connection the credit of received body data; called with the session's mutex held and \c conn_ set
+    DLLLOCAL void creditConnectionLocked(uint64_t bytes, BodyCredit kind);
 
     //! the map of the session's stream records
     using StreamMap = std::unordered_map<int64_t, std::unique_ptr<QuicStreamInfo>>;
@@ -1199,6 +1322,14 @@ public:
         Thread-safe: uses atomic store + signals all CVs.
     */
     DLLLOCAL void markClosed();
+
+#ifdef DEBUG
+    //! Debug-only: records that the session is removed because it is closed and no handler uses it (qore#9740)
+    DLLLOCAL void dbgSetReaped() {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        dbg_reaped_ = true;
+    }
+#endif
 
     //! Check if session has been marked closed via markClosed()
     DLLLOCAL bool isMarkedClosed() const { return closed_.load(std::memory_order_acquire); }
@@ -2468,6 +2599,15 @@ private:
         matters for server-side session lifecycle.
     */
     std::atomic<int> dispatched_stream_count_{0};
+    //! The streams that the I/O thread cancelled while their dispatch ran; protected by @ref mtx_ (qore#9740)
+    /** See hasHandlerStreams().  An ID is added only while the dispatch of its stream runs, and cleanupStream()
+        removes it when the dispatch returns, so there are never more than there are running dispatches.
+    */
+    std::unordered_set<int64_t> engine_cancelled_streams_;
+#ifdef DEBUG
+    //! true once the session was removed because it was closed and no handler used it (see the destructor; qore#9740)
+    bool dbg_reaped_ = false;
+#endif
     //! True while the response headers of client streams are recorded for event reporting
     bool record_response_header_events_{false};
 
@@ -2642,6 +2782,14 @@ private:
     */
     std::unordered_set<int64_t> locally_cancelled_streams_;
 
+#ifdef DEBUG
+    //! see dbgNoteKept()
+    std::atomic<bool> dbg_kept_{false};
+#endif
+
+    //! Returns true while the dispatch of a stream runs; called with @ref mtx_ held (see hasHandlerStreams())
+    DLLLOCAL bool hasRunningDispatchLocked() const;
+
     //! Stream IDs reset/stop-sent by the peer, awaiting one-shot reporting
     /** Pushed alongside @ref peer_reset_streams_ in recordPeerStreamReset(), on server sessions only; drained by
         @ref takePendingPeerResetReports() so the H3 server poll operation can surface peer resets to the controller
@@ -2807,6 +2955,13 @@ private:
 
     //! Ends the bounded bodies that a bound ended: their sources stop, and their streams are cancelled
     DLLLOCAL void endBoundBodiesUnlocked(const std::vector<int64_t>& ended);
+
+    //! Cancels a stream on the decision of the I/O thread, not of its handler, which can still use the stream
+    /** Called with @ref mtx_ held.  The session is kept for a handler whose dispatch runs (hasHandlerStreams()), and
+        a send that the handler makes afterwards raises QUIC-STREAM-CLOSED (qore#9740).  The errors of the cancel are
+        dropped: the stream can be gone already.
+    */
+    DLLLOCAL void cancelStreamOnIoThreadLocked(int64_t stream_id, uint64_t app_error_code);
 
     //! Ends the wait of a send of a handler thread whose stream closes; the caller holds the lock
     /** The state of the connection's measurement is recorded without a verdict (which is not reached inside an
@@ -3235,6 +3390,18 @@ DLLLOCAL int64_t qore_quic_test_held_client_settings();
 */
 DLLLOCAL int64_t qore_quic_test_idle_close_held_client_sessions();
 
+//! Debug-only: makes the server send interim responses before its next final response over HTTP/3 (qore#9803)
+/** A server never sends an interim response itself.  The setting applies to the next response of any HTTP/3 server
+    session of the process and is reset by it.
+
+    @param status the status of the interim responses
+    @param count the number of interim responses; 0: none
+    @param end_stream if true, the last one ends the stream, which is malformed, and the final response is not sent
+    @param hold_final if true, the final response is not sent, and the stream stays open until it is reset
+*/
+DLLLOCAL void qore_quic_test_server_interim_responses(uint16_t status, uint16_t count, bool end_stream,
+        bool hold_final);
+
 //! Debug-only: waits until \a count threads of the process wait in QuicSession::waitForRemoteSettings(); returns
 //! false on timeout
 DLLLOCAL bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms);
@@ -3317,6 +3484,9 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_dropped_input;
 //! Debug-only, for tests: the ID of the server QUIC session whose checks of the bounds of its response bodies do not
 //! run, as when no event wakes its connection; 0: none (qore#9520)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_pause_checks_session;
+//! Debug-only, for tests: true: the QUIC server operations remove their closed sessions in every pass of the I/O thread
+//! instead of in every 100th (qore#9740)
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_cleanup_every_pass;
 
 //! Debug-only, for tests: exercises recvAndDispatchQuicPackets()'s handleDispatchReadError() helper (qore#8355)
 DLLLOCAL void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink,

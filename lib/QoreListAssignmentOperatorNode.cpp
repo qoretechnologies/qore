@@ -113,6 +113,9 @@ int QoreListAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_cont
             }
         }
 
+        // as in LValueOperatorNode::checkLValue() (qore#9790)
+        qore_note_storing_expression();
+
         // check for illegal assignment to $self
         if (parse_context.oflag) {
             check_self_assignment(loc, v, parse_context.oflag);

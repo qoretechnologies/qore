@@ -124,7 +124,8 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
         waitForAsyncCallbacks(server);
 
         # Get baseline cache size (should just be accept operations)
-        int baseline_cache_size = server.getHttpAsyncIo().getTotalCacheSize();
+        list<string> baseline_ops = getServerOperations();
+        int baseline_cache_size = baseline_ops.size();
         if (m_options.verbose > 1) {
             printf("Baseline cache size: %d\n", baseline_cache_size);
         }
@@ -154,7 +155,7 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
             # Verify cache has grown (connections are active): the callbacks of the requests have resubmitted the
             # connections' operations
             waitForAsyncCallbacks(server);
-            int active_cache_size = server.getHttpAsyncIo().getTotalCacheSize();
+            int active_cache_size = getServerOperations().size();
             if (m_options.verbose > 1) {
                 printf("Active cache size with %d connections: %d\n", num_connections, active_cache_size);
             }
@@ -167,12 +168,14 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
 
             # Wait until the server has handled the end of each connection and canceled its operation
             waitForConnectionsClosed(server, closes, False, num_connections);
-            int final_cache_size = server.getHttpAsyncIo().getTotalCacheSize();
+            list<string> final_ops = getServerOperations();
+            int final_cache_size = final_ops.size();
             if (m_options.verbose > 1) {
                 printf("Final cache size after disconnect: %d\n", final_cache_size);
             }
             assertEq(baseline_cache_size, final_cache_size,
-                "cache should return to baseline after all connections close");
+                sprintf("cache should return to baseline after all connections close; baseline: %y, now: %y",
+                baseline_ops, final_ops));
 
             # Verify we can still make new connections (cache is clean)
             HTTPClient verify_client({"url": "http://127.0.0.1:" + test_port, "timeout": 2s});
@@ -196,7 +199,8 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
 
             # Get baseline after adding SSL listener (includes accept ops for both listeners)
             waitForAsyncCallbacks(server);
-            int h2_baseline = server.getHttpAsyncIo().getTotalCacheSize();
+            list<string> h2_baseline_ops = getServerOperations();
+            int h2_baseline = h2_baseline_ops.size();
             if (m_options.verbose > 1) {
                 printf("HTTP/2 baseline cache size: %d\n", h2_baseline);
             }
@@ -215,7 +219,7 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
 
             # Verify cache has grown (HTTP/2 connections are active)
             waitForAsyncCallbacks(server);
-            int h2_active = server.getHttpAsyncIo().getTotalCacheSize();
+            int h2_active = getServerOperations().size();
             if (m_options.verbose > 1) {
                 printf("HTTP/2 active cache size with %d connections: %d\n", num_connections, h2_active);
             }
@@ -228,12 +232,14 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
 
             # Wait until the server has handled the end of each connection and canceled its operation
             waitForConnectionsClosed(server, closes, True, num_connections);
-            int h2_final = server.getHttpAsyncIo().getTotalCacheSize();
+            list<string> h2_final_ops = getServerOperations();
+            int h2_final = h2_final_ops.size();
             if (m_options.verbose > 1) {
                 printf("HTTP/2 final cache size after disconnect: %d\n", h2_final);
             }
             assertEq(h2_baseline, h2_final,
-                "cache should return to baseline after all HTTP/2 connections close");
+                sprintf("cache should return to baseline after all HTTP/2 connections close; baseline: %y, now: %y",
+                h2_baseline_ops, h2_final_ops));
 
             # Verify we can still make new HTTP/2 connections (cache is clean)
             HTTPClient verify_client({"url": "https://127.0.0.1:" + ssl_port, "timeout": 2s,
@@ -244,6 +250,18 @@ class HttpServerAsyncCacheCleanupTest inherits QUnit::Test {
 
             server.stopListenerID(ssl_info.id);
         }
+    }
+
+    #! Returns the keys of the operations of the listeners and connections in the async I/O cache
+    /** Without the operations of synchronous socket calls (such as
+        \c "QoreSocketObject::sync:cleanupHttp2Stream:..."), which run on the I/O thread and are in the cache only
+        while their call runs: the thread of a request's handler makes such calls also after the client got the
+        response, and neither the end of the connection nor the callbacks wait for that thread, so the size of the
+        cache could count one (qore#9936).  They are not operations of a connection that stay in the cache until it
+        ends, which this test checks.
+    */
+    private list<string> getServerOperations() {
+        return sort(map $1, AsyncIoController::getInfo().cache_keys, $1 !~ /^[A-Za-z0-9]+::sync:/);
     }
 
     #! Waits until the callbacks of the async I/O controller have run and the I/O threads have handled what they submitted

@@ -142,6 +142,13 @@ static QoreClosureBase* qore_closure_try_object_context(const QoreClosureParseNo
 QoreClosureParseNode::QoreClosureParseNode(const QoreProgramLocation* loc, UserClosureFunction* n_uf, bool n_lambda)
         : ParseNode(loc, NT_CLOSURE), uf(n_uf), lambda(n_lambda), in_method(false) {
     set_effect_as_root(false);
+    // the text of an expression that has a closure is code that stays in the Program (qore#9790)
+    if (QoreProgram* pgm = getProgram()) {
+        qore_program_private* pp = qore_program_private::get(*pgm);
+        if (pp->expression_mode) {
+            pp->expression_closure = true;
+        }
+    }
 }
 
 QoreClosureParseNode::QoreClosureParseNode(const QoreProgramLocation* loc, UserClosureFunction* n_uf, bool n_lambda,

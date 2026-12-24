@@ -682,6 +682,15 @@ int cpp_api_add(int a, int b) [flags=RET_VALUE_ONLY] {
     return api->add(a, b);
 }
 
+//! sets a member of an object with QoreObject::setValue()
+/** @param obj the object
+    @param member the name of the member
+    @param value the value to set
+*/
+nothing cpp_api_object_set_value(object obj, string member, auto value) {
+    obj->setValue(member->c_str(), value.refSelf(), xsink);
+}
+
 //! returns the argument reversed, computed by the cppapitest module through its C++ API
 /** @param str the string to reverse
 

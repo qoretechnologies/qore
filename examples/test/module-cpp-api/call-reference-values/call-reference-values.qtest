@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "callrefprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires callrefprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class CallReferenceValuesTest
+
+class Holder {
+    public {
+        auto val;
+    }
+
+    constructor(auto val) {
+        self.val = val;
+    }
+}
+
+#! Tests the values that the call references of a module's classes name for the registration checks
+/** qore_call_reference_set_values_visitor() registers the function that names them for the exact class.
+*/
+class CallReferenceValuesTest inherits QUnit::Test {
+    private {
+        #! the Program of the sandboxed code
+        Program sandboxed;
+    }
+
+    constructor() : QUnit::Test("CallReferenceValuesTest", "1.0", \ARGV) {
+        addTestCase("values that pass", \acceptedTest());
+        addTestCase("value of sandboxed code", \sandboxedValueTest());
+        addTestCase("nested values", \nestedTest());
+        addTestCase("cycle", \cycleTest());
+        addTestCase("visitor without values", \noValuesTest());
+        addTestCase("value changed after a check", \changedValueTest());
+        addTestCase("class without a visitor", \noVisitorTest());
+        addTestCase("sandboxed caller", \governedCallerTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        sandboxed = new Program(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        sandboxed.setSandboxManager(new SandboxManager());
+        sandboxed.parse("
+code sub get_closure() {
+    return int sub () { return 7; };
+}
+
+string sub register(code c) {
+    try {
+        host_register(c);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "sandboxed");
+    }
+
+    private code getSandboxedClosure() {
+        return sandboxed.callFunction("get_closure");
+    }
+
+    private assertAccepted(string label, auto val) {
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", val), label + ": registration");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(val), label + ": allowed");
+        assertNothing(SandboxManager::checkPublication(val), label + ": publication");
+    }
+
+    private assertRefused(string label, string desc, auto val) {
+        assertThrows("SANDBOX-REGISTRATION-ERROR", desc, \SandboxManager::checkProcessWideRegistrationOf(),
+            ("probe", val), label + ": registration");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(val), label + ": allowed");
+        bool refused;
+        try {
+            SandboxManager::checkPublication(val);
+        } catch (hash<ExceptionInfo> ex) {
+            refused = True;
+            assertRegex(desc, ex.desc, label + ": publication");
+        }
+        assertTrue(refused, label + ": publication refused");
+    }
+
+    acceptedTest() {
+        code host = int sub () { return 5; };
+        code named = CallRefProbe::Maker::make("named", host);
+        assertAccepted("host closure", named);
+        assertEq(5, call_function(named()));
+        assertAccepted("scalar", CallRefProbe::Maker::make("named", 1));
+        assertAccepted("no value", CallRefProbe::Maker::make("named", NOTHING));
+        assertAccepted("host object", CallRefProbe::Maker::make("named", new Holder(host)));
+    }
+
+    sandboxedValueTest() {
+        code c = getSandboxedClosure();
+        # the closure itself is refused, and so is the function that holds it
+        assertRefused("closure", "a closure", c);
+        code named = CallRefProbe::Maker::make("named", c);
+        assertRefused("held", "a closure", named);
+        assertRefused("in a hash", "a closure", {"a": named});
+        assertRefused("in a list", "a closure", (1, named));
+        assertRefused("in an object", "a closure", new Holder(named));
+        assertRefused("captured", "a closure", auto sub () { return named(); });
+    }
+
+    nestedTest() {
+        code c = getSandboxedClosure();
+        assertRefused("in a hash that is held", "a closure", CallRefProbe::Maker::make("named", {"a": (1, c)}));
+        assertRefused("in an object that is held", "a closure",
+            CallRefProbe::Maker::make("named", new Holder(c)));
+        assertRefused("in another function", "a closure",
+            CallRefProbe::Maker::make("named", CallRefProbe::Maker::make("named", c)));
+    }
+
+    cycleTest() {
+        Holder h(NOTHING);
+        on_exit remove h.val;
+        h.val = CallRefProbe::Maker::make("named", h);
+        assertAccepted("cycle", h);
+        assertAccepted("cycle from the function", h.val);
+    }
+
+    noValuesTest() {
+        string desc = "a call reference of a module whose values cannot be checked";
+        code none = CallRefProbe::Maker::make("none", 1);
+        assertRefused("none", desc, none);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", desc, \SandboxManager::checkPublication(), none);
+        # the second visitor registered for the class replaces the first one: it reports a lock that is held, so that a
+        # publication, which waits for no lock, can be made again
+        code busy = CallRefProbe::Maker::make("busy", 1);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", desc, \SandboxManager::checkProcessWideRegistrationOf(),
+            ("probe", busy));
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(busy));
+        assertThrows("SANDBOX-REGISTRATION-BUSY", desc, \SandboxManager::checkPublication(), busy);
+        assertThrows("CALLREFPROBE-ERROR", \CallRefProbe::Maker::make(), ("other", 1));
+    }
+
+    #! code of the module can change what the function holds, so a check that passed is not remembered
+    changedValueTest() {
+        code named = CallRefProbe::Maker::make("named", 1);
+        Holder held(named);
+        SandboxManager::shareObject(held, False);
+        Holder root(held);
+        SandboxManager::shareObject(root, False);
+        SandboxManager::checkPublishedObjects(root);
+        CallRefProbe::Maker::set(named, getSandboxedClosure());
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "a closure", \SandboxManager::checkPublishedObjects(), root);
+        assertRefused("changed", "a closure", root);
+        # as the values of private data that a visitor only makes readable: judged by their origin, and not frozen
+        CallRefProbe::Maker::set(named, new Holder(1));
+        assertNothing(SandboxManager::checkPublishedObjects(root));
+        assertThrows("CALLREFPROBE-ERROR", \CallRefProbe::Maker::set(), (int sub () { return 1; }, 1));
+    }
+
+    noVisitorTest() {
+        # a class that registers no visitor is accepted, also if the class that it is derived from has one
+        assertAccepted("plain", CallRefProbe::Maker::make("plain", 1));
+        assertAccepted("derived", CallRefProbe::Maker::make("derived", 1));
+    }
+
+    governedCallerTest() {
+        # sandboxed code can register no function of a module, whatever it holds
+        foreach string kind in ("named", "plain", "none") {
+            assertEq("SANDBOX-REGISTRATION-ERROR",
+                sandboxed.callFunction("register", CallRefProbe::Maker::make(kind, 1)), kind);
+        }
+    }
+}
+
+public sub host_register(code c) {
+    SandboxManager::checkProcessWideRegistrationOf("probe", c);
+}

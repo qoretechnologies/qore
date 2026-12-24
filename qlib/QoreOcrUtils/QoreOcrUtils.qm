@@ -30,7 +30,7 @@
 %define NoOcr
 %endtry
 
-%requires RestClientIo
+%requires RestClientIo >= 1.14
 %requires Util
 
 %requires json
@@ -39,7 +39,7 @@
 %define NoImageMagick
 %endtry
 module QoreOcrUtils {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing an OCR abstraction layer with native "
         "(Tesseract) and HTTP backends, plus scanned PDF detection";
     author = "Qore Technologies, s.r.o.";
@@ -73,6 +73,11 @@ printf("Text: %s (confidence: %.0f%%)\n", result.text, result.confidence * 100);
     @endcode
 
     @section qoreocrutilsrelnotes QoreOcrUtils Module Release Notes
+
+    @subsection qoreocrutilsrelnotes_1_1 QoreOcrUtils Module Version 1.1
+    - what \c OcrEngine makes for the first request belongs to the code that created the object, so that an object that
+      was lent to sandboxed code keeps working after that code was stopped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection qoreocrutilsrelnotes_1_0 QoreOcrUtils Module Version 1.0
     - initial release

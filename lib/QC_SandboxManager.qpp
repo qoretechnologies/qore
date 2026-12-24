@@ -2883,11 +2883,73 @@ class MapperContainers {
     @see
     - createSystemPolicyCall()
     - createSystemThreadCall()
+    - createTrustedBuildCall(code, bool)
 
     @since %Qore 3.0
 */
 static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_API; flags=RET_VALUE_ONLY] {
     return qore_create_trusted_build_call(call, xsink);
+}
+
+//! Creates a trusted build capability in which the filesystem and network policy of the caller can still apply
+/** As createTrustedBuildCall(code), and if @p caller_policy is @ref True, the filesystem and network policy that applies
+    to the caller of the capability applies in the build as well, combined with the policy of the %Program that created
+    the capability, if it has one.  Everything else is as in any trusted build: what the build creates belongs to the
+    %Program that created the capability, and the interrupts and limits of the caller do not reach it.
+
+    Use it for shared state whose creation opens files or connects on the caller's behalf, such as a connection of a
+    pool that every caller shares: the connection must not be made to an address that the caller may not connect to,
+    but it must not end with the caller either.
+
+    - The policy is the one that a check made by the calling code would use: no policy applies if the capability is
+      called in a system-policy call (see createSystemPolicyCall()), which masks the caller's
+    - An object that takes the policy when it is created, such as the poll operation of a connect, keeps the caller's
+      policy for its later checks, also when they are made in another thread
+    - The policy does not apply to the threads and the asynchronous operations that the build starts, nor in a
+      system-policy call or another trusted build that the build calls
+    - A capability that is created in such a build with @p caller_policy @ref True keeps the policy: it applies in each
+      call of the capability as well, whoever calls it, and in any thread.  Use this for work that shared code goes on
+      with later for a caller, such as another attempt to connect
+    - Only the filesystem and network rules are kept: the caller's other restrictions, such as the one on raw
+      datasources, do not apply in the build
+
+    @param call a plain callback; see createTrustedBuildCall(code)
+    @param caller_policy if @ref True, the filesystem and network policy of the caller applies in the build; if
+    @ref False, the capability is the one that createTrustedBuildCall(code) returns
+
+    @return a capability for the fixed callback
+
+    @throw SANDBOX-CAPABILITY-ERROR see createTrustedBuildCall(code)
+    @throw SANDBOX-ISOLATION-ERROR see createTrustedBuildCall(code)
+
+    @par Example:
+    @code{.py}
+class Pool {
+    private:internal {
+        static code open = SandboxManager::createTrustedBuildCall(\Pool::openIntern(), True);
+        static hash<string, Connection> connections;
+        static Mutex lck();
+    }
+
+    # the caller's network policy decides if the connection can be opened; the connection belongs to the host
+    static Connection get(string host, int port) {
+        string key = host + ":" + port;
+        AutoLock al(lck);
+        return connections{key} ?? (connections{key} = Pool::open(host, port));
+    }
+
+    private:internal static Connection openIntern(string host, int port) {
+        return new Connection(host, port);
+    }
+}
+    @endcode
+
+    @see @ref sandbox_which_capability
+
+    @since %Qore 3.0
+*/
+static code SandboxManager::createTrustedBuildCall(code call, bool caller_policy) [dom=UNCONTROLLED_API; flags=RET_VALUE_ONLY] {
+    return qore_create_trusted_build_call(call, xsink, caller_policy);
 }
 
 //! Calls host code that creates objects for a sandboxed %Program, governed by that %Program's sandbox

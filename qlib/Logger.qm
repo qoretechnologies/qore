@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.7";
+    version = "1.8";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -342,6 +342,31 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_8 v1.8
+    - added @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()"
+      and @ref Logger::MaskingLoggerWrapper::maskHandledValue() "MaskingLoggerWrapper::maskHandledValue()", with which
+      code that masks an exception or a value that it handles fails closed when the masking fails, and the constants
+      @ref Logger::MaskFailedDesc "MaskFailedDesc" and @ref Logger::MaskFailedErr "MaskFailedErr"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - @ref Logger::MaskingLoggerWrapper::maskException() "MaskingLoggerWrapper::maskException()" also applies the masks
+      to an error code that is not a string
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - added @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" to share a logger and
+      its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also behind one or more
+      @ref Logger::LoggerWrapper "LoggerWrapper" instances) when published as a process-wide logger
+    - security fix: @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()" and
+      @ref Logger::log_mask_url_query_values() "log_mask_url_query_values()" use the rule of the safe connection URLs:
+      they also find sensitive names with brackets, dots, \c "+" characters or spaces, names without a value, names
+      in nested and encoded values and values in names (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
+    - security fix: the query parameters whose name ends in \c headers, such as \c oauth2_headers, are masked by
+      default (<a href="https://github.com/qoretechnologies/qore/issues/9690">issue 9690</a>)
+    - security fix: @ref Logger::LogQueryMasking::MaskAll "LogQueryMasking::MaskAll" also masks all that
+      @ref Logger::LogQueryMasking::NameMasked "LogQueryMasking::NameMasked" masks
+      (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
+    - added @ref Logger::LogUrlNameChecker "LogUrlNameChecker", which has that rule
+    - the logger of an object can be changed also after a refused change
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @section logger_v1_7 v1.7
     - trusted code that acts for sandboxed code can give an object that it created for that code the host's logger with
@@ -3245,6 +3270,12 @@ public class LoggerOwnerDelegation inherits private:internal Qore::Serializable 
             Gate::tryEnter() of an object; never call Qore code or wait for a Gate with it held
         */
         static Mutex logger_owner_lock();
+
+        #! Makes the Gate that serializes the logger changes of an object (see getChangeGate())
+        /** A trusted build: the Gate serves every caller, whichever code makes the first change or the copy of an
+            object, so it belongs to none of them; without a value, see initChangeGateCall()
+        */
+        static *code change_gate_call = LoggerOwnerDelegation::initChangeGateCall();
     }
 
     #! Copies the object; a copy cannot be changed by the code that may change the logger of the original
@@ -3351,7 +3382,12 @@ if (o instanceof LoggerOwnerDelegation) {
         }
         # the code that is served: code to which the owner rules apply, else the host
         bool served = SandboxManager::isTenantIsolated();
-        Gate gate;
+        # checked again with the lock held
+        if (obj.logger_delegation_revoked || (!obj.logger_owner_token && !served)) {
+            return False;
+        }
+        # made before the lock is taken, as a trusted build is not made with the lock held
+        Gate gate = LoggerOwnerDelegation::getChangeGate(obj);
         *LoggerInterface restore;
         # True if the object was not delegated yet
         bool first;
@@ -3364,7 +3400,6 @@ if (o instanceof LoggerOwnerDelegation) {
             if (!current && !served) {
                 return False;
             }
-            gate = LoggerOwnerDelegation::getChangeGateIntern(obj);
             first = !current;
             if (current) {
                 if (served && SandboxManager::isObjectOwnedByCaller(current)) {
@@ -3489,11 +3524,7 @@ setLogger(*LoggerInterface logger) {
 
     #! Enters the Gate that serializes the logger changes of an object and returns it
     private:internal static Gate enterGateIntern(LoggerOwnerDelegation obj) {
-        Gate gate;
-        {
-            AutoLock al(logger_owner_lock);
-            gate = LoggerOwnerDelegation::getChangeGateIntern(obj);
-        }
+        Gate gate = LoggerOwnerDelegation::getChangeGate(obj);
         gate.enter();
         return gate;
     }
@@ -3600,7 +3631,9 @@ setLogger(*LoggerInterface logger) {
         # subclass can override, and the restore of its logger) runs before and after that deferral, cancellable, so
         # that no code that a sandbox supplies runs deferred, and the deferral waits only for logger_owner_lock, which
         # is never held while such code runs (qore#9623)
-        *Gate gate = obj.logger_change_gate;
+        # not declared as *Gate: a call with a value of an optional type is resolved when it is made, with the parse
+        # options of the calling Program, so that code that may not use thread classes would not leave the Gate
+        Gate gate = obj.logger_change_gate;
         bool outermost = gate.numInside() == 1;
         # the logger that the change gave the object, if it was made: the object gets it back when its delegation is
         # revoked if the owner or the host gave it, and it is known to come from the host if the host gave it (a change
@@ -3673,13 +3706,40 @@ setLogger(*LoggerInterface logger) {
         return rv;
     }
 
-    #! Returns the Gate that serializes the logger changes of the object; must be called with the lock held
-    private:internal static Gate getChangeGateIntern(LoggerOwnerDelegation obj) {
+    #! Returns the Gate that serializes the logger changes of the object; must be called without the lock held
+    private:internal static Gate getChangeGate(LoggerOwnerDelegation obj) {
         *Gate gate = obj.logger_change_gate;
+        if (gate) {
+            return gate;
+        }
+        Gate made = change_gate_call ? LoggerOwnerDelegation::change_gate_call() : new Gate();
+        AutoLock al(logger_owner_lock);
+        # another thread can have been first
+        gate = obj.logger_change_gate;
         if (!gate) {
-            gate = obj.logger_change_gate = new Gate();
+            gate = obj.logger_change_gate = made;
         }
         return gate;
+    }
+
+    #! Creates the capability; the method is called by name, so that the module can be loaded by any Program
+    /** @return the capability, or @ref NOTHING if the code that loads the module first may not create it: the Gate of
+        an object then belongs to the code that makes its first logger change
+    */
+    private:internal static *code initChangeGateCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \LoggerOwnerDelegation::makeChangeGate());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Makes a Gate; see change_gate_call
+    private:internal static Gate makeChangeGate() {
+        return new Gate();
     }
 
     #! Gives an object whose delegation was revoked back the logger that it had
@@ -5114,7 +5174,84 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
     private *LoggerInterface getInternalLogger() {
         return getLogger();
     }
+
+    #! Shares a logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools
+    /** Walks a @ref Qore::Logger::Logger "Logger" or a @ref LoggerWrapper (at any nesting depth, via its internal
+        logger) and marks every reachable @ref Qore::Logger::Logger "Logger", @ref Qore::Logger::LoggerAppender
+        "LoggerAppender", @ref Qore::Logger::LoggerLayout "LoggerLayout", @ref Qore::Logger::LoggerFilter
+        "LoggerFilter", @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" and
+        @ref Qore::Thread::ThreadPool "ThreadPool" (of @ref LoggerAppenderQueueThreadPool) as shared with
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()".  A @ref LoggerWrapper itself is not
+        marked shared so subclasses that keep their own state continue to work as before.
+
+        Intended to run after @ref Qore::SandboxManager::markProcessWideRegistrationOf()
+        "SandboxManager::markProcessWideRegistrationOf()" has validated and registered the object graph; uses blocking
+        getters and atomic share marks so concurrent threads logging through the logger never fail with
+        \c SANDBOX-REGISTRATION-BUSY.
+
+        @param root the logger or wrapper to share
+
+        @since Logger 1.8
+    */
+    static shareLoggerGraph(LoggerInterface root) {
+        hash<string, bool> visited = {};
+        LoggerWrapper::shareLoggerGraphIntern(root, \visited);
+    }
+
+    #! Recursive helper for shareLoggerGraph()
+    private:internal static shareLoggerGraphIntern(LoggerInterface root, reference<hash<string, bool>> visited) {
+        string key = root.uniqueHash();
+        if (visited{key}) {
+            return;
+        }
+        visited{key} = True;
+        if (root instanceof Logger) {
+            SandboxManager::shareObject(root);
+            Logger l = cast<Logger>(root);
+            foreach LoggerAppender app in (l.getAppenders()) {
+                SandboxManager::shareObject(app);
+                if (app instanceof LoggerAppenderWithLayout) {
+                    *LoggerLayout lay = cast<LoggerAppenderWithLayout>(app).getLayout();
+                    if (lay) {
+                        SandboxManager::shareObject(lay);
+                    }
+                }
+                *LoggerAppenderQueue q = app.getQueue();
+                if (q) {
+                    SandboxManager::shareObject(q);
+                    if (q instanceof LoggerAppenderQueueThreadPool) {
+                        SandboxManager::shareObject(cast<LoggerAppenderQueueThreadPool>(q).getThreadPool());
+                    }
+                }
+                foreach LoggerFilter f in (app.getFilters()) {
+                    SandboxManager::shareObject(f);
+                }
+            }
+            *Logger parent = l.getParent();
+            if (parent) {
+                LoggerWrapper::shareLoggerGraphIntern(parent, \visited);
+            }
+        } else if (root instanceof LoggerWrapper) {
+            *LoggerInterface inner = cast<LoggerWrapper>(root).getInternalLogger();
+            if (inner) {
+                LoggerWrapper::shareLoggerGraphIntern(inner, \visited);
+            }
+        }
+    }
 }
+
+#! The description of an exception that could not be masked (see MaskingLoggerWrapper::maskHandledException())
+/** @since Logger 1.8
+*/
+public const MaskFailedDesc = "the description of the exception is withheld, as it could not be masked";
+
+#! The error code of an exception that could not be masked and whose own error code is not a string
+/** An error code can be a value of any type, such as a hash that a server returned, and can then hold text that must
+    be masked (see MaskingLoggerWrapper::maskHandledException())
+
+    @since Logger 1.8
+*/
+public const MaskFailedErr = "MASK-FAILED-ERROR";
 
 #! A logger wrapper that applies text masks to everything that it logs
 /** Each mask is a callback that receives a text and returns it with the parts that must not be logged replaced (for
@@ -5281,18 +5418,144 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         return value;
     }
 
+    #! Returns the masked form of the exception that an \c on_error or \c catch block handles; fails closed
+    /** For an \c on_error or \c catch block that masks or redacts the exception that it handles before it reaches the
+        caller: calls \a masker with the exception and returns its result, whose \c next key has the exceptions to
+        chain to the exception that the block rethrows.  If \a masker raises an exception, for any reason (also a
+        cancellation of the thread, an interrupt of its %Program or a limit of its sandbox, raised by the masks, by a
+        logger or by a method that a subclass overrides), or returns a value that is not a hash with an error code of
+        the type of the error code of \a ex in its \c err key, the result is \a ex with the description
+        @ref MaskFailedDesc, no argument and no chained exceptions, so that the text of the exception never reaches the
+        caller unmasked; its location is kept, and so is its error code if it is a string.  The exception of \a masker
+        is discarded: a cancellation of the thread stays requested and is raised again at its next cancellation point
+        (qore#9668).
+
+        An error code can be a value of any type, such as a hash or a list that a server returned as the error code: the
+        result then has the code that \a masker returned, and @ref MaskFailedErr if the masking failed, as the code can
+        hold text that must be masked.  \a masker masks such a code itself, as @ref maskException() does; a string code
+        is not masked by either method.  An exception without an error code gives @ref MaskFailedErr and
+        @ref MaskFailedDesc.
+
+        If the argument of the result is equal to that of \a ex (nothing was masked in it), the result has the
+        argument of \a ex itself, so that code that recognizes an exception by its argument, such as
+        @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()", recognizes the exception that the
+        block rethrows.
+
+        This method does not change the chain of the exception being handled: only the code of the
+        @ref Qore::Program "Program" whose block handles the exception can change it (see
+        @ref Qore::set_exception_chain() "set_exception_chain()"), and the code of a user module runs in a Program of
+        its own, so the block sets the chain itself, to the \c next key of the result, or drops it when it cannot be
+        set.
+
+        \a masker runs as any other code, not with the cancellation of the thread deferred, so that a mask or a method
+        that blocks can be cancelled.
+
+        @param ex the exception that the block handles
+        @param masker the code that returns the masked form of \a ex, or @ref nothing "NOTHING" if it needs no masking
+
+        @return the exception to rethrow, with the exceptions to chain to it in its \c next key, or
+        @ref nothing "NOTHING" if \a masker returned @ref nothing "NOTHING" (the exception is then raised as it is)
+
+        @par Example:
+        @code{.py}
+on_error {
+    *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+        return maskDiagnosticException(ex);
+    });
+    if (exists mex) {
+        # a function of the module that calls set_exception_chain() with mex.next, or with no chain if it fails
+        set_masked_chain(mex.next);
+        rethrow mex.err, mex.desc, mex.arg;
+    }
+}
+        @endcode
+
+        @note an exception that an \c on_error block raises does not replace the exception that the block handles: the
+        block's exception is chained to it, and the exception is raised with its own text; so a block that masks the
+        exception must not raise one itself, and this method raises none
+
+        @since Logger 1.8
+    */
+    static *hash<auto> maskHandledException(hash<ExceptionInfo> ex, code masker) {
+        auto rv;
+        bool failed;
+        try {
+            rv = masker(ex);
+            # a value that is not a hash with an error code of the type of the exception's cannot be rethrown as the
+            # exception; the code can be of any type, such as a hash that a server returned
+            if (exists rv && (rv.typeCode() != NT_HASH || !exists rv.err || rv.err.typeCode() != ex.err.typeCode())) {
+                failed = True;
+            }
+        } catch () {
+            failed = True;
+        }
+        if (failed) {
+            hash<auto> safe = ex - ("arg", "next");
+            safe.desc = MaskFailedDesc;
+            # a code of another type can hold text that was to be masked
+            if (ex.err.typeCode() != NT_STRING) {
+                safe.err = MaskFailedErr;
+            }
+            return safe;
+        }
+        # an argument that the masking left as it was is the exception's own (compared as values, as a mask returns a
+        # copy)
+        if (exists rv && rv.arg === ex.arg) {
+            rv.arg = ex.arg;
+        }
+        return rv;
+    }
+
+    #! Returns the masked form of a value that an \c on_error or \c catch block masks beside its exception; fails closed
+    /** For a value that such a block gives to the caller or logs, such as the information of a request: if \a masker
+        raises an exception, for any reason (see @ref maskHandledException()), or returns a value of another type than
+        \a value, the result is @ref nothing "NOTHING", and the exception of \a masker is discarded (qore#9668).
+
+        A masked value has the type of the value: a block assigns it where the value was, such as to a hash that holds
+        the information of a request, and an assignment of a value of another type would raise an exception in the
+        block itself, before it raises its own exception.
+
+        @param value the value to mask
+        @param masker the code that returns the masked form of \a value
+
+        @return the masked value, or @ref nothing "NOTHING" if it could not be masked or if \a masker returned a value
+        of another type than \a value (also a value for a \a value of @ref nothing "NOTHING")
+
+        @since Logger 1.8
+    */
+    static auto maskHandledValue(auto value, code masker) {
+        auto rv;
+        try {
+            rv = masker(value);
+        } catch () {
+            # the value is not given out
+            return;
+        }
+        # a result of another type is not given out
+        if (exists rv && rv.typeCode() != value.typeCode()) {
+            return;
+        }
+        return rv;
+    }
+
     #! Applies masks to the description and argument of an exception and of the exceptions chained to it
-    /** @param ex the exception
+    /** An error code that is not a string, such as a hash that a server returned as the error code, is masked too; a
+        string is given as it is, as code compares it.
+
+        @param ex the exception
         @param masks the masks to apply, in order
 
-        @return the exception with the strings in its description, argument and chained exceptions masked; the call
-        stack is unchanged
+        @return the exception with the strings in its description, argument and chained exceptions masked, and those in
+        an error code that is not a string; the call stack is unchanged
     */
     static hash<ExceptionInfo> maskException(hash<ExceptionInfo> ex, *list<code<string(string)>> masks) {
         if (!masks) {
             return ex;
         }
-        # the description can be any value
+        # the error code and the description can be any value; a string code is compared by code, and is no text
+        if (log_type_code(ex.err) != NT_STRING) {
+            ex.err = MaskingLoggerWrapper::maskValue(ex.err, masks);
+        }
         ex.desc = MaskingLoggerWrapper::maskValue(ex.desc, masks);
         ex.arg = MaskingLoggerWrapper::maskValue(ex.arg, masks);
         if (ex.next) {
@@ -5846,6 +6109,12 @@ const LogSensitiveQueryParamSet = {
       \c X-Goog-Credential
     - @ref log_is_sensitive_key() returns @ref True "True" for it, as for the keys of logged hashes, such as
       \c x-api-key or \c private_key
+    - it ends in \c headers, as such a parameter can hold an \c Authorization value, such as \c headers,
+      \c oauth2_headers, \c requestHeaders or \c customheaders; not the lists of names \c signed_headers and
+      \c X-Amz-SignedHeaders
+    - it has brackets, dots, \c "+" characters, spaces or NUL characters, and one of its parts between them, or two
+      adjacent parts joined with \c "_", is sensitive by these rules, such as \c "pwd[a]", \c "db.key" or
+      \c "sess[id]", or it has more than @ref LogUrlNameChecker::MaximumNameParts parts
 
     A name that is not sensitive, such as \c page or \c sort, keeps its value in the log.
 
@@ -5908,6 +6177,74 @@ LogQueryMasking sub log_query_log_masking_from_context(auto mode) {
 
 # returns True if a query parameter name is sensitive; see log_is_sensitive_query_param()
 bool sub log_is_sensitive_query_param_intern(string name, *hash<string, bool> names) {
+    if (log_is_sensitive_name_intern(name, names)) {
+        return True;
+    }
+    # most names have no parts, and need no checker
+    return log_has_name_separator(name) && (new LogUrlNameChecker(keys names)).isSensitiveName(name);
+}
+
+# raises an exception again if it ends the thread or its Program, and so says nothing about the text that was checked
+nothing sub log_rethrow_cancel(hash<ExceptionInfo> ex) {
+    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+        throw ex.err, ex.desc, ex.arg;
+    }
+}
+
+# returns True if a name has a character that separates its parts; see LogUrlNameChecker::isSensitiveName()
+bool sub log_has_name_separator(string name) {
+    # the search in text that is not valid raises an exception; its bytes are read as ISO-8859-1, as by the rule for a
+    # single name
+    if (!name.isEncodingValid()) {
+        name = force_encoding(name, "ISO-8859-1");
+    }
+    return name.find("[") >= 0 || name.find("]") >= 0 || name.find(".") >= 0 || name.find("+") >= 0
+        || name.find(" ") >= 0 || name.find(chr(0)) >= 0;
+}
+
+# returns True if a single name, without regard to any parts, is sensitive; see log_is_sensitive_query_param()
+bool sub log_is_sensitive_name_intern(string name, *hash<string, bool> names) {
+    # the same names come with every request, and a check of a name costs much more than a search in a hash; the result
+    # depends on the name only, unless names are added (qore#9628)
+    if (names || name.size() > LogMaximumKnownNameSize || !name.isEncodingValid() || name.contains(chr(0))
+        # INVARIANT: restricted code does not use the results: the time of its check would tell it which names other code
+        # of the process has logged
+        || !SandboxManager::isProcessWideRegistrationAllowed()) {
+        return log_check_sensitive_name(name, names);
+    }
+    *bool known = log_known_names{name};
+    if (exists known) {
+        return known;
+    }
+    bool rv = log_check_sensitive_name(name);
+    # any client can send any name: the results are dropped when there are too many
+    if (log_known_names.size() >= LogMaximumKnownNames) {
+        log_known_names = {};
+    }
+    log_known_names{name} = rv;
+    return rv;
+}
+
+# the results of log_check_sensitive_name() without added names, by the name; see log_is_sensitive_name_intern()
+our hash<string, bool> log_known_names;
+
+%ifdef QoreDebug
+#! @cond nodoc
+#! Returns True if the result for a name is kept (a debug build only, for tests)
+public bool sub log_dbg_is_known_name(string name) {
+    return exists log_known_names{name};
+}
+#! @endcond
+%endif
+
+# the most results kept in log_known_names, but for those that threads add at the same time
+const LogMaximumKnownNames = 512;
+
+# the largest size of a name with a result in log_known_names
+const LogMaximumKnownNameSize = 64;
+
+# returns True if a single name is sensitive; the result depends on nothing but the arguments
+bool sub log_check_sensitive_name(string name, *hash<string, bool> names) {
     # a decoded name can have bytes that are not valid text, which a regular expression cannot match; they are taken
     # as ISO-8859-1, in which each byte is a character
     if (!name.isEncodingValid()) {
@@ -5917,8 +6254,444 @@ bool sub log_is_sensitive_query_param_intern(string name, *hash<string, bool> na
     # INVARIANT: keep the names in step with LogSensitiveQueryParamNames and its documentation; a name with a NUL
     # character (decoded from "%00") cannot be a hash key, so it is not looked up: none of the names has one
     return (!cmp_name.contains(chr(0)) && (LogSensitiveQueryParamSet{cmp_name} || names{cmp_name}))
-        || cmp_name =~ /token|secret|password|signature|credential/
+        # the value of a name that ends in "headers" can be request headers (qore#9690), however the word is joined to the
+        # text before it; "signed headers" are the names of the headers that a signature covers
+        || cmp_name =~ /token|secret|password|signature|credential|(?<!signed)(?<!signed_)headers$/
         || log_is_sensitive_key(name);
+}
+
+#! How a parameter without a value whose text has percent-encoding is masked
+/** @see @ref LogUrlNameChecker::checkEncodedItem()
+
+    @since Logger 1.8
+*/
+public enum LogEncodedItem : string {
+    #! No decoded text of the parameter has a sensitive name
+    Shown = "shown",
+
+    #! A decoded text is a sensitive name or ends in one (as \c "pass%77ord" or \c "x%26state"): the text after the
+    #! parameter can be read as its value
+    Name = "name",
+
+    #! A decoded text has a sensitive parameter or user information, or the text cannot be decoded: the parameter
+    #! itself can hold a sensitive value
+    Value = "value",
+}
+
+# which of the text after a parameter can be read as a part of a sensitive value; see log_mask_url_param()
+enum LogUrlRest : string {
+    # none
+    Shown = "shown",
+    # the parameters without a "=" up to the next one that has one
+    Valueless = "valueless",
+    # all of it
+    All = "all",
+}
+
+#! Finds the sensitive parameter names in the parts of one URL or request target
+/** This is the one rule for the names of URL parameters: @ref log_is_sensitive_query_param(),
+    @ref log_mask_url_query_values() and the safe URLs of the \c ConnectionProvider module use it (see
+    @ref connectionprovider_safe_urls).
+
+    An object keeps the results of its checks and counts them, so that a URL with many names is masked in a bounded
+    time; use a new object for each URL, and an object in one thread only.  It does not mask anything itself.
+
+    @par Example:
+    @code{.py}
+LogUrlNameChecker checker();
+bool b = checker.isSensitiveName("user[pwd][x]");                    # True
+b = checker.hasEncodedSensitiveParam("http%3A%2F%2Fh%2F%3Fpwd%3Dp"); # True
+    @endcode
+
+    @since Logger 1.8
+*/
+public class LogUrlNameChecker {
+    public {
+        #! The most times that a text is percent-decoded to find a sensitive name in it
+        /** A text that still has percent-encoding after it is decoded so many times is taken as sensitive
+        */
+        const MaximumDecodings = 3;
+
+        #! The most checks of texts for one URL
+        /** The check of a text costs much more than a pass over a byte of the URL (tens of microseconds in a debug
+            build), whatever its length; a text is checked once for a URL, and a text checked when this many checks
+            have been made is taken as sensitive without a check
+        */
+        const MaximumNameChecks = 1024;
+
+        #! The most parts of a name that are checked one by one
+        /** A name with more parts between its \c "[", \c "]", \c ".", \c "+", space and NUL characters is taken as
+            sensitive without a check of its parts
+        */
+        const MaximumNameParts = 32;
+    }
+
+    private:internal {
+        #! the names added to the defaults, in the form in which they are compared
+        *hash<string, bool> names;
+
+        #! the passes over the bytes of the texts: one unit for a byte of a text searched, split, decoded or matched
+        int units = 0;
+
+        #! the checks of texts made (see MaximumNameChecks)
+        int checks = 0;
+
+        #! the results of the checks, by the text checked
+        hash<string, bool> texts = {};
+
+        #! the results of isSensitiveName(), by the name
+        hash<string, bool> checked = {};
+
+        #! the results of hasEncodedSensitiveParam(), by its flags and the text
+        hash<string, bool> values = {};
+
+        #! the results of checkEncodedItem(), by the text
+        hash<string, LogEncodedItem> items = {};
+    }
+
+    #! creates the object
+    /** @param names further names to take as sensitive, beside the defaults
+    */
+    constructor(*softlist<string> names) {
+        self.names = log_query_param_cmp_names(names);
+    }
+
+    #! Returns @ref True "True" if a parameter name is sensitive
+    /** @param name the name, as text or decoded
+
+        @return @ref True "True" if any of the following is sensitive by the rules for a single name of
+        @ref log_is_sensitive_query_param():
+        - the name
+        - a part of a name with brackets, dots, \c "+" characters, spaces or NUL characters: each run of text between
+          them (\c "pwd" and \c "a" of \c "pwd[a]", \c "pwd.a" or \c "pwd+a"), which PHP, Rails, qs, Spring, ASP.NET
+          and other frameworks read as a parameter \c "pwd" with the key \c "a"
+        - two adjacent parts joined with \c "_" (\c "sess_id" of \c "sess[id]", as PHP reads \c "sess[id")
+        .
+        each also with each \c "+" read as a space; also if the name has more than @ref MaximumNameParts parts
+    */
+    bool isSensitiveName(string name) {
+        # the bytes of a name that is not valid text are taken as ISO-8859-1, as the rule for a single name takes them
+        if (!name.isEncodingValid()) {
+            name = force_encoding(name, "ISO-8859-1");
+        }
+        bool keep = LogUrlNameChecker::isKey(name);
+        if (keep) {
+            *bool known = checked{name};
+            if (exists known) {
+                return known;
+            }
+        }
+        bool rv = checkName(name);
+        if (keep) {
+            checked{name} = rv;
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if a text has a sensitive name before a \c "="
+    /** @param text the text, such as a value
+
+        @return @ref True "True" if the text has a sensitive name (see isSensitiveName()) before a \c "=", at its
+        start or after a \c "?", \c "&", \c ";", \c "#", \c "/" or \c "=" (as \c "password" of \c "u=password=p")
+    */
+    bool hasSensitiveParamName(string text) {
+        units += text.size() * 2;
+        return hasSensitiveName(text =~ x/(?:^|(?<=[?&;#\/=]))([^=?&;#\/]*)=/g);
+    }
+
+    #! Returns @ref True "True" if a text has a sensitive name without a value that other text can follow
+    /** @param text the text, such as the decoded text of a value
+        @param at_end @ref True "True" if other parameters can follow the text: a name at its end counts too
+        @param param_end @ref True "True" for path segments and a host: with \a at_end, a name at the end counts only
+        after a \c "?", \c "&", \c ";", \c "#" or \c "=" (as \c "cb?pwd"), not after a \c "/", as the last segment of
+        a REST path is often such a name (as \c "/users/1/tokens")
+
+        @return @ref True "True" if the text has a sensitive name (see isSensitiveName()) without a \c "=", at its
+        start or after a \c "?", \c "&", \c ";", \c "#", \c "/" or \c "=", and followed by a \c "&", a \c ";", a
+        \c "#" or a \c "?", or, with \a at_end, at the end of the text (as \c "/cb?password&t", \c "x&pwd" or
+        \c "/reset/password"): the text after it can be read as its value.  A text that is a single word is no
+        parameter (as \c "password" of \c "?q=password&page=2")
+    */
+    bool hasValuelessSensitiveName(string text, bool at_end = False, bool param_end = False) {
+        units += text.size() * 2;
+        if (hasSensitiveName(text =~ x/(?:^|(?<=[?&;#\/=]))([^=?&;#\/]+)(?=[&;#?])/g)) {
+            return True;
+        }
+        return at_end && hasSensitiveName(param_end
+            ? (text =~ x/(?<=[?&;#=])([^=?&;#\/]+)$/)
+            : (text =~ x/(?<=[?&;#\/=])([^=?&;#\/]+)$/));
+    }
+
+    #! Returns @ref True "True" if a text has a sensitive parameter or user information once percent-decoded
+    /** @param text a text with percent-encoding, such as a parameter value
+        @param at_end see hasValuelessSensitiveName()
+        @param param_end see hasValuelessSensitiveName()
+
+        @return @ref True "True" if the text, once percent-decoded, or decoded again up to @ref MaximumDecodings times
+        while it has percent-encoding, has a sensitive name (see hasSensitiveParamName() and
+        hasValuelessSensitiveName()) or user information (a \c ":" before an \c "@"); or if it cannot be decoded or
+        still has percent-encoding after the last decoding
+    */
+    bool hasEncodedSensitiveParam(string text, bool at_end = False, bool param_end = False) {
+        *string key;
+        if (LogUrlNameChecker::isKey(text)) {
+            key = (at_end ? (param_end ? "p" : "e") : "-") + text;
+            *bool known = values{key};
+            if (exists known) {
+                return known;
+            }
+        }
+        bool rv = checkEncodedText(text, at_end, param_end);
+        if (exists key) {
+            values{key} = rv;
+        }
+        return rv;
+    }
+
+    #! Returns how a parameter without a value whose text has percent-encoding is masked
+    /** @param text the parameter
+
+        @return @ref LogEncodedItem::Value if hasEncodedSensitiveParam() is @ref True "True" for the text; else
+        @ref LogEncodedItem::Name if a decoded text is a sensitive name (as \c "pass%77ord") or ends in one after a
+        separator (as \c "x%26state"); else @ref LogEncodedItem::Shown
+    */
+    LogEncodedItem checkEncodedItem(string text) {
+        bool keep = LogUrlNameChecker::isKey(text);
+        if (keep) {
+            *LogEncodedItem known = items{text};
+            if (exists known) {
+                return known;
+            }
+        }
+        bool name = False;
+        LogEncodedItem rv = checkEncodedText(text, False, False, \name)
+            ? LogEncodedItem::Value
+            : (name ? LogEncodedItem::Name : LogEncodedItem::Shown);
+        if (keep) {
+            items{text} = rv;
+        }
+        return rv;
+    }
+
+    #! Returns the position in path segments from which they have a sensitive parameter, or -1
+    /** The segments of a path before its first \c ";", \c "?" or \c "#" are not parameters, but a sensitive name before
+        a \c "=" in them, as text or once decoded, is a sensitive parameter for another reader (as in \c "/token%3Dt")
+
+        @param segments the segments
+        @param followed @ref True "True" if a query, a fragment or \c ";" parameters follow the segments, which can be
+        read as the value of a sensitive name at their end (as in \c "/cb%3Fpwd?p")
+
+        @return the position of the first \c "=", \c "&" or \c "%" of the segments with which such a parameter is
+        found, or -1 if there is none
+    */
+    int findSensitiveSegmentText(string segments, bool followed) {
+        int cut = -1;
+        int eq = segments.find("=");
+        if (eq >= 0 && hasSensitiveParamName(segments)) {
+            cut = eq;
+        }
+        # the segments as text can have a "&" or a "=" (as "/cb&pwd?p", read as "/cb%26pwd?p")
+        int sep = segments.find("&");
+        if (eq >= 0 && (sep < 0 || eq < sep)) {
+            sep = eq;
+        }
+        if (sep >= 0 && (cut < 0 || sep < cut) && hasValuelessSensitiveName(segments, followed, True)) {
+            cut = sep;
+        }
+        int pct = segments.find("%");
+        if (pct >= 0 && (cut < 0 || pct < cut) && hasEncodedSensitiveParam(segments, followed, True)) {
+            cut = pct;
+        }
+        return cut;
+    }
+
+    #! Returns @ref True "True" if a text has user information: a \c ":" before an \c "@"
+    static bool hasUserInfo(string text) {
+        int colon = text.find(":");
+        return colon >= 0 && text.find("@", colon + 1) > colon;
+    }
+
+    #! Adds to the count of the work, for the passes that the caller makes over the URL
+    /** @param n one unit for each byte of a text searched, split, decoded or matched
+    */
+    addUnits(int n) {
+        units += n;
+    }
+
+    #! Returns the count of the work: the units of the passes over the texts, with those of addUnits()
+    int getUnits() {
+        return units;
+    }
+
+    #! Returns the number of checks of texts made; at most @ref MaximumNameChecks
+    int getChecks() {
+        return checks;
+    }
+
+    #! Returns @ref True "True" if a name is sensitive by the rules for a single name, without regard to its parts
+    /** This check is not counted, and its result not kept
+    */
+    bool isSensitiveSingleName(string name) {
+        return log_is_sensitive_name_intern(name, names);
+    }
+
+    # a text with a NUL character (decoded from "%00") or that is not valid cannot be a hash key
+    private:internal static bool isKey(string text) {
+        return text.isEncodingValid() && !text.contains(chr(0));
+    }
+
+    # returns True if one of the names matched by a regular expression is sensitive
+    private:internal bool hasSensitiveName(*list<auto> matches) {
+        foreach auto name in (matches) {
+            ++units;
+            if (name.typeCode() == NT_STRING && isSensitiveName(name)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    # checks a name and its parts; see isSensitiveName()
+    private:internal bool checkName(string name) {
+        units += name.size() * 2;
+        if (!log_has_name_separator(name)) {
+            return checkText(name);
+        }
+        if (isAddedName(name)) {
+            return True;
+        }
+        # the parts of the name: the texts between and around its separators
+        units += name.size() * 8;
+        *list<auto> parts = name =~ x/([^\[\].+ \x00]+)/g;
+        # INVARIANT: the name itself needs no check by the default rules: each of them finds a text without a separator,
+        # so in a part, or a text of two words with at most one separator between them, or the word "code" after another
+        # word, so in two adjacent parts joined; LoggerUrlNames.qtest compares the results
+        int count = parts.size();
+        # a name of more parts than any parameter name has: the checks of so many parts are not made
+        if (count > MaximumNameParts) {
+            return True;
+        }
+        # the part that a default rule can read together with the next one
+        *string prev;
+        for (int i = 0; i < count; ++i) {
+            string part = parts[i];
+            units += part.size() * 4;
+            # two adjacent parts joined, as a reader that replaces the separators joins them
+            if (names && i > 0 && isAddedName(parts[i - 1] + "_" + part)) {
+                return True;
+            }
+            # no default rule finds a text without a letter (as the index "0"); one with a digit is a word between the
+            # words around it, but one with neither is not
+            if (part !~ /[A-Za-z]/) {
+                if (isAddedName(part)) {
+                    return True;
+                }
+                if (part =~ /[0-9]/) {
+                    prev = NOTHING;
+                }
+                continue;
+            }
+            if (checkText(part) || (exists prev && LogUrlNameChecker::canEndSensitivePair(part)
+                && checkText(prev + "_" + part))) {
+                return True;
+            }
+            prev = part;
+        }
+        return False;
+    }
+
+    # returns False if no default rule finds a text that starts in another part and ends in this one
+    # INVARIANT: keep the words in step with the rules of log_is_sensitive_key_intern() that have two words, with the
+    # names of two words in LogSensitiveQueryParamNames and with the word "code"; a pair with a word that is sensitive
+    # itself ("pass" of "pass_word", "token") is not needed
+    private:internal static bool canEndSensitivePair(string part) {
+        return part =~ /^[^A-Za-z0-9]*(?:phrase|code|key|id|seed|str|ur[il]|pw)/i;
+    }
+
+    # returns True if a text is one of the added names, also with each "+" read as a space
+    private:internal bool isAddedName(string text) {
+        if (!names || !LogUrlNameChecker::isKey(text)) {
+            return False;
+        }
+        return names{log_query_param_cmp_name(text)}
+            || (text.find("+") >= 0 && names{log_query_param_cmp_name(replace(text, "+", " "))});
+    }
+
+    # returns True if the name at the end of a decoded text after a separator of parameters is sensitive; the text is not
+    # a sensitive name itself, so only the checks that differ for the name are made: the parts of the name after its
+    # first one, and each two of them joined, are parts of the text and its joined parts, and the name has no more parts
+    # than it
+    private:internal bool hasSensitiveEndName(string decoded) {
+        *string name = (decoded =~ x/(?<=[?&;#\/=])([^=?&;#\/]+)$/)[0];
+        if (!exists name) {
+            return False;
+        }
+        units += name.size() * 2;
+        if (!log_has_name_separator(name)) {
+            return checkText(name);
+        }
+        # see checkName()
+        if (isAddedName(name)) {
+            return True;
+        }
+        *list<auto> parts = (name =~ x/^[\[\].+ \x00]*([^\[\].+ \x00]+)(?:[\[\].+ \x00]+([^\[\].+ \x00]+))?/);
+        # a name of separators only has no part
+        if (!parts || parts[0].typeCode() != NT_STRING) {
+            return False;
+        }
+        return checkText(parts[0])
+            || (parts[1].typeCode() == NT_STRING && parts[1] != "" && checkText(parts[0] + "_" + parts[1]));
+    }
+
+    # checks a text as a single name, also with each "+" read as a space; a text is checked once, as the same parts
+    # recur in many names (as "items" and "sku" of "items[0][sku]")
+    private:internal bool checkText(string text) {
+        bool keep = LogUrlNameChecker::isKey(text);
+        if (keep) {
+            *bool known = texts{text};
+            if (exists known) {
+                return known;
+            }
+        }
+        if (checks >= MaximumNameChecks) {
+            return True;
+        }
+        ++checks;
+        bool rv = log_is_sensitive_name_intern(text, names)
+            || (text.find("+") >= 0 && log_is_sensitive_name_intern(replace(text, "+", " "), names));
+        if (keep) {
+            texts{text} = rv;
+        }
+        return rv;
+    }
+
+    # decodes a text and checks each decoded text; see hasEncodedSensitiveParam(); if it returns False, name is set if
+    # a decoded text is a sensitive name or ends in one
+    private:internal bool checkEncodedText(string text, bool at_end, bool param_end, *reference<bool> name) {
+        string decoded = text;
+        for (int i = 0; i < MaximumDecodings; ++i) {
+            units += decoded.size() * 4;
+            try {
+                decoded = decode_url(decoded);
+            } catch (hash<ExceptionInfo> ex) {
+                log_rethrow_cancel(ex);
+                # its text cannot be known
+                return True;
+            }
+            if (!decoded.isEncodingValid() || LogUrlNameChecker::hasUserInfo(decoded)
+                || hasSensitiveParamName(decoded) || hasValuelessSensitiveName(decoded, at_end, param_end)) {
+                return True;
+            }
+            if (exists name && !name && (isSensitiveName(decoded) || hasSensitiveEndName(decoded))) {
+                name = True;
+            }
+            if (decoded !~ /%[[:xdigit:]]{2}/) {
+                return False;
+            }
+        }
+        # still encoded after the most decodings
+        return True;
+    }
 }
 
 #! returns a copy of a URI request target with sensitive query values masked
@@ -5930,9 +6703,22 @@ bool sub log_is_sensitive_query_param_intern(string name, *hash<string, bool> na
     A parameter value, which ends at the next \c "&", \c ";" or \c "#", is replaced by \c "<masked>"; the parameters
     of a fragment are processed as those of the query.  An empty value is kept.  The masking modes are:
     - @ref LogQueryMasking::NameMasked (the default): the value of each parameter with a sensitive name (see
-      @ref log_is_sensitive_query_param()) is masked; the name is compared after URL decoding
+      @ref log_is_sensitive_query_param()) is masked; the name is compared after URL decoding.  Where a sensitive
+      value can be in text that is not the value of such a parameter, all that can hold it is masked, as in a safe
+      connection URL (see @ref connectionprovider_safe_urls):
+      - all that follows a parameter that is a sensitive name without a value (as in \c "?pwd&x"), also once decoded
+      - a value with a sensitive name or user information in it, as text or once decoded up to
+        @ref LogUrlNameChecker::MaximumDecodings times (as a nested URL with a \c token parameter), or that cannot be
+        decoded; a value that ends in such a name after a \c "/" is one too.  The parameters after it are kept, so that
+        \c "?path=/guide/token&page=2" gives \c "?path=<masked>&page=2", but for those without a \c "=" that follow it
+        at once, which can belong to the value; if the value has a \c "?" or a \c "://" that is not encoded, all that
+        follows it is masked, as it can belong to the nested URL
+      - a name with user information, or with such a parameter in its decoded text (as \c "?x%26pwd%3Dp=1"), or that
+        cannot be decoded, with its value, also an empty one, and all that follows it
+      - the path from the segment that has such a name before a \c "=" (as \c "/cb%3Ftoken%3Dt"), also after a path
+        parameter, and all that follows it
     - @ref LogQueryMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
-      which is replaced as a whole
+      which is replaced as a whole, and all that @ref LogQueryMasking::NameMasked masks, such as a name that holds a value
     - @ref LogQueryMasking::Full: nothing is masked
 
     @par Example:
@@ -6111,29 +6897,62 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
         try {
             path = convert_encoding(path, "UTF-8");
             enc = "UTF-8";
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            log_rethrow_cancel(ex);
             return sprintf("<masked: request target of %d bytes>", path.size());
         }
     }
     string work = enc == "UTF-8" ? force_encoding(path, "ISO-8859-1") : path;
+    if (mode == LogQueryMasking::NameMasked && !names && log_url_is_plain(work)) {
+        return path;
+    }
 
     # the parameters start with the query or, without a query, with the fragment
     int start = work.find("?");
-    {
-        int fragment = work.find("#");
-        if (fragment != -1 && (start == -1 || fragment < start)) {
-            start = fragment;
+    int first_hash = work.find("#");
+    if (first_hash != -1 && (start == -1 || first_hash < start)) {
+        start = first_hash;
+    }
+    int first_semi = work.find(";");
+    bool mask_all = mode == LogQueryMasking::MaskAll;
+    # most targets have only names without parts and values without anything nested or encoded in them, which need no
+    # checker: this function runs for every request that is logged
+    *LogUrlNameChecker checker;
+    if (log_url_needs_checker(work, start)) {
+        checker = new LogUrlNameChecker(keys names);
+    }
+    # the segments of the path, after the authority of a URL (qore#9628)
+    if (checker) {
+        int seg_end = start == -1 ? work.size() : start;
+        if (first_semi != -1 && first_semi < seg_end) {
+            seg_end = first_semi;
+        }
+        # a scheme is before the first "/" of the path: a "://" after it is one of a URL in the target; any other text
+        # there is no scheme (RFC 3986, section 3.1) and is checked with the segments (as "pwd=p://h/a")
+        int seg_start = work.find("/");
+        seg_start = seg_start > 0 && seg_start < seg_end && work.substr(seg_start - 1, 3) == "://"
+                && work.substr(0, seg_start - 1) =~ /^[A-Za-z][A-Za-z0-9+.-]*\z/
+            ? work.find("/", seg_start + 2)
+            : 0;
+        if (seg_start != -1 && seg_start < seg_end) {
+            int cut = checker.findSensitiveSegmentText(force_encoding(work.substr(seg_start, seg_end - seg_start),
+                enc), seg_end < work.size());
+            if (cut != -1) {
+                int slash = work.rfind("/", seg_start + cut);
+                return binary_to_string(binary(work.substr(0, slash + 1)) + binary("<masked>"), enc);
+            }
         }
     }
-    bool mask_all = mode == LogQueryMasking::MaskAll;
     # the path parameters (";name=value" in a segment of the path, such as ";jsessionid=..."), are masked as the
     # query parameters are (qore#9192)
     int path_end = start == -1 ? work.size() : start;
     *binary head;
-    {
-        int semi = work.find(";");
-        if (semi != -1 && semi < path_end) {
-            head = log_mask_path_params(work.substr(0, path_end), enc, mask_all, names);
+    if (first_semi != -1 && first_semi < path_end) {
+        bool mask_rest = False;
+        head = log_mask_path_params(work.substr(0, path_end), first_semi, enc, mask_all, names, checker, start != -1,
+            \mask_rest);
+        if (mask_rest && start != -1 && start < work.size() - 1) {
+            return binary_to_string(head + binary(work.substr(start, 1) + "<masked>"), enc);
         }
     }
     if (start == -1) {
@@ -6147,8 +6966,10 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     # the next position of each separator, found again only when it has been passed, so that the target is scanned
     # once for each of them
     int next_amp = -2;
-    int next_semi = -2;
-    int next_hash = -2;
+    int next_semi = first_semi;
+    int next_hash = first_hash;
+    # which of the text after the last parameter can be read as a part of a sensitive value
+    LogUrlRest rest = LogUrlRest::Shown;
     while (True) {
         if (next_amp != -1 && next_amp < pos) {
             next_amp = work.find("&", pos);
@@ -6159,42 +6980,26 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
         if (next_hash != -1 && next_hash < pos) {
             next_hash = work.find("#", pos);
         }
-        int separator = end;
-        foreach int next in ((next_amp, next_semi, next_hash)) {
-            if (next != -1 && next < separator) {
-                separator = next;
-            }
+        int separator = next_amp == -1 ? end : next_amp;
+        if (next_semi != -1 && next_semi < separator) {
+            separator = next_semi;
+        }
+        if (next_hash != -1 && next_hash < separator) {
+            separator = next_hash;
         }
 
+        # the bytes of a parameter are a whole string of the encoding of the target, as it is split at ASCII characters
         string parameter = work.substr(pos, separator - pos);
-        int equals = parameter.find("=");
-        if (equals == -1) {
-            # a parameter without a value; with MaskAll, the parameter can be a value without a name
-            rv += binary((mask_all && parameter.val()) ? "<masked>" : parameter);
-        } else if (equals == parameter.size() - 1) {
-            # an empty value
-            rv += binary(parameter);
+        if (rest == LogUrlRest::Valueless && parameter.find("=") == -1) {
+            rv += binary(parameter == "" ? "" : "<masked>");
         } else {
-            bool sensitive = mask_all;
-            if (!sensitive) {
-                # the bytes of the name are a whole string of the encoding of the target, as it is split at ASCII
-                # characters
-                string name = force_encoding(parameter.substr(0, equals), enc);
-                try {
-                    name = decode_url(name);
-                } catch () {
-                    # Invalid URL encoding is validated by the request parser; log
-                    # masking remains best-effort without changing request state.
-                }
-                try {
-                    sensitive = log_is_sensitive_query_param_intern(name, names);
-                } catch () {
-                    # a name that cannot be checked is taken as sensitive, so that its value is not logged
-                    sensitive = True;
-                }
-            }
-            # "<masked>" is ASCII, which is the same in the encoding of the working copy
-            rv += binary(sensitive ? parameter.substr(0, equals + 1) + "<masked>" : parameter);
+            rest = LogUrlRest::Shown;
+            parameter = log_mask_url_param(parameter, enc, names, checker, \rest);
+            rv += binary(mask_all ? log_mask_url_param_all(parameter) : parameter);
+        }
+        if (rest == LogUrlRest::All && separator < end - 1) {
+            rv += binary(work.substr(separator, 1) + "<masked>");
+            break;
         }
 
         if (separator == end) {
@@ -6206,38 +7011,184 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     return binary_to_string(rv, enc);
 }
 
-# masks the values of the path parameters of a path (as ";jsessionid=..."), given as bytes taken as ISO-8859-1, by
-# their names, as log_mask_url_query_values() masks query parameters; returns the path as bytes
-binary sub log_mask_path_params(string path, string enc, bool mask_all, *hash<string, bool> names) {
-    # a parameter ends at the next ";" or at the end of its segment
-    return binary(regex_subst(path, ";([^;/=]*+)(=?)([^;/]*+)", string sub (hash<RegexMatchInfo> m) {
-        *string name = m.groups[0];
-        bool has_value = m.groups[1].val() && m.groups[2].val();
-        if (!m.groups[1].val()) {
-            # a parameter without a value; with MaskAll, the parameter can be a value without a name
-            return (mask_all && name.val()) ? ";<masked>" : m.match;
+# returns True if a request target or one of its parameters, given as bytes taken as ISO-8859-1, has nothing that the
+# default rules can mask; most are such, and this one search is much cheaper than a check of each name (qore#9628)
+bool sub log_url_is_plain(string work) {
+    for (int i = 0; i <= LogUrlNameChecker::MaximumDecodings; ++i) {
+        if (log_url_can_have_sensitive_text(work)) {
+            return False;
         }
-        if (!has_value) {
-            # an empty value
-            return m.match;
+        if (work.find("%") == -1) {
+            return True;
         }
-        bool sensitive = mask_all;
-        if (!sensitive) {
-            string cmp_name = force_encoding(name ?? "", enc);
-            try {
-                cmp_name = decode_url(cmp_name);
-            } catch () {
-                # masking remains best-effort without changing request state
+        try {
+            work = decode_url(work);
+        } catch (hash<ExceptionInfo> ex) {
+            log_rethrow_cancel(ex);
+            return False;
+        }
+    }
+    # text that is still encoded is left to the checker
+    return False;
+}
+
+# returns False if no default rule finds anything in a text: it is printable ASCII text without an "@", so without user
+# information, without a name of more than LogUrlNameChecker::MaximumNameParts parts and without any of the stems below
+# INVARIANT: each default rule for names (log_check_sensitive_name(), log_is_sensitive_key_intern() and
+# LogSensitiveQueryParamNames) needs one of these stems, whole in one part of the name; a new rule needs its stem here
+# (LoggerUrlNames.qtest masks a target with each word of the rules)
+bool sub log_url_can_have_sensitive_text(string text) {
+    return text =~ /[^ -?A-~]|key|pass|pw|token|auth|code|state|secret|sig|sess|sid|jwt|cred|headers|cookie|bearer|otp
+        |pin|dsn|hmac|assertion|verifier|sensitive|saml|mnemonic|seed|conn|ur[il]
+        |(?:[\[\].+\x20][^\[\].+\x20&;#=?\/]*+){32}/ix;
+}
+
+# returns True if a request target, given as bytes taken as ISO-8859-1, has a character with which a name can have parts
+# or a sensitive name can be anywhere but at the start of a parameter; start is the position of the query or the
+# fragment, or -1
+bool sub log_url_needs_checker(string work, int start) {
+    # a "=", a "&" or percent-encoding in the path, also in its parameters
+    if ((start == -1 ? work : work.substr(0, start)) =~ /[%=&;]/) {
+        return True;
+    }
+    # percent-encoding, a path, a query, user information or a further "=" in a parameter, or a name with parts
+    return start != -1 && work.substr(start + 1) =~ /[%\/?:\[\].+ \x00]|=[^&;#]*=/;
+}
+
+# masks the value of a parameter for LogQueryMasking::MaskAll; parameter is the result of log_mask_url_param()
+# INVARIANT: every value is masked in what the rule for the names shows, so this mode never shows more than that rule
+string sub log_mask_url_param_all(string parameter) {
+    if (parameter == "") {
+        return parameter;
+    }
+    int equals = parameter.find("=");
+    # a parameter without a value can be a value without a name
+    if (equals == -1) {
+        return "<masked>";
+    }
+    return equals == parameter.size() - 1 ? parameter : parameter.substr(0, equals + 1) + "<masked>";
+}
+
+# masks a parameter of a query, a fragment or a path by its name, as with LogQueryMasking::NameMasked, given as bytes
+# taken as ISO-8859-1, without its separator; see log_mask_url_query_values(); sets rest if text after it can be read as
+# a part of a sensitive value
+string sub log_mask_url_param(string parameter, string enc, *hash<string, bool> names,
+        *LogUrlNameChecker checker, reference<LogUrlRest> rest) {
+    int equals = parameter.find("=");
+    bool empty_value = equals != -1 && equals == parameter.size() - 1;
+    # without a checker, the name holds nothing but a name: see log_url_needs_checker()
+    if (parameter == "" || (empty_value && !checker)) {
+        return parameter;
+    }
+    # one parameter with a word of the rules does not make the check of all the others necessary
+    if (checker && !names && log_url_is_plain(parameter)) {
+        return parameter;
+    }
+    try {
+        string name = force_encoding(equals == -1 ? parameter : parameter.substr(0, equals), enc);
+        if (!checker) {
+            # see log_url_needs_checker()
+            if (!log_is_sensitive_name_intern(name, names)) {
+                return parameter;
             }
-            try {
-                sensitive = log_is_sensitive_query_param_intern(cmp_name, names);
-            } catch () {
-                # a name that cannot be checked is taken as sensitive, so that its value is not logged
-                sensitive = True;
+            if (equals == -1) {
+                rest = LogUrlRest::All;
+                return parameter;
             }
+            return parameter.substr(0, equals + 1) + "<masked>";
         }
-        return sensitive ? ";" + name + "=<masked>" : m.match;
-    }, RE_Global));
+        LogEncodedItem encoded = name.find("%") == -1 ? LogEncodedItem::Shown : checker.checkEncodedItem(name);
+        # an unencoded URL or query as the parameter (as "http://h/cb?code=c"): its text before the "=" can end in a
+        # sensitive name, and can have one with a value before that (as "http://h/cb?code?c")
+        bool query = name.find("?") != -1;
+        if (LogUrlNameChecker::hasUserInfo(name) || (query && checker.hasValuelessSensitiveName(name))) {
+            encoded = LogEncodedItem::Value;
+        }
+        if (equals == -1) {
+            if (encoded == LogEncodedItem::Value) {
+                rest = LogUrlRest::All;
+                return "<masked>";
+            }
+            if (encoded == LogEncodedItem::Name || checker.isSensitiveName(name)
+                || (query && checker.hasValuelessSensitiveName(name, True, True))) {
+                rest = LogUrlRest::All;
+            }
+            return parameter;
+        }
+        # a name with percent-encoding is compared only once decoded; the names without parts are not counted by the
+        # checker: a target can have any number of them
+        if (encoded == LogEncodedItem::Value) {
+            # the name holds a value itself (as "x%26pwd%3Dp"), also if its own value is empty
+            rest = LogUrlRest::All;
+            return empty_value ? "<masked>=" : "<masked>=<masked>";
+        }
+        if (empty_value) {
+            return parameter;
+        }
+        if (encoded != LogEncodedItem::Shown || (query && checker.hasSensitiveParamName(name + "="))
+            || (name.find("%") == -1 && (log_has_name_separator(name)
+            ? checker.isSensitiveName(name)
+            : checker.isSensitiveSingleName(name)))) {
+            return parameter.substr(0, equals + 1) + "<masked>";
+        }
+        string value = parameter.substr(equals + 1);
+        # INVARIANT: each check of the value needs one of these characters; the value is taken as bytes here
+        if (value !~ /[@=\/?%]/) {
+            return parameter;
+        }
+        value = force_encoding(value, enc);
+        if (LogUrlNameChecker::hasUserInfo(value)
+            || (value.find("=") != -1 && checker.hasSensitiveParamName(value))
+            || ((value.find("/") != -1 || value.find("?") != -1) && checker.hasValuelessSensitiveName(value, True))
+            || (value.find("%") != -1 && checker.hasEncodedSensitiveParam(value, True))) {
+            # an unencoded URL or query in the value can go on after the separator (as "next=/cb?token=a&b=c"); any
+            # other value ends there, but a name at its end can have the text after it as its value (as "u=/cb/pwd&a")
+            rest = value.find("?") != -1 || value.find("://") != -1 ? LogUrlRest::All : LogUrlRest::Valueless;
+            return parameter.substr(0, equals + 1) + "<masked>";
+        }
+        return parameter;
+    } catch (hash<ExceptionInfo> ex) {
+        log_rethrow_cancel(ex);
+        # a parameter that cannot be checked is taken as sensitive, with its name, so that no value is logged
+        rest = LogUrlRest::All;
+        return equals == -1 ? "<masked>" : "<masked>=<masked>";
+    }
+}
+
+# masks the values of the path parameters of a path (as ";jsessionid=..."), given as bytes taken as ISO-8859-1, as
+# log_mask_url_query_values() masks query parameters, and the segments between them as it masks those before them; semi is
+# the position of the first ";"; followed is True if a query or a fragment follows the path; returns the path as bytes and
+# sets mask_rest if the text after it can be read as a part of a sensitive value
+binary sub log_mask_path_params(string path, int semi, string enc, bool mask_all, *hash<string, bool> names,
+        *LogUrlNameChecker checker, bool followed, reference<bool> mask_rest) {
+    binary rv = binary(path.substr(0, semi));
+    # a parameter ends at the next ";" or at the end of its segment; the segments after it end at the next ";"
+    *list<auto> parts = path.substr(semi) =~ x/(;[^;\/]*+|\/[^;]*+)/g;
+    foreach string part in (parts) {
+        if (mask_rest) {
+            if (part.size() > 1) {
+                return rv + binary(part.substr(0, 1) + "<masked>");
+            }
+            rv += binary(part);
+            continue;
+        }
+        if (part.substr(0, 1) == ";") {
+            LogUrlRest param_rest = LogUrlRest::Shown;
+            string parameter = log_mask_url_param(part.substr(1), enc, names, checker, \param_rest);
+            rv += binary(";" + (mask_all ? log_mask_url_param_all(parameter) : parameter));
+            mask_rest = param_rest != LogUrlRest::Shown;
+            continue;
+        }
+        int cut = checker
+            ? checker.findSensitiveSegmentText(force_encoding(part, enc), followed || $# < parts.size() - 1)
+            : -1;
+        if (cut != -1) {
+            mask_rest = True;
+            return rv + binary(part.substr(0, part.rfind("/", cut) + 1) + "<masked>");
+        }
+        rv += binary(part);
+    }
+    return rv;
 }
 
 #! this function can be used to mask data in log messages
@@ -6656,7 +7607,7 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
         # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
         # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase
         # pass above has masked ("token expired: <masked>") is kept
-        msg =~ s/\b(basic|bearer|negotiate|ntlm|dpop|ssws|token|api-?key|sharedkey(?:lite)?|sharedaccesssignature
+        msg =~ s/\b(basic|bearer|negotiate|ntlm|dpop|ssws|token|api[-_]?key|sharedkey(?:lite)?|sharedaccesssignature
             |googlelogin|sapisidhash)[ \t]++(?!<masked>(?:[\s"'<>,;\\]|$))
             (?!(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown)(?:[ \t]*+:)?+[ \t]++<masked>)
             [^\s"',;\\]++/$1 <masked>/gix;
@@ -6844,7 +7795,9 @@ public string sub log_mask_request_path(string target, *code mask_data) {
 public bool sub log_is_sensitive_key(string key) {
     try {
         return log_is_sensitive_key_intern(key);
-    } catch () {
+    } catch (hash<ExceptionInfo> ex) {
+        # INVARIANT: the end of the thread is no result for the name: log_is_sensitive_name_intern() keeps the results
+        log_rethrow_cancel(ex);
         # a name that cannot be checked is taken as sensitive
         return True;
     }

@@ -218,6 +218,9 @@ class RunnerTree:
         helpers.mkdir(parents=True)
         # run_tests.sh reads its helpers from the tree it runs in
         (helpers / "ci-job-processes.sh").symlink_to(ROOT / "examples/test/docker_test/ci-job-processes.sh")
+        # and the list of the providers' credentials that it takes out of the environment of the tests
+        (self.tests / "live-provider-ambient-vars.txt").symlink_to(
+            ROOT / "examples/test/live-provider-ambient-vars.txt")
         self.cores = self.root / "cores"
         self.cores.mkdir()
         self.tmp = self.root / "tmp"

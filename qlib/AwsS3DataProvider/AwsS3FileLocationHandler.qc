@@ -152,8 +152,8 @@ public class AwsS3FileLocationHandler inherits FileLocationHandler::AbstractFile
         @return an output stream for writing to the object
 
         @note
-        - OutputStream::close() must be called to close the stream after writing terminates, or the upload
-          never completes and the background thread is held open
+        - call OutputStreamWrapper::close() when all data are written, or OutputStreamWrapper::cancel() if they cannot
+          be: a stream that is cancelled, or destroyed without a call to close(), does not complete the upload
         - call OutputStreamWrapper::waitForIo() to be sure the data reached S3; it rethrows any error the
           upload raised
     */
@@ -162,29 +162,16 @@ public class AwsS3FileLocationHandler inherits FileLocationHandler::AbstractFile
         hash<auto> t = AwsS3FileLocationHandler::split(location, opts);
         hash<auto> hdr = AwsS3FileLocationHandler::getHeaders(t.key, opts);
 
-        StreamPipe pipe(sync_close: False);
-
-        WaitGroup io_counter();
-        io_counter.add();
-        FileLocationHandler::OutputStreamWrapper rv(pipe.getOutputStream(), io_counter);
-
         # the upload reads URLs in the background thread as the caller reads them: a floor of the URL parse mode does
         # not pass to a new thread
         UrlParseMode url_mode = get_url_parse_mode();
-        background sub () {
-            # NOTE: done() must fire after the catch block records the error, so that waitForIo() observes the
-            # error before the wait group drops to zero
-            on_exit io_counter.done();
-            try {
-                call_with_url_parse_mode_floor(url_mode, sub () {
-                    prov.putStream(t.bucket, t.key, pipe.getInputStream(), hdr);
-                });
-            } catch (hash<ExceptionInfo> ex) {
-                rv.setIoError(ex);
-            }
-        }();
-
-        return rv;
+        # an exception is raised instead of the end of the data if the output stream is cancelled or dropped, so that
+        # the upload is not completed (qore#9760)
+        return FileLocationHandler::OutputStreamWrapper::startTransfer(sub (Qore::InputStream is) {
+            call_with_url_parse_mode_floor(url_mode, sub () {
+                prov.putStream(t.bucket, t.key, is, hdr);
+            });
+        });
     }
 
     #! Gets supported read options

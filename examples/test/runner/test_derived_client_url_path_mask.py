@@ -119,9 +119,27 @@ CONSTRUCTOR_CALLS = {
     "new AutoWriteLock": "takes a lock",
 }
 # a constructor body whose first statement masks every exception that leaves it with the URL path mask of the client,
-# which the client has from the RestClientIo constructor (url_path_mask_source): its calls are not checked
-MASKED_BODY_RE = re.compile(r"\s*on_error\s*\{[^{}]*\bmaskDiagnosticException\s*\(\s*\$1\s*\)[^{}]*"
-                            r"(?:\{[^{}]*\brethrow\b[^{}]*\}[^{}]*)\}")
+# which the client has from the RestClientIo constructor (url_path_mask_source): its calls are not checked.
+# Accepts the direct maskDiagnosticException($1) form and the MaskingLoggerWrapper::maskHandledException($1, ...)
+# wrapper form (qore#9668); both require assigning the masked hash as the first statement of on_error and rethrowing
+# the masked hash's fields (never plain rethrow or $1's fields).
+MASKED_BODY_RE = re.compile(
+    r"\s*on_error\s*\{\s*(?:\*?\s*hash(?:<[^>]+>)?\s+)?(\w+)\s*=\s*maskDiagnosticException\s*\(\s*\$1\s*\)\s*;"
+    r"\s*if\s*\(\s*(?:exists\s+)?\1\s*\)\s*\{\s*(?:set_masked_chain\s*\(\s*\1\.next\s*\)\s*;\s*)?"
+    r"rethrow\s+\1\.err\s*,\s*\1\.desc(?:\s*,\s*\1\.arg)?\s*;\s*\}\s*\}"
+)
+MASKED_HANDLED_BODY_RE = re.compile(
+    r"\s*on_error\s*\{\s*\*hash<auto>\s+(\w+)\s*=\s*(?:MaskingLoggerWrapper::)?maskHandledException\s*\(\s*\$1\s*,"
+    r"\s*auto\s+sub\s*\(\s*hash<ExceptionInfo>\s+(\w+)\s*\)\s*\{\s*return\s+maskDiagnosticException\s*\(\s*\2\s*\)\s*;"
+    r"\s*\}\s*\)\s*;\s*if\s*\(\s*exists\s+\1\s*\)\s*\{\s*(?:set_masked_chain\s*\(\s*\1\.next\s*\)\s*;\s*)?"
+    r"rethrow\s+\1\.err\s*,\s*\1\.desc\s*,\s*\1\.arg\s*;\s*\}\s*\}"
+)
+
+
+def body_masks_exceptions(body):
+    """Returns True if a constructor body starts with a recognized on_error masking block."""
+    inner = body.lstrip("{")
+    return bool(MASKED_BODY_RE.match(inner) or MASKED_HANDLED_BODY_RE.match(inner))
 # a call of a method of another object that makes a request
 OTHER_REQUEST_RE = re.compile(r"\.\s*(\w*[Rr]equest\w*|rest[A-Z]\w*|connect|checkLogin|login\w*|send\w*)\s*\(")
 # a call of a function, of a static method or of a method of the object itself, or an object creation
@@ -292,7 +310,7 @@ def find_constructor_requests(files, root=QLIB, allowed=None, used=None):
         for cls, method, line, body in scan(path)[2]:
             if cls not in classes or method != "constructor":
                 continue
-            if MASKED_BODY_RE.match(body.lstrip("{")):
+            if body_masks_exceptions(body):
                 continue
             for call in sorted(calls_of(cls, body, frozenset(), set())):
                 found.append(f"qlib/{rel}:{line}: {cls}::constructor(): {call}")
@@ -800,6 +818,22 @@ public class YMaskedIo inherits RestClientIo {
     }
 }
 
+# a body whose first statement masks its exceptions via maskHandledException()
+public class YMaskedHandledIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts + {"data": "json"}) {
+        on_error {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
+                set_masked_chain(mex.next);
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        checkLogin();
+    }
+}
+
 # a request before the masking statement
 public class YLateIo inherits RestClientIo {
     constructor(hash<auto> opts) : RestClientIo(opts) {
@@ -839,10 +873,70 @@ public class YNotRest {
                               "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getUrl -> restGet()",
                               "qlib/Y.qc:52: YHashIo::constructor(): .request()",
                               "qlib/Y.qc:52: YHashIo::constructor(): checkLogin()",
-                              "qlib/Y.qc:73: YLateIo::constructor(): checkLogin()",
-                              "qlib/Y.qc:73: YLateIo::constructor(): maskDiagnosticException()",
-                              "qlib/Y.qc:86: YFollowIo::constructor(): YFollowIo::setup -> .request()"],
+                              "qlib/Y.qc:89: YLateIo::constructor(): checkLogin()",
+                              "qlib/Y.qc:89: YLateIo::constructor(): maskDiagnosticException()",
+                              "qlib/Y.qc:102: YFollowIo::constructor(): YFollowIo::setup -> .request()"],
                              find_constructor_requests(files, root))
+
+    def test_detects_weak_masked_body(self):
+        # negative probes: weakened on_error / try-catch forms that do not mask every leaving exception must still
+        # be reported
+        m_handled = (
+            "*hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, "
+            "auto sub (hash<ExceptionInfo> ex) { return maskDiagnosticException(ex); });"
+        )
+        g_rethrow = "if (exists mex) { rethrow mex.err, mex.desc, mex.arg; }"
+        probes = {
+            "on_error not first": f"checkLogin(); on_error {{ {m_handled} {g_rethrow} }}",
+            "plain rethrow": "on_error { hash<auto> m = maskDiagnosticException($1); rethrow; } checkLogin();",
+            "plain rethrow in if": "on_error { hash<auto> m = maskDiagnosticException($1); if (m) { rethrow; } } checkLogin();",
+            "rethrow $1 fields": "on_error { hash<auto> m = maskDiagnosticException($1); if (m) { rethrow $1.err, $1.desc; } } checkLogin();",
+            "handled drops mask": (
+                "on_error { *hash<auto> mex = maskHandledException($1, "
+                "auto sub (hash<ExceptionInfo> ex) { maskDiagnosticException(ex); return ex; }); "
+                f"{g_rethrow} }} checkLogin();"
+            ),
+            "mask in uncalled sub": (
+                "on_error { code c = sub () { hash<auto> m = maskDiagnosticException($1); "
+                "rethrow m.err, m.desc; }; } checkLogin();"
+            ),
+            "mask under condition": (
+                "on_error { if (opts.dbg) { hash<auto> m = maskDiagnosticException($1); "
+                "rethrow m.err, m.desc; } } checkLogin();"
+            ),
+            "mask in string": 'on_error { log("maskDiagnosticException($1) rethrow"); } checkLogin();',
+            "mask in comment": "on_error { # maskDiagnosticException($1) rethrow\n } checkLogin();",
+            "brace in string": 'on_error { log("{"); } checkLogin(); if (a) { maskDiagnosticException($1); rethrow; log("}"); }',
+            "brace in regex": 'on_error { if ($1.desc =~ /[{]/) { log("a"); } } checkLogin(); on_error { maskDiagnosticException($1); rethrow; }',
+            "request in handler before direct mask": (
+                "on_error { checkLogin(); hash<auto> m = maskDiagnosticException($1); "
+                "if (m) { rethrow m.err, m.desc, m.arg; } } int i = 1;"
+            ),
+            "request in handler before handled mask": f"on_error {{ checkLogin(); {m_handled} {g_rethrow} }} int i = 1;",
+            "try catch request in catch": (
+                "try { int i = 1; } catch (hash<ExceptionInfo> ex) { checkLogin(); "
+                "*hash<auto> m = maskDiagnosticException(ex); rethrow m.err, m.desc; }"
+            ),
+            "try catch plain rethrow": (
+                "try { checkLogin(); } catch (hash<ExceptionInfo> ex) { maskDiagnosticException(ex); rethrow; }"
+            ),
+            "try catch leading request": (
+                "int i = checkLogin(); try { i = 2; } catch (hash<ExceptionInfo> ex) "
+                "{ *hash<auto> m = maskDiagnosticException(ex); rethrow m.err; }"
+            ),
+        }
+        for label, body in probes.items():
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "Probe.qc"
+                f.write_text(
+                    "public class RestClientIo { constructor(hash<auto> opts) {} }\n"
+                    f"public class ProbeIo inherits RestClientIo {{\n"
+                    f"    constructor(hash<auto> opts) : RestClientIo(opts) {{\n"
+                    f"        {body}\n"
+                    f"    }}\n"
+                    f"}}\n"
+                )
+                self.assertTrue(find_constructor_requests([f], Path(d)), f"probe must be reported: {label}")
 
     def test_detects_unmasked_constructor_client(self):
         # a fail-first check of the client creations of the constructor scan, and of the overloads that it follows

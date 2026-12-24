@@ -50,9 +50,13 @@
 // see the declaration in qore_thread_intern.h (qore#6948): a ProgramControl, a Breakpoint or a DebugProgram object
 // is not the Program object that a process-wide registration may have accepted (ProgramControl::resolveProgramId()
 // makes a new object for any Program), so the registered-object check of that object cannot run here
-int qore_program_control_check_change(const QoreProgram* p, const char* what, ExceptionSink* xsink) {
-    if (!p || qore_program_is_sandboxed(p)) {
+int qore_program_control_check_change(QoreProgram* p, const char* what, ExceptionSink* xsink, bool attach) {
+    if (!p) {
         return 0;
+    }
+    if (qore_program_is_sandboxed(p)) {
+        // a registration can have accepted the Program as a handle, or accept it later (qore#9790)
+        return attach ? qore_program_check_governed_debug(p, what, xsink) : 0;
     }
     int decision;
     try {
@@ -750,6 +754,8 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     %Qore 3.0)
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
         Program that no sandbox governs through the debugging API (since %Qore 3.0; see @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR the %Program is registered in a process-wide registry, and code that a sandbox
+    governs stores code or an object in it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -770,6 +776,11 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
     }
    if (!p->checkAllowDebugging(xsink))
       return QoreValue();
+    // code that a sandbox governs stores no code and no object in a Program that a registration accepted as a handle
+    // (qore#9790)
+    if (qore_program_check_governed_store(nullptr, p, args, "set a global variable of", xsink)) {
+        return QoreValue();
+    }
    p->setGlobalVarValue(variable_name->c_str(), value.refSelf(), xsink);
 }
 
@@ -781,6 +792,9 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
        Program that no sandbox governs through the debugging API: neither this one nor the one that the breakpoint is
        assigned to (since %Qore 3.0; see @ref sandbox_registered_objects)
+   @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+       sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+       @ref sandbox_registered_objects)
    @throw SANDBOX-ISOLATION-ERROR this Program or the one that the breakpoint is assigned to is another tenant's in a
        trusted build that a tenant called (since %Qore 3.0; see @ref sandbox_isolation_domains)
  */
@@ -794,7 +808,7 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (qore_program_control_check_change(p, "assign a breakpoint to", xsink)) {
+    if (qore_program_control_check_change(p, "assign a breakpoint to", xsink, true)) {
         return QoreValue();
     }
     // the breakpoint is first unassigned from the Program that it is assigned to, which is checked as by

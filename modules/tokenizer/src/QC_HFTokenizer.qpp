@@ -64,7 +64,9 @@ qclass HFTokenizer [arg=QoreHFTokenizer* tok; ns=Qore::Tokenizer; flags=final,no
     byte offset 3"</tt>, <tt>"HFTokenizer::constructor(): the merge is not valid UTF-8: ..."</tt>)
     @throw ENCODING-CONVERSION-ERROR a string or token key of the configuration cannot be converted to UTF-8
 
-    @note \c Sequence pre-tokenizers, normalizers, post-processors and decoders can be nested up to 100 levels deep
+    @note \c Sequence pre-tokenizers, normalizers, post-processors and decoders can be nested up to 100 levels deep, and
+    each of the four can have up to 1000 components in all its levels together, with configurations of up to 100000000
+    bytes (including 100 for each value); a component that is used more than once counts each time
 
     @note the strings of the configuration (vocabulary tokens, merges, patterns, replacement strings, special tokens)
     are converted to UTF-8 from their encodings, and the token keys (the vocabulary keys of a \c BPE or

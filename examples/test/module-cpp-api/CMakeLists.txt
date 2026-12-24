@@ -803,6 +803,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(descprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose call reference classes name the values that they hold -----------------------------------------
+# (see call-reference-values/callrefprobe-module.cpp and call-reference-values/call-reference-values.qtest)
+
+add_library(callrefprobe MODULE call-reference-values/callrefprobe-module.cpp)
+add_dependencies(callrefprobe libqore)
+target_include_directories(callrefprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(callrefprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(callrefprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/callrefprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(callrefprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module whose builtin constructor runs the constructors of its base classes itself, with arguments ---------
 # (see base-ctor-args/basectorprobe-module.cpp and base-ctor-args/base-ctor-args.qtest; qore#8874)
 
@@ -830,7 +852,7 @@ set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontro
     uncontrolledaddmethod dsoptprobe dbitargetprobe restrictedbuiltinprobe callsiteprobe parsesinkprobe
     tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
     ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe sandboxlimitwakeprobe privdtorprobe moddepbase
-    moddepuser exportprobe basectorprobe descprobe ${_isomod_modules})
+    moddepuser exportprobe basectorprobe descprobe callrefprobe ${_isomod_modules})
 foreach(_cppapi_test_module ${_cppapi_test_modules})
     if (NOT TARGET ${_cppapi_test_module})
         message(FATAL_ERROR "${_cppapi_test_module} in _cppapi_test_modules of ${CMAKE_CURRENT_SOURCE_DIR} is not a "

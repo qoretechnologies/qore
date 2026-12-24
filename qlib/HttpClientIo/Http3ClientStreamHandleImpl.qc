@@ -384,13 +384,14 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                 body, data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
+            # before the lock, which raises an interrupt again
+            endFailedSubmission();
             {
                 AutoLock al(lock);
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
             }
-            releaseReservationIfHeld();
             if (notifier) {
                 checkSubmissionRefused(ex);
             }
@@ -475,11 +476,12 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
+            # before the lock, which raises an interrupt again
+            endFailedSubmission();
             {
                 AutoLock al(lock);
                 streaming = False;
             }
-            releaseReservationIfHeld();
             rethrow;
         }
         if (cancelled) {
@@ -607,7 +609,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         # a send that ends the request write side ends it (see isRequestSideOpenLocked())
         # a cancellation of the thread meanwhile does not make a complete send fail (qore#9738)
         on_success if (end_stream) {
-            defer_thread_cancel(\recordRequestEnd());
+            defer_thread_cancel(sub () { recordRequestEnd(); });
         }
 
         # Check connection state (lock-free atomic read) AFTER the stream-level
@@ -658,7 +660,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             # stopped while it waited to send it (qore#9738)
             if (trailers && ex.err != "HTTP3-FLOW-CONTROL"
                     && (sending_trailers || !HttpClientHandOutStopErrors{ex.err})) {
-                defer_thread_cancel(\removeTrailers());
+                defer_thread_cancel(sub () { removeTrailers(); });
             }
             if (ex.err == "HTTP3-CONNECTION-CLOSED") {
                 if (end_stream && data.empty()) {

@@ -227,6 +227,12 @@ type `q_sandbox_described_class_t` keep the signature that modules built with th
 it would have needed an API increment: an installed reflection module failed to load with an undefined symbol), and
 the registration checks refuse the objects of a class registered with it, as such a function cannot hold the Program.
 
+`qore_call_reference_set_values_visitor()` (qore/CallReferenceNode.h, with the feature macro
+`QORE_HAVE_CALL_REFERENCE_VALUE_CHECK`) adds an exported function and a function type under API 2.4: a module names the
+values that the call references of one of its classes hold, for the registration checks.  The function is registered
+by the exact type of the class and not declared as a virtual function of `ResolvedCallReferenceNode`, as that would
+change the virtual table that modules built with the previous headers derive from.
+
 `qore_ascii_tolower()`, `qore_ascii_toupper()`, `qore_ascii_strcasecmp()`, `qore_ascii_strncasecmp()` and
 `qore_ascii_casecmp_sized()` (qore/common.h) add inline functions under API 2.4 (#9175), and the inline comparators
 `ltcstrcase`, `ltstrcase` and `eqstrcase` there compare with them (`qore_ascii_strcasecmp()`, and
@@ -318,6 +324,11 @@ built with the macros that asks for `QURL_MODE_STRICT` (or `QURL_MODE_WARN`) sil
 there, which accepts URLs that the strict reading refuses or reads with another host.  A module that depends on the
 strict reading for a security decision must therefore be paired with a library that has the modes (Qore 3.0 as
 released).
+
+The macro `QORE_OPT_HTTPCLIENT_PERSISTENT_CONNECTION` (qore/QoreLib.h), the name of the option that marks the binding
+of a persistent `HTTPClient` to its connection, is added under API 2.4 (#9677). No class layout, signature or inline
+function of the public headers changes, and a module that uses the name reads the option at run time, so the API is
+not incremented.
 
 ## Guard
 

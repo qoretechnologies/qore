@@ -71,10 +71,6 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         */
         hash<string, object> stream_listeners;
 
-        #! Pending data flags for streams where onStreamData fired before
-        #! the listener was registered (race between I/O dispatch and handler setup)
-        hash<string, bool> pending_stream_data;
-
         #! Lock protecting stream listener registration and dispatch
         Mutex stream_listener_mutex();
 
@@ -162,43 +158,61 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         }
     }
 
+    #! Returns the number of registrations of the connection's streams
+    /** For diagnostics and tests, as Http3ServerPollOperation::getStreamRegistrationInfo() for HTTP/3.
+
+        @return a hash with the key \c listeners: the number of stream listeners (@ref registerStreamListener())
+
+        @since %HttpServerAsyncIo 1.4
+    */
+    hash<string, int> getStreamRegistrationInfo() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
+        AutoLock al(stream_listener_mutex);
+        return {"listeners": stream_listeners.size()};
+    }
+
     #! Registers a listener to be notified when stream data arrives
-    /** @param stream_id the HTTP/2 stream ID
-        @param listener an object with a notifyIo() method (e.g., WebSocketConnection)
+    /** The listener's \c notifyIo() method is called when data arrives, when the client resets the stream and when the
+        connection closes.  It is also called once by this method: the listener then finds what happened before it was
+        registered (data that arrived, a stream that the client has reset, a connection that has closed), so no
+        notification is lost and none is stored for a stream without a listener.  A listener must therefore accept a
+        call when there is nothing to read, and a stream that is closed already when it is registered.
+
+        This call runs on the thread that registers the listener, without the lock of the registrations.  If the client
+        of a WebSocket has sent a message before, the \c gotMessage() method of the WebSocket connection can therefore
+        run on that thread, before the connection's \c enableDirectSend() is called.  A message that it sends then is
+        buffered and written when direct sends are enabled: the send lock of the connection covers both, so the order
+        of the messages is kept.
+
+        The listener is kept until @ref deregisterStreamListener() is called or the connection is released: the code
+        that registers it removes it when the stream ends.
+
+        @param stream_id the HTTP/2 stream ID
+        @param listener an object with a notifyIo() method (e.g., WebSocketConnection); an exception that it raises in
+        the call made by this method is raised to the caller, and the listener stays registered
     */
     registerStreamListener(int stream_id, object listener) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
-        *bool has_pending;
+        # a listener that is replaced is released after the lock, as its destructor can run any code
+        *object old;
         {
             AutoLock al(stream_listener_mutex);
+            old = remove stream_listeners{stream_id};
             stream_listeners{stream_id} = listener;
-            has_pending = remove pending_stream_data{stream_id};
         }
-        # Replay a missed notification if data arrived before registration, or if the peer
-        # already reset the stream.
-        #
-        # The peer-reset case is not covered by pending_stream_data: onStreamData()
-        # deliberately drops (rather than buffers) a wakeup for an already-reset stream to keep
-        # the buffer bounded on a long-lived multiplexed connection.  A reset stream never
-        # produces another wakeup, so without this check a listener that registers after the
-        # reset is dispatched is never notified at all — the SSE response stream set up by
-        # HttpServer's HTTP/2 branch registers its SseStreamCloseNotifier one step after the
-        # handler registers the connection, so a peer that resets the stream in that window
-        # leaves the connection registered forever (issue: H2 SSE stream-reset deregistration
-        # never arrives).  HTTP/3 has always replayed here; this makes HTTP/2 match.
-        #
-        # isStreamPeerClosed() takes the C++ operation lock, so it is called with
-        # stream_listener_mutex released; notifyIo() must run unlocked anyway, since a listener
-        # may deregister itself from inside the callback.
-        if (has_pending || isStreamPeerClosed(stream_id)) {
-            listener.notifyIo();
-        }
+        # The listener looks at the stream once by itself: onStreamData() drops a notification that comes before the
+        # listener is registered, and a stream that the client has reset produces no other one.  The data is in the
+        # stream's Queue, and the reset is recorded, before onStreamData() is called, so either the listener finds them
+        # here or onStreamData() finds the listener.  Without the lock, as a listener can deregister itself in the call.
+        listener.notifyIo();
     }
 
     #! Removes a listener registered with @ref registerStreamListener()
     /** Idempotent; safe to call from a listener's own \c notifyIo() (the
-        registration lock is never held while listener code runs).
+        registration lock is never held while listener code runs, including its
+        destructor: the removed listener is released after the lock).
 
         Keeps the listener map bounded on a long-lived multiplexed connection:
         without this, one entry accumulates per completed stream.
@@ -208,9 +222,11 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     deregisterStreamListener(int stream_id) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
-        AutoLock al(stream_listener_mutex);
-        remove stream_listeners{stream_id};
-        remove pending_stream_data{stream_id};
+        *object old;
+        {
+            AutoLock al(stream_listener_mutex);
+            old = remove stream_listeners{stream_id};
+        }
     }
 
     #! Called on a worker thread when stream data has been drained to a Queue
@@ -220,6 +236,9 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @note the registration lock is released before \c notifyIo() runs, so a
         listener may deregister itself (or register another stream) from inside
         the callback without hitting the non-recursive Mutex.
+
+        @note a stream without a listener keeps no notification: a listener that is registered later looks at the
+        stream by itself (see @ref registerStreamListener())
 
         @param stream_key stream identifier (string representation of stream_id)
     */
@@ -231,20 +250,6 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         {
             AutoLock al(stream_listener_mutex);
             listener = stream_listeners{stream_id};
-            if (!listener && !isStreamPeerClosed(stream_id)) {
-                # Buffer the notification — the handler hasn't registered yet.
-                #
-                # A wakeup for a stream the peer already reset is deliberately NOT buffered:
-                # nothing will ever read from a dead stream, and a listener registering
-                # afterwards gets the truth from isStreamPeerClosed() anyway.  Buffering it
-                # would add one entry per reset for the lifetime of the connection, which on a
-                # long-lived multiplexed connection is unbounded.
-                #
-                # NOTE: isStreamPeerClosed() takes the C++ operation lock while this Mutex is
-                # held.  Nothing acquires them in the other order — the I/O thread holds the
-                # operation lock but never touches this Qore-level Mutex.
-                pending_stream_data{stream_id} = True;
-            }
         }
         if (listener) {
             listener.notifyIo();

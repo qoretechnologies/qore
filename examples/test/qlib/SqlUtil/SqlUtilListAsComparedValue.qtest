@@ -68,7 +68,7 @@ class SqlUtilListAsComparedValueTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        tables = get_list_value_tables();
+        tables = get_list_value_tables(True);
     }
 
     #! runs a check for the table of each driver

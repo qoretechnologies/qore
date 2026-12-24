@@ -418,9 +418,14 @@ public:
         consume_hook = std::move(hook);
     }
 
-    //! Non-blocking send of the last value, and close, under the channel's lock
+    //! Non-blocking send of the error that ends the stream, and close, under the channel's lock
     /** A receiver that gets the value finds the channel closed (qore#8675); the value is given as trySend() gives
         it, and the channel is closed whether or not it could be.
+
+        The channel keeps a reference to the error, also if it could not be sent, for the other receivers, which find
+        the channel closed without a value (see refFailure(); qore#9828).  It is not kept if the channel was closed
+        before: the stream had ended for its receivers then, and the error is a consequence of that, such as that of
+        a connection closed after a 101 response or after giveUp().
 
         @return true if the value was sent; the caller keeps its reference otherwise
     */
@@ -440,6 +445,9 @@ public:
                 sent = true;
             }
         }
+        if (!closed) {
+            failure = val.refSelf();
+        }
         closed = true;
         send_cond.broadcast();
         recv_cond.broadcast();
@@ -455,6 +463,41 @@ public:
         send_cond.broadcast();
         recv_cond.broadcast();
         wnh.addAll(external_waiters);
+    }
+
+    //! Closes the channel of a response that is given up by its receiver (qore#9828)
+    /** The channel is marked in the same locked section as it is closed, so that a receiver that finds it closed finds
+        the mark too.  The values in the channel stay there, as with close().
+    */
+    DLLLOCAL void giveUp() {
+        WaiterNotifyHelper wnh;
+        AutoLocker al(&lck);
+        given_up = true;
+        if (!closed) {
+            cut = true;
+            closed = true;
+        }
+        send_cond.broadcast();
+        recv_cond.broadcast();
+        wnh.addAll(external_waiters);
+    }
+
+    //! Returns true if giveUp() was called, also if the sender had closed the channel before
+    DLLLOCAL bool isGivenUp() const {
+        AutoLocker al(&lck);
+        return given_up;
+    }
+
+    //! Returns true if giveUp() or an error closed the channel, so that its values can end before the response
+    DLLLOCAL bool isCut() const {
+        AutoLocker al(&lck);
+        return cut || !failure.isNothing();
+    }
+
+    //! Returns the error that closed the channel, or nullptr; the caller owns the reference returned
+    DLLLOCAL QoreHashNode* refFailure() const {
+        AutoLocker al(&lck);
+        return failure.getType() == NT_HASH ? failure.get<const QoreHashNode>()->hashRefSelf() : nullptr;
     }
 
     DLLLOCAL bool isClosed() const {
@@ -639,6 +682,7 @@ protected:
             unbuffered_value.discard(&xsink);
             unbuffered_has_value = false;
         }
+        failure.discard(&xsink);
         if (dropped) {
             consume_hook->consumed(dropped);
         }
@@ -652,6 +696,12 @@ private:
     int cap;
     bool closed;
     bool deleted;
+    //! giveUp() was called (qore#9828)
+    bool given_up = false;
+    //! giveUp() closed the channel (qore#9828)
+    bool cut = false;
+    //! the error that closed the channel (see trySendAndClose(); qore#9828)
+    QoreValue failure;
     int send_waiting;
     int recv_waiting;
 

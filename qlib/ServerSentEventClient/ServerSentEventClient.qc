@@ -473,6 +473,9 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
         #! the test hook that a reconnect thread calls before each attempt (see dbgSetReconnectHook())
         static *code<nothing()> dbg_reconnect_hook;
 
+        #! the test hook that the event thread calls around its reads (see dbgSetReadHook())
+        static *code<nothing(string)> dbg_read_hook;
+
         #! the test hook called at connect/reconnect race points (see dbgSetConnectHook())
         static *code<nothing(string)> dbg_connect_hook;
 
@@ -632,6 +635,19 @@ ServerSentEventClient sse(\event(), {
         SandboxManager::checkProcessWideRegistrationOf("set the event hook of server-sent event clients", hook);
         ServerSentEventClient::dbgCheckProcessControl("event hook");
         dbg_event_hook = hook;
+    }
+
+    #! Sets the test hook that the event thread calls around its reads; a debug build of the library only
+    /** For tests of a stop during a read (qore#9828): the hook is called with \c "before-wait" before the thread waits
+        for data, with \c "before-read" when there is data to read, and with \c "error-raised" when an exception ended
+        the reads and has not been logged yet.  Process-wide, with the restrictions of dbgSetLoopHook()
+
+        @param hook the hook, called in the event thread, or @ref nothing to remove it
+    */
+    static dbgSetReadHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the read hook of server-sent event clients", hook);
+        ServerSentEventClient::dbgCheckProcessControl("read hook");
+        dbg_read_hook = hook;
     }
 
     #! Sets the test hook that a reconnect thread calls before each attempt; a debug build of the library only
@@ -1819,9 +1835,16 @@ sse.setEventQueue();
             return 1;
         }
 
+        # test hook (a debug build of the library only; see dbgSetReadHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_read_hook) {
+            call_function(dbg_read_hook, "before-wait");
+        }
         if (!hc.isDataAvailable(50ms)) {
             yield ? yield() : Qore::thread_yield();
             return 0;
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_read_hook) {
+            call_function(dbg_read_hook, "before-read");
         }
         # the client decodes the stream, including chunked transfer encoding and the content encoding, keeping the
         # decoding state between events, and limits the size of an event
@@ -1843,6 +1866,28 @@ sse.setEventQueue();
             return 1;
         }
         return 1;
+    }
+
+    #! Logs an exception that ended the event loop
+    /** A stop or a reconnect that was requested closes the connection while the event thread uses it, so the error is
+        expected then, and is logged as information; the request is checked when the message is logged, so that it does
+        not matter whether it was made before or after the error (qore#9828)
+
+        @param ex the exception
+        @param state the run state of the event thread's run (qore#8815)
+    */
+    private logLoopError(hash<ExceptionInfo> ex, SseClientRunState state) {
+        bool requested;
+        {
+            AutoLock al(m);
+            requested = stop || state.stop || do_reconnect;
+        }
+        if (requested) {
+            logInfo("SSE I/O thread stopping on request; the read of the stream ended with %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
+        } else {
+            logError("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+        }
     }
 
     #! Builds a 0-arg callable that drives the event loop with a weak self ref.
@@ -1951,10 +1996,14 @@ sse.setEventQueue();
                     # the client is being destroyed, and its destructor waits for this thread
                     return;
                 }
+                # test hook (a debug build of the library only; see dbgSetReadHook())
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_read_hook) {
+                    call_function(dbg_read_hook, "error-raised");
+                }
                 # Any other exception: log if possible, then exit.
                 try {
                     if (client) {
-                        client.logError("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+                        client.logLoopError(ex, state);
                     }
                 } catch (hash<ExceptionInfo> ex2) {
                     if (ex2.err == "OBJECT-ALREADY-DELETED") {
@@ -2363,23 +2412,38 @@ sse.setEventQueue();
         {
             on_error {
                 *hash<auto> req_hdrs = info.headers ?? hdr;
-                hash<string, bool> req_set = getRequestHeaderSet();
                 # the request headers can hold credentials, such as an Authorization header made from the URL
                 # or credential-derived header options (qore#9536)
-                auto safe_info = RestClient::RestDiagnostics::redact(info, req_hdrs, sensitive_headers,
-                    redacted_value_headers);
-                if (safe_info.typeCode() == NT_HASH && safe_info.headers.typeCode() == NT_HASH && req_set) {
-                    safe_info.headers = RestClient::RestDiagnostics::headers(safe_info.headers, req_set);
+                auto safe_info = MaskingLoggerWrapper::maskHandledValue(info, auto sub (auto i) {
+                    hash<string, bool> req_set = getRequestHeaderSet();
+                    auto rv = RestClient::RestDiagnostics::redact(i, req_hdrs, sensitive_headers,
+                        redacted_value_headers);
+                    if (rv.typeCode() == NT_HASH && rv.headers.typeCode() == NT_HASH && req_set) {
+                        rv.headers = RestClient::RestDiagnostics::headers(rv.headers, req_set);
+                    }
+                    return rv;
+                });
+                # a failure of the log message does not stop the exception, which is raised masked below
+                try {
+                    logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
+                        (http_mask_url(get_masked_url(url)), maskConnectInfo(safe_info)));
+                } catch () {
+                    # the message is not logged
                 }
-                logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (http_mask_url(get_masked_url(url)), maskConnectInfo(safe_info)));
                 # the argument of the HTTP client's exception can hold the raw response headers and URLs (qore#8885)
                 # and echoed credential-derived header values (qore#9536)
-                hash<auto> safe_ex = RestClient::RestDiagnostics::redact($1, req_hdrs, sensitive_headers,
-                    redacted_value_headers);
+                *hash<auto> safe_ex = MaskingLoggerWrapper::maskHandledException($1,
+                    auto sub (hash<ExceptionInfo> ex) {
+                        hash<auto> rv = RestClient::RestDiagnostics::redact(ex, req_hdrs, sensitive_headers,
+                            redacted_value_headers);
+                        return rv + {
+                            "desc": sprintf("%s: info: %y", http_mask_data(rv.desc),
+                                maskConnectInfo(safe_info{"request-uri", "response-uri"})),
+                            "arg": maskConnectInfo(rv.arg),
+                        };
+                    });
                 ServerSentEventClient::setMaskedChain(safe_ex.next);
-                rethrow safe_ex.err, sprintf("%s: info: %y", http_mask_data(safe_ex.desc),
-                    maskConnectInfo(safe_info{"request-uri", "response-uri"})), maskConnectInfo(safe_ex.arg);
+                rethrow safe_ex.err, safe_ex.desc, safe_ex.arg;
             }
             # Use sendAndStream so the response body stays on the connection
             # for incremental reads via readServerSentEvent / readHTTPChunk.

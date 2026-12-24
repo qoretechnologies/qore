@@ -37,6 +37,17 @@ public namespace AsyncSocketIo {
     - @ref Http3StreamContext — HTTP/3 stream I/O via ngtcp2/nghttp3
 */
 public class AbstractStreamContext {
+    private:internal {
+        #! the errors of a send that mean that the stream has ended (see @ref isStreamEndError())
+        const StreamEndErrors = {
+            "HTTP2-STREAM-CLOSED": True,
+            "HTTP2-STREAM-RESET": True,
+            "HTTP2-STREAM-REFUSED": True,
+            "QUIC-STREAM-CLOSED": True,
+            "QUIC-STREAM-RESET": True,
+        };
+    }
+
     private {
         #! the minimum rate of the sends on the stream in bytes per second (see @ref setSendMinRate())
         int send_min_rate = 0;
@@ -59,6 +70,11 @@ public class AbstractStreamContext {
             on every send.
         */
         *WebSocketCloseRecord ws_close_record;
+    }
+
+    private:internal {
+        #! True once @ref refuseWebSocketData() was called; never cleared
+        bool ws_data_refused = False;
     }
 
     public {
@@ -266,6 +282,41 @@ public class AbstractStreamContext {
         sendData(data, end_stream);
     }
 
+    #! Sends data, waiting for a full send buffer at most until the given time
+    /** Unlike with @ref sendDataWithTimeout(), the wait is not extended when the peer takes some of the data, so that
+        a caller that sends to several peers (a broadcast) can give all of them the same end of the wait.  The send is
+        tried at least once, also after this time.
+
+        The default implementation calls @ref sendDataWithTimeout() with the time left
+
+        @param data the binary payload to send
+        @param deadline_us the end of the wait as a time of the monotonic clock in microseconds (see
+        @ref Qore::clock_get_monotonic_us())
+        @param end_stream if @ref True, signals end of stream after this data
+
+        @throw STREAM-SEND-TIMEOUT the send buffer had no room before this time; the data was not sent
+
+        @since AsyncSocketIo 3.3
+    */
+    sendDataUntil(binary data, int deadline_us, bool end_stream = False) {
+        sendDataWithTimeout(data, max(1, (deadline_us - clock_get_monotonic_us() + 999) / 1000), end_stream);
+    }
+
+    #! Returns @ref True if the error of a send means that nothing more can be sent on an HTTP/2 or HTTP/3 stream
+    /** The stream or its connection has ended, usually because the peer is gone; this is a normal end of a stream and
+        not an error of the sender.  All users of streams share this rule:
+        - \c HTTP2-STREAM-CLOSED, \c QUIC-STREAM-CLOSED: the stream or its connection is closed
+        - \c HTTP2-STREAM-RESET, \c HTTP2-STREAM-REFUSED, \c QUIC-STREAM-RESET: the peer reset the stream
+
+        @param ex the exception raised by a send on a stream context, or by a send on a stream of a
+        @ref Qore::Socket "Socket"
+
+        @since AsyncSocketIo 3.3
+    */
+    static bool isStreamEndError(hash<ExceptionInfo> ex) {
+        return StreamEndErrors{ex.err} ?? False;
+    }
+
     #! Attempts to send data without blocking on outbound backpressure
     /** Transports that can detect a full stream send buffer without blocking (HTTP/2 and HTTP/3) override this to
         return @ref False when the buffer is full instead of blocking or waiting for it to drain.  This lets a
@@ -335,12 +386,26 @@ public class AbstractStreamContext {
         return ws_close_record ? ws_close_record.isCloseSent() : ws_close_sent;
     }
 
+    #! Refuses every further WebSocket data frame on the stream with \c WEBSOCKET-CLOSING-ERROR
+    /** Control frames, such as a close frame, are still sent.  The call cannot be undone.
+
+        @since AsyncSocketIo 3.3
+    */
+    final refuseWebSocketData() {
+        ws_data_refused = True;
+    }
+
     #! Raises @c WEBSOCKET-CLOSING-ERROR if \a data is a WebSocket data frame and a close frame was sent on the stream
+    #! or @ref refuseWebSocketData() was called
     /** Called by the transports before they hand data to the socket, so that the connection's record decides before
         any state of the stream or of its session.
     */
     final private checkWebSocketDataFrame(binary data) {
         # the same test as isWebSocketCloseSent(), inline: this runs for every data frame sent
+        if (ws_data_refused && data && (data[0] & 0x0f) < WsOpcodeClose) {
+            throw "WEBSOCKET-CLOSING-ERROR", sprintf("cannot send data on %s stream %d: no more messages are exchanged "
+                "on its WebSocket connection", getProtocol(), getStreamId());
+        }
         if (data && (data[0] & 0x0f) < WsOpcodeClose
                 && (ws_close_record ? ws_close_record.isCloseSent() : ws_close_sent)) {
             throw "WEBSOCKET-CLOSING-ERROR", sprintf("cannot send data on %s stream %d: its WebSocket connection sent "

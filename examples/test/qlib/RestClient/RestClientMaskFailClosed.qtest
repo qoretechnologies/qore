@@ -1,0 +1,761 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation at a lock wait while an exception is masked, with sockets and poll I/O
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The exceptions that the REST clients mask with the URL path mask fail closed: when the mask raises an exception, or
+# the thread is cancelled while it masks, the exception that reaches the caller does not show the secret path
+# segments (qore#9668).  The response of the server echoes a path that only the response has, so the mask fails only
+# while the exception is masked.  The error of an OAuth2 token request, whose endpoint echoes the form of the request
+# with the client secret, does not show the secret when the logging of the failure raises an exception or is
+# cancelled.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class RestClientMaskFailClosedTest
+
+# a server that runs the given code for each request; ends its thread and closes the connections that the code keeps
+# when it is deleted
+class HandlerServer {
+    public {
+        int port;
+        # the connections that the handler keeps open
+        list<Socket> kept = ();
+    }
+
+    private {
+        Socket srv();
+        code handler;
+        Counter running(1);
+        bool stop;
+        Mutex m();
+    }
+
+    constructor(code handler) {
+        self.handler = handler;
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        port = srv.getSocketInfo().port;
+        background run();
+    }
+
+    destructor() {
+        stop = True;
+        # wakes the accept
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch () {
+            # the server is gone
+        }
+        running.waitForZero();
+        srv.close();
+        map $1.close(), kept;
+    }
+
+    # keeps the connection open until the server is deleted
+    keep(Socket s) {
+        AutoLock al(m);
+        kept += s;
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (True) {
+            *Socket s = srv.accept(30s);
+            if (stop || !s) {
+                break;
+            }
+            try {
+                hash<auto> hdr = s.readHTTPHeader(10s);
+                handler(self, s, hdr);
+            } catch () {
+                # the connection of the destructor, or one that the client closed
+            }
+        }
+    }
+}
+
+# a client whose public masking method raises an exception
+class FailingMaskIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    *hash<ExceptionInfo> maskDiagnosticException(hash<ExceptionInfo> ex) {
+        throw "SUBCLASS-MASK", "the mask saw " + ex.desc;
+    }
+}
+
+# a client whose method that gives the request headers for the redaction raises an exception after its first call
+# (the error message of the failed request), so in the masking of the exception that leaves the request
+class FailingEchoHeadersClient inherits RestClient {
+    private {
+        int calls;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private *hash<auto> getEchoRequestHeaders(*hash<auto> hdr) {
+        if (++calls > 1) {
+            throw "SUBCLASS-HEADERS", "the headers were refused";
+        }
+        return RestClient::getEchoRequestHeaders(hdr);
+    }
+}
+
+# a client whose public redaction method returns a value of another type
+class StringDiagnosticClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
+        return "redacted as a string";
+    }
+}
+
+# has the thread that logs cancelled at the message that a client logs when its OAuth2 token request succeeds
+class OAuth2SuccessAppender inherits LoggerAppenderWithLayout {
+    public {
+        bool seen;
+    }
+
+    constructor() : LoggerAppenderWithLayout("oauth2-success", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG || seen || params !~ /^OAuth2: POST to .* successful/) {
+            return;
+        }
+        seen = True;
+        RestClientMaskFailClosedTest::cancelThisThread();
+    }
+}
+
+# collects the messages that a logger gets
+class CollectAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("collect", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            msgs += params;
+        }
+    }
+}
+
+# a server that answers every request with a 404 response whose status line echoes a path with a secret segment, and
+# a request to /token with a 400 response that echoes the form of the request
+class EchoServer {
+    public {
+        Socket srv();
+        int port;
+    }
+
+    private {
+        Counter running(1);
+        bool stop;
+    }
+
+    constructor() {
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        port = srv.getSocketInfo().port;
+        background run();
+    }
+
+    destructor() {
+        stop = True;
+        # wakes the accept
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch () {
+            # the server is gone
+        }
+        running.waitForZero();
+        srv.close();
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (True) {
+            *Socket s = srv.accept(30s);
+            if (stop || !s) {
+                break;
+            }
+            try {
+                hash<auto> hdr = s.readHTTPHeader(10s);
+                if (hdr.path =~ /^\/token/) {
+                    int len = hdr."content-length".toInt();
+                    string form = len ? s.recv(len, 10s) : "";
+                    string body = make_json({"error": "invalid_client", "error_description": "echo: " + form});
+                    s.send(sprintf("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
+                        "Content-Length: %d\r\nConnection: close\r\n\r\n%s", body.size(), body));
+                } else {
+                    s.send("HTTP/1.1 404 No such /hook/OTHERSEG/y\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            } catch () {
+                # the connection of the destructor
+            }
+            s.close();
+        }
+    }
+}
+
+# raises an exception, or has the thread that logs cancelled, at the message that a client logs when its OAuth2 token
+# request fails
+class OAuth2FailureAppender inherits LoggerAppenderWithLayout {
+    public {
+        # "raise" or "cancel"
+        string how;
+        # True once the message was seen
+        bool seen;
+    }
+
+    constructor(string how) : LoggerAppenderWithLayout("oauth2-failure", new LoggerLayoutPattern("%m")) {
+        self.how = how;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG || seen || params !~ /^OAuth2: POST to .* failed/) {
+            return;
+        }
+        seen = True;
+        if (how == "raise") {
+            throw "APPENDER-ERROR", "the appender refused the message";
+        }
+        # another thread cancels this one, as a thread cannot cancel itself; the wait is no cancellation point
+        int tid = gettid();
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(sub () {
+            c.waitForZero();
+        });
+        # a cancellation point of the appender
+        Mutex m();
+        m.lock();
+        m.unlock();
+    }
+}
+
+class RestClientMaskFailClosedTest inherits QUnit::Test {
+    public {
+        const Kinds = ("sync", "io", "poll");
+    }
+
+    private {
+        EchoServer server;
+    }
+
+    constructor() : QUnit::Test("RestClientMaskFailClosed", "1.0", \ARGV) {
+        foreach string kind in (Kinds) {
+            addTestCase(kind + ": a mask that succeeds masks the exception", forKind(\maskedTest(), kind));
+            addTestCase(kind + ": a mask that raises an exception gives the error without the secret",
+                forKind(\failedTest(), kind));
+            addTestCase(kind + ": a cancellation while masking gives the error without the secret",
+                forKind(\cancelTest(), kind));
+        }
+        foreach string how in (("raise", "cancel")) {
+            addTestCase("sync: the error of an OAuth2 token request does not show the client secret when the logging "
+                "of the failure " + (how == "raise" ? "raises an exception" : "is cancelled"),
+                forKind(\oauth2LogTest(), how));
+        }
+        foreach string kind in (Kinds) {
+            addTestCase(kind + ": the URL of a failed request whose query has a secret value is given masked in the "
+                "error and the log", forKind(\queryTest(), kind));
+        }
+        foreach string kind in (("sync", "io")) {
+            addTestCase(kind + ": a request that the deadline of a cancellation scope ends raises the exception of "
+                "the scope", forKind(\scopeTest(), kind));
+            addTestCase(kind + ": a request whose thread is cancelled raises the cancellation of the thread",
+                forKind(\threadCancelTest(), kind));
+        }
+        addTestCase("io: the future of a request whose masking fails completes with the error",
+            \failedFutureTest());
+        addTestCase("io: the future of a request that times out completes with the error when its masking fails",
+            \timedOutFutureTest());
+        addTestCase("io: a caller-driven operation whose masking fails completes and raises the error",
+            \failedPollTest());
+        addTestCase("poll: an echoed credential is withheld when the redaction returns a value of another type",
+            \stringDiagnosticPollTest());
+        addTestCase("sync: an echoed credential is withheld when the request headers cannot be read",
+            \failedEchoHeadersTest());
+        addTestCase("sync: the information of a signed token request does not show the signature when the thread is "
+            "cancelled", \signedTokenCancelTest());
+        set_return_value(main());
+    }
+
+    # has another thread cancel this one, as a thread cannot cancel itself; the wait is no cancellation point
+    static cancelThisThread() {
+        int tid = gettid();
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(sub () {
+            c.waitForZero();
+        });
+    }
+
+    # a test case for one kind of client: the closure keeps the kind given here, not the loop variable
+    private code forKind(code test, string kind) {
+        return sub () {
+            test(kind);
+        };
+    }
+
+    globalSetUp() {
+        server = new EchoServer();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    # the text of an exception and of its chain
+    private string allText(*hash<auto> ex) {
+        string rv;
+        while (ex) {
+            rv += sprintf("%s: %y: %y\n", ex.err, ex.desc, ex.arg);
+            ex = ex.next;
+        }
+        return rv;
+    }
+
+    # makes a request that fails with the client of the given kind and returns its exception, or NOTHING; the
+    # information of the request is returned in the reference, where the client gives it
+    private *hash<ExceptionInfo> request(string kind, object rc, *reference<auto> info) {
+        try {
+            switch (kind) {
+                case "sync": {
+                    hash<auto> i;
+                    on_exit info = i;
+                    cast<RestClient>(rc).get("/hook/SECRETSEG/x", \i);
+                    break;
+                }
+                case "io":
+                    cast<RestClientIo>(rc).restGet("/hook/SECRETSEG/x");
+                    break;
+                case "poll": {
+                    RestRequestPollOperation op = cast<RestClient>(rc).startPollGet("/hook/SECRETSEG/x");
+                    on_exit info = op.getInfo();
+                    int start = clock_get_monotonic_us();
+                    while (*hash<SocketPollInfo> pinfo = op.continuePoll()) {
+                        if ((clock_get_monotonic_us() - start) > 30000000) {
+                            throw "TIMEOUT", "the poll operation did not complete";
+                        }
+                        Socket::poll((pinfo,), 1s);
+                    }
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private object makeClient(string kind) {
+        string url = "http://127.0.0.1:" + server.port;
+        return kind == "io" ? new RestClientIo({"url": url}) : new RestClient({"url": url}, True);
+    }
+
+    maskedTest(string kind) {
+        object rc = makeClient(kind);
+        rc.setUrlPathMask(string sub (string p) {
+            return replace(replace(p, "SECRETSEG", "<m>"), "OTHERSEG", "<o>");
+        });
+        *hash<ExceptionInfo> ex = request(kind, rc);
+        assertTrue(exists ex, kind);
+        string text = allText(ex);
+        assertEq(-1, text.find("SECRETSEG"), kind);
+        assertEq(-1, text.find("OTHERSEG"), kind);
+        assertNeq(-1, text.find("<o>"), kind);
+        assertEq(-1, text.find(MaskFailedDesc), kind);
+    }
+
+    # the URL of the error of a failed request is given with its sensitive query values masked, in the error and in
+    # the log
+    queryTest(string kind) {
+        string secret = "SECRETQ9668" + kind;
+        object rc = makeClient(kind);
+        CollectAppender app();
+        Logger logger("query", LoggerLevel::getLevelAll());
+        logger.addAppender(app);
+        rc.setLogger(logger);
+        string path = "/hook/x?api_key=" + secret + "&page=7";
+        *hash<ExceptionInfo> ex;
+        try {
+            switch (kind) {
+                case "sync":
+                    cast<RestClient>(rc).get(path);
+                    break;
+                case "io":
+                    cast<RestClientIo>(rc).restGet(path);
+                    break;
+                case "poll": {
+                    RestRequestPollOperation op = cast<RestClient>(rc).startPollGet(path);
+                    int start = clock_get_monotonic_us();
+                    while (*hash<SocketPollInfo> pinfo = op.continuePoll()) {
+                        if ((clock_get_monotonic_us() - start) > 30000000) {
+                            throw "TIMEOUT", "the poll operation did not complete";
+                        }
+                        Socket::poll((pinfo,), 1s);
+                    }
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex, kind + ": premise: the request fails");
+        string text = allText(ex);
+        assertEq(-1, text.find(secret), kind + ": no secret in the error: " + text);
+        string log = app.msgs.join("\n");
+        assertEq(-1, log.find(secret), kind + ": no secret in the log");
+        # the URL of the request is given in the error and in the log, with the sensitive value masked and the other
+        # value as it is
+        assertNeq(-1, text.find("api_key=<masked>&page=7"), kind + ": the error gives the query masked: " + text);
+        assertNeq(-1, log.find("api_key=<masked>&page=7"), kind + ": the log gives the query masked");
+    }
+
+    failedTest(string kind) {
+        object rc = makeClient(kind);
+        int failures;
+        rc.setUrlPathMask(string sub (string p) {
+            if (p.find("OTHERSEG") >= 0) {
+                ++failures;
+                throw "MASK-ERR", "the mask refused " + p;
+            }
+            return replace(p, "SECRETSEG", "<m>");
+        });
+        auto info;
+        *hash<ExceptionInfo> ex = request(kind, rc, \info);
+        assertTrue(exists ex, kind);
+        assertGt(0, failures, kind);
+        string text = allText(ex);
+        assertEq(-1, text.find("SECRETSEG"), kind);
+        assertEq(-1, text.find("OTHERSEG"), kind);
+        assertEq(-1, text.find("MASK-ERR"), kind);
+        # the text is withheld: whole (the exception) or where the mask failed (the masking of a value)
+        assertTrue(text.find(MaskFailedDesc) >= 0 || text.find("<masked>") >= 0, kind);
+    }
+
+    cancelTest(string kind) {
+        object rc = makeClient(kind);
+        hash<auto> result;
+        auto info;
+        Counter done(1);
+        Counter started(1);
+        int tid;
+        rc.setUrlPathMask(string sub (string p) {
+            if (p.find("OTHERSEG") >= 0 && !result.cancelled) {
+                result.cancelled = True;
+                # another thread cancels this one, as a thread cannot cancel itself; the wait is no
+                # cancellation point
+                Counter c(1);
+                background sub () {
+                    on_exit c.dec();
+                    cancel_thread(tid);
+                }();
+                defer_thread_cancel(sub () {
+                    c.waitForZero();
+                });
+                # a cancellation point of the mask
+                Mutex m();
+                m.lock();
+                m.unlock();
+            }
+            return replace(replace(p, "SECRETSEG", "<m>"), "OTHERSEG", "<o>");
+        });
+        tid = background sub () {
+            on_exit done.dec();
+            defer_thread_cancel(sub () {
+                started.waitForZero();
+            });
+            *hash<ExceptionInfo> ex = request(kind, rc, \info);
+            defer_thread_cancel(sub () {
+                result.ex = ex;
+            });
+            clear_thread_cancel();
+        }();
+        started.dec();
+        done.waitForZero();
+        assertTrue(result.cancelled, kind);
+        assertTrue(exists result.ex, kind);
+        string text = allText(result.ex);
+        assertEq(-1, text.find("SECRETSEG"), kind);
+        assertEq(-1, text.find("OTHERSEG"), kind);
+    }
+
+    # an OAuth2 token request of a RestClient whose endpoint echoes the client secret: the logging of the failure
+    # raises an exception or is cancelled, and the error that reaches the caller has the secret redacted
+    oauth2LogTest(string how) {
+        string csec = "Client-Secret-9668-" + how;
+        RestClient rc({
+            "url": "http://127.0.0.1:" + server.port,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": sprintf("http://127.0.0.1:%d/token", server.port),
+            "oauth2_client_id": "client-9668",
+            "oauth2_client_secret": csec,
+        }, True);
+        OAuth2FailureAppender app(how);
+        Logger logger("oauth2", LoggerLevel::getLevelAll());
+        logger.addAppender(app);
+        rc.setLogger(logger);
+        hash<auto> result;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            hash<auto> i;
+            try {
+                rc.get("/x", NOTHING, \i);
+            } catch (hash<ExceptionInfo> ex) {
+                result.ex = ex;
+            }
+            result.info = i;
+            result.cancelled = thread_cancelled();
+            clear_thread_cancel();
+        }();
+        done.waitForZero();
+        assertTrue(app.seen, how + ": premise: the failure was logged");
+        assertTrue(exists result.ex, how);
+        string text = allText(result.ex);
+        assertEq(-1, text.find(csec), how + ": no client secret in the exception");
+        assertEq(-1, sprintf("%y", result.info).find(csec), how + ": no client secret in the information");
+        assertEq("HTTP-CLIENT-RECEIVE-ERROR", result.ex.err, how + ": the error of the token request");
+        # the exception is masked: the form is echoed with the secret redacted (the redaction runs with the
+        # cancellation deferred)
+        assertNeq(-1, text.find("client-9668"), how + ": the form is echoed");
+        assertEq(-1, text.find("APPENDER-ERROR"), how + ": the error of the appender is not raised");
+        assertEq(how == "cancel", result.cancelled, how + ": the cancellation stays requested");
+    }
+
+    # a server that never answers
+    private HandlerServer silentServer() {
+        return new HandlerServer(sub (HandlerServer srv, Socket s, hash<auto> hdr) {
+            srv.keep(s);
+        });
+    }
+
+    # the exception of a request of the client of the given kind to the given server
+    private *hash<ExceptionInfo> requestTo(string kind, HandlerServer srv) {
+        string url = "http://127.0.0.1:" + srv.port;
+        try {
+            if (kind == "io") {
+                RestClientIo rc({"url": url});
+                rc.restGet("/x");
+            } else {
+                RestClient rc({"url": url}, True);
+                rc.get("/x");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    # the documented handling of a deadline (see Qore::Thread::CancellationScope::isOwn()) works with a client
+    # without a URL path mask: the masking keeps the exception of the scope
+    scopeTest(string kind) {
+        HandlerServer srv = silentServer();
+        CancellationScope scope(300ms, "the deadline of the test");
+        *hash<ExceptionInfo> ex = requestTo(kind, srv);
+        scope.release();
+        assertEq("THREAD-CANCELLED", ex.err, kind);
+        assertTrue(scope.isOwn(ex), kind + ": the exception of the scope");
+        assertEq("scope", ex.arg.source, kind);
+        assertNeq(MaskFailedDesc, ex.desc, kind);
+    }
+
+    threadCancelTest(string kind) {
+        Counter arrived(1);
+        HandlerServer srv = new HandlerServer(sub (HandlerServer s0, Socket s, hash<auto> hdr) {
+            s0.keep(s);
+            arrived.dec();
+        });
+        hash<auto> result;
+        Counter done(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            result.ex = requestTo(kind, srv);
+            clear_thread_cancel();
+        }();
+        # the request has been sent: the client waits for the response, which never comes, until the thread is
+        # cancelled
+        arrived.waitForZero();
+        cancel_thread(tid);
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", result.ex.err, kind);
+        assertEq("thread", result.ex.arg.source, kind + ": the argument of the cancellation");
+        assertNeq(MaskFailedDesc, result.ex.desc, kind);
+    }
+
+    # a server that ends the connection in the body of its response
+    private HandlerServer truncatingServer() {
+        return new HandlerServer(sub (HandlerServer srv, Socket s, hash<auto> hdr) {
+            s.send("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc");
+            s.close();
+        });
+    }
+
+    failedFutureTest() {
+        HandlerServer srv = truncatingServer();
+        FailingMaskIo rc({"url": "http://127.0.0.1:" + srv.port});
+        *hash<ExceptionInfo> ex;
+        try {
+            rc.restGetAsync("/x").get(30s);
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex);
+        assertNeq("FUTURE-TIMEOUT", ex.err, "the future completed");
+        assertEq(MaskFailedDesc, ex.desc);
+        assertEq(-1, allText(ex).find("SUBCLASS-MASK"));
+    }
+
+    timedOutFutureTest() {
+        HandlerServer srv = silentServer();
+        FailingMaskIo rc({"url": "http://127.0.0.1:" + srv.port});
+        rc.setTimeout(300ms);
+        *hash<ExceptionInfo> ex;
+        try {
+            rc.restGetAsync("/x").get(30s);
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex);
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err, "the future completed with the timeout of the request");
+        assertEq(MaskFailedDesc, ex.desc);
+        assertEq(-1, allText(ex).find("SUBCLASS-MASK"));
+    }
+
+    failedPollTest() {
+        HandlerServer srv = truncatingServer();
+        FailingMaskIo rc({"url": "http://127.0.0.1:" + srv.port});
+        auto op = rc.startPollRequest("GET", "/x");
+        *hash<ExceptionInfo> ex;
+        int start = clock_get_monotonic_us();
+        try {
+            while (*hash<SocketPollInfo> pinfo = op.continuePoll()) {
+                if ((clock_get_monotonic_us() - start) > 30000000) {
+                    throw "TIMEOUT", "the poll operation did not complete";
+                }
+                Socket::poll((pinfo,), 1s);
+            }
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex);
+        assertNeq("TIMEOUT", ex.err, "the operation completed");
+        assertEq(MaskFailedDesc, ex.desc);
+        assertEq(-1, allText(ex).find("SUBCLASS-MASK"));
+    }
+
+    stringDiagnosticPollTest() {
+        HandlerServer srv = new HandlerServer(sub (HandlerServer s0, Socket s, hash<auto> hdr) {
+            string b = "echo " + hdr.authorization;
+            s.send(sprintf("HTTP/1.1 404 bad %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n"
+                "Connection: close\r\n\r\n%s", hdr.authorization, b.size(), b));
+            s.close();
+        });
+        StringDiagnosticClient rc({"url": "http://127.0.0.1:" + srv.port});
+        auto op = rc.startPollDoRequest("GET", "/x", NOTHING, True, {"Authorization": "Bearer PolledSecret9668"});
+        *hash<ExceptionInfo> ex;
+        try {
+            while (*hash<SocketPollInfo> pinfo = op.continuePoll()) {
+                Socket::poll((pinfo,), 10s);
+            }
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex);
+        assertEq(-1, allText(ex).find("PolledSecret9668"), "the echoed credential is withheld");
+        assertEq(MaskFailedDesc, ex.desc);
+        assertNothing(ex.next, "the block raises no exception of its own");
+        assertEq(-1, sprintf("%y", op.getInfo()).find("PolledSecret9668"), "no credential in the information");
+    }
+
+    failedEchoHeadersTest() {
+        HandlerServer srv = new HandlerServer(sub (HandlerServer s0, Socket s, hash<auto> hdr) {
+            s.send(sprintf("HTTP/1.1 404 bad %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                hdr.authorization));
+            s.close();
+        });
+        FailingEchoHeadersClient rc({"url": "http://127.0.0.1:" + srv.port});
+        *hash<ExceptionInfo> ex;
+        try {
+            rc.get("/x", NOTHING, NOTHING, {"Authorization": "Bearer EchoedSecret9668"});
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex);
+        string text = allText(ex);
+        assertEq(-1, text.find("EchoedSecret9668"), "the echoed credential is withheld");
+        assertEq(-1, text.find("SUBCLASS-HEADERS"), "the error of the masking is not raised");
+        # the outer sites of the request add the masked URL of the client
+        assertEq(0, ex.desc.find(MaskFailedDesc), "the description is withheld");
+    }
+
+    signedTokenCancelTest() {
+        HandlerServer srv = new HandlerServer(sub (HandlerServer s0, Socket s, hash<auto> hdr) {
+            string b = "{\"access_token\":\"tok\",\"token_type\":\"Bearer\"}";
+            s.send(sprintf("HTTP/1.1 200 OK\r\nX-Echo: %s\r\nContent-Type: application/json\r\nContent-Length: %d"
+                "\r\nConnection: close\r\n\r\n%s", hdr."x-sig", b.size(), b));
+            s.close();
+        });
+        RestClient rc({
+            "url": "http://127.0.0.1:" + srv.port,
+            "oauth2_client_id": "client-9668",
+            "oauth2_client_secret": "secret-9668",
+            "oauth2_token_url": "/unused",
+            "oauth2_alt_token_url": "/token",
+            "oauth2_grant_type": "client_credentials",
+        }, True);
+        rc.setAltTokenSigner(*string sub (hash<auto> req) {
+            return "Signature9668Value";
+        }, "X-Sig");
+        OAuth2SuccessAppender app();
+        Logger logger("oauth2", LoggerLevel::getLevelAll());
+        logger.addAppender(app);
+        rc.setLogger(logger);
+        hash<auto> result;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            hash<auto> i;
+            try {
+                rc.get("/api", NOTHING, \i);
+            } catch (hash<ExceptionInfo> ex) {
+                result.ex = ex;
+            }
+            result.info = i;
+            clear_thread_cancel();
+        }();
+        done.waitForZero();
+        assertTrue(app.seen, "premise: the token request succeeded");
+        assertEq("THREAD-CANCELLED", result.ex.err);
+        assertEq(-1, sprintf("%y", result.info).find("Signature9668Value"), "no signature in the information");
+    }
+}

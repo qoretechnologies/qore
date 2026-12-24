@@ -1,0 +1,198 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** An HTTP/1.1 connection whose request was given up while it was in flight takes no place of the connection limit of
+    HttpClientIo: another thread gets a new connection, also before the old one is closed (qore#9723)
+
+    A debug hook holds the thread that gives the request up before it closes the connection.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestConnectionCount.qm
+
+%exec-class HttpClientIoCancelLimitTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The timeout of the client: longer than the guard, so that no timeout ends a wait of the test
+const ClientTimeout = 10m;
+
+#! The part of the body of /part that the server sends
+const BodyStart = "start";
+
+#! An HTTP/1.1 server that numbers its connections and answers with the number
+class CancelLimitServer {
+    public {
+        int port;
+        #! the connection and the path of each request, as "<connection> <path>"
+        Queue requests();
+        #! the number of each connection that ended
+        Queue ended();
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        int count = 0;
+        bool stop = False;
+        Counter running();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    #! ends the server; the client must have closed its connections
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, Guard);
+        wake.close();
+        if (running.waitForZero(Guard)) {
+            throw "TEST-ERROR", "the server did not stop";
+        }
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket s = listener.accept();
+            {
+                # checked first: the connection of shutdown() can be closed already
+                AutoLock al(m);
+                if (stop) {
+                    return;
+                }
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
+            }
+            running.inc();
+            # only this thread uses count
+            int id = ++count;
+            background serve(s, id);
+        }
+    }
+
+    private serve(Socket s, int id) {
+        on_exit {
+            s.close();
+            ended.push(id);
+            running.dec();
+        }
+        try {
+            while (True) {
+                hash<auto> req = s.readHTTPHeader();
+                requests.push(sprintf("%d %s", id, req.path));
+                if (req.path == "/part") {
+                    # the rest of the body is never sent
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\n"
+                        + BodyStart);
+                    continue;
+                }
+                s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "keep-alive"},
+                    string(id));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+}
+
+public class HttpClientIoCancelLimitTest inherits QUnit::Test {
+    constructor() : Test("HttpClientIoCancelLimitTest", "1.0", \ARGV) {
+        addTestCase("request() while another thread closes the only connection", \cancelTest(), (False,));
+        addTestCase("acquireConnectionAsync() while another thread closes the only connection", \cancelTest(),
+            (True,));
+        set_return_value(main());
+    }
+
+    #! another thread has given the request of the only connection allowed up, and has not closed the connection yet
+    /** @param async True to acquire the next connection with acquireConnectionAsync() before the next request
+    */
+    private cancelTest(bool async) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        CancelLimitServer server();
+        on_exit server.shutdown();
+        string url = server.getUrl();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "enable_http3": False,
+            "max_connections_per_host": 1,
+            "connect_timeout": ClientTimeout,
+            "request_timeout": ClientTimeout,
+        });
+        on_exit mgr.closeAll();
+        Counter received(1);
+        Counter reached(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+
+        # reports that the I/O thread has read the start of the body and waits for more
+        call_function("dbg_http1_set_recv_hold_min_bytes", BodyStart.size());
+        call_function("dbg_http_hold_at", "h1-after-recv-publish", received, new Counter());
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        Future response = stream.requestAsync("GET", "/part");
+        assertEq("1 /part", server.requests.get(Guard));
+        # data that arrives after the request was given up wakes the I/O thread, which then closes the connection and
+        # takes it out of the pool before the thread that is held does
+        assertEq(0, received.waitForZero(Guard), "the client has the start of the body");
+        call_function("dbg_http_hold_at", "h1-cancel-in-flight", reached, release);
+        Queue cancelled();
+        background sub () {
+            try {
+                stream.cancel();
+                cancelled.push("cancelled");
+            } catch (hash<ExceptionInfo> ex) {
+                cancelled.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq(0, reached.waitForZero(Guard), "the request was given up");
+
+        if (async) {
+            *HttpClientConnection conn;
+            mgr.acquireConnectionAsync(url, \conn);
+            assertTrue(conn.waitForReady(Guard), "the new connection");
+        }
+        assertEq("2", mgr.request(url, "GET", "/ok").body, "the other request has another connection");
+        assertEq("2 /ok", server.requests.get(Guard));
+        hash<auto> stats = mgr.getStats();
+        assertEq((2, 1), (stats.total_connections, stats.total_usable_connections),
+            "the first connection is not closed yet");
+
+        release.dec();
+        assertEq("cancelled", cancelled.get(Guard));
+        assertThrows("HTTP1-CANCELLED", \response.get(), Guard);
+        assertEq(1, server.ended.get(Guard), "the client closed the first connection");
+        # the next request takes the closed connection out of the pool, if that was not done before
+        assertEq("2", mgr.request(url, "GET", "/ok").body, "the second connection is still used");
+        stats = mgr.getStats();
+        assertEq((1, 1), (stats.total_connections, stats.total_usable_connections), "one connection is left");
+    }
+}

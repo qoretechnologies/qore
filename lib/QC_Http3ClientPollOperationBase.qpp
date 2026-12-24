@@ -1046,6 +1046,11 @@ void Http3ClientPollOperationPriv::setError(const char* err, const char* desc, E
     h3_state.store(H3State::CLOSED, std::memory_order_release);
     failMigrations();
     wakeSettingsWaiters();
+#ifdef DEBUG
+    // tests hold the I/O thread here: the operation takes no request any more, and the connection is not marked as
+    // closed yet (qore#9677)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::OperationClosed, *self);
+#endif
     // Socket cleanup is handled by the I/O controller's Phase3 close logic
     // via needsCloseOnComplete() returning true when h3_state == CLOSED.
     // Close BEFORE notifying the pending streams: notifyPendingStreams()
@@ -1614,25 +1619,26 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
         // need_cancel == true means the state transitioned to CLOSED between
         // our isClosed() check at the top of submitRequest and registerStream
-        // taking stream_lock — the same pattern fixed in H1/H2 submitRequest.
-        // Without this branch the action is never registered in stream_actions
-        // and never deref'd, so notifyPendingStreams cannot fire on it; the
-        // caller's future would hang for the full request_timeout (300s by
-        // default), surfacing as FUTURE-TIMEOUT.  Surface the closure error
-        // eagerly and release the action's ref.
-        if (need_cancel) {
+        // taking stream_lock.  The action is never registered in stream_actions,
+        // so notifyPendingStreams cannot fire on it; it is completed with the
+        // error here, otherwise the caller's future would hang for the full
+        // request_timeout (300s by default).
+        // The QUIC session had the request already, and the I/O thread can have
+        // sent it: the submit did succeed, and the request fails as one whose
+        // connection is lost while it waits for its response.  An error of the
+        // submit would mean that the request was not sent, and it would be
+        // repeated whatever its method (qore#9677).
+        if (need_cancel && !*xsink) {
             std::string err_str;
             std::string desc_str;
             if (!getStoredError(err_str, desc_str)) {
                 err_str = "HTTP3-CONNECTION-CLOSED";
-                desc_str = "connection closed before request could be submitted";
+                desc_str = "connection closed before the request could be registered";
             }
             ExceptionSink fire_xs;
             action->executeError(err_str.c_str(), desc_str.c_str(), &fire_xs);
             fire_xs.clear();
-            if (!*xsink) {
-                xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
-            }
+            return stream_id;
         }
         return -1;
     }
@@ -1643,6 +1649,10 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     // dispatchBufferedResponses() consumes the strong dispatch_action reference
     if (dispatch_action) {
         dispatchBufferedResponses(stream_id, dispatch_action, xsink);
+        // the server has answered the request: an error of the delivery of its response has ended the request (see
+        // cleanupDispatchOnException()), and it is not an error of the submit, which would mean that the request was
+        // not sent, so that it would be repeated if the connection has closed meanwhile (qore#9677)
+        xsink->clear();
     }
 
     return stream_id;

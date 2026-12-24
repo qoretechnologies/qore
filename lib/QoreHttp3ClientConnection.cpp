@@ -325,6 +325,11 @@ Http3ClientPollOperationPriv* Http3ClientConnection::getReferencedPollOp() const
     return poll_op_priv;
 }
 
+bool Http3ClientConnection::isOperationClosed() const {
+    Http3PollOperationReaderRef op(getReferencedPollOp());
+    return op && op->isClosed();
+}
+
 QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         ExceptionSink* xsink, HttpClientEventSink* event_sink) {
@@ -550,6 +555,7 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
     // Store stream_id for subsequent pushSendData/setTrailers calls
     streaming_send_stream_id = stream_id;
     setup_guard.markSubmitted();
+    HttpStreamedSubmitGuard submit_guard(this, stream_id);
 
     // Wake the I/O controller so QUIC packets are produced and sent on the I/O thread.
     wakeController();
@@ -570,6 +576,7 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
             return nullptr;
         }
     }
+    submit_guard.dismiss();
     setup_guard.keepOpen();
     return result.release();
 }
@@ -727,20 +734,43 @@ bool Http3ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
         // way out, so there is nothing left to abandon here.
         return false;
     }
+    // no more data of the request is sent, also if its body has not ended (qore#9734)
+    {
+        int64_t sid = stream_id;
+        streaming_send_stream_id.compare_exchange_strong(sid, -1);
+    }
     // Settle the request's completion action first (or leave it to the
     // thread that dispatches the responses that arrived before the request
     // was registered, which settles it once; qore#8214).  A stream that
     // already completed reports false and is left alone — the connection
     // stays in the pool untouched.
-    if (!op_ref->cancelStream(stream_id, xsink)) {
-        return false;
+    // Errors raised by code that the settled action runs are no errors of
+    // the cancel on the wire (qore#9723).
+    {
+        ExceptionSink action_xsink;
+        bool cancelled = op_ref->cancelStream(stream_id, &action_xsink);
+        action_xsink.clear();
+        if (!cancelled) {
+            return false;
+        }
     }
     // Then cancel the stream on the wire.  HTTP/3 multiplexes over QUIC, so
     // only this stream ends: concurrent streams on the same connection are
     // unaffected and the connection stays poolable.
     int64_t session_id = op_ref->getSessionId();
     if (session_id && sock_priv) {
-        sock_priv->cancelQuicStream(session_id, stream_id, xsink);
+#ifdef DEBUG
+        // tests simulate a stream that cannot be cancelled, as when there is no memory for it (qore#9723)
+        if (qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamCancelError)) {
+            xsink->raiseException("QUIC-ERROR", "injected error of the cancel of stream " QLLD, (int64)stream_id);
+            return true;
+        }
+#endif
+        // also called on the I/O threads and the callback workers, by the poll operations of HTTPClient (qore#9723)
+        qore_socket_object_private(sock_priv).cancelQuicStreamAsync(session_id, stream_id, xsink);
+        // the call above returns, on every thread, when the stream was cancelled (or the caller closes the connection, if
+        // it raised an exception): this client is done with the stream, so the session keeps no record of its cancel or
+        // of a reset by the server (qore#9829)
         qore_socket_object_private(sock_priv).releaseQuicStream(session_id, stream_id);
     }
     return true;
@@ -758,6 +788,10 @@ void Http3ClientConnection::closeConnection(ExceptionSink* xsink) {
     // teardown that follows is race-free with Qore-visible API callers.
     markInvalidated();
     drainInFlight();
+#ifdef DEBUG
+    // tests hold the close here, after new calls are refused and before the connection is closed
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::CloseAfterInvalidate);
+#endif
     finishStreamingSend();
 
     // the poll operation and socket, read under the lock; the close is no reader: it runs outside the connection's

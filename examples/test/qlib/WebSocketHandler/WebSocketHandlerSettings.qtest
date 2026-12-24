@@ -1,0 +1,359 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  WebSocketHandlerSettings.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The server side of the WebSocket close handshake (RFC 6455 sections 5.5.1, 7.1.1, 7.1.5, 7.1.6 and 7.4.1, RFC 8441
+    section 5, RFC 9220 section 3):
+    The settings of a WebSocket connection are read with the methods of the handler, so that an override in a
+    subclass applies over HTTP/1.1, HTTP/2 and HTTP/3, also when code of a further subclass sets the members
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketHandlerSettingsTest
+
+#! The bound on a blocking wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A server connection that reports its messages and its close
+class SettingsConnection inherits WebSocketConnection {
+    private {
+        AppHandler test_handler;
+    }
+
+    constructor(AppHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    registered() {
+        test_handler.registered_queue.push(self);
+    }
+
+    gotMessage(string msg) {
+        send("SIZE:" + msg.size());
+    }
+
+    connectionClosed() {
+        test_handler.closed_queue.push({"code": getCloseCode(), "reason": getCloseReason()});
+    }
+}
+
+#! The handler of a host, which overrides the methods for the settings given in "fixed"
+class HostHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered_queue();
+        #! gets the close code and reason of each connection that has closed
+        Queue closed_queue();
+    }
+
+    private {
+        hash<auto> fixed;
+        #! the number of calls of each method
+        hash<string, int> calls();
+        Mutex lck();
+    }
+
+    constructor(hash<auto> opts, *hash<auto> fixed) : WebSocketHandler(NOTHING, opts) {
+        self.fixed = fixed ?? {};
+    }
+
+    int getCalls(string name) {
+        AutoLock al(lck);
+        return calls{name} ?? 0;
+    }
+
+    private auto setting(string name, auto dflt) {
+        AutoLock al(lck);
+        calls{name} = (calls{name} ?? 0) + 1;
+        return fixed{name} ?? dflt;
+    }
+
+    int getMaxMessageSize() {
+        return setting("max_message_size", WebSocketHandler::getMaxMessageSize());
+    }
+
+    int getSendMinRate() {
+        return setting("send_min_rate", WebSocketHandler::getSendMinRate());
+    }
+
+    date getSendMinRateWindow() {
+        return setting("send_min_rate_window", WebSocketHandler::getSendMinRateWindow());
+    }
+
+    int getHeartbeat() {
+        return setting("heartbeat", WebSocketHandler::getHeartbeat());
+    }
+
+    string getHeartbeatMessage() {
+        return setting("heartbeat_msg", WebSocketHandler::getHeartbeatMessage());
+    }
+
+    int getIdleTimeout() {
+        return setting("idle_timeout", WebSocketHandler::getIdleTimeout());
+    }
+
+    date getSendTimeout() {
+        return setting("send_timeout", WebSocketHandler::getSendTimeout());
+    }
+
+    date getCloseTimeout() {
+        return setting("close_timeout", WebSocketHandler::getCloseTimeout());
+    }
+}
+
+#! The handler of an application on the host: it sets the members of the base class directly for each connection
+class AppHandler inherits HostHandler {
+    private {
+        hash<auto> members;
+    }
+
+    constructor(hash<auto> opts, *hash<auto> fixed, *hash<auto> members) : HostHandler(opts, fixed) {
+        self.members = members ?? {};
+        setMembers();
+    }
+
+    private setMembers() {
+        if (exists members.max_message_size) {
+            max_message_size = members.max_message_size;
+        }
+        if (exists members.idle_timeout) {
+            idle_timeout = members.idle_timeout;
+        }
+        if (exists members.close_timeout) {
+            close_timeout = members.close_timeout;
+        }
+    }
+
+    WebSocketConnection doNewConnection(hash<auto> cx, hash<auto> hdr, string cid) {
+        WebSocketConnection rv = HostHandler::doNewConnection(cx, hdr, cid);
+        setMembers();
+        return rv;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new SettingsConnection(self);
+    }
+}
+
+class WebSocketHandlerSettingsTest inherits QUnit::Test {
+    public {
+        const Protocols = {"h1": "HTTP/1.1", "h2": "HTTP/2", "h3": "HTTP/3"};
+    }
+
+    private {
+        Logger logger;
+    }
+
+    constructor() : Test("WebSocketHandlerSettingsTest", "1.0") {
+        foreach string protocol in (keys Protocols) {
+            string name = Protocols{protocol};
+            addTestCase(name + ": the maximum message size", \messageSizeTest(), (protocol,));
+            addTestCase(name + ": the idle timeout", \idleTimeoutTest(), (protocol,));
+            addTestCase(name + ": the methods are called for each connection", \methodCallsTest(), (protocol,));
+        }
+        addTestCase("HTTP/1.1: the close timeout", \closeTimeoutTest());
+        addTestCase("HTTP/1.1: the send timeout", \sendTimeoutTest());
+        addTestCase("the close timeout of a server stop", \serverStopTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("ws-settings", m_options.verbose > 2
+            ? LoggerLevel::getLevelInfo()
+            : LoggerLevel::getLevelWarn());
+        logger.addAppender(new StdoutAppender());
+    }
+
+    #! Runs the code with a server connection and its client
+    private withConnection(string protocol, AppHandler handler,
+            code<nothing(SettingsConnection, WebSocketClient, Queue)> c) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        int port = startServer(server, handler);
+        Queue queue();
+        WebSocketClient wsc = connect(protocol, port, queue);
+        on_exit try { wsc.disconnect(); } catch () {}
+        c(handler.registered_queue.get(HangGuard), wsc, queue);
+    }
+
+    messageSizeTest(string protocol) {
+        # the member allows more than the method
+        foreach int member in ((9000, 0)) {
+            AppHandler handler({"logger": logger}, {"max_message_size": 1000}, {"max_message_size": member});
+            withConnection(protocol, handler, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+                wsc.send(strmul("a", 1000));
+                assertEq("SIZE:1000", queue.get(HangGuard), "a message of the maximum size is received");
+                try {
+                    wsc.send(strmul("a", 5000));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the server can close the connection while the message is sent
+                    logger.info("%s: %s", ex.err, ex.desc);
+                }
+                assertEq((), untilClosed(queue), sprintf("a larger message is not received (member: %d)", member));
+                assertEq(WSCC_MessageTooBig, handler.closed_queue.get(HangGuard).code, "the message is too big");
+            });
+        }
+        # the method allows more than the member
+        AppHandler handler({"logger": logger}, {"max_message_size": 9000}, {"max_message_size": 1000});
+        withConnection(protocol, handler, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+            wsc.send(strmul("a", 5000));
+            assertEq("SIZE:5000", queue.get(HangGuard), "the method's larger limit applies");
+        });
+        # without an override, the member applies
+        AppHandler plain({"logger": logger}, NOTHING, {"max_message_size": 9000});
+        withConnection(protocol, plain, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+            wsc.send(strmul("a", 5000));
+            assertEq("SIZE:5000", queue.get(HangGuard), "without an override, the member applies");
+        });
+    }
+
+    idleTimeoutTest(string protocol) {
+        AppHandler handler({"logger": logger}, {"idle_timeout": 1, "heartbeat": 0}, {"idle_timeout": 0});
+        withConnection(protocol, handler, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+            assertEq((), untilClosed(queue), "the server closes the idle connection");
+            assertEq(WSCC_GoingAway, handler.closed_queue.get(HangGuard).code, "the idle timeout ends the connection");
+        });
+    }
+
+    #! The methods are called for each connection
+    methodCallsTest(string protocol) {
+        AppHandler handler({"logger": logger});
+        withConnection(protocol, handler, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+            wsc.send("abc");
+            assertEq("SIZE:3", queue.get(HangGuard), "the connection is set up");
+            foreach string name in (("heartbeat", "send_min_rate", "send_min_rate_window", "idle_timeout",
+                    "close_timeout")) {
+                assertTrue(handler.getCalls(name) > 0, "the method is called: " + name);
+            }
+        });
+    }
+
+    #! Runs the code with a server connection and a raw HTTP/1.1 client that only does what the code does
+    private withRawClient(AppHandler handler, code<nothing(SettingsConnection, Socket)> c) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket client();
+        client.connect("127.0.0.1:" + port, HangGuard);
+        client.send(sprintf("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", port, get_random_string(16).toBase64()));
+        assertEq(101, client.readHTTPHeader(HangGuard).status_code, "the connection is upgraded");
+        c(handler.registered_queue.get(HangGuard), client);
+        client.close();
+    }
+
+    #! The client does not answer the server's close frame: the connection ends at the close timeout of the method
+    closeTimeoutTest() {
+        AppHandler handler({"logger": logger}, {"close_timeout": 200ms}, {"close_timeout": 1h});
+        withRawClient(handler, sub (SettingsConnection conn, Socket client) {
+            conn.stop();
+            hash<auto> closed = handler.closed_queue.get(HangGuard);
+            assertEq(WSCC_AbnormalClosure, closed.code, "the client did not answer");
+            assertEq("close handshake timed out", closed.reason, "the close timeout of the method applies");
+        });
+    }
+
+    #! The client reads nothing: the connection ends at the send timeout of the method
+    /** The default send timeout allows a client the time for a step of its receive window at the minimum rate, which is
+        more than the hang guard with this rate; a time that the method returns is applied exactly
+    */
+    sendTimeoutTest() {
+        AppHandler handler({"logger": logger, "send_min_rate": 100, "send_min_rate_window": 1h},
+            {"send_timeout": 500ms});
+        withRawClient(handler, sub (SettingsConnection conn, Socket client) {
+            # more than the buffers of the connection hold
+            conn.send(strmul("x", 64 * 1024 * 1024));
+            assertTrue(handler.closed_queue.get(HangGuard).hasKey("code"), "the send timeout of the method applies");
+        });
+    }
+
+    serverStopTest() {
+        AppHandler handler({"logger": logger}, {"close_timeout": 30s}, {"close_timeout": 0s});
+        withConnection("h1", handler, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+            assertTrue(exists handler.startClosingConnections(), "the method's timeout applies: the stop waits");
+            untilClosed(queue);
+            assertEq(WSCC_GoingAway, handler.closed_queue.get(HangGuard).code, "the client's answer is received");
+        });
+        AppHandler none({"logger": logger}, {"close_timeout": 0s}, {"close_timeout": 30s});
+        withConnection("h1", none, sub (SettingsConnection conn, WebSocketClient wsc, Queue queue) {
+            assertFalse(exists none.startClosingConnections(), "a timeout of 0: the stop does not wait");
+        });
+    }
+
+    #! Starts a TLS server with HTTP/1.1, HTTP/2 and HTTP/3 and the handler; returns its port
+    private int startServer(HttpServer server, WebSocketHandler handler) {
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    #! Connects a client over the given protocol; its messages, and NOTHING when it closes, are pushed to the queue
+    private WebSocketClient connect(string protocol, int port, Queue queue) {
+        hash<auto> opts = {"url": "wss://127.0.0.1:" + port, "ssl_verify_cert": False, "logger": logger};
+        if (protocol == "h3") {
+            opts.http3_mode = "required";
+        } else {
+            opts.http_version = protocol == "h1" ? "1.1" : "2.0";
+        }
+        WebSocketClient wsc(sub (*data msg) {
+            queue.push(msg);
+        }, opts);
+        wsc.connect();
+        assertEq(protocol == "h2", wsc.isHttp2(), "HTTP/2 negotiation");
+        assertEq(protocol == "h3", wsc.isHttp3(), "HTTP/3 negotiation");
+        return wsc;
+    }
+
+    #! Returns the messages that the client received before the connection closed
+    private static list<auto> untilClosed(Queue queue) {
+        list<auto> rv = ();
+        while (True) {
+            auto msg = queue.get(HangGuard);
+            if (!exists msg) {
+                return rv;
+            }
+            rv += msg;
+        }
+    }
+}

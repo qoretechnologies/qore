@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file OutputStreamWrapper.qc module for returning file data from a URL-like location string
 
-/*  FileLocationHandler Copyright 2021 - 2024 Qore Technologies, s.r.o.
+/*  FileLocationHandler Copyright 2021 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -24,11 +24,356 @@
 
 #! Contains all public definitions in the FileLocationHandler module
 public namespace FileLocationHandler {
-#! The abstract file location handler class
-public class OutputStreamWrapper inherits Qore::OutputStream {
+#! The state of an output stream
+/** It is shared by the wrapper object, all copies of it, as they share the stream, and the thread that transfers the
+    data, if any.  It must not refer to the stream or to a wrapper: the thread would keep a stream alive then that was
+    dropped without @ref OutputStreamWrapper::close() "close()", and its transfer would never end.
+
+    No code of the caller is called while the lock is held.  A write does not take the lock, as the data can be written
+    in small parts: it increments @ref writers and then reads @ref check, and @ref beginClose() sets @ref check and then
+    reads @ref writers.  So either the write is seen there, or it calls @ref checkWrite(), which waits for the result.
+    As long as nothing has happened but writes, the wrapper counts them itself, which is faster; see
+    @ref takeWriters()
+*/
+class OutputStreamState {
     public {
+        #! The number of writes that are running
+        /** A write whose stream ends the thread stays counted: nobody knows whether all its data were written, so they
+            are never completed
+        */
+        int writers = 0;
+
+        #! Whether a write must call @ref checkWrite() before it writes
+        bool check = False;
+
+        #! Whether the stream refuses other threads before it does anything
+        bool thread_bound;
+
+        #! Larger than any number of writes; see @ref takeWriters()
+        const Taken = 1000000000;
     }
 
+    private:internal {
+        #! Protects all other members
+        Mutex lck();
+
+        #! The number of wrapper objects: only the last one can drop the stream
+        int wrappers = 1;
+
+        #! The number of running writes that were taken over from the wrapper that had counted them; see @ref takeWriters()
+        /** They are included in @ref writers
+        */
+        int taken = 0;
+
+        #! Whether writes were running with a wrapper when it was destroyed: they are not counted any more when they end
+        bool interrupted = False;
+
+        #! Whether the data are being completed
+        bool completing = False;
+
+        #! Whether the data were completed with close()
+        bool completed = False;
+
+        #! The first error of a write(): the data are incomplete, so close() must not complete them
+        *hash<ExceptionInfo> write_error;
+
+        #! The error of the background transfer, if any
+        *hash<ExceptionInfo> transfer_error;
+
+        #! The reason why the stream was cancelled
+        *hash<ExceptionInfo> cancel_error;
+
+        #! The reason of a cancellation while the data were being completed: it counts only if they are not completed
+        *hash<ExceptionInfo> pending_error;
+    }
+
+    constructor(bool thread_bound) {
+        self.thread_bound = thread_bound;
+    }
+
+    #! Adds a copy of the wrapper
+    addWrapper() {
+        lock();
+        on_exit lck.unlock();
+        ++wrappers;
+    }
+
+    #! Removes a wrapper that is destroyed
+    /** Writes that the wrapper has counted itself, and that are running, cannot reach this object any more when they end.
+        Nobody knows then whether all their data were written: the other wrappers cannot complete the data
+
+        @param own the number of writes that the wrapper has counted itself, negative if it was taken over; 0 for a copy
+
+        @return @ref True if it was the last one and the stream was neither completed nor cancelled
+    */
+    bool removeWrapper(int own) {
+        lock();
+        on_exit lck.unlock();
+        if (own < 0 ? taken : own) {
+            interrupted = True;
+            write_error = write_error ?? OutputStreamState::getError("STREAM-INTERRUPTED-ERROR",
+                "an output stream object was destroyed while data were written with it");
+            check = True;
+        }
+        return !--wrappers && !completed && !cancel_error;
+    }
+
+    #! Raises an exception if no data can be written
+    /** @throw OUTPUT-STREAM-BUSY-ERROR the data are being completed
+
+        @note if the data are complete, the stream decides whether it takes more
+    */
+    checkWrite() {
+        lock();
+        on_exit lck.unlock();
+        checkCancelledUnlocked();
+        if (completed) {
+            return;
+        }
+        if (completing) {
+            throw "OUTPUT-STREAM-BUSY-ERROR", "cannot write to the output stream, as it is being closed";
+        }
+        if (write_error) {
+            hash<ExceptionInfo> ex = getCauseUnlocked(write_error);
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    #! Records the error of a write
+    /** @param ex the error; if the stream has refused another thread, the data stay as they are
+
+        @return the exception to raise
+    */
+    hash<ExceptionInfo> failWrite(hash<ExceptionInfo> ex) {
+        lock();
+        on_exit lck.unlock();
+        if (cancel_error) {
+            return cancel_error;
+        }
+        if (completed || (thread_bound && ex.err == "STREAM-THREAD-ERROR")) {
+            return ex;
+        }
+        write_error = write_error ?? ex;
+        check = True;
+        return getCauseUnlocked(write_error);
+    }
+
+    #! Takes over the number of running writes from a wrapper that has counted them itself
+    /** The number of the wrapper is read and made negative in one step.  A write that began before is counted here from
+        then on, and finds the negative number when it ends; one that begins later finds it at once.  This method has no
+        effect if it was called before.  Only one wrapper ever counts itself: a copy never does
+
+        @param own the number of the wrapper
+    */
+    takeWriters(reference<int> own) {
+        lock();
+        on_exit lck.unlock();
+        if (own >= 0) {
+            taken = (own -= Taken) + Taken;
+            writers += taken;
+        }
+    }
+
+    #! Ends a write that was taken over while it was running
+    endTakenWrite() {
+        lock();
+        on_exit lck.unlock();
+        --taken;
+        --writers;
+    }
+
+    #! Ends a write that was taken over and has failed, and raises its error
+    failTakenWrite(hash<ExceptionInfo> ex) {
+        ex = failWrite(ex);
+        endTakenWrite();
+        throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Ends a write that was counted, if no data can be written; see @ref checkWrite()
+    checkCountedWrite() {
+        on_error --writers;
+        checkWrite();
+    }
+
+    #! Ends a write that was counted and has failed, and raises its error
+    failCountedWrite(hash<ExceptionInfo> ex) {
+        ex = failWrite(ex);
+        --writers;
+        throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Must be called before the data are completed; if nothing is returned, @ref endClose() must follow
+    /** @return the error of a write, if any: the data must not be completed
+
+        @throw OUTPUT-STREAM-BUSY-ERROR data are being written or completed
+        @throw OUTPUT-STREAM-CLOSED-ERROR the data are complete
+    */
+    *hash<ExceptionInfo> beginClose() {
+        lock();
+        on_exit lck.unlock();
+        checkCancelledUnlocked();
+        if (completed) {
+            throw "OUTPUT-STREAM-CLOSED-ERROR", "the output stream has already been closed";
+        }
+        # before the writers are counted; see the description of the class
+        check = True;
+        if (completing || (writers && !interrupted)) {
+            check = completing || write_error;
+            throw "OUTPUT-STREAM-BUSY-ERROR", sprintf("cannot close the output stream, as it is being %s; call "
+                "cancel() to give up the data", completing ? "closed already" : "written to");
+        }
+        if (write_error) {
+            return getCauseUnlocked(write_error);
+        }
+        completing = True;
+    }
+
+    #! Ends the completion of the data
+    /** @param ok whether the data are complete
+
+        @return the reason to cancel the stream for, if it was cancelled in the meantime and the data are not complete
+    */
+    *hash<ExceptionInfo> endClose(bool ok) {
+        lock();
+        on_exit lck.unlock();
+        completing = False;
+        *hash<ExceptionInfo> rv = remove pending_error;
+        if (ok) {
+            completed = True;
+            return;
+        }
+        cancel_error = rv;
+        # a write can have failed meanwhile: one of the completion itself, or one that the stream did not refuse
+        check = exists rv || exists write_error;
+        return rv;
+    }
+
+    #! Records a cancellation
+    /** @return @ref True if the stream must be cancelled; @ref False if the data were completed, if they are being
+        completed or if it was cancelled before
+    */
+    bool beginCancel(hash<ExceptionInfo> ex) {
+        lock();
+        on_exit lck.unlock();
+        if (completed || cancel_error) {
+            return False;
+        }
+        if (completing) {
+            pending_error = pending_error ?? ex;
+            return False;
+        }
+        cancel_error = ex;
+        check = True;
+        return True;
+    }
+
+    #! Raises the reason of the cancellation or the error of the background transfer, if any
+    checkResult() {
+        lock();
+        on_exit lck.unlock();
+        # a cancellation that only says that the pipe was broken has the error of the transfer as its reason
+        *hash<ExceptionInfo> ex = cancel_error.err == "BROKEN-PIPE-ERROR" ? getCauseUnlocked(cancel_error)
+            : cancel_error ?? transfer_error;
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    #! Returns @ref True if the background transfer has caused the given error of a write
+    bool isTransferError(hash<ExceptionInfo> ex) {
+        lock();
+        on_exit lck.unlock();
+        return ex.err == "BROKEN-PIPE-ERROR" || ex.err == transfer_error.err;
+    }
+
+    #! Returns @ref True if the data were completed
+    bool isCompleted() {
+        lock();
+        on_exit lck.unlock();
+        return completed;
+    }
+
+    #! Returns @ref True if a write failed
+    bool writeFailed() {
+        lock();
+        on_exit lck.unlock();
+        return exists write_error;
+    }
+
+    #! Records the error of the background transfer
+    setTransferError(hash<ExceptionInfo> ex) {
+        lock();
+        on_exit lck.unlock();
+        transfer_error = ex;
+    }
+
+    #! Returns an error
+    static hash<ExceptionInfo> getError(string err, string desc) {
+        return <ExceptionInfo>{
+            "type": "User",
+            "err": err,
+            "desc": desc,
+        };
+    }
+
+    #! Acquires the lock
+    /** This is no point at which a cancelled thread is stopped: the state must also be updated in such a thread, and
+        closing a local file is no such point either
+    */
+    private:internal lock() {
+        if (lck.trylock()) {
+            defer_thread_cancel(\waitForLock());
+        }
+    }
+
+    private:internal waitForLock() {
+        lck.lock();
+    }
+
+    private:internal checkCancelledUnlocked() {
+        if (cancel_error) {
+            throw cancel_error.err, cancel_error.desc, cancel_error.arg;
+        }
+    }
+
+    #! Returns the error of the background transfer in place of the error of a write that it has caused
+    /** The pipe of a background transfer that has failed only reports that it is broken, or the error of the transfer
+        without its argument
+    */
+    private:internal hash<ExceptionInfo> getCauseUnlocked(hash<ExceptionInfo> ex) {
+        return transfer_error && (ex.err == "BROKEN-PIPE-ERROR" || ex.err == transfer_error.err) ? transfer_error : ex;
+    }
+}
+
+#! An output stream that writes to a file location
+/** Data written are complete only when @ref close() has been called.  If not all data can be written, for example
+    because their source fails, call @ref cancel(): the receiver does not get the data written until then as complete.
+    @code{.py}
+OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(location);
+{
+    on_error {
+        os.cancel($1);
+    }
+    while (*binary b = source.read(65536)) {
+        os.write(b);
+    }
+    os.close();
+}
+# raises any error of the transfer
+os.waitForIo();
+    @endcode
+
+    A stream that is destroyed without @ref close() is not complete for the receiver; see
+    @ref filelocationhandler_cancel.
+
+    A copy of the object writes to the same stream: it does not matter which of them is closed or cancelled, and the
+    stream is only released when the last one is destroyed.
+
+    @note @ref close() raises \c OUTPUT-STREAM-BUSY-ERROR and has no effect while data are written, by another thread or
+    if the stream calls it, and so do @ref OutputStreamWrapper::write() "write()" and @ref close() while the stream is
+    closed; the methods @ref cancel() and @ref reportError() can always be called
+*/
+public class OutputStreamWrapper inherits Qore::OutputStream {
     private:internal {
         #! The output stream object
         Qore::OutputStream stream;
@@ -36,14 +381,127 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         #! The synchronization WaitGroup
         Qore::Thread::WaitGroup cnt;
 
-        #! Exception captured from the background I/O operation, if any
-        *hash<ExceptionInfo> io_error;
+        #! The state shared with the copies and the background transfer, if any
+        OutputStreamState state;
+
+        #! Identifies the object that was counted in @ref state
+        /** A copy has the value of the original if the copy() method of another base class fails before the one of this
+            class; its destructor must not count then
+        */
+        string counted;
+
+        #! Whether writes go directly to the stream, for speed
+        /** This is so as long as there is only this object, no write has failed and the stream was not cancelled, if
+            the stream is thread-bound: it runs no code in %Qore and refuses each other thread, so no call of this object
+            can run at the same time but a cancellation, which sets this member to @ref False
+        */
+        bool direct;
+
+        #! The number of running writes that do not go directly to the stream; negative if @ref state counts them
+        /** See OutputStreamState::takeWriters(): this must be called before anything else than a write changes the state
+        */
+        int writers = 0;
+
+        #! Whether this object is a copy: it has never counted a write itself
+        bool copied = False;
     }
 
     #! Creates the output stream wrapper object
+    /** @note code that transfers the data in a background thread should use @ref startTransfer(): a thread that refers
+        to the wrapper object, for example to call @ref setIoError(), keeps a stream alive that its user has dropped
+        without @ref close()
+    */
     constructor(Qore::OutputStream stream, Qore::Thread::WaitGroup cnt) {
         self.stream = stream;
         self.cnt = cnt;
+        counted = self.uniqueHash();
+        # these streams check the thread first, and no class can be derived from them
+        direct = stream instanceof FileOutputStream || stream instanceof BinaryOutputStream
+            || stream instanceof StringOutputStream;
+        state = new OutputStreamState(direct);
+    }
+
+    #! Creates another object that writes to the same stream
+    /** All objects share the state of the stream.  If one of them is deleted with \c delete while data are written with
+        it, the others may not be able to complete the data: @ref close() raises \c STREAM-INTERRUPTED-ERROR then.  This
+        is not noticed for a local file or a stream in memory: if such a write fails, it raises its error, but
+        @ref close() of a copy succeeds
+    */
+    copy(OutputStreamWrapper old) {
+        state.addWrapper();
+        counted = self.uniqueHash();
+        # an error or a cancellation of one object counts for all of them, and so does a write that is running
+        old.takeWriters();
+        direct = False;
+        copied = True;
+        writers = -OutputStreamState::Taken;
+    }
+
+    #! Releases the stream if there is no other copy of the object
+    /** The state of the stream decides what the receiver gets, also if other code has closed it or still uses it: the
+        reader of a @ref Qore::StreamPipe "StreamPipe" only gets an error if the stream is destroyed before it was
+        closed
+    */
+    destructor() {
+        if (counted != self.uniqueHash()) {
+            return;
+        }
+        if (state.removeWrapper(copied ? 0 : writers)) {
+            try {
+                dropImpl();
+            } catch (hash<ExceptionInfo> ex) {
+                @debug("cannot drop the output stream: %s\n", ex.err);
+            }
+        }
+    }
+
+    #! Returns an output stream whose data are transferred by the given code in a background thread
+    /** @param transfer the code that transfers the data; it gets the input stream that returns the data written.  The
+        end of the input stream means that the data are complete.  If the output stream is cancelled, reading from the
+        input stream raises an exception; the code must not complete the transfer then.  Any exception of the code is
+        raised by @ref waitForIo()
+
+        @return the output stream
+
+        @since %FileLocationHandler 3.10
+    */
+    static OutputStreamWrapper startTransfer(code<nothing(Qore::InputStream)> transfer) {
+        StreamPipe pipe(sync_close: False);
+        WaitGroup wg();
+        wg.add();
+        OutputStreamWrapper rv(pipe.getOutputStream(), wg);
+        # assigned before the thread is started: a method call in the background expression would be evaluated in the
+        # new thread, which would then hold the pipe and with it the output stream
+        PipeInputStream is = pipe.getInputStream();
+        OutputStreamState st = rv.state;
+        background OutputStreamWrapper::runTransfer(transfer, is, st, wg);
+        return rv;
+    }
+
+    #! Transfers the data; refers neither to the output stream nor to its wrapper
+    private:internal static runTransfer(code<nothing(Qore::InputStream)> transfer, PipeInputStream is,
+            OutputStreamState st, WaitGroup wg) {
+        # done() must be called after the error has been recorded, so that waitForIo() sees it
+        on_exit wg.done();
+        bool ok = False;
+        on_exit if (!ok) {
+            # the code has ended the thread
+            OutputStreamWrapper::failTransfer(is, st, OutputStreamState::getError("STREAM-INTERRUPTED-ERROR",
+                "the transfer of the data was interrupted"));
+        }
+        try {
+            transfer(is);
+        } catch (hash<ExceptionInfo> ex) {
+            OutputStreamWrapper::failTransfer(is, st, ex);
+        }
+        ok = True;
+    }
+
+    #! Records the error of the transfer
+    private:internal static failTransfer(PipeInputStream is, OutputStreamState st, hash<ExceptionInfo> ex) {
+        st.setTransferError(ex);
+        # a writer that waits for room in the pipe gets the error
+        is.reportError(ex);
     }
 
     #! Records an exception raised by the background I/O operation.
@@ -55,7 +513,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         @param ex the exception hash
     */
     setIoError(hash<ExceptionInfo> ex) {
-        io_error = ex;
+        state.setTransferError(ex);
     }
 
     #! Returns the output stream
@@ -67,19 +525,111 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
     /** If the background I/O operation raised an exception, waitForIo()
         rethrows it here so the caller sees the real failure instead of
         a stale read-back from the storage layer.
+
+        After @ref cancel(), this method waits until the transfer has been given up and raises the reason given to
+        @ref cancel(), or \c STREAM-CANCELLED-ERROR if none was given.
+
+        @note call @ref close() or @ref cancel() before this method: it waits for the end of the data
     */
     waitForIo() {
+        OutputStreamState st = state;
         cnt.wait();
-        if (io_error) {
-            throw io_error.err, io_error.desc, io_error.arg;
+        st.checkResult();
+    }
+
+    #! Completes the data, closes the output stream and releases all resources.
+    /** Any methods called on a closed output stream will throw an exception.
+
+        If the data are transferred in the background, call @ref waitForIo() to get the result: this method does not
+        report an error of the transfer, neither one that is already known nor one that made a @ref write() fail before.
+
+        @throw STREAM-CANCELLED-ERROR @ref cancel() was called before without a reason; with a reason, it is raised
+        @throw OUTPUT-STREAM-CLOSED-ERROR the data were already completed, also by a copy of the object, and the
+        underlying stream cannot be closed again
+        @throw OUTPUT-STREAM-BUSY-ERROR the stream is being written to or closed, by another thread or because the
+        stream itself calls this method; the call has no effect
+
+        @warning This method always means that the data are complete, as the stream cannot know that their source has
+        failed: if this method is called after an error of the source, for example in an \c on_exit statement, the
+        receiver gets the partial data as a complete file.  Call @ref cancel() after such an error.
+
+        @note If a @ref write() failed, the data are incomplete: this method then cancels the stream and raises the
+        error of the first write that failed, unless the background transfer has caused it
+    */
+    close() {
+        # the stream can destroy this object while it is closed: only local variables are used after that
+        OutputStreamState st = state;
+        Qore::OutputStream s = stream;
+        # two calls are left out if they have no effect, as nothing but writes has happened; beginClose() checks everything
+        # again with the lock held.  "check" is True from the first close(), cancel() or failed write on, also one of a
+        # copy, and only becomes False again if a close() was refused or has failed: it is never False for complete data
+        if (st.check && st.isCompleted()) {
+            # the stream decides whether it can be closed again
+            s.close();
+            return;
+        }
+        # "direct" is True only if there was no copy, no cancel() and no failed write, as each of them calls
+        # takeWriters(); no write was counted here then, so there is nothing to take over
+        if (!direct) {
+            takeWriters();
+        }
+        if (*hash<ExceptionInfo> ex = st.beginClose()) {
+            cancel(ex);
+            if (st.isTransferError(ex)) {
+                # write() has raised it, and waitForIo() raises it
+                return;
+            }
+            throw ex.err, ex.desc, ex.arg;
+        }
+        {
+            bool ok = False;
+            # also if the stream ends the thread
+            on_exit {
+                if (*hash<ExceptionInfo> reason = st.endClose(ok)) {
+                    try {
+                        defer_thread_cancel(sub () { callCancelImpl(reason); });
+                    } catch (hash<ExceptionInfo> ex0) {
+                        # this object was destroyed; the end of a pipe must not look like the end of the data
+                        @debug("cannot cancel the output stream: %s\n", ex0.err);
+                        OutputStreamWrapper::cancelPipe(s, reason);
+                    }
+                }
+            }
+            completeImpl();
+            ok = True;
         }
     }
 
-    #! Flushes any buffered (unwritten) bytes, closes the output stream and releases all resources.
-    /** Any methods called on a closed output stream will throw an exception.
+    #! Ends the stream without completing its data
+    /** The receiver does not get the data written until then as complete; what it gets depends on the location: see
+        @ref filelocationhandler_cancel.
+
+        This method raises no exception, so that it never hides the error that it is called for, and it is also
+        effective in a thread that has been cancelled.  It does not wait for a background transfer: call
+        @ref waitForIo() to wait until the transfer has been given up.
+
+        It has no effect if the data were completed with @ref close(), also by a copy of the object, or if the stream
+        was cancelled before.  While @ref close() is completing the data, it only has an effect if they are not
+        completed.
+
+        @param ex the reason, normally the exception of the source of the data; @ref write(), @ref close() and
+        @ref waitForIo() raise it after this call
+
+        @since %FileLocationHandler 3.10
     */
-    close() {
-        stream.close();
+    cancel(*hash<ExceptionInfo> ex) {
+        defer_thread_cancel(sub () { cancelIntern(ex ?? OutputStreamWrapper::getCancelError()); });
+    }
+
+    #! Ends the stream without completing its data; the same as @ref cancel()
+    /** @param exception_info the exception, must contain strings 'err' and 'desc'
+    */
+    reportError(hash<auto> exception_info) {
+        hash<ExceptionInfo> ex = OutputStreamWrapper::getCancelError();
+        ex.err = exception_info.err;
+        ex.desc = exception_info.desc;
+        ex.arg = exception_info.arg;
+        cancel(ex);
     }
 
     #! Writes bytes to the output stream
@@ -90,20 +640,199 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         @code{.py}
         os.write(<0405>);
         @endcode
+
+        @throw OUTPUT-STREAM-CLOSED-ERROR the data were already completed, also by a copy of the object, and the
+        underlying stream takes no more
+        @throw OUTPUT-STREAM-BUSY-ERROR the stream is being closed; the call has no effect
+
+        @note after an exception, the data are incomplete, as a part of them can have been written: this method writes
+        nothing more and raises the first exception again, and @ref close() does not complete the data; if it was caused
+        by a background transfer that failed, it is the error of the transfer.  Only a call that a stream of a builtin
+        class refuses because it belongs to another thread (\c STREAM-THREAD-ERROR) changes nothing: writing can go on
+        in the thread of the stream
     */
     write(binary data) {
-        stream.write(data);
+        # the data can be written in small parts: every statement counts, and every local variable, also in a branch that
+        # is not executed
+        if (!direct) {
+            if (++writers < 0) {
+                --writers;
+                writeCounted(data, state);
+                return;
+            }
+            try {
+                stream.write(data);
+            } catch (hash<ExceptionInfo> ex) {
+                OutputStreamWrapper::failOwnWrite(self, ex);
+            }
+            # the stream has the data
+            try {
+                if (--writers < 0) {
+                    state.endTakenWrite();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                OutputStreamWrapper::failOwnEnd(self, ex);
+            }
+            return;
+        }
+        try {
+            stream.write(data);
+        } catch (hash<ExceptionInfo> ex) {
+            OutputStreamWrapper::failDirectWrite(self, ex);
+        }
+    }
+
+    #! Raises the error of a write that went directly to the stream
+    /** @param os the object; none if it was destroyed while it was writing
+        @param ex the error
+    */
+    private:internal static failDirectWrite(*OutputStreamWrapper os, hash<ExceptionInfo> ex) {
+        if (os) {
+            ex = os.state.failWrite(ex);
+            os.takeWriters();
+        }
+        throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Raises the error of a write that was counted in @ref writers
+    /** @param os the object; none if it was destroyed while it was writing: OutputStreamState::removeWrapper() has
+        recorded that then
+        @param ex the error
+    */
+    private:internal static failOwnWrite(*OutputStreamWrapper os, hash<ExceptionInfo> ex) {
+        if (os) {
+            # the write is counted there after that
+            os.takeWriters();
+            os.state.failTakenWrite(ex);
+        }
+        throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Raises an error of the end of a write that was successful; ignores that the object was destroyed meanwhile
+    private:internal static failOwnEnd(*OutputStreamWrapper os, hash<ExceptionInfo> ex) {
+        if (os) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    #! From now on, writes are counted in @ref state, also those that are running
+    private:internal takeWriters() {
+        direct = False;
+        state.takeWriters(\writers);
+    }
+
+    #! Writes data and counts this in the state, as something else than writes has happened before
+    /** @param data the data
+        @param st the state: the stream can destroy this object while it writes
+    */
+    private:internal writeCounted(binary data, OutputStreamState st) {
+        ++st.writers;
+        if (st.check) {
+            st.checkCountedWrite();
+        }
+        try {
+            stream.write(data);
+        } catch (hash<ExceptionInfo> ex) {
+            st.failCountedWrite(ex);
+        }
+        --st.writers;
     }
 
     #! Redirects any method calls to the stream
     methodGate(string m) {
         call_object_method_args(stream, m, argv);
     }
+
+    #! Completes the data; called by @ref close()
+    /** The default implementation closes the underlying stream.  Reimplement this method instead of @ref close() in a
+        class that needs another action to complete the data
+
+        @note To write a last part of the data, write it to the stream that @ref getStream() returns: @ref write() raises
+        \c OUTPUT-STREAM-BUSY-ERROR while the data are completed (a stream of a builtin class of which there is no copy
+        takes it)
+
+        @since %FileLocationHandler 3.10
+    */
+    private completeImpl() {
+        stream.close();
+    }
+
+    #! Ends the underlying stream without completing its data
+    /** The default implementation gives the reason to the reader of a @ref Qore::StreamPipe "StreamPipe"; other streams
+        are only released.  Reimplement this method in a class whose stream has already stored data
+
+        @param ex the reason
+
+        @note exceptions are ignored
+
+        @since %FileLocationHandler 3.10
+    */
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        OutputStreamWrapper::cancelPipe(stream, ex);
+    }
+
+    #! Called when the last wrapper of the stream is destroyed without @ref close() or @ref cancel()
+    /** The default implementation has no effect, as other code can still use the stream.  Reimplement this method in a
+        class whose stream has already stored data that must not stay
+
+        @since %FileLocationHandler 3.10
+    */
+    private dropImpl() {
+    }
+
+    #! Returns @ref True if a write failed, also one of a copy of the object
+    private bool writeFailed() {
+        return state.writeFailed();
+    }
+
+    #! Returns @ref True if the data were completed with @ref close(), also by a copy of the object
+    /** @since %FileLocationHandler 3.10
+    */
+    bool isCompleted() {
+        return state.isCompleted();
+    }
+
+    #! Ends the underlying stream, unless the data were completed or it was cancelled before
+    private:internal cancelIntern(hash<ExceptionInfo> ex) {
+        takeWriters();
+        if (state.beginCancel(ex)) {
+            callCancelImpl(ex);
+        }
+    }
+
+    #! Ends the underlying stream; no exception may hide the error that the stream is cancelled for
+    private:internal callCancelImpl(hash<ExceptionInfo> ex) {
+        try {
+            cancelImpl(ex);
+        } catch (hash<ExceptionInfo> ex0) {
+            @debug("cannot cancel the output stream: %s\n", ex0.err);
+        }
+    }
+
+    #! Gives the reason to the reader of a @ref Qore::StreamPipe "StreamPipe"; other streams are not changed
+    private:internal static cancelPipe(Qore::OutputStream stream, hash<ExceptionInfo> ex) {
+        if (stream instanceof PipeOutputStream) {
+            cast<PipeOutputStream>(stream).reportError(ex);
+        }
+    }
+
+    #! Returns the reason of a cancellation for which none was given
+    private:internal static hash<ExceptionInfo> getCancelError(string desc = "the output stream was cancelled") {
+        return <ExceptionInfo>{
+            "type": "User",
+            "err": "STREAM-CANCELLED-ERROR",
+            "desc": desc,
+        };
+    }
 }
 
 #! An output destination for a write provider that opens it with the first record or explicit finish
 /** The writer can emit a header during construction. Until open() the header stays in memory. Dropping
     the provider without starting or finishing output does not create, truncate or upload anything.
+
+    The output is complete only after finish() or close(). If data cannot be written, the output is not complete:
+    nothing more is written, and finish() raises the error of the write. A location is cancelled then; what it has if the
+    object is destroyed before the output is complete is described in @ref filelocationhandler_cancel.
 
     The destination belongs to the code that creates the object, also when the object is lent to other code before the
     destination is opened:
@@ -170,7 +899,7 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         #! No more data can be written
         bool closed = False;
 
-        #! The error of the header or of the completion of the output: the output is not complete
+        #! The first error of a write or the error of the completion: the output is not complete
         *hash<ExceptionInfo> error;
 
         #! For open(), close() and finish(): two threads can write the first record at the same time
@@ -280,9 +1009,19 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         if (opened && !closed && !error) {
             return;
         }
-        lck.lock();
+        lock();
         on_exit lck.unlock();
         openIntern();
+    }
+
+    #! Acquires the lock
+    /** @throw OUTPUT-STREAM-BUSY-ERROR code of the output calls this object while the output is opened or completed
+    */
+    private:internal lock() {
+        if (lck.lockOwner()) {
+            throw "OUTPUT-STREAM-BUSY-ERROR", "the output is being opened or completed";
+        }
+        lck.lock();
     }
 
     #! Opens the destination with the lock held
@@ -313,7 +1052,7 @@ public class ProviderOutputStream inherits Qore::OutputStream {
             stream.unassignThread();
         }
         if (header.size()) {
-            # the output is not used without its header; it is not closed either, as it would look complete then
+            # the output is not used without its header
             bool ok = False;
             on_exit if (!ok && !error) {
                 error = ProviderOutputStream::getInterruptedError();
@@ -351,11 +1090,20 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     }
 
     #! Writes bytes, keeping constructor output until start() or open()
+    /** If data cannot be written, each further call raises the error again, and the output cannot be completed
+
+        @throw STREAM-CLOSED the output is complete
+        @throw OUTPUT-STREAM-BUSY-ERROR code of the output calls this method while the output is opened or completed;
+        the call has no effect
+    */
     write(binary data) {
         if (error) {
             throw error.err, error.desc, error.arg;
         }
         if (closed) {
+            if (lck.lockOwner()) {
+                throw "OUTPUT-STREAM-BUSY-ERROR", "cannot write to the output, as it is being completed";
+            }
             throw "STREAM-CLOSED", "the output stream is closed";
         }
         if (!opened) {
@@ -367,18 +1115,30 @@ public class ProviderOutputStream inherits Qore::OutputStream {
         }
         if (stream) {
             stream.reassignThread();
-            on_exit stream.unassignThread();
+        }
+        on_exit if (stream) {
+            stream.unassignThread();
+        }
+        try {
             output.write(data);
-        } else {
-            output.write(data);
+        } catch (hash<ExceptionInfo> ex) {
+            # a call of the output itself has no effect
+            if (!error && ex.err != "OUTPUT-STREAM-BUSY-ERROR") {
+                error = ex;
+            }
+            rethrow;
         }
     }
 
     #! Closes an open destination and waits for background output
-    /** If this fails, each further call raises the error again
+    /** If this fails, or if data could not be written before, a location is cancelled, and each further call raises the
+        error again
+
+        @throw OUTPUT-STREAM-BUSY-ERROR code of the output calls this method while the output is written, opened or
+        completed; the call has no effect
     */
     close() {
-        lck.lock();
+        lock();
         on_exit lck.unlock();
         closeIntern();
     }
@@ -386,54 +1146,86 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     #! Closes the destination with the lock held
     private:internal closeIntern() {
         if (error) {
+            giveUp(error);
             throw error.err, error.desc, error.arg;
         }
         if (closed) {
             return;
         }
-        closed = True;
         if (!opened) {
+            closed = True;
             return;
         }
+        # no effect if another thread writes
+        if (stream) {
+            stream.reassignThread();
+        }
+        closed = True;
         # the error is kept, so that a failed output does not look complete when the call is repeated
         bool ok = False;
-        on_exit if (!ok && !error) {
-            error = ProviderOutputStream::getInterruptedError();
+        on_exit if (!ok && closed && !error) {
+            # code of the output has ended the thread
+            giveUp(ProviderOutputStream::getInterruptedError());
         }
         try {
-            if (stream) {
-                stream.reassignThread();
-            }
             output.close();
             if (output instanceof OutputStreamWrapper) {
                 output.waitForIo();
             }
         } catch (hash<ExceptionInfo> ex) {
-            error = ex;
+            if (ex.err == "OUTPUT-STREAM-BUSY-ERROR") {
+                # code of the output calls this method while it writes: the running call decides about the data
+                closed = False;
+                rethrow;
+            }
+            giveUp(ex);
             rethrow;
         }
         ok = True;
     }
 
-    #! Completes even an empty output
-    /** @param more if @ref True, a local file stays open until the object is destroyed, so that more records can be
-        written; the data written before are in the file
-    */
-    finish(bool more = False) {
-        lck.lock();
-        on_exit lck.unlock();
-        if (closed && !error) {
+    #! Cancels a location whose output is not complete; has no effect if it was cancelled before
+    private:internal giveUp(hash<ExceptionInfo> ex) {
+        error = ex;
+        if (!(output instanceof OutputStreamWrapper)) {
             return;
         }
-        openIntern();
-        if (!more || !local) {
+        try {
+            # a local file is closed
+            stream.reassignThread();
+        } catch (hash<ExceptionInfo> ex0) {
+            # another thread uses it
+        }
+        cast<OutputStreamWrapper>(output).cancel(ex);
+    }
+
+    #! Completes even an empty output
+    /** If this fails, or if data could not be written before, a location is cancelled, and each further call raises the
+        error again. The call has no effect if the output is complete
+
+        @param more if @ref True, a local file stays open until the object is destroyed, so that more records can be
+        written; the data written before are in the file
+
+        @throw OUTPUT-STREAM-BUSY-ERROR code of the output calls this method while the output is written, opened or
+        completed; the call has no effect
+    */
+    finish(bool more = False) {
+        lock();
+        on_exit lck.unlock();
+        if (!error) {
+            if (closed) {
+                return;
+            }
+            openIntern();
+        }
+        if (error || !more || !local) {
             closeIntern();
         }
     }
 
     #! Writes all data to an output stream, closes it and waits until background output is complete
-    /** The stream is only closed if all data were written, as closing it means that the data are complete. If the write
-        fails, the reader of a @ref Qore::StreamPipe "StreamPipe" gets an error instead of the end of the data.
+    /** If the write or the completion fails, the stream is cancelled, so that the receiver does not take a part of the
+        data as complete; see @ref filelocationhandler_cancel.
 
         @param os the output stream; it must not be used after this call
         @param data the data
@@ -443,34 +1235,42 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     */
     static writeAll(OutputStreamWrapper os, binary data, *code completed) {
         ProviderOutputStream::writeTo(os, data);
-        os.close();
+        {
+            bool closed = False;
+            # also if code of the output ends the thread
+            on_exit if (!closed) {
+                os.cancel();
+            }
+            on_error {
+                os.cancel($1);
+            }
+            os.close();
+            closed = True;
+        }
         if (completed) {
             completed();
         }
         os.waitForIo();
     }
 
-    #! Writes data; if this fails, the reader of a pipe gets an error
+    #! Writes data; if this fails, a location is cancelled
     private:internal static writeTo(object o, binary data) {
-        bool ok = False;
-        *PipeOutputStream pipe;
-        if (o instanceof OutputStreamWrapper) {
-            Qore::OutputStream stream = cast<OutputStreamWrapper>(o).getStream();
-            if (stream instanceof PipeOutputStream) {
-                pipe = cast<PipeOutputStream>(stream);
-            }
+        if (!(o instanceof OutputStreamWrapper)) {
+            o.write(data);
+            return;
         }
-        on_exit if (!ok && pipe) {
-            pipe.reportError(ProviderOutputStream::getInterruptedError());
+        OutputStreamWrapper os = cast<OutputStreamWrapper>(o);
+        bool ok = False;
+        on_exit if (!ok) {
+            os.cancel(ProviderOutputStream::getInterruptedError());
         }
         try {
-            o.write(data);
+            os.write(data);
         } catch (hash<ExceptionInfo> ex) {
-            ok = True;
-            if (pipe) {
-                pipe.reportError(ex);
-                # raises the error of the background output, if the write has failed for it
-                cast<OutputStreamWrapper>(o).waitForIo();
+            os.cancel(ex);
+            if (ex.err == "BROKEN-PIPE-ERROR") {
+                # raises the error of the transfer, which may not have been known yet
+                os.waitForIo();
             }
             rethrow;
         }

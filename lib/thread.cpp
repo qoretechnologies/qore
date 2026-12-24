@@ -110,6 +110,7 @@
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 #include <string.h>
 
@@ -1910,7 +1911,8 @@ public:
 
     //! a file-system confinement of a call on this thread (qore#7821)
     struct FsConfinement {
-        //! the manager whose file-system policy allows only the directory of the call (referenced)
+        //! the manager whose file-system policy allows only the directory of the call, or the policy of the caller
+        //! of a trusted build that keeps it (QoreBuildPolicyHelper, qore#9806) (referenced)
         QoreSandboxManager* sm;
         //! the policy barriers, trusted policy boundaries and module initialization barriers when it was pushed
         unsigned policy_barriers;
@@ -1918,7 +1920,8 @@ public:
         size_t module_init_barriers;
     };
     //! the file-system confinements of the calls on this thread, innermost last (qore#7821)
-    /** Pushed by SandboxManager::callWithFilesystemRoot().  Policy resolution
+    /** Pushed by SandboxManager::callWithFilesystemRoot() and by the trusted builds that keep the policy of their caller
+        (QoreBuildPolicyHelper).  Policy resolution
         (qore_find_thread_sandbox_policy_manager_ref()) combines each one with the managers that govern the code, but
         not under a policy barrier, a system-policy capability or a module initialization barrier established inside
         its call: the code that pushed it does not decide the policy of the trusted code that it calls through them.
@@ -1987,6 +1990,8 @@ public:
     };
     //! the active capability frames, innermost last
     std::vector<CapabilityFrame> capability_frames;
+    //! the innermost record of a call that entered a Program without user code of the Program, or nullptr (qore#9790)
+    const QoreProgramEntryRecordHelper* program_entry_record = nullptr;
     //! active method contexts of objects with lent state (qore_object_private::lent_state; qore#8774)
     /** Pushed when a method or object context enters an object with lent_state (\c seq > 0), or masked (\c seq == 0)
         when entering a non-lent object or a non-module Program while a lent-state method is active.  Maintained only
@@ -6368,10 +6373,15 @@ int64 thread_get_closure_var_count(ExceptionSink* xsink) {
 // returns 0 = OK, 1 = no such variable or inaccessible frame, -1 exception setting variable
 int thread_set_local_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink) {
     bool aot_code;
-    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink, &aot_code);
+    QoreProgram* pgm = nullptr;
+    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink, &aot_code, &pgm);
     // a frame that cannot be accessed because of an exception is not looked up again for a closure-bound variable
     if (!tlpd) {
         return *xsink ? -1 : 1;
+    }
+    // the code of the frame can store the value in its Program (qore#9790)
+    if (qore_program_check_governed_debug(pgm, "set a local variable of", xsink)) {
+        return -1;
     }
     int rc = tlpd->lvstack.setVarValue(frame, name, val, xsink, aot_code);
     if (rc == 1) {
@@ -6398,8 +6408,16 @@ int thread_set_local_var_value(int frame, const char* name, const QoreValue& val
 
 // returns 0 = OK, 1 = no such variable or inaccessible frame, -1 exception setting variable
 int thread_set_closure_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink) {
-    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink);
-    return tlpd ? tlpd->cvstack.setVarValue(frame, name, val, xsink) : (*xsink ? -1 : 1);
+    QoreProgram* pgm = nullptr;
+    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink, nullptr, &pgm);
+    if (!tlpd) {
+        return *xsink ? -1 : 1;
+    }
+    // as in thread_set_local_var_value()
+    if (qore_program_check_governed_debug(pgm, "set a local variable of", xsink)) {
+        return -1;
+    }
+    return tlpd->cvstack.setVarValue(frame, name, val, xsink);
 }
 
 void parse_push_ns_name(const char* name) {
@@ -11788,7 +11806,7 @@ static int check_aot_native_frames(ThreadData* td, QoreProgram* pgm, int frame, 
    started
 */
 ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& frame, ExceptionSink* xsink,
-        bool* aot_code) {
+        bool* aot_code, QoreProgram** frame_pgm) {
     if (frame < 0)
         return nullptr;
 
@@ -11853,6 +11871,9 @@ ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& fr
     }
     if (aot_code) {
         *aot_code = qore_is_aot_code_location(frame_loc);
+    }
+    if (frame_pgm) {
+        *frame_pgm = pgm;
     }
     /* now we know that desired frame should be in tlpd and we must add frame index to consider frames above */
     frame += tlpd->lvstack.getFrameCount() - frameCount;
@@ -14720,6 +14741,59 @@ int64 qore_capability_relief(const QoreProgram* code_pgm) {
     return cr.classes & ~qore_program_private::getParseOptions(*cr.pgm).getLo();
 }
 
+void QoreProgramEntryRecordHelper::init(const QoreProgram* target, bool own_code) {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    pgm = target;
+    caller = getProgram();
+    allowed = own_code || qore_program_change_allowed(nullptr, target);
+    frame = t->current_stack_location.load(std::memory_order_relaxed);
+    prev = t->program_entry_record;
+    t->program_entry_record = this;
+    td = t;
+}
+
+void QoreProgramEntryRecordHelper::pop() {
+    assert(td->program_entry_record == this);
+    td->program_entry_record = prev;
+}
+
+const QoreProgram* qore_program_change_caller(const QoreProgram* p) {
+    const QoreProgram* rv = getProgram();
+    ThreadData* td = thread_data.get();
+    const QoreProgramEntryRecordHelper* rec = td && rv == p ? td->program_entry_record : nullptr;
+    return rec && rec->pgm == p ? rec->caller : rv;
+}
+
+bool qore_program_own_or_host_call(const QoreProgram* p) {
+    ThreadData* td = thread_data.get();
+    if (!td || !p || td->call_site_lost) {
+        return false;
+    }
+    const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
+    if (loc && loc->getCallType() == CT_USER) {
+        // user code runs, no builtin: it is the code of the Program unless another Program compiled it (qore#7202)
+        return td->current_pgm == p && !qore_foreign_calling_code_program();
+    }
+    if (qore_get_builtin_call_site_program() == p) {
+        return true;
+    }
+    const QoreProgramEntryRecordHelper* rec = td->program_entry_record;
+    if (!rec || rec->pgm != p || !rec->allowed || qore_foreign_calling_code_program()) {
+        return false;
+    }
+    // the record is that of this call if only builtin calls were made since: user code in between made the call
+    // itself, and is not the code of the Program (see above)
+    for (; loc != rec->frame; loc = loc->getNext()) {
+        if (!loc || loc->getCallType() != CT_BUILTIN) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void QoreCapabilityReliefHelper::init(const QoreProgram* pgm, int64 classes, ExceptionSink* xsink) {
     ThreadData* t = thread_data.get();
     if (!t) {
@@ -16228,6 +16302,11 @@ static bool qore_immediate_caller_pgm_restricted(const QoreProgram* pgm, bool fo
         return true;
     }
     return qore_program_code_is_untrusted(pgm);
+}
+
+bool qore_unrestricted_code_makes_call() {
+    const QoreProgram* pgm = qore_get_builtin_call_site_program();
+    return pgm && !qore_immediate_caller_pgm_restricted(pgm, qore_foreign_calling_code_program());
 }
 
 //! returns true if \a pgm is the Program of library module code (a module loaded by name from a trusted directory)
@@ -18189,6 +18268,52 @@ void qore_pop_fs_confinement() {
     QoreSandboxManager* sm = td->fs_confinements.back().sm;
     td->fs_confinements.pop_back();
     sm->deref(nullptr);
+}
+
+QoreSandboxManager* qore_get_kept_build_policy_ref() {
+    ThreadData* td = thread_data.get();
+    if (!td || td->fs_confinements.empty()) {
+        return nullptr;
+    }
+    // the confinements are combined with the policy of the code; one that a barrier hides is left out
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        return nullptr;
+    }
+    smh.get()->ref();
+    return smh.get();
+}
+
+QoreBuildPolicyHelper::QoreBuildPolicyHelper(QoreSandboxManager* kept) : policy(nullptr), kept(kept) {
+    // as QoreSandboxManagerHelper(Policy) resolves it: fails closed if the code is governed and its policy unresolved
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (smh) {
+        policy = smh.get();
+        policy->ref();
+    }
+}
+
+QoreBuildPolicyHelper::~QoreBuildPolicyHelper() {
+    while (pushed) {
+        qore_pop_fs_confinement();
+        --pushed;
+    }
+    if (policy) {
+        policy->deref(nullptr);
+    }
+}
+
+int QoreBuildPolicyHelper::establish() {
+    assert(!pushed);
+    for (QoreSandboxManager* sm : {kept, policy}) {
+        if (sm) {
+            if (qore_push_fs_confinement(sm)) {
+                return -1;
+            }
+            ++pushed;
+        }
+    }
+    return 0;
 }
 
 int qore_push_sandbox_policy_barrier() {
@@ -23428,6 +23553,11 @@ int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* 
     }
     raise_background_expression_call(xsink);
     return -1;
+}
+
+bool qore_background_expression_makes_call() {
+    const ThreadData* td = thread_data.get();
+    return td->bg_expr_frame && qore_background_expression_call(td, false);
 }
 
 int qore_check_background_direct_call(ExceptionSink* xsink) {
@@ -30415,6 +30545,40 @@ int64 q_get_cancel_check_count() {
 int64 q_get_cancel_sandbox_lookup_count() {
     return cancel_sandbox_lookup_count;
 }
+
+// the manager to interrupt at a check of the current thread, and the checks left; see
+// q_dbg_sandbox_interrupt_at_check()
+static thread_local QoreSandboxManager* dbg_interrupt_at_check_sm = nullptr;
+static thread_local int64 dbg_interrupt_at_check_left = 0;
+
+void q_dbg_sandbox_interrupt_at_check(QoreSandboxManager* sm, int64 n) {
+    QoreSandboxManager* old = dbg_interrupt_at_check_sm;
+    dbg_interrupt_at_check_sm = n > 0 ? sm : nullptr;
+    dbg_interrupt_at_check_left = n;
+    if (dbg_interrupt_at_check_sm) {
+        dbg_interrupt_at_check_sm->ref();
+    }
+    if (old) {
+        old->deref();
+    }
+}
+
+//! counts a check of the current thread for q_dbg_sandbox_interrupt_at_check(), and requests the interrupt at the last
+static QORE_INTERN_NOINLINE void dbg_count_interruptible_check(ThreadData* td) {
+    if (!td || td->cancel_defer_count || td->dtor_cancel_defer_count) {
+        return;
+    }
+    {
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
+        if (smh.get() != dbg_interrupt_at_check_sm) {
+            return;
+        }
+    }
+    if (!--dbg_interrupt_at_check_left) {
+        dbg_interrupt_at_check_sm->requestInterrupt();
+        q_dbg_sandbox_interrupt_at_check(nullptr, 0);
+    }
+}
 #endif
 
 // the check of qore_check_cancel() for the thread's data; \a check_limits: also the sandbox call budgets and memory
@@ -30523,6 +30687,9 @@ template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
 #ifdef DEBUG
     ++cancel_check_count;
+    if (check_sandbox && dbg_interrupt_at_check_sm) {
+        dbg_count_interruptible_check(td);
+    }
 #endif
     // no request of the thread and no interrupt requested of any manager: the check finds nothing (as
     // qore_check_cancel_intern() would, which makes the same loads first), without its frame (qore#7936)

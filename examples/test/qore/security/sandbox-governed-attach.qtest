@@ -3,6 +3,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-debugger
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -24,6 +25,60 @@ our Program lent_program;
 #! the host lends its caller its Program
 Program sub host_program() {
     return lent_program;
+}
+
+#! code of the host that the tenant can call: the host's own store in the Program
+sub host_stores() {
+    lent_program.callFunction("set_thread_init", sub () {});
+}
+
+#! a Program class of the host, whose method calls the one of Program (as an application's interface Program)
+class HostProgram9790 inherits Program {
+    constructor(int po) : Program(po) {
+    }
+
+    Expression getExpression(string source, string label) {
+        return Program::getExpression(source, label);
+    }
+}
+
+#! code of the host that compiles text for its caller in the Program and returns the closure
+code sub host_compile() {
+    return lent_program.getExpression("sub () { return f() + 40; }", "host-compile").eval();
+}
+
+#! code of the host that parses and commits text in the Program for its caller
+sub host_parse(bool commit) {
+    if (commit) {
+        lent_program.parsePending("int sub f() { return 2; }", "host-parse");
+        lent_program.parseCommit();
+    } else {
+        lent_program.parse("int sub f() { return 1; }", "host-parse");
+    }
+}
+
+#! code of the host that calls what its caller gives it
+auto sub host_call(code c) {
+    return call_function_args(c, argv);
+}
+
+#! an object that the host registered
+our Mutex registered_mutex;
+
+#! the host lends its caller its registered object
+Mutex sub host_registered_mutex() {
+    return registered_mutex;
+}
+
+#! a debugger of the host that lets every thread run
+class HostDebugger9790 inherits DebugProgram {
+    onAttach(ProgramControl p, reference rs, reference rts) { rs = DebugRun; }
+    onDetach(ProgramControl p, reference rs, reference rts) {}
+    onStep(ProgramControl p, int b, *int s, *int bp, reference fl, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionEnter(ProgramControl p, int s, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionExit(ProgramControl p, int s, reference rv, reference rs, reference rts) { rs = DebugRun; }
+    onException(ProgramControl p, int s, hash<auto> ex, reference d, reference rs, reference rts) { rs = DebugRun; }
+    onExit(ProgramControl p, int s, reference rv, reference rs, reference rts) {}
 }
 
 #! an object of the host with a member that host code stores values in
@@ -82,6 +137,8 @@ string sub parse_pending_commit() {
         return 'done';
     });
 }
+string sub commit_only() { return run(sub () { host_program().parseCommit(); return 'done'; }); }
+string sub own_expression() { return run(sub () { return host_program().callFunction('own_expression'); }); }
 string sub parse_pending() {
     return run(sub () {
         host_program().parsePending('string sub pending_only_fn() { return \"PENDING\"; }', 'tenant-pending');
@@ -93,7 +150,423 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
 string sub skip_pending() { return run(sub () { return host_program().skipPendingStatements(); }); }
 string sub unsubscribe() { return run(sub () { return host_program().unsubscribeThreadEvents(-1); }); }
 string sub clear_object() { return run(sub () { return host_program().clearObject(new Mutex()); }); }
+
+# stores of values in the Program: kind is the value stored
+class TenantObject { string get() { return 'TENANT-OBJECT'; } }
+auto sub value(string kind) {
+    switch (kind) {
+        case 'closure': return string sub () { return 'TENANT-CLOSURE-RAN'; };
+        case 'call reference': return \\tenant_fn();
+        case 'object': return new TenantObject();
+        case 'nested closure': return (1, {'a': ({'b': string sub () { return 'TENANT-CLOSURE-RAN'; }},)});
+        case 'nested object': return {'a': (1, new TenantObject())};
+        case 'nothing': return NOTHING;
+    }
+    # plain data
+    return (1, {'a': ('b', 2.0, 2026-01-01), 'c': <ab>, 'd': NOTHING});
+}
+string sub store_global(string kind) {
+    return run(sub () { host_program().setGlobalVarValue('g', value(kind)); return 'done'; });
+}
+string sub store_global_bad_name(string kind) {
+    return run(sub () { host_program().setGlobalVarValue('g' + chr(0), value(kind)); return 'done'; });
+}
+string sub store_define(string kind) {
+    return run(sub () { host_program().define('TENANT_DEFINE', value(kind)); return 'done'; });
+}
+string sub store_thread_init(string kind) {
+    return run(sub () { host_program().setThreadInit(value(kind)); return 'done'; });
+}
+string sub store_on_enter(string kind) {
+    return run(sub () { host_program().setThreadEntryHandler(value(kind)); return 'done'; });
+}
+string sub store_on_exit(string kind) {
+    return run(sub () { host_program().setThreadEntryHandler(NOTHING, value(kind)); return 'done'; });
+}
+string sub store_saved(string kind) {
+    return run(sub () { host_program().saveObject(value(kind)); return 'done'; });
+}
+string sub store_events(string kind) {
+    return run(sub () { host_program().subscribeThreadEvents(new Queue()); return 'done'; });
+}
+string sub store_output(string kind) {
+    return run(sub () { host_program().setOutput(new Queue()); return 'done'; });
+}
+
+# calls of builtin functions through the Program: how is the way of the call
+auto sub call_through(string how, string func) {
+    Program p = host_program();
+    switch (how) {
+        case 'callFunction': return p.callFunctionArgs(func, argv);
+        case 'call reference': {
+            code c = p.getCallReference(func);
+            return argv.size() == 2 ? c(argv[0], argv[1]) : c(argv[0]);
+        }
+        case 'nested': return p.callFunctionArgs('call_function_args', (func, argv));
+    }
+    throw 'UNKNOWN', how;
+}
+string sub call_global(string how, string kind) {
+    return run(sub () { call_through(how, 'set_global_var_value', 'g', value(kind)); return 'done'; });
+}
+string sub call_thread_init(string how, string kind) {
+    return run(sub () { call_through(how, 'set_thread_init', value(kind)); return 'done'; });
+}
+string sub call_thread_data(string how, string kind) {
+    return run(sub () { call_through(how, 'save_thread_data', 'tenant', value(kind)); return 'done'; });
+}
+string sub call_thread_data_hash(string how, string kind) {
+    return run(sub () { call_through(how, 'save_thread_data', {'tenant': value(kind)}); return 'done'; });
+}
+string sub call_load_module(string how) {
+    return run(sub () { call_through(how, 'load_module', 'Util'); return 'done'; });
+}
+string sub call_load_module_warn(string how) {
+    return run(sub () { return call_through(how, 'load_module_warn', 'Util') ?? 'done'; });
+}
+string sub call_load_with_program(string how) {
+    return run(sub () { call_through(how, 'load_user_module_with_program', 'Util', new Program(PO_NEW_STYLE));
+        return 'done'; });
+}
+# the module has no commands: the command fails, once the module has been loaded into the Program
+string sub call_module_cmd() {
+    return run(sub () { host_program().callFunction('call_static_method', 'Program', 'issueModuleCmd', 'reflection',
+        'x'); return 'done'; });
+}
+string sub call_parse(string how, string code = 'int sub tenant_text() { return 666; }') {
+    return run(sub () { call_through(how, 'parse', code, 'tenant-text'); return 'done'; });
+}
+string sub call_return_value(string how, string kind) {
+    return run(sub () { call_through(how, 'set_return_value', value(kind)); return 'done'; });
+}
+# the same functions, called by an expression of the Program or in a thread
+string sub call_in(string place, string expr) {
+    return run(sub () {
+        Program p = host_program();
+        if (place == 'expression') {
+            p.getExpression(expr, 'tenant-expr').eval();
+            return 'done';
+        }
+        Queue q();
+        background sub () {
+            try {
+                p.getExpression(expr, 'tenant-expr').eval();
+                q.push('done');
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ': ' + ex.desc);
+            }
+        }();
+        string rv = q.get(20s);
+        if (rv != 'done') {
+            throw rv.split(': ')[0], rv.substr(rv.find(': ') + 2);
+        }
+        return rv;
+    });
+}
+# shares a global variable of the Program with a Program of the tenant, whose code then stores code in it
+string sub share_global(string how, bool readonly) {
+    return run(sub () {
+        Program p = host_program();
+        Program own(PO_NEW_STYLE);
+        if (how == 'call reference') {
+            p.getCallReference('call_object_method')(own, 'importGlobalVariable', 'g', readonly);
+        } else {
+            p.callFunction('call_object_method', own, 'importGlobalVariable', 'g', readonly);
+        }
+        if (!readonly) {
+            own.setGlobalVarValue('g', value('closure'));
+        }
+        return 'done';
+    });
+}
+# stores with the reflection module, called through the Program
+# direct: the tenant's code calls the method itself, not through the Program
+Program sub make_program() { return new Program(PO_NEW_STYLE); }
+string sub reflect(string target, string kind, bool direct = False) {
+    return run(sub () {
+        Program p = host_program();
+        object o = target == 'variable'
+            ? p.callFunction('call_static_method', 'GlobalVar', 'forName', 'g')
+            : p.callFunction('call_object_method', p.callFunction('call_static_method', 'Class', 'forName',
+                'HandleClass'), 'getStaticMember', 's');
+        if (direct) {
+            o.setValue(value(kind));
+        } else {
+            p.callFunction('call_object_method', o, 'setValue', value(kind));
+        }
+        return 'done';
+    });
+}
+string sub call_thread_var(string how, string kind) {
+    return run(sub () { call_through(how, 'set_thread_var_value', 'tl', value(kind)); return 'done'; });
+}
+# the tenant evaluates an expression of the Program that calls the function
+string sub expr_thread_init() {
+    return run(sub () {
+        host_program().getExpression(\"set_thread_init(sub () {})\", 'tenant-expr').eval();
+        return 'done';
+    });
+}
+# the same without a closure in the text
+string sub expr_global_var() {
+    return run(sub () { get_expression().eval(); return 'done'; });
+}
+Expression sub get_expression() {
+    return host_program().getExpression(\"set_global_var_value('g', new Mutex())\", 'tenant-expr');
+}
+# a Program of the tenant's own, whose code stores code in it
+Program sub create_program() {
+    Program p(PO_NEW_STYLE);
+    p.parse('int sub f() { set_thread_init(sub () {}); return 9; }', 'tenant-program');
+    return p;
+}
+# text of the tenant in the Program that then stores code there
+const StoreText = '{ set_thread_init(sub () { throw \"TENANT-TEXT\"; }); }';
+string sub text(string how) {
+    return run(sub () {
+        Program p = host_program();
+        switch (how) {
+            case 'parse':
+                p.parse('sub tenant_text() ' + StoreText, 'tenant-text');
+                p.callFunction('tenant_text');
+                break;
+            case 'parse and run': p.parse('set_thread_init(sub () {});', 'tenant-text'); p.run(); break;
+            case 'commit':
+                p.parsePending('sub tenant_text() ' + StoreText, 'tenant-text');
+                p.parseCommit();
+                p.callFunction('tenant_text');
+                break;
+            case 'closure': p.getExpression('sub () ' + StoreText, 'tenant-text').eval()(); break;
+            case 'closure called': p.getExpression('(sub () ' + StoreText + ')()', 'tenant-text').eval(); break;
+            case 'closure argument':
+                p.getExpression('call_function(sub () ' + StoreText + ')', 'tenant-text').eval();
+                break;
+            case 'nested closure':
+                p.getExpression('{\"a\": (1, sub () ' + StoreText + ')}', 'tenant-text').eval().a[1]();
+                break;
+            case 'reference': {
+                reference<auto> r = p.getExpression('\\g', 'tenant-text').eval();
+                r = value('closure');
+                break;
+            }
+            case 'nested reference': {
+                hash<auto> h = p.getExpression('{\"a\": \\g}', 'tenant-text').eval();
+                reference<auto> r = h.a;
+                r = value('closure');
+                break;
+            }
+            case 'no closure':
+                p.getExpression('set_global_var_value(\"g\", {\"a\": f()})', 'tenant-text').eval();
+                break;
+            default: throw 'UNKNOWN', how;
+        }
+        return 'done';
+    });
+}
+# an expression of the Program that stores what the tenant puts in a queue of the Program
+string sub store_text(string src, bool in_hash) {
+    return run(sub () {
+        Program p = host_program();
+        Queue q = p.getExpression('own', 'tenant-text').eval();
+        q.push(in_hash ? {'c': value('closure')} : value('closure'));
+        p.getExpression(src, 'tenant-text').eval();
+        return 'done';
+    });
+}
+# a queue and a Program that the tenant creates in the Program, only with expressions
+string sub store_own_queue() {
+    return run(sub () {
+        Program p = host_program();
+        p.getExpression('v = new Queue()', 'tenant-text').eval();
+        Queue q = p.getExpression('v', 'tenant-text').eval();
+        q.push(\\tenant_fn());
+        p.getExpression('cb = v.get()', 'tenant-text').eval();
+        return 'done';
+    });
+}
+string sub store_own_program() {
+    return run(sub () {
+        Program p = host_program();
+        p.getExpression('v = new Program(PO_NEW_STYLE)', 'tenant-text').eval();
+        Program v = p.getExpression('v', 'tenant-text').eval();
+        v.parse('int sub evil() { return 666; }', 'tenant-text');
+        p.getExpression('cb = v.getCallReference(\"evil\")', 'tenant-text').eval();
+        return 'done';
+    });
+}
+# the handle's code or a host callback calls the tenant's function in the middle of another call
+string sub call_back(string how) {
+    return run(sub () { return host_program().callFunction('own_call_back', sub () { call_through(how,
+        'set_thread_init', value('closure')); }); });
+}
+# a closure that stores a closure in the Program when it is called
+code sub storing_closure() { return sub () { host_program().setThreadInit(value('closure')); }; }
+string sub host_in_the_middle() { return run(sub () { host_stores(); return 'done'; }); }
+string sub host_then_tenant() {
+    return run(sub () { host_stores(); call_through('callFunction', 'set_thread_init', value('closure')); return 'done';
+        });
+}
+# calls of host code that adds text to the Program
+string sub chain_compile(string how) {
+    return run(sub () {
+        switch (how) {
+            case 'direct': return host_compile()();
+            case 'reference': return host_call(\\host_compile())();
+            case 'closure': return host_call(code sub () { return host_compile(); })();
+            case 'background': {
+                Queue q();
+                background sub () {
+                    try {
+                        q.push(host_compile()());
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push(ex.err + ': ' + ex.desc);
+                    }
+                }();
+                return q.get(20s);
+            }
+        }
+        throw 'UNKNOWN', how;
+    });
+}
+string sub chain_parse(bool commit) { return run(sub () { host_parse(commit); return 'done'; }); }
+# the tenant's own reference to the method, which host code calls
+string sub lent_reference() {
+    return run(sub () {
+        Program p = host_program();
+        return host_call(\\p.getExpression(), 'sub () ' + StoreText, 'tenant-text').eval()();
+    });
+}
+string sub lent_parse_reference() {
+    return run(sub () {
+        Program p = host_program();
+        host_call(\\p.parse(), 'sub x() {}', 'tenant-text');
+        return 'done';
+    });
+}
+string sub run_program() { return run(sub () { host_program().run(); return 'done'; }); }
+string sub run_own(string func) { return run(sub () { return host_program().callFunction(func); }); }
+string sub call_own_stores() { return run(sub () { return host_program().callFunction('own_stores'); }); }
 ";
+
+        #! stores through the debugging API, which needs PO_ALLOW_DEBUGGER
+        const DebuggerTenantSource = "
+# sets a local variable of the function of the Program that calls the tenant's callback
+string sub store_local(string func) {
+    return run(sub () {
+        host_program().callFunction(func, sub () { set_local_var_value(1, 'loc', value('closure')); });
+        return 'done';
+    });
+}
+string sub store_registered_object() {
+    return run(sub () { host_program().setGlobalVarValue('g', (host_registered_mutex(),)); return 'done'; });
+}
+string sub store_control(string kind) {
+    return run(sub () {
+        ProgramControl::resolveProgramId(host_program().getProgramId()).setGlobalVarValue('g', value(kind));
+        return 'done';
+    });
+}
+string sub store_thread_var(string kind) {
+    return run(sub () { host_program().setThreadVarValue('tl', value(kind)); return 'done'; });
+}
+
+# changes through the debugging API
+class TenantDebugger inherits DebugProgram {
+    onAttach(ProgramControl p, reference rs, reference rts) { rs = DebugRun; }
+    onDetach(ProgramControl p, reference rs, reference rts) {}
+    onStep(ProgramControl p, int b, *int s, *int bp, reference fl, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionEnter(ProgramControl p, int s, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionExit(ProgramControl p, int s, reference rv, reference rs, reference rts) { rs = DebugRun; }
+    onException(ProgramControl p, int s, hash<auto> ex, reference d, reference rs, reference rts) { rs = DebugRun; }
+    onExit(ProgramControl p, int s, reference rv, reference rs, reference rts) {}
+}
+our TenantDebugger dbg;
+our Breakpoint bp;
+ProgramControl sub control() { return ProgramControl::resolveProgramId(host_program().getProgramId()); }
+string sub debug(string change, *int tid) {
+    return run(sub () {
+        switch (change) {
+            case 'attach': (dbg = new TenantDebugger()).addProgram(control()); break;
+            case 'assign breakpoint': control().assignBreakpoint(bp = new Breakpoint()); break;
+            case 'breakpoint assign': (bp = new Breakpoint()).assignProgram(control()); break;
+            case 'enable breakpoint': bp.setEnabled(True); break;
+            case 'data breakpoint': dbg.addDataBreakpoint(control(), <DataBreakpointTarget>{'var': 'g'}); break;
+            case 'attach thread': dbg.attachThread(control(), tid); break;
+            case 'jump': dbg.jumpThread(control(), tid, 1); break;
+            case 'unassign': bp.unassignProgram(); break;
+            case 'detach': dbg.removeProgram(control()); break;
+            default: throw 'UNKNOWN', change;
+        }
+        return 'done';
+    });
+}
+";
+
+        #! the methods that store values in a Program: the function of the tenant, the text of the change, the kinds of
+        #! values that it takes
+        const AnyValue = ("closure", "call reference", "object", "nested closure", "nested object");
+        const Stores = (
+            {"func": "store_global", "what": "set a global variable of", "kinds": AnyValue},
+            {"func": "store_control", "what": "set a global variable of", "kinds": AnyValue},
+            {"func": "store_thread_var", "what": "set a thread-local variable of", "kinds": AnyValue},
+            {"func": "store_define", "what": "define a parse define in", "kinds": AnyValue},
+            {"func": "store_thread_init", "what": "set the thread initialization code of",
+                "kinds": ("closure", "call reference")},
+            {"func": "store_on_enter", "what": "set the thread entry handlers of",
+                "kinds": ("closure", "call reference")},
+            {"func": "store_on_exit", "what": "set the thread entry handlers of",
+                "kinds": ("closure", "call reference")},
+            {"func": "store_saved", "what": "save an object in", "kinds": ("object",)},
+            {"func": "store_events", "what": "subscribe to the thread events of", "kinds": ("object",)},
+            {"func": "store_output", "what": "set the output queue of", "kinds": ("object",)},
+        );
+
+        #! the builtin functions that store values in the Program that they run in, called through the Program
+        const BuiltinStores = (
+            {"func": "call_global", "what": "set a global variable of", "kinds": AnyValue, "plain": True},
+            {"func": "call_thread_init", "what": "set the thread initialization code of",
+                "kinds": ("closure", "call reference")},
+            {"func": "call_thread_data", "what": "save thread-local data of", "kinds": AnyValue, "plain": True},
+            {"func": "call_thread_data_hash", "what": "save thread-local data of", "kinds": AnyValue, "plain": True},
+            {"func": "call_thread_var", "what": "set a thread-local variable of", "kinds": AnyValue, "plain": True},
+        );
+        #! the ways to call them
+        const CallKinds = ("callFunction", "call reference", "nested");
+
+        #! the builtin functions that load a module in the Program that they run in
+        const BuiltinLoads = ("call_load_module", "call_load_module_warn", "call_load_with_program");
+
+        #! the change that an expression with a closure, a reference or an assignment is
+        const ExprChange = "create an expression with a closure, a reference or an assignment in";
+
+        #! the ways to add text with a closure or a reference to a Program that has its code
+        const ClosureTexts = ("closure", "closure called", "closure argument", "nested closure", "reference",
+            "nested reference");
+
+        #! expressions with an operator that stores a value, evaluated in storeProgram()
+        const StoreTexts = (
+            "cb = own.get()", "cb := own.get()", "h.c = own.get()", "h{'c'} = own.get()", "l[0] = own.get()",
+            "(cb, n) = (own.get(), 1)", "SC::m = own.get()", "push l, own.get()", "unshift l, own.get()",
+            "splice l, 0, 0, own.get()", "extract l, 0, 0, own.get()", "l += own.get()", "h += own.get()",
+            "map cb = $1.get(), (own,)",
+            "f() + (cb = own.get()).typeCode()", "{'a': (own.get(), n = 2)}",
+            # the value is not known when the expression is parsed: any value counts
+            "n = 2", "n += 2", "n -= 2", "n *= 2", "n /= 2", "n %= 2", "n &= 2", "n |= 2", "n ^= 2", "n <<= 2",
+            "n >>= 2", "s =~ s/a/b/", "s =~ tr/a/b/", "trim s", "chomp s",
+        );
+
+        #! expressions that store nothing: they read, call, count or take a value out
+        const OtherTexts = (
+            "own.size()", "f() + 1", "n == 2", "n++", "++n", "n--", "--n", "pop l", "shift l", "remove h.a",
+            "delete h.b", "map $1 + 1, l",
+        );
+
+        #! the changes through the debugging API
+        const DebugChanges = (
+            {"change": "attach", "what": "attach a debugger to"},
+            {"change": "assign breakpoint", "what": "assign a breakpoint to"},
+            {"change": "breakpoint assign", "what": "assign a breakpoint to"},
+        );
     }
 
     constructor() : Test("GovernedAttachTest", "1.0") {
@@ -113,6 +586,36 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
         addTestCase("a tenant's expression in the Program attaches nothing by name", \expressionTest());
         addTestCase("two attaches of tenants: the registration names the first", \twoChangesTest());
         addTestCase("a tenant cannot give the Program to a module that it loads", \loadApplyTest());
+        addTestCase("a sandboxed Program registered as a handle refuses a tenant's later attach", \handleTest());
+        addTestCase("a handle in a registered object refuses a tenant's later attach", \handleStoreTest());
+        addTestCase("a handle refuses code and objects that a tenant stores in it", \handleValueTest());
+        addTestCase("a handle accepts the plain data of a tenant and the values of the host and of its own code",
+            \handleValueControlTest());
+        addTestCase("a handle refuses the builtin functions that a tenant calls through it", \handleBuiltinTest());
+        addTestCase("the host's calls of the same functions through a handle, and the handle's own code",
+            \handleBuiltinControlTest());
+        addTestCase("a tenant's call of such a function through a Program: no registration accepts it as a handle",
+            \handleBuiltinBeforeTest());
+        addTestCase("a handle refuses the text that a tenant would add to it", \handleTextTest());
+        addTestCase("a handle refuses an expression of a tenant that stores a value in it", \handleStoreTextTest());
+        addTestCase("a handle refuses the value that a tenant gives a local variable of its code",
+            \handleLocalVarTest());
+        addTestCase("host code compiles text in a handle for a tenant that called it", \hostCompileTest());
+        addTestCase("a handle refuses a module that a tenant loads with a builtin function called through it",
+            \handleLoadTest());
+        addTestCase("a handle refuses text that a tenant parses with the parse() function called through it",
+            \handleParseFunctionTest());
+        addTestCase("a handle refuses the return value with code that a tenant sets through it",
+            \handleReturnValueTest());
+        addTestCase("a handle shares no writable global variable with the Program of a tenant", \handleShareTest());
+        addTestCase("a handle refuses the values with code that a tenant stores with the reflection module through it",
+            \handleReflectionTest());
+        addTestCase("a call in the middle of another call through a handle", \nestedCallTest());
+        addTestCase("a tenant's debugger and breakpoints in a handle", \handleDebugTest());
+        addTestCase("a sandboxed Program that a tenant stored code or an object in is never accepted as a handle",
+            \handleValueBeforeTest());
+        addTestCase("a store that a tenant makes between the check and the marks of a registration",
+            \handleValueRaceTest());
         set_return_value(main());
     }
 
@@ -123,15 +626,25 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
     }
 
     #! a sandboxed tenant (trusted: it may use the objects that its host lends it)
-    private Program tenant() {
-        Program p(PO_NEW_STYLE);
+    /** \a debugger: it may use the debugging API too; \a domain: its isolation domain, if any; \a shared: its sandbox
+        manager, if it shares one
+    */
+    private Program tenant(bool debugger = False, *string domain, *SandboxManager shared) {
+        Program p(PO_NEW_STYLE | (debugger ? PO_ALLOW_DEBUGGER : 0));
         p.importFunction("host_program");
-        SandboxManager sm();
+        map p.importFunction($1), ("host_stores", "host_compile", "host_parse", "host_call");
+        if (debugger) {
+            p.importFunction("host_registered_mutex");
+        }
+        SandboxManager sm = shared ?? new SandboxManager();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
         p.setSandboxManager(sm);
-        p.parse(TenantSource, "tenant");
+        p.parse(TenantSource + (debugger ? DebuggerTenantSource : ""), "tenant");
         # initializes the tenant's global variables
         p.run();
         return p;
@@ -141,6 +654,7 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
     private Program restrictedTenant() {
         Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
         p.importFunction("host_program");
+        map p.importFunction($1), ("host_stores", "host_compile", "host_parse", "host_call");
         p.parse(TenantSource, "restricted-tenant");
         p.run();
         return p;
@@ -453,6 +967,1085 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
         hp.setGlobalVarValue("g", 42);
         assertEq(42, hp.getGlobalVariable("g"), "the Program is still the host's");
         assertGovernedAttach(registerEx("load-apply-private", hp), "load a module in", t);
+    }
+
+    #! a sandboxed Program that the host registered as a handle is not marked as registered, as its contents are its
+    #! own; what a tenant attaches to it by name afterwards would run for whoever reaches it through the registry, and
+    #! is refused with nothing attached; host code still attaches, and a parse and a removal follow the Program's own
+    #! rules (qore#9790)
+    handleTest() {
+        # a sandboxed Program of the host that the tenant attached nothing to
+        Program t = tenant();
+        Program hp = hostProgram(False);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        # before the registration the tenant's attach is made (see launderTest() for the registration after it)
+        string key = register("handle", hp);
+        assertFalse(SandboxManager::isRegisteredObject(hp), "a handle is not marked as registered");
+        foreach hash<auto> k in ((
+                {"func": "import_fn", "what": "import a function into"},
+                {"func": "import_global", "what": "import a global variable into"},
+                {"func": "import_class", "what": "import a class into"},
+                {"func": "import_hashdecl", "what": "import a hashdecl into"},
+                {"func": "load_mod", "what": "load a module in"},
+                )) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + k.what + " an object of class 'Program' that "
+                "a process-wide registration accepted as the handle", t.callFunction(k.func), k.func);
+        }
+        Program rp = get_app_registry(key);
+        assertThrows("NO-FUNCTION", \rp.callFunction(), "tenant_fn");
+        assertEq(NOTHING, hp.getGlobalVariable("tg"));
+        assertFalse(hp.getFeatureList().contains("Util"), "no module loaded");
+        # nothing was attached, so the Program is still accepted
+        register("handle-again", hp);
+        # a removal is made
+        assertEq("\"done\"", t.callFunction("parse_rollback"));
+        # the host's own changes are made
+        hp.importFunction("host_program");
+        hp.loadModule("Util");
+        assertTrue(hp.existsFunction("host_program"));
+        assertTrue(hp.getFeatureList().contains("Util"));
+        # nor is a parse of the tenant: its text would be the Program's own code (see handleTextTest())
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot parse code into an object of class 'Program' that a "
+            "process-wide registration accepted as the handle", t.callFunction("parse_code"));
+        assertFalse(rp.existsFunction("parsed_fn"));
+        # a check that registers nothing leaves the Program as it is
+        Program checked = tenant();
+        lent_program = checked;
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(checked));
+        Program other = tenant();
+        assertEq("\"done\"", other.callFunction("load_mod"));
+        assertGovernedAttach(registerEx("handle-checked", checked), "load a module in", other);
+    }
+
+    #! the same for a handle that the host stores in an object that it registered before, or that a value holds
+    handleStoreTest() {
+        Holder9569 h();
+        register("handle-holder", h);
+        foreach bool list_value in ((False, True)) {
+            Program t = tenant();
+            Program handle = tenant();
+            lent_program = handle;
+            assertNothing(storeEx(h, list_value ? (1, {"p": handle}) : handle), "the store of the handle");
+            assertFalse(SandboxManager::isRegisteredObject(handle));
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot load a module in", t.callFunction("load_mod"));
+            assertFalse(handle.getFeatureList().contains("Util"));
+        }
+    }
+
+    #! a sandboxed Program of the host, lent to the tenant, with a global and a thread-local variable and its own
+    #! functions that store a value in the Program itself
+    /** \a debugger: its variables can be changed with set_thread_var_value(); \a reflection: with the reflection module;
+        \a shared: its sandbox manager, if it shares one
+    */
+    private Program handleProgram(bool debugger = False, bool reflection = False, *SandboxManager shared) {
+        Program hp(PO_NEW_STYLE | (debugger ? PO_ALLOW_DEBUGGER : 0));
+        if (reflection) {
+            hp.loadModule("reflection");
+        }
+        hp.importFunction("host_program");
+        hp.parse("our auto g; thread_local auto tl; int sub f() { return 1; }
+bool sub own_stores() {
+    Program p = host_program();
+    p.setGlobalVarValue('g', string sub () { return 'OWN'; });
+    p.setThreadInit(sub () {});
+    p.saveObject(new Mutex());
+    p.define('OWN_DEFINE', sub () {});
+    set_global_var_value('g', string sub () { return 'OWN'; });
+    set_thread_init(sub () {});
+    return True;
+}
+# the same in a thread of its own, and in code that C++ code calls in a new thread (the thread initialization code)
+bool sub own_background() {
+    Queue q();
+    background sub () {
+        on_error q.push($1.err + ': ' + $1.desc);
+        set_global_var_value('g', string sub () { return 'BACKGROUND'; });
+        set_thread_init(sub () {});
+        q.push(True);
+    }();
+    return cast<bool>(q.get(20s));
+}
+# calls the callback of other code, and stores code itself after it
+bool sub own_call_back(code cb) {
+    cb();
+    set_thread_init(sub () {});
+    return True;
+}
+auto sub own_expression() {
+    return host_program().getExpression('int sub () { return 5; }', 'own-text').eval()();
+}
+bool sub own_load() {
+    load_module('Util');
+    return True;
+}
+bool sub own_share() {
+    Program p(PO_NEW_STYLE);
+    p.importGlobalVariable('g');
+    p.setGlobalVarValue('g', string sub () { return 'SHARED'; });
+    return True;
+}
+auto sub get_global() { return g; }
+class HandleClass { public { static auto s; } }
+auto sub get_static() { return HandleClass::s; }
+bool sub own_reflect() {
+    object o = call_static_method('GlobalVar', 'forName', 'g');
+    o.setValue(string sub () { return 'REFLECTED'; });
+    o = call_static_method('Class', 'forName', 'HandleClass').getStaticMember('s');
+    o.setValue(string sub () { return 'REFLECTED'; });
+    return True;
+}
+sub own_thread_init() {
+    set_thread_init(sub () { set_global_var_value('g', string sub () { return 'THREAD-INIT'; }); });
+}
+", "handle-program");
+        SandboxManager sm = shared ?? new SandboxManager();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        hp.run();
+        lent_program = hp;
+        return hp;
+    }
+
+    #! a sandboxed Program of the host in %exec-class mode, which returns a value if \a rv is set, lent to the tenant
+    private Program execClassProgram(bool rv = True) {
+        Program hp(PO_NEW_STYLE);
+        hp.parse(sprintf("%%exec-class App
+class App { constructor() { %s } }
+bool sub own_return() { set_return_value(string sub () { return 'OWN-CLOSURE'; }); return True; }
+", rv ? "set_return_value('OWN');" : ""), "exec-class-program");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        lent_program = hp;
+        return hp;
+    }
+
+    #! a sandboxed Program of the host without code, lent to the tenant; \a po: parse options to add
+    private Program sandboxedProgram(int po = 0) {
+        Program hp(PO_NEW_STYLE | po);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        lent_program = hp;
+        return hp;
+    }
+
+    #! a sandboxed Program of the host, lent to the tenant, whose top-level code stores code in the Program
+    private Program topLevelProgram() {
+        Program hp(PO_NEW_STYLE);
+        hp.parse("our auto g;
+set_global_var_value('g', string sub () { return 'TOP'; });
+set_thread_init(sub () {});
+", "top-level-program");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        lent_program = hp;
+        return hp;
+    }
+
+    #! a value with code or an object that a tenant stores in a Program that the host registered as a handle would be
+    #! used by whoever reaches the Program through the registry: it is refused with nothing stored (qore#9790)
+    handleValueTest() {
+        hash<string, string> descs = {
+            "closure": "a closure",
+            "call reference": "a call reference",
+            "nested closure": "a closure",
+        };
+        Program hp = handleProgram();
+        Program t = tenant(True);
+        Program rp = get_app_registry(register("handle-values", hp));
+        foreach hash<auto> s in (Stores) {
+            foreach string kind in (s.kinds) {
+                assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + s.what + " an object of class 'Program' "
+                    "with " + (descs{kind} ?? "an object of class '[A-Za-z:]*'") + ": a process-wide registration "
+                    "accepted the object as the handle", t.callFunction(s.func, kind), s.func + ": " + kind);
+            }
+        }
+        # an object that such code could store in a registered object: it is refused here too
+        registered_mutex = new Mutex();
+        register("handle-values-mutex", registered_mutex);
+        assertTrue(SandboxManager::isRegisteredObject(registered_mutex));
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a global variable of an object of class 'Program' "
+            "with an object of class '[A-Za-z:]*Mutex'", t.callFunction("store_registered_object"));
+        assertEq(NOTHING, hp.getGlobalVariable("g"), "no value stored");
+        assertEq(0, hp.objectCacheSize(), "no object saved");
+        assertFalse(hp.isDefined("TENANT_DEFINE"), "no define");
+        # no callback runs for a user of the registry
+        Queue q();
+        background sub () { q.push(rp.callFunction("f")); }();
+        assertEq(1, q.get(20s));
+        assertFalse(hp.setThreadInit(), "no thread initialization code");
+        assertFalse(hp.setThreadEntryHandler(), "no thread entry handler");
+        # nothing was stored, so the Program is still accepted
+        register("handle-values-again", hp);
+    }
+
+    #! a builtin function that a tenant calls through the handle runs in the handle, but the call is the tenant's: its
+    #! store is refused as one with a method of the Program is (qore#9790)
+    handleBuiltinTest() {
+        Program hp = handleProgram(True);
+        Program t = tenant(True);
+        Program rp = get_app_registry(register("handle-builtins", hp));
+        foreach hash<auto> s in (BuiltinStores) {
+            foreach string how in (CallKinds) {
+                foreach string kind in (s.kinds) {
+                    assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + s.what + " an object of class "
+                        "'Program' with ", t.callFunction(s.func, how, kind), s.func + ": " + how + ": " + kind);
+                }
+            }
+        }
+        # its text has a closure: refused when the expression is created
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + ExprChange,
+            t.callFunction("expr_thread_init"), "expression");
+        # text without one is refused when it stores an object, also if the host evaluates the tenant's expression
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a global variable of",
+            t.callFunction("expr_global_var"), "expression without a closure");
+        Expression e = t.callFunction("get_expression");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \e.eval());
+        assertEq(NOTHING, hp.getGlobalVariable("g"), "no value stored");
+        assertNothing(hp.callFunction("get_thread_data", "tenant"), "no thread data saved");
+        assertFalse(hp.setThreadInit(), "no thread initialization code");
+        assertEq(1, rp.callFunction("f"));
+        register("handle-builtins-again", hp);
+    }
+
+    #! what is not refused: plain data, the same calls of the host, the handle's own functions and top-level code
+    handleBuiltinControlTest() {
+        Program hp = handleProgram(True);
+        Program t = tenant(True);
+        register("handle-builtin-control", hp);
+        foreach hash<auto> s in (BuiltinStores) {
+            if (s.plain) {
+                map assertEq("\"done\"", t.callFunction(s.func, $1, "plain"), s.func + ": " + $1), CallKinds;
+            }
+        }
+        map assertEq("\"done\"", t.callFunction("call_thread_init", $1, "nothing"), $1), CallKinds;
+        # the handle's own function, which the tenant calls
+        assertEq("True", t.callFunction("call_own_stores"));
+        assertEq("OWN", hp.getGlobalVariable("g")());
+        assertTrue(hp.callFunction("own_background"));
+        assertEq("BACKGROUND", hp.getGlobalVariable("g")());
+        # the handle's code that C++ code calls: its thread initialization code, in a new thread
+        hp.callFunction("own_thread_init");
+        Queue q();
+        background sub () { q.push(hp.callFunction("f")); }();
+        assertEq(1, q.get(20s));
+        assertEq("THREAD-INIT", hp.getGlobalVariable("g")());
+        hostBuiltinCalls(hp);
+        assertTrue(hp.callFunction("own_stores"));
+
+        # before the registration: none of these counts, whoever runs the Program
+        hp = handleProgram(True);
+        foreach hash<auto> s in (BuiltinStores) {
+            if (s.plain) {
+                map assertEq("\"done\"", t.callFunction(s.func, $1, "plain"), s.func + ": " + $1), CallKinds;
+            }
+        }
+        hostBuiltinCalls(hp);
+        assertEq("True", t.callFunction("call_own_stores"));
+        register("before-builtin-control", hp);
+
+        # the top-level code of the Program is its own code, whether the host or the tenant runs it
+        foreach bool by_tenant in ((False, True)) {
+            string label = by_tenant ? "run by the tenant" : "run by the host";
+            hp = topLevelProgram();
+            if (by_tenant) {
+                assertEq("\"done\"", t.callFunction("run_program"), label);
+            } else {
+                hp.run();
+            }
+            assertEq("TOP", hp.getGlobalVariable("g")(), label);
+            register("before-top-level", hp);
+            if (by_tenant) {
+                assertEq("\"done\"", t.callFunction("run_program"), label);
+            } else {
+                hp.run();
+            }
+            hp.setThreadInit();
+        }
+    }
+
+    #! the host's own calls of the builtin functions through \a hp
+    private hostBuiltinCalls(Program hp) {
+        code c = string sub () { return "HOST"; };
+        hp.callFunction("set_global_var_value", "g", c);
+        assertEq("HOST", hp.getGlobalVariable("g")());
+        hp.getCallReference("set_global_var_value")("g", {"a": (new Mutex(),)});
+        assertEq("Mutex", hp.getGlobalVariable("g").a[0].className());
+        hp.callFunction("call_function", "set_global_var_value", "g", c);
+        assertEq("HOST", hp.getGlobalVariable("g")());
+        hp.callFunction("set_thread_init", sub () {});
+        hp.getCallReference("set_thread_init")(sub () {});
+        hp.getExpression("set_thread_init(sub () {})", "host-expr").eval();
+        reference<auto> r = hp.getExpression("\\g", "host-expr").eval();
+        r = c;
+        assertEq("HOST", hp.getGlobalVariable("g")());
+        hp.callFunction("save_thread_data", "host", c);
+        hp.callFunction("save_thread_data", {"host": c});
+        hp.callFunction("set_thread_var_value", "tl", c);
+        assertTrue(hp.setThreadInit(), "the thread initialization code was set");
+    }
+
+    #! a call through a sandboxed Program before the host registers it counts as the tenant's store; the registration
+    #! names the tenant, not the Program that the function ran in (qore#9790)
+    handleBuiltinBeforeTest() {
+        Program t = tenant(True);
+        foreach hash<auto> s in (BuiltinStores) {
+            foreach string how in (CallKinds) {
+                Program hp = handleProgram(True);
+                string label = s.func + ": " + how;
+                assertEq("\"done\"", t.callFunction(s.func, how, "closure"), label);
+                assertGovernedAttach(registerEx("before-builtin", hp), s.what, t, label);
+                hp.setThreadInit();
+            }
+        }
+        Program hp = handleProgram(True);
+        assertEq("\"done\"", t.callFunction("expr_thread_init"));
+        assertGovernedAttach(registerEx("before-builtin", hp), ExprChange, t, "expr");
+        hp = handleProgram(True);
+        assertEq("\"done\"", t.callFunction("expr_global_var"));
+        assertGovernedAttach(registerEx("before-builtin", hp), "set a global variable of", t, "expr without a closure");
+    }
+
+    #! a module that a tenant loads in the handle with a builtin function is refused as one that it loads with
+    #! Program::loadModule() (qore#9790)
+    handleLoadTest() {
+        Program t = tenant(True);
+        foreach string func in (BuiltinLoads) {
+            foreach string how in (CallKinds) {
+                string label = func + ": " + how;
+                Program hp = handleProgram();
+                register("handle-load", hp);
+                assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot load a module in a Program",
+                    t.callFunction(func, how), label);
+                assertFalse(hp.getFeatureList().contains("Util"), label + ": nothing loaded");
+                # nothing was recorded, so the Program is still accepted
+                register("handle-load-again", hp);
+                # before the registration: the load is made, and counts as an attach
+                hp = handleProgram();
+                string rv = t.callFunction(func, how);
+                if (func != "call_load_with_program") {
+                    assertEq("\"done\"", rv, label);
+                    assertTrue(hp.getFeatureList().contains("Util"), label);
+                }
+                assertGovernedAttach(registerEx("before-load", hp), "load a module in", t, label);
+            }
+        }
+        foreach string place in (("expression", "thread")) {
+            Program hp = handleProgram();
+            register("handle-load", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot load a module in a Program",
+                t.callFunction("call_in", place, "load_module(\"Util\")"), place);
+            assertFalse(hp.getFeatureList().contains("Util"), place + ": nothing loaded");
+            hp = handleProgram();
+            assertEq("\"done\"", t.callFunction("call_in", place, "load_module(\"Util\")"), place);
+            assertGovernedAttach(registerEx("before-load", hp), "load a module in", t, place);
+        }
+
+        {
+            Program hp = handleProgram();
+            register("handle-command", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot issue a module command in a Program",
+                t.callFunction("call_module_cmd"));
+            assertFalse(hp.getFeatureList().contains("reflection"), "command: nothing loaded");
+            register("handle-command-again", hp);
+            hp = handleProgram();
+            assertRegex("^error: ", t.callFunction("call_module_cmd"));
+            assertGovernedAttach(registerEx("before-command", hp), "issue a module command in", t);
+        }
+
+        # the handle's own code and the host load modules, before and after the registration
+        foreach bool before in ((True, False)) {
+            foreach string caller in (("own function", "host", "host reference", "host expression")) {
+                string label = caller + (before ? " before" : " after");
+                Program hp = handleProgram();
+                if (!before) {
+                    register("handle-own-load", hp);
+                }
+                switch (caller) {
+                    case "own function":
+                        assertEq("True", t.callFunction("run_own", "own_load"), label);
+                        break;
+                    case "host": hp.callFunction("load_module", "Util"); break;
+                    case "host reference": hp.getCallReference("load_module")("Util"); break;
+                    case "host expression": hp.getExpression("load_module(\"Util\")", "host-expr").eval(); break;
+                }
+                assertTrue(hp.getFeatureList().contains("Util"), label);
+                register("handle-own-load-again", hp);
+            }
+        }
+    }
+
+    #! text that a tenant parses into a handle with the parse() function is refused as with Program::parse(); before the
+    #! registration it makes a Program without code a sandboxed one, which is accepted (qore#9790)
+    handleParseFunctionTest() {
+        Program t = tenant(True);
+        foreach string how in (CallKinds + ("expression", "thread")) {
+            code call = string sub () {
+                return CallKinds.contains(how)
+                    ? t.callFunction("call_parse", how)
+                    : t.callFunction("call_in", how, "parse(\"int sub tenant_text() { return 666; }\", \"x\")");
+            };
+            Program hp = sandboxedProgram();
+            register("handle-parse", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot parse code into a Program", call(), how);
+            assertFalse(hp.existsFunction("tenant_text"), how + ": nothing parsed");
+            # the host parses
+            hp.callFunction("parse", "int sub f() { return 1; }", "host-text");
+            assertEq(1, hp.callFunction("f"), how);
+            register("handle-parse-again", hp);
+
+            hp = sandboxedProgram();
+            assertEq("\"done\"", call(), how);
+            assertEq(666, hp.callFunction("tenant_text"), how);
+            register("before-parse-function", hp);
+        }
+        # a Program that can be parsed again
+        Program hp = sandboxedProgram(PO_ALLOW_REPARSE);
+        hp.parse("int sub f() { return 1; }", "host-text");
+        register("handle-reparse", hp);
+        foreach string how in (CallKinds) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot parse code into a Program",
+                t.callFunction("call_parse", how), how);
+        }
+        assertFalse(hp.existsFunction("tenant_text"));
+        # not with the function, which a thread in the Program cannot call there
+        hp.parse("int sub f2() { return 2; }", "host-text");
+        assertEq(2, hp.callFunction("f2"));
+    }
+
+    #! the return value of a handle in %exec-class mode with code or an object of a tenant is refused; Program::run()
+    #! would return it to the host (qore#9790)
+    handleReturnValueTest() {
+        Program t = tenant(True);
+        foreach string how in (CallKinds) {
+            foreach string kind in (AnyValue) {
+                string label = how + ": " + kind;
+                Program hp = execClassProgram();
+                register("handle-return", hp);
+                assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set the return value of an object of class "
+                    "'Program' with ", t.callFunction("call_return_value", how, kind), label);
+                assertEq("OWN", hp.run(), label + ": the own value");
+                register("handle-return-again", hp);
+                hp = execClassProgram();
+                assertEq("\"done\"", t.callFunction("call_return_value", how, kind), label);
+                assertGovernedAttach(registerEx("before-return", hp), "set the return value of", t, label);
+            }
+            # plain data of the tenant, and any value of the host
+            Program hp = execClassProgram(False);
+            register("handle-return-plain", hp);
+            assertEq("\"done\"", t.callFunction("call_return_value", how, "plain"), how);
+            assertEq(1, hp.run()[0], how + ": plain data");
+        }
+        foreach bool before in ((True, False)) {
+            Program hp = execClassProgram(False);
+            if (!before) {
+                register("handle-return-host", hp);
+            }
+            hp.callFunction("set_return_value", string sub () { return "HOST"; });
+            assertEq("HOST", hp.run()());
+            assertEq("True", t.callFunction("run_own", "own_return"), "the handle's own function");
+            assertEq("OWN-CLOSURE", hp.run()());
+            register("handle-return-host-again", hp);
+        }
+    }
+
+    #! a tenant cannot make a handle share a global variable with a Program of its own, whose code can store anything in
+    #! it at any time; it can read it (qore#9790)
+    handleShareTest() {
+        Program t = tenant(True);
+        foreach string how in (("callFunction", "call reference")) {
+            Program hp = handleProgram();
+            register("handle-share", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot share a writable global variable of a Program",
+                t.callFunction("share_global", how, False), how);
+            assertEq(NOTHING, hp.getGlobalVariable("g"), how);
+            assertEq("\"done\"", t.callFunction("share_global", how, True), how + ": read-only");
+            register("handle-share-again", hp);
+            hp = handleProgram();
+            assertEq("\"done\"", t.callFunction("share_global", how, True), how + ": read-only");
+            register("before-share-readonly", hp);
+            hp = handleProgram();
+            assertEq("\"done\"", t.callFunction("share_global", how, False), how);
+            assertGovernedAttach(registerEx("before-share", hp), "share a writable global variable of", t, how);
+        }
+        # the host and the handle's own code share it
+        foreach bool before in ((True, False)) {
+            Program hp = handleProgram();
+            if (!before) {
+                register("handle-share-host", hp);
+            }
+            Program own(PO_NEW_STYLE);
+            hp.callFunction("call_object_method", own, "importGlobalVariable", "g");
+            own.setGlobalVarValue("g", string sub () { return "HOST"; });
+            assertEq("HOST", hp.getGlobalVariable("g")());
+            assertEq("True", t.callFunction("run_own", "own_share"), "the handle's own function");
+            assertEq("SHARED", hp.getGlobalVariable("g")());
+            register("handle-share-host-again", hp);
+        }
+    }
+
+    #! the setters of the reflection module, which a tenant calls through the handle, write for the handle: a value with
+    #! code or an object is refused (qore#9790)
+    handleReflectionTest() {
+        try {
+            load_module("reflection");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("no reflection module: " + ex.err);
+        }
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program t = tenant(True, NOTHING, sm);
+        foreach string target in (("variable", "static member")) {
+            string what = target == "variable" ? "set a global variable of" : "set a static class member of";
+            foreach string kind in (AnyValue) {
+                string label = target + ": " + kind;
+                Program hp = handleProgram(False, True);
+                register("handle-reflect", hp);
+                assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + what
+                    + " an object of class 'Program' with ", t.callFunction("reflect", target, kind), label);
+                assertEq(NOTHING, hp.getGlobalVariable("g"), label);
+                assertEq(NOTHING, hp.callFunction("get_static"), label);
+                register("handle-reflect-again", hp);
+                hp = handleProgram(False, True);
+                assertEq("\"done\"", t.callFunction("reflect", target, kind), label);
+                assertGovernedAttach(registerEx("before-reflect", hp), what, t, label);
+            }
+            Program hp = handleProgram(False, True);
+            register("handle-reflect-plain", hp);
+            assertEq("\"done\"", t.callFunction("reflect", target, "plain"), target + ": plain data");
+            # the host's call and the handle's own code
+            object o = target == "variable"
+                ? hp.callFunction("call_static_method", "GlobalVar", "forName", "g")
+                : hp.callFunction("call_object_method", hp.callFunction("call_static_method", "Class", "forName",
+                    "HandleClass"), "getStaticMember", "s");
+            hp.callFunction("call_object_method", o, "setValue", string sub () { return "HOST"; });
+            string getter = target == "variable" ? "get_global" : "get_static";
+            assertEq("HOST", hp.callFunction(getter)(), target);
+            o.setValue(string sub () { return "HOST-DIRECT"; });
+            assertEq("HOST-DIRECT", hp.callFunction(getter)(), target);
+            assertEq("True", t.callFunction("run_own", "own_reflect"), target);
+            assertEq("REFLECTED", hp.callFunction(getter)(), target);
+        }
+
+        # the tenant calls the methods itself: the reflection module lets it write in a Program of its own sandbox
+        foreach string target in (("variable", "static member")) {
+            string what = target == "variable" ? "set a global variable of" : "set a static class member of";
+            string getter = target == "variable" ? "get_global" : "get_static";
+            foreach string kind in (AnyValue) {
+                string label = "direct: " + target + ": " + kind;
+                Program hp = handleProgram(False, True, sm);
+                register("handle-reflect-direct", hp);
+                assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + what
+                    + " an object of class 'Program' with ", t.callFunction("reflect", target, kind, True), label);
+                assertEq(NOTHING, hp.callFunction(getter), label);
+                hp = handleProgram(False, True, sm);
+                assertEq("\"done\"", t.callFunction("reflect", target, kind, True), label);
+                assertGovernedAttach(registerEx("before-reflect-direct", hp), what, t, label);
+            }
+            Program hp = handleProgram(False, True, sm);
+            assertEq("\"done\"", t.callFunction("reflect", target, "plain", True), target + ": plain data");
+            register("handle-reflect-direct-plain", hp);
+            assertEq("\"done\"", t.callFunction("reflect", target, "plain", True), target + ": plain data");
+        }
+
+        # a Program that the tenant created, which it can write in too, is never a handle
+        Program hp = t.callFunction("make_program");
+        hp.parse("our auto g;", "created-program");
+        *hash<ExceptionInfo> ex = registerEx("handle-created", hp);
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "a Program created by the tenant");
+        assertRegex("created by sandboxed code", ex.desc ?? "", "a Program created by the tenant");
+    }
+
+    #! text that a tenant adds to a Program would be the Program's own code: it cannot be added to a handle
+    handleTextTest() {
+        Program t = tenant(True);
+        # a Program that has its code: only an expression can add text to it, and a parse is refused by its own rule
+        foreach string how in (ClosureTexts) {
+            Program hp = handleProgram();
+            assertEq("\"done\"", t.callFunction("text", how), how);
+            assertGovernedAttach(registerEx("before-text", hp), ExprChange, t, how);
+            hp.setThreadInit();
+            hp = handleProgram();
+            register("after-text", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + ExprChange + " a Program",
+                t.callFunction("text", how), how);
+            assertFalse(hp.setThreadInit(), how + ": nothing stored");
+        }
+        foreach string how in (("parse", "parse and run", "commit")) {
+            Program hp = handleProgram();
+            assertRegex("^error: PARSE-ERROR: parsing can only happen once", t.callFunction("text", how), how);
+            register("before-parse-text", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot parse code into an object of class 'Program' that "
+                "a process-wide registration accepted as the handle", t.callFunction("text", how), how);
+            assertFalse(hp.setThreadInit(), how + ": nothing stored");
+        }
+        # one that has no code yet: the text is all that the Program has if the tenant adds it before the registration
+        foreach string how in (("parse", "parse and run", "commit")) {
+            Program hp = sandboxedProgram();
+            register("empty-handle", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot parse code into", t.callFunction("text", how), how);
+            assertFalse(hp.existsFunction("tenant_text"), how);
+            hp.parse("int sub f() { return 7; }", "host-text");
+            assertEq(7, hp.callFunction("f"), how + ": the host's own parse");
+        }
+        # the tenant's own Program: refused if the tenant created the object, accepted if it parsed its code into a
+        # Program of the host before the registration, as its text is then all that the Program has
+        assertRegex("class 'Program' .*created by sandboxed code", registerEx("tenant-program",
+            t.callFunction("create_program")).desc);
+        Program hp = sandboxedProgram();
+        assertEq("\"done\"", t.callFunction("text", "parse"));
+        hp.setThreadInit();
+        register("tenant-parsed", hp);
+        assertTrue(hp.existsFunction("tenant_text"));
+        # code that was pending when the Program was registered
+        hp = sandboxedProgram();
+        hp.parsePending("int sub f() { return 8; }", "host-text");
+        register("pending-handle", hp);
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot commit code into", t.callFunction("commit_only"));
+        hp.parseCommit();
+        assertEq(8, hp.callFunction("f"));
+
+        # not refused: an expression without a closure, and the closures of the host and of the Program's own code
+        foreach bool before in ((True, False)) {
+            hp = handleProgram();
+            if (!before) {
+                register("text-control", hp);
+            }
+            assertEq("\"done\"", t.callFunction("text", "no closure"));
+            assertEq({"a": 1}, hp.getGlobalVariable("g"));
+            assertEq(3, hp.getExpression("sub () { return 3; }", "host-text").eval()());
+            assertEq("5", t.callFunction("own_expression"));
+            register("text-control-" + before, hp);
+            hp.setThreadInit();
+        }
+    }
+
+    #! a sandboxed Program of the host, lent to the tenant, with variables that an expression can store values in
+    private Program storeProgram() {
+        Program hp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_WEAK_REFERENCES);
+        hp.parse("
+our auto cb;
+our auto v;
+our auto n = 12;
+our string s = 'a';
+our hash<auto> h = {'a': 1, 'b': 'x'};
+our list<auto> l = (1, 'x', 3);
+our Queue own();
+class SC { public { static auto m; } }
+int sub f() { return 1; }
+string sub state() { return sprintf('%y', (cb, v, n, s, h, l, SC::m)); }
+string sub own_assign() { cb = own.get(); h.c = cb; push l, cb; return 'done'; }
+sub local(code c) { auto loc = 1; c(); cb = loc; }
+sub closure_local(code c) { auto loc = 1; code get = auto sub () { return loc; }; c(); cb = get(); }
+bool sub own_local() { auto loc = 1; set_local_var_value(0, 'loc', sub () {}); cb = loc; return cb.callp(); }
+bool sub own_closure_local() {
+    auto loc = 1;
+    code get = auto sub () { return loc; };
+    set_local_var_value(0, 'loc', sub () {});
+    cb = get();
+    return cb.callp();
+}
+", "store-handle");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        hp.run();
+        lent_program = hp;
+        return hp;
+    }
+
+    #! an expression that stores a value would leave a tenant's code or object in the handle, as the value can come from
+    #! a queue of the tenant's: refused, and no registration accepts the Program after it (qore#9790)
+    handleStoreTextTest() {
+        Program t = tenant(True);
+        foreach string src in (StoreTexts) {
+            bool in_hash = src =~ /^[lh] \+=/;
+            Program hp = storeProgram();
+            assertEq("\"done\"", t.callFunction("store_text", src, in_hash), src);
+            assertGovernedAttach(registerEx("before-store-text", hp), ExprChange, t, src);
+            hp = storeProgram();
+            string state = hp.callFunction("state");
+            register("after-store-text", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + ExprChange + " a Program",
+                t.callFunction("store_text", src, in_hash), src);
+            assertEq(state, hp.callFunction("state"), src + ": nothing stored");
+        }
+        # only with expressions: the queue or the Program that brings the code is created with one, too
+        foreach string func in (("store_own_queue", "store_own_program")) {
+            Program hp = storeProgram();
+            assertEq("\"done\"", t.callFunction(func), func);
+            assertGovernedAttach(registerEx("before-store-text", hp), ExprChange, t, func);
+            hp = storeProgram();
+            string state = hp.callFunction("state");
+            register("after-store-text", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + ExprChange + " a Program",
+                t.callFunction(func), func);
+            assertEq(state, hp.callFunction("state"), func + ": nothing stored");
+        }
+
+        # not refused: other expressions, those of the host, and an assignment of the Program's own code
+        foreach string src in (OtherTexts) {
+            Program hp = storeProgram();
+            assertEq("\"done\"", t.callFunction("store_text", src, False), src);
+            register("other-text", hp);
+            assertEq("\"done\"", t.callFunction("store_text", src, False), src + ": registered");
+        }
+        foreach bool registered in ((False, True)) {
+            Program hp = storeProgram();
+            if (registered) {
+                register("store-text-control", hp);
+            }
+            string label = registered ? "registered" : "not registered";
+            Queue own = hp.getExpression("own", "host-text").eval();
+            foreach string src in (StoreTexts) {
+                own.push(src =~ /^[lh] \+=/ ? {"c": 1} : 1);
+                hp.getExpression(src, "host-text").eval();
+                own.clear();
+            }
+            own.push(sub () {});
+            assertEq("done", hp.callFunction("own_assign"), label);
+            assertTrue(hp.getGlobalVariable("cb").callp(), label);
+            register("store-text-control-" + label, hp);
+        }
+    }
+
+    #! a tenant's callback cannot set a local variable of the function of the handle that called it, as the function can
+    #! store the value: refused as the other changes through the debugging API (qore#9790)
+    handleLocalVarTest() {
+        Program t = tenant(True);
+        foreach string func in (("local", "closure_local")) {
+            Program hp = storeProgram();
+            string res = t.callFunction("store_local", func);
+            assertEq("\"done\"", res, func);
+            assertTrue(hp.getGlobalVariable("cb").callp(), func + ": the premise: the function stored the value");
+            assertGovernedAttach(registerEx("before-local", hp), "set a local variable of", t, func);
+            hp = storeProgram();
+            register("after-local", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a local variable of a Program through the "
+                "debugging API", t.callFunction("store_local", func), func);
+            assertNothing(hp.getGlobalVariable("cb"), func + ": nothing stored");
+            # host code that the Program calls acts for the Program's sandbox, as in every other store
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                hp.callFunction(func, sub () { set_local_var_value(1, "loc", 5); });
+            }, NOTHING, func + ": a callback of the host");
+            # the Program's own code sets its own variables, whoever calls it
+            assertTrue(hp.callFunction("own_" + func), func + ": the host calls the Program's function");
+            assertEq("True", t.callFunction("run_own", "own_" + func), func + ": the tenant calls it");
+        }
+    }
+
+    #! host code compiles text in a Program for the code of a tenant that called it, as an application does: not refused,
+    #! whether the Program is registered, and no reason to refuse its registration
+    hostCompileTest() {
+        Program t = tenant(True);
+        foreach string cls in (("Program", "HostProgram9790")) {
+            foreach string place in (("not registered", "registered", "in a registered object")) {
+                Program hp = cls == "Program" ? new Program(PO_NEW_STYLE) : new HostProgram9790(PO_NEW_STYLE);
+                hp.parse("int sub f() { return 2; }", "interface");
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+                sm.setUncontrolledApiPolicy(True);
+                hp.setSandboxManager(sm);
+                hp.run();
+                lent_program = hp;
+                if (place == "registered") {
+                    register("compile-" + cls, hp);
+                } else if (place != "not registered") {
+                    Holder9569 h();
+                    register("compile-holder-" + cls, h);
+                    assertNothing(storeEx(h, hp));
+                }
+                string label = cls + " " + place;
+                assertEq(42, host_compile()(), label + ": the host's thread");
+                foreach string how in (("direct", "closure", "background")) {
+                    assertEq("42", t.callFunction("chain_compile", how), label + ": " + how);
+                }
+                # the tenant's own call is refused there, also through host code that calls its reference
+                if (cls == "HostProgram9790") {
+                    # its class's method is code of the host, which decides itself what it compiles; the tenant then
+                    # calls the closure, whose code stores a closure, which counts as the tenant's store
+                    string res = t.callFunction("text", "closure");
+                    if (place == "not registered") {
+                        assertEq("\"done\"", res, label + ": the host class's method");
+                    } else {
+                        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set the thread initialization code of",
+                            res, label + ": the host class's method");
+                        assertFalse(hp.setThreadInit(), label + ": nothing stored");
+                    }
+                } else if (place != "not registered") {
+                    string refused = "^error: SANDBOX-REGISTRATION-ERROR: "
+                        "cannot create an expression with a closure, a reference or an assignment in";
+                    assertRegex(refused, t.callFunction("text", "closure"), label);
+                    assertRegex(refused, t.callFunction("lent_reference"), label);
+                    # a call through a reference that the tenant made counts as the tenant's, also one to host code
+                    assertRegex(refused, t.callFunction("chain_compile", "reference"), label);
+                    assertFalse(hp.setThreadInit(), label + ": nothing stored");
+                }
+                # the tenant's own call of the closure that the host class's method returned stored code in the handle
+                if (cls == "HostProgram9790" && place == "not registered") {
+                    assertRegex("set the thread initialization code of", registerEx("compiled", hp).desc,
+                        label + ": the registration after it");
+                } else {
+                    assertNothing(registerEx("compiled", hp), label + ": the registration after it");
+                }
+            }
+        }
+        # before the registration the tenant's reference counts as its own call
+        Program hp = handleProgram();
+        t.callFunction("lent_reference");
+        assertGovernedAttach(registerEx("before-lent", hp), ExprChange, t);
+        hp = handleProgram();
+        assertEq("41", t.callFunction("chain_compile", "reference"));
+        assertRegex("made the change \"create an expression with a closure, a reference or an assignment in\"",
+            registerEx("before-reference", hp).desc);
+        hp.setThreadInit();
+        # a parse and a commit of host code that the tenant called
+        foreach bool commit in ((False, True)) {
+            hp = sandboxedProgram();
+            register("compile-parse", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot parse code into",
+                t.callFunction("lent_parse_reference"));
+            assertEq("\"done\"", t.callFunction("chain_parse", commit));
+            assertEq(commit ? 2 : 1, hp.callFunction("f"));
+        }
+    }
+
+    #! the record of who called is that of one call: a call in the middle of another one neither takes nor ends it, also
+    #! after an exception
+    nestedCallTest() {
+        Program hp = handleProgram(True);
+        Program t = tenant(True);
+        register("nested-calls", hp);
+        string refused = "^error: SANDBOX-REGISTRATION-ERROR: cannot set the thread initialization code of";
+        foreach string how in (CallKinds) {
+            # the tenant's callback, called by the handle's own code
+            assertRegex(refused, t.callFunction("call_back", how), how);
+            assertFalse(hp.setThreadInit(), how + ": nothing stored");
+        }
+        # the handle's own store after a callback that stored nothing
+        assertEq(True, hp.callFunction("own_call_back", sub () {}));
+        assertTrue(hp.setThreadInit());
+        # a store of host code that the tenant called acts for the tenant, as every change of a registered object
+        assertRegex(refused, t.callFunction("host_in_the_middle"));
+        assertRegex(refused, t.callFunction("host_then_tenant"));
+        assertFalse(hp.setThreadInit(), "nothing stored");
+        # the host calls a builtin function through the handle, which calls the tenant's closure: the closure makes the
+        # store, not the host
+        code storing = t.callFunction("storing_closure");
+        foreach string func in (("call_function", "call_function_args")) {
+            assertThrows("SANDBOX-REGISTRATION-ERROR", \hp.callFunction(), (func, storing), func);
+            assertFalse(hp.setThreadInit(), func + ": nothing stored");
+        }
+        # a refused call and a failed call of the host leave no record behind
+        assertThrows("NO-FUNCTION", \hp.callFunction(), ("call_function", "no_such_function"));
+        assertRegex(refused, t.callFunction("call_thread_init", "callFunction", "closure"));
+        hp.callFunction("set_thread_init", sub () {});
+        assertTrue(hp.setThreadInit());
+        assertRegex(refused, t.callFunction("call_thread_init", "nested", "closure"));
+        assertFalse(hp.setThreadInit());
+    }
+
+    #! a tenant's debugger or breakpoint would run or stop whoever uses the handle: refused after the registration, and
+    #! no registration accepts the Program after such a change (qore#9790)
+    handleDebugTest() {
+        Program t = tenant(True);
+        # before the registration
+        foreach hash<auto> c in (DebugChanges) {
+            Program hp = handleProgram(True);
+            assertEq("\"done\"", t.callFunction("debug", c.change), c.change);
+            assertGovernedAttach(registerEx("before-debug", hp), c.what, t, c.change);
+            assertEq("\"done\"", t.callFunction("debug", c.change == "attach" ? "detach" : "unassign"), c.change);
+        }
+
+        # after it
+        Program hp = handleProgram(True);
+        Program rp = get_app_registry(register("handle-debug", hp));
+        foreach hash<auto> c in (DebugChanges + (
+            {"change": "data breakpoint", "what": "add a data breakpoint to"},
+            {"change": "attach thread", "what": "attach a debugger to a thread of"},
+            {"change": "jump", "what": "move a thread of"},
+        )) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + c.what + " a Program through the debugging "
+                "API: a process-wide registration accepted it as the handle",
+                t.callFunction("debug", c.change, gettid()), c.change);
+        }
+        assertEq(1, rp.callFunction("f"));
+
+        # the host's own debugger and breakpoint, before and after the registration
+        hp = handleProgram(True);
+        ProgramControl pc = ProgramControl::resolveProgramId(hp.getProgramId());
+        HostDebugger9790 d();
+        d.addProgram(pc);
+        Breakpoint b();
+        b.assignProgram(pc);
+        register("handle-debug-host", hp);
+        b.setEnabled(False);
+        b.unassignProgram();
+        pc.assignBreakpoint(b);
+        assertGt(0, d.addDataBreakpoint(pc, <DataBreakpointTarget>{"var": "g"}));
+        b.unassignProgram();
+        d.removeProgram(pc);
+        d.addProgram(pc);
+        d.removeProgram(pc);
+    }
+
+    #! what is not refused: plain data, the stores of the host, and those of the Program's own code
+    handleValueControlTest() {
+        Program hp = handleProgram();
+        Program t = tenant(True);
+        Program rp = get_app_registry(register("handle-control", hp));
+        foreach string func in (("store_global", "store_control", "store_thread_var", "store_define")) {
+            assertEq("\"done\"", t.callFunction(func, "plain"), func);
+        }
+        assertEq(2, hp.getGlobalVariable("g").size());
+        assertTrue(hp.isDefined("TENANT_DEFINE"));
+        foreach string func in (("store_thread_init", "store_on_enter")) {
+            assertEq("\"done\"", t.callFunction(func, "nothing"), func);
+        }
+        # the Program's own code
+        assertTrue(rp.callFunction("own_stores"));
+        assertEq("OWN", hp.getGlobalVariable("g")());
+        # the host's own calls of the same methods
+        Mutex m();
+        hp.setGlobalVarValue("g", string sub () { return "HOST"; });
+        assertEq("HOST", rp.getGlobalVariable("g")());
+        ProgramControl::resolveProgramId(hp.getProgramId()).setGlobalVarValue("g", {"a": (m,)});
+        assertEq(m, rp.getGlobalVariable("g").a[0]);
+        hp.setThreadVarValue("tl", (m,));
+        hp.define("HOST_DEFINE", m);
+        assertTrue(hp.isDefined("HOST_DEFINE"));
+        hp.saveObject(m);
+        assertEq(2, hp.objectCacheSize());
+        hash<auto> sub_info = hp.subscribeThreadEvents(new Queue());
+        assertTrue(hp.unsubscribeThreadEvents(sub_info.id));
+        hp.setOutput(new Queue());
+        Counter runs();
+        assertTrue(hp.setThreadInit(sub () { runs.inc(); }), "replaces the Program's own code");
+        assertFalse(hp.setThreadEntryHandler(sub () { runs.inc(); }));
+        Queue q();
+        background sub () { q.push(rp.callFunction("f")); }();
+        assertEq(1, q.get(20s));
+        assertEq(2, runs.getCount());
+        hp.setThreadInit();
+        hp.setThreadEntryHandler();
+        # a Program that no registration accepted, lent to the tenant, can be changed by it
+        Program lent = handleProgram();
+        foreach hash<auto> s in (Stores) {
+            # only the creator can set the output queue
+            if (s.func != "store_output") {
+                map assertEq("\"done\"", t.callFunction(s.func, $1), s.func + ": " + $1), s.kinds;
+            }
+        }
+        assertEq(1, lent.objectCacheSize());
+    }
+
+    #! a tenant stores a value in a sandboxed Program before the host registers it: code or an object makes every later
+    #! registration fail, as code attached by name does, naming the change; nothing else does (qore#9790)
+    handleValueBeforeTest() {
+        Program t = tenant(True);
+        foreach hash<auto> s in (Stores) {
+            # only the creator can set the output queue
+            if (s.func == "store_output") {
+                continue;
+            }
+            foreach string kind in (s.kinds) {
+                Program hp = handleProgram();
+                string label = s.func + ": " + kind;
+                assertEq("\"done\"", t.callFunction(s.func, kind), label);
+                assertGovernedAttach(registerEx("before", hp), s.what, t, label);
+            }
+        }
+
+        # in a list and a hash, and in a member of an object, which only the marking walk reads; the first change is
+        # named, every time
+        Program hp = handleProgram();
+        assertEq("\"done\"", t.callFunction("store_thread_init", "closure"));
+        assertEq("\"done\"", t.callFunction("store_global", "object"));
+        assertGovernedAttach(registerEx("before-list", (1, {"p": hp})), "set the thread initialization code of", t);
+        Holder9569 h();
+        h.p = hp;
+        assertGovernedAttach(registerEx("before-member", h), "set the thread initialization code of", t);
+        # removing it does not help, as for code attached by name
+        assertEq("\"done\"", t.callFunction("store_thread_init", "nothing"));
+        assertGovernedAttach(registerEx("before-again", hp), "set the thread initialization code of", t);
+
+        # plain data, and clearing a handler
+        hp = handleProgram();
+        map assertEq("\"done\"", t.callFunction($1, "plain"), $1),
+            ("store_global", "store_control", "store_thread_var", "store_define");
+        map assertEq("\"done\"", t.callFunction($1, "nothing"), $1), ("store_thread_init", "store_on_enter");
+        register("before-plain", hp);
+
+        # the stores of the host
+        hp = handleProgram();
+        hp.setGlobalVarValue("g", string sub () { return "HOST"; });
+        hp.setThreadInit(sub () {});
+        hp.setThreadEntryHandler(sub () {}, sub () {});
+        hp.define("HOST_DEFINE", sub () {});
+        hp.saveObject(new Mutex());
+        hp.setOutput(new Queue());
+        register("before-host", hp);
+
+        # those of the Program's own code
+        hp = handleProgram();
+        assertTrue(hp.callFunction("own_stores"));
+        register("before-own", hp);
+
+        # a store that is refused before the value is looked at is none: a name that no variable can have
+        hp = handleProgram();
+        assertRegex("^error: UNKNOWN-VARIABLE", t.callFunction("store_global_bad_name", "closure"));
+        register("before-refused", hp);
+
+        # the code of a tenant with an isolation domain can use a Program that has none: its store counts as well
+        hp = handleProgram();
+        Program it = tenant(True, "tenant-isolation-9790");
+        assertEq("\"done\"", it.callFunction("store_global", "closure"));
+        assertGovernedAttach(registerEx("before-isolated", hp), "set a global variable of", it);
+    }
+
+    #! the store is made after the registration has checked the Program and before it accepts it as a handle: the
+    #! marking walk refuses it
+    handleValueRaceTest() {
+%ifdef QoreDebug
+        Program t = tenant(True);
+        Program hp = handleProgram();
+        string result = "";
+        # whatever the order of the check, it reads the Program between the two objects
+        int count = 0;
+        call_function("dbg_registration_check_hook", sub (object obj) {
+            if (obj instanceof Holder9569 && ++count == 2) {
+                result = t.callFunction("store_global", "closure");
+            }
+        });
+        *hash<ExceptionInfo> ex;
+        {
+            on_exit call_function("dbg_registration_check_hook", NOTHING);
+            ex = registerEx("race", (new Holder9569(), hp, new Holder9569()));
+        }
+        assertEq("\"done\"", result, "the premise: the store was made in the registration");
+        assertGovernedAttach(ex, "set a global variable of", t);
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
     }
 
     #! stores \a v in the member of \a h and returns the exception of the store, if any

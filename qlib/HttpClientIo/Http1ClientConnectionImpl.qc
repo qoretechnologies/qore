@@ -258,6 +258,8 @@ public class Http1ClientConnection inherits HttpClientConnection {
         checkRequestBody(method, headers, body);
         int sid = poll_op.submitRequest(method, path, headers, body, promise,
             max_concurrent_streams);
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         recordSubmit(sid, headers);
         # Wake the I/O controller so it processes the queued request
         *AsyncSocketIoController ctl;
@@ -277,6 +279,8 @@ public class Http1ClientConnection inherits HttpClientConnection {
         checkRequestBody(method, headers, body);
         int sid = poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
             notifier, max_concurrent_streams);
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         recordSubmit(sid, headers);
         return sid;
     }
@@ -311,6 +315,8 @@ public class Http1ClientConnection inherits HttpClientConnection {
         int sid = poll_op.submitRequestStreaming(method, path, headers, body, channel,
             max_concurrent_streams, streaming, body_streaming, notifier,
             sse_install_eligible);
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         # the caller of a request that asks for an upgrade takes the socket over after a 101 response (qore#7500)
         recordSubmit(sid, headers);
         # Wake the I/O controller so it processes the queued request
@@ -434,6 +440,8 @@ public class Http1ClientConnection inherits HttpClientConnection {
         checkRequestBody(method, headers, body);
         int sid = poll_op.submitRequestSse(method, path, headers, body, queue,
             max_concurrent_streams, notifier);
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         recordSubmit(sid, headers);
         # Wake the I/O controller so it processes the queued request
         *AsyncSocketIoController ctl;

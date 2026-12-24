@@ -24,6 +24,38 @@
 
 #! Contains all public definitions in the FileLocationHandler module
 public namespace FileLocationHandler {
+#! The data of an SFTP upload; records if the client has started to read them
+/** The client opens the remote file, which creates or truncates it, before it reads any data
+*/
+class FileLocationHandlerSftpInputStream inherits Qore::InputStream {
+    private:internal {
+        #! The data
+        Qore::InputStream is;
+
+        #! Whether data were requested
+        bool was_read = False;
+    }
+
+    constructor(Qore::InputStream is) {
+        self.is = is;
+    }
+
+    #! Returns @ref True if data were requested
+    bool wasRead() {
+        return was_read;
+    }
+
+    *binary read(int limit) {
+        was_read = True;
+        return is.read(limit);
+    }
+
+    int peek() {
+        was_read = True;
+        return is.peek();
+    }
+}
+
 #! The class for handling "sftp://"" locations
 /** Does not currently support non-blocking I/O operations
 */
@@ -199,8 +231,8 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
         @return an output stream for writing to the file
 
         @note
-        - OutputStream::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
         - The data written to the OutputStreamWrapper object is written in the background; to ensure that the data has
           been written to the target, call OutputStreamWrapper::waitForIo()
         - This method can throw any exception related to making an SFTP transfer
@@ -209,29 +241,29 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
         string file;
         object sftp = getSftpClient(scheme, location, opts, \file);
 
-        StreamPipe pipe(sync_close: False);
-
-        WaitGroup io_counter();
-        io_counter.add();
-        OutputStreamWrapper rv(pipe.getOutputStream(), io_counter);
-
-        # run the I/O operation in the background
-        background sub () {
-            # on_exit outside try: done() must fire AFTER catch records
-            # the error so waitForIo() observes the error before the
-            # waitgroup drops to zero.
-            on_exit io_counter.done();
-            try {
-                Qore::InputStream is = pipe.getInputStream();
-                sftp.put(is, file);
-            } catch (hash<ExceptionInfo> ex) {
-                # Record the error so OutputStreamWrapper::waitForIo()
-                # can rethrow it to the caller — see FTP handler comment.
-                rv.setIoError(ex);
+        return OutputStreamWrapper::startTransfer(sub (Qore::InputStream is) {
+            FileLocationHandlerSftpInputStream data(is);
+            # the server must not keep the data received until now as a complete file (qore#9760); the file is created
+            # or truncated before the first read, so a file that could not be opened is not removed
+            on_error {
+                if (data.wasRead()) {
+                    FileLocationHandlerSftp::removePartialFile(sftp, file);
+                }
             }
-        }();
+            sftp.put(data, file);
+        });
+    }
 
-        return rv;
+    #! Removes the file of a failed upload, if the connection is still there
+    private static removePartialFile(object sftp, string file) {
+        try {
+            if (sftp.connected()) {
+                sftp.removeFile(file);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of the upload is raised
+            @debug("cannot remove the partial file %y: %s\n", file, ex.err);
+        }
     }
 
     #! Gets supported read options

@@ -3629,6 +3629,15 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information: the module's diagnostics,
         which the logger receives, name the index directory, the files in it and the IDs of the process (see
         @ref providerindexutil_external_info)
+
+        @note the logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also
+        behind one or more @ref Logger::LoggerWrapper "LoggerWrapper" instances) are shared via
+        @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" so that restricted callers
+        (including sandboxes with an isolation domain) can write log lines through it while remaining unable to change
+        levels, appenders, layouts, filters, queues, thread pools or files.  An appender attached after
+        setGlobalLogger() is not shared automatically; share it with @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()" or call setGlobalLogger() again.  An error raised by an appender itself (such
+        as a write or disk-full error) propagates to the caller rather than being silently dropped.
     */
     static setGlobalLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
         # the logger is process-wide and receives the messages of every caller (qore#6747, qore#6948)
@@ -3642,11 +3651,14 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         # the logger is checked and marked for every caller that checkChange() accepted (code that no sandbox
         # governs, also code that only its parse options restrict, such as PO_NO_FILESYSTEM): code that a sandbox
         # governs that the host lends it cannot change it unchecked (qore#6948)
-        if (logger && !SandboxManager::markProcessWideRegistrationOf("set the logger of the process-wide data "
-                "provider index", logger)) {
-            throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
-                "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed Program, "
-                "or cannot be checked";
+        if (logger) {
+            if (!SandboxManager::markProcessWideRegistrationOf("set the logger of the process-wide data "
+                    "provider index", logger)) {
+                throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
+                    "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed Program, "
+                    "or cannot be checked";
+            }
+            LoggerWrapper::shareLoggerGraph(logger);
         }
         ProviderIndexUtil::logger = logger;
     }

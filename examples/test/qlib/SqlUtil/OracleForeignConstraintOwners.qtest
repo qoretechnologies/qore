@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%try-module oracle
+%define NO_ORACLE
+%endtry
+%exec-class OracleForeignConstraintOwnersTest
+
+#! An offline catalog. CHILD belongs to APP, the connection belongs to READER.
+class CatalogDatasource inherits Datasource {
+    public {
+        string owner = "OTHER";
+        bool collision = False;
+        bool hidden = False;
+    }
+
+    constructor() : Datasource({"type": "oracle", "user": "reader", "db": "offline"}) {
+    }
+
+    auto getServerVersion() {
+        return "19.0";
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql =~ /from all_tables /) {
+            return {"tablespace_name": "USERS"};
+        }
+    }
+
+    auto select(string sql, ...) {
+        if (sql !~ /constraint_type = 'R'/) {
+            return {};
+        }
+        if (argv[0] != "APP" || argv[1] != "CHILD") {
+            throw "TEST-ERROR", "unexpected table";
+        }
+        if (sql =~ /select constraint_name, status, deferrable/) {
+            return {"constraint_name": ("FK_PARENT",), "status": ("ENABLED",),
+                "deferrable": ("NOT DEFERRABLE",), "deferred": ("IMMEDIATE",), "delete_rule": ("NO ACTION",)};
+        }
+        if (sql =~ /c\.r_constraint_name = cols2\.constraint_name/ && sql =~ /cols1\.owner = c\.owner/
+                && sql =~ /cols1\.position = cols2\.position/ && sql =~ /order by cols1\.position/) {
+            # PK_PARENT belongs to the referenced owner. APP can also have an unrelated key of that name.
+            string joined = sql =~ /cols2\.owner = c\.r_owner/ ? owner : "APP";
+            if (hidden || (joined != owner && !collision)) {
+                return {};
+            }
+            if (owner == "READER") {
+                return {"constraint_name": ("FK_PARENT",), "source_column": ("Z",),
+                    "target_owner": (joined,), "target_table": ("PARENT",), "target_column": ("Y",)};
+            }
+            return {"constraint_name": ("FK_PARENT", "FK_PARENT"), "source_column": ("Z", "A"),
+                "target_owner": (joined, joined), "target_table": joined == owner
+                    ? ("PARENT", "PARENT") : ("DECOY", "DECOY"), "target_column": ("Y", "B")};
+        }
+        throw "TEST-ERROR", "unexpected catalog query";
+    }
+}
+
+class CatalogTable inherits OracleTable {
+    constructor(CatalogDatasource ds, string table, bool native)
+            : OracleTable(ds, table, {"native_case": native}) {
+    }
+
+    private Columns describeImpl() {
+        Columns c();
+        foreach string col in (("Z", "A", "Y", "B")) {
+            string key = native_case ? col : col.lwr();
+            c.add(key, new OracleColumn(key, "number", "integer", 0, True));
+        }
+        return c;
+    }
+}
+
+class OracleForeignConstraintOwnersTest inherits QUnit::Test {
+    constructor() : Test("OracleForeignConstraintOwnersTest", "1.0", \ARGV) {
+        addTestCase("foreign key to another owner", sub () { checkOwner("OTHER", False, False, "other.parent"); });
+        addTestCase("same key name in both schemas", sub () { checkOwner("OTHER", True, True, "OTHER.PARENT"); });
+        addTestCase("target belongs to the connection", sub () { checkOwner("READER", False, False, "parent"); });
+        addTestCase("target belongs to the source schema", sub () { checkOwner("APP", False, False, "app.parent"); });
+        addTestCase("unreadable referenced key", \hiddenKey());
+        set_return_value(main());
+    }
+
+    hiddenKey() {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        CatalogDatasource ds();
+        ds.hidden = True;
+        CatalogTable child(ds, "app.child", False);
+        assertThrows("FOREIGN-CONSTRAINT-ERROR", sub () { child.getForeignConstraints(); });
+    }
+
+    checkOwner(string owner, bool collision, bool native, string expected) {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        CatalogDatasource ds();
+        ds.owner = owner;
+        ds.collision = collision;
+        CatalogTable child(ds, "app.child", native);
+        Tables cache();
+        foreach string table in (collision ? (expected, "APP.DECOY") : (expected,)) {
+            CatalogTable parent(ds, table, native);
+            parent.setupTable({"columns": {native ? "Y" : "y": {"qore_type": "integer"},
+                native ? "B" : "b": {"qore_type": "integer"}}});
+            cache.add(table, parent);
+        }
+        ForeignConstraints fks = child.getForeignConstraints({"table_cache": cache});
+        AbstractForeignConstraint fk = fks{native ? "FK_PARENT" : "fk_parent"};
+        assertEq(expected, fk.target.table);
+        if (owner == "READER") {
+            assertEq(("z",), fk.keys());
+            assertEq(("y",), fk.target.columns.keys());
+            return;
+        }
+        assertEq(native ? ("Z", "A") : ("z", "a"), fk.keys());
+        assertEq(native ? ("Y", "B") : ("y", "b"), fk.target.columns.keys());
+
+        if (!native && owner == "OTHER") {
+            CatalogTable template(ds, "app.child", False);
+            hash<auto> col = {"qore_type": "integer"};
+            template.setupTable({"columns": {"z": col, "a": col, "y": col, "b": col},
+                "foreign_constraints": {"fk_parent": {"columns": ("z", "a"), "table": expected,
+                    "target_columns": ("y", "b")}}}, {"table_cache": cache});
+            assertEq((), child.getAlignSql(template));
+            assertEq((), child.getAlignSql(template));
+        }
+    }
+}

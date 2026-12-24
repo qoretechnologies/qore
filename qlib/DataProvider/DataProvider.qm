@@ -37,7 +37,7 @@
 %requires(reexport) Util >= 3.9
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
-%requires(reexport) Logger >= 1.7
+%requires(reexport) Logger >= 1.8
 %requires(reexport) ProviderIndexUtil
 %requires i18n
 
@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.34";
+    version = "3.35";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2323,6 +2323,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_35 DataProvider v3.35
+    - fixed a deadlock when a module starts an application in one thread while another thread initializes it in the
+      catalog: the registration of an action does not wait for the other thread when its application is registered
+    - @ref DataProvider::DataProvider::setGlobalLogger() "DataProvider::setGlobalLogger()" shares the logger and its
+      reachable parent loggers, appenders, layouts, filters, queues and thread pools
+      (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()") so that restricted callers
+      (including sandboxes with an isolation domain) can write log lines through it while remaining unable to change
+      levels, appenders, layouts, filters, queues, thread pools or files
 
     @section dataprovider_v3_34 DataProvider v3.34
     - @ref DataProvider::DpqlActionSession::setLogger() "DpqlActionSession::setLogger()" accepts the logger that trusted

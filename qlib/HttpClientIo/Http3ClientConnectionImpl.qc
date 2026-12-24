@@ -625,6 +625,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
             rethrow;
         }
 
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -674,6 +676,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
             rethrow;
         }
 
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -722,6 +726,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
             rethrow;
         }
 
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }

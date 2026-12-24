@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  WebSocketSetupClose.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    A WebSocket over HTTP/2 or HTTP/3 that the server closes while it is being set up waits for the client's close
+    frame, as at any other time.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketSetupCloseTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 60s;
+
+#! Is closed as soon as it can send directly, before the handler has completed the setup of the stream
+class StopConnection inherits WebSocketConnection {
+    private {
+        StopHandler stop_handler;
+    }
+
+    constructor(StopHandler handler) : WebSocketConnection(handler) {
+        stop_handler = handler;
+    }
+
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
+        stop();
+    }
+
+    connectionClosed() {
+        stop_handler.closed.push(True);
+    }
+}
+
+class StopHandler inherits WebSocketHandler {
+    public {
+        #! gets an entry for each connection that has ended
+        Queue closed();
+    }
+
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new StopConnection(self);
+    }
+}
+
+class WebSocketSetupCloseTest inherits QUnit::Test {
+    constructor() : Test("WebSocketSetupCloseTest", "1.0") {
+        foreach string p in ("h2", "h3") {
+            addTestCase(p + ": closed by the server while it is set up", \closeTest(), (p, HangGuard));
+            addTestCase(p + ": closed by the server while it is set up, no close timeout", \closeTest(),
+                (p, 0s));
+        }
+        set_return_value(main());
+    }
+
+    #! Without a close timeout, the server does not wait for the client's close frame
+    closeTest(string protocol, date close_timeout) {
+        Logger logger("ws-setup-close", LoggerLevel::getLevelFatal());
+        # with one thread for the handlers, a request is handled once the work before it has been completed
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "max_handler_threads": 1});
+        on_exit server.stop();
+        StopHandler handler({"logger": logger, "close_timeout": close_timeout});
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d/", port);
+        HttpClientIo::HttpClientStreamHandle s = mgr.acquireStream(url);
+        s.startStreaming("CONNECT", "/", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        assertEq(200, s.readData(HangGuard).status_code);
+        auto d = s.readData(HangGuard);
+        binary b = d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
+        assertEq(WSOP_Close, ws_parse_frame(b).op, "the server's close frame");
+        # the setup has been completed when the first request is answered, and the end of the connection, if it ended in
+        # the setup, when the second one is; the handler refuses them, as they open no WebSocket
+        map assertGt(399, mgr.request(url, "GET", "/").status_code), xrange(2);
+        assertEq(close_timeout ? 0 : 1, handler.closed.size(), "connections that ended without the client's answer");
+        if (close_timeout) {
+            s.sendData(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
+        }
+        assertTrue(handler.closed.get(HangGuard), "the connection ends");
+    }
+}

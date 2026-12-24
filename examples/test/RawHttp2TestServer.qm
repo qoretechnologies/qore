@@ -109,6 +109,11 @@ public class RawHttp2Listener {
         return conn;
     }
 
+    #! Returns True if a connection of this process waits to be accepted; the connection is closed then
+    bool hasPendingConnection() {
+        return TestConnectionCount::hasOwnPending(sock);
+    }
+
     #! Closes the listening socket
     close() {
         sock.close();

@@ -41,6 +41,7 @@
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QC_TimeZone.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_AbstractThreadResource.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QC_TimeZone.h"
@@ -508,8 +509,16 @@ save_thread_data(h);
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
     are freed
+
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+        process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
 */
 nothing save_thread_data(hash<auto> data) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
+    // called through a Program that a registration accepted as a handle (qore#9790)
+    if (qore_program_check_governed_store(nullptr, getProgram(), args, "save thread-local data of", xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreHashNode> thread_data(get_thread_data_ref(true), xsink);
     if (!*thread_data) {
         return QoreValue();
@@ -549,11 +558,20 @@ save_thread_data("key1", value);
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
     are freed
+
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+        process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
 */
 nothing save_thread_data(string key, auto value) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     // the key in the default encoding; a key with a NUL character raises HASH-KEY-ERROR
     QoreHashKeyHelper tmp(*key, xsink);
     if (*xsink) {
+        return QoreValue();
+    }
+    // called through a Program that a registration accepted as a handle (qore#9790)
+    if (value.hasNode()
+            && qore_program_check_governed_store(nullptr, getProgram(), args, "save thread-local data of", xsink)) {
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> data(get_thread_data_ref(true), xsink);
@@ -1125,9 +1143,20 @@ set_thread_init(sub () { var = 123; });
 
     @since %Qore 0.8.13 added the ability to remove the thread initialization code by passing @ref nothing to this
     function
+
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+        process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
 */
 bool set_thread_init(*code callback) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
-    return qore_program_private::setThreadInit(*getProgram(), callback, xsink);
+    QoreProgram* pgm = getProgram();
+    // called through a Program that a registration accepted as a handle: checked as Program::setThreadInit()
+    // (qore#9790)
+    if (callback && qore_program_check_governed_store(nullptr, pgm, args, "set the thread initialization code of",
+            xsink)) {
+        return QoreValue();
+    }
+    return qore_program_private::setThreadInit(*pgm, callback, xsink);
 }
 
 //! Sets the default time zone for the current thread

@@ -423,6 +423,10 @@ int Http2ClientConnection::getActiveStreamCount() const {
     return poll_op_priv->getActiveStreamCount();
 }
 
+bool Http2ClientConnection::isOperationClosed() const {
+    return poll_op_priv && poll_op_priv->isClosed();
+}
+
 QoreHashNode* Http2ClientConnection::submitRequest(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         ExceptionSink* xsink, HttpClientEventSink* event_sink) {
@@ -645,6 +649,7 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
     // Store stream_id for subsequent pushSendData/setTrailers calls
     streaming_send_stream_id = stream_id;
     setup_guard.markSubmitted();
+    HttpStreamedSubmitGuard submit_guard(this, stream_id);
 
     // Wake the I/O controller
     wakeController();
@@ -665,6 +670,7 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
             return nullptr;
         }
     }
+    submit_guard.dismiss();
     setup_guard.keepOpen();
     return result.release();
 }
@@ -800,11 +806,23 @@ bool Http2ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
         // way out, so there is nothing left to abandon here.
         return false;
     }
+    // no more data of the request is sent, also if its body has not ended (qore#9734)
+    {
+        int64_t sid = stream_id;
+        streaming_send_stream_id.compare_exchange_strong(sid, -1);
+    }
     // Settle the request's completion action first.  A stream that already
     // completed reports false and is left alone — the connection stays in
     // the pool untouched.
-    if (!poll_op_priv->cancelStream(stream_id, xsink)) {
-        return false;
+    // Errors raised by code that the settled action runs are no errors of
+    // the reset: the caller closes the connection for those (qore#9723).
+    {
+        ExceptionSink action_xsink;
+        bool cancelled = poll_op_priv->cancelStream(stream_id, &action_xsink);
+        action_xsink.clear();
+        if (!cancelled) {
+            return false;
+        }
     }
     // Then reset the stream on the wire.  HTTP/2 multiplexes, so only this
     // stream ends: concurrent streams on the same connection are unaffected
@@ -812,6 +830,13 @@ bool Http2ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
     // keeps sending a response body nobody reads, consuming the connection's
     // flow-control window.  The enqueue is safe from any thread.
     if (sock_priv) {
+#ifdef DEBUG
+        // tests simulate a stream that cannot be reset, as when there is no memory for it (qore#9723)
+        if (qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamCancelError)) {
+            xsink->raiseException("HTTP2-ERROR", "injected error of the reset of stream " QLLD, (int64)stream_id);
+            return true;
+        }
+#endif
         sock_priv->cancelHttp2Stream(static_cast<int32_t>(stream_id), xsink);
     }
     return true;

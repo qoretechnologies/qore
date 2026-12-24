@@ -560,8 +560,8 @@ public class AbstractFileLocationHandler {
         date (\c 5s) (see @ref filelocationhandler_option_defaults); a required write option is missing
 
         @note
-        - OutputStreamWrapper::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
         - The data written to the OutputStreamWrapper object may be written in the background; to ensure that the data
           has been written to the target, call OutputStreamWrapper::waitForIo()
     */
@@ -1449,8 +1449,8 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
         @return an output stream for writing to the file
 
         @note
-        - OutputStreamWrapper::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
         - The data written to the OutputStreamWrapper object may be written in the background; to ensure that the data
           has been written to the target, call OutputStreamWrapper::waitForIo()
     */
@@ -1901,9 +1901,10 @@ hash<FileResourceResult> res = op.getOutput();
     /** @param location the location of the file data
 
         @return an output stream for writing to the file
-getHandlerNames
-        - OutputStreamWrapper::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
+
+        @note
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
         - The data written to the OutputStreamWrapper object may be written in the background; to ensure that the data has
           been written to the target, call OutputStreamWrapper::waitForIo()
 

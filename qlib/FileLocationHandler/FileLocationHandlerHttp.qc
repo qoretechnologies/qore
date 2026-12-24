@@ -605,8 +605,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         @return an output stream for writing to the file
 
         @note
-        - OutputStream::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
         - The data written to the OutputStreamWrapper object is written in the background; to ensure that the data has
           been written to the target, call OutputStreamWrapper::waitForIo(), which also raises any error, including
           \c HTTP-CLIENT-RECEIVE-ERROR for an error response unless the \c error_passthru option is set
@@ -630,25 +630,23 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             HttpIoSupport::rethrowError(ex);
         }
 
-        StreamPipe pipe(sync_close: False);
-
-        WaitGroup io_counter();
-        io_counter.add();
-        OutputStreamWrapper rv(pipe.getOutputStream(), io_counter);
+        # the thread that ends the request may fail to start
+        on_error {
+            stream.cancel();
+            if (own_mgr) {
+                mgr.closeAll();
+            }
+        }
 
         # run the I/O operation in the background
-        background sub () {
-            # on_exit outside try: done() must fire AFTER catch records
-            # the error so waitForIo() observes the error before the
-            # waitgroup drops to zero.
-            on_exit io_counter.done();
+        return OutputStreamWrapper::startTransfer(sub (Qore::InputStream is) {
             on_exit {
                 if (own_mgr) {
                     mgr.closeAll();
                 }
             }
             try {
-                Qore::InputStream is = pipe.getInputStream();
+                # an exception is raised instead of the end of the data if the output stream is cancelled (qore#9760)
                 while (*binary chunk = is.read(HttpIoSupport::StreamChunkSize)) {
                     stream.sendData(chunk);
                 }
@@ -666,21 +664,14 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                     HttpIoSupport::checkResponse(resp + {"body": body});
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # the server must not get the data sent until now as a complete request
                 try {
                     stream.cancel();
                 } catch () {
                 }
-                # Record the error so OutputStreamWrapper::waitForIo()
-                # can rethrow it to the caller — see FTP handler comment.
-                try {
-                    HttpIoSupport::rethrowError(ex);
-                } catch (hash<ExceptionInfo> ex1) {
-                    rv.setIoError(ex1);
-                }
+                HttpIoSupport::rethrowError(ex);
             }
-        }();
-
-        return rv;
+        });
     }
 
     #! Gets supported read options

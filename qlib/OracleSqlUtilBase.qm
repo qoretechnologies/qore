@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -412,6 +412,17 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle112 OracleSqlUtilBase v1.12
+    - foreign constraints referencing another schema now report the referenced table and columns even when
+      a key in the source schema has the same name. If the referenced key is missing from the catalog views,
+      reading the constraint raises \c FOREIGN-CONSTRAINT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9930">issue 9930</a>)
+
+    - indexes and triggers owned by another schema are found on the correct table. Each expression of an index
+      is read at its own column position. Two owners' indexes or triggers with the same name on one table
+      cannot be distinguished by name and raise \c TABLE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9953">issue 9953</a>)
 
     @section oracle111 OracleSqlUtilBase v1.11
     - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
@@ -6003,12 +6014,25 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         hash rv;
 
         # get index description
-        *hash qh = ds.select("select i.index_name, i.index_type, i.uniqueness, i.tablespace_name, c.constraint_name,
-    pi.locality
-from " + systemView("dba_indexes") + (dblink ? "@" + dblink : "") + " i left join " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") + " c on (i.index_name = c.index_name and i.owner = c.owner and i.table_name = c.table_name)
-left join " + systemView("dba_part_indexes") + (dblink ? "@" + dblink : "") + " pi on (i.index_name = pi.index_name and i.owner = pi.owner and i.table_name = pi.table_name)
-where i.owner = %v and i.table_name = %v", schema.upr(), name.upr());
+        string suffix = dblink ? "@" + dblink : "";
+        *hash qh = ds.select("select i.owner index_owner, i.index_name, i.index_type, i.uniqueness, "
+            "i.tablespace_name, c.constraint_name, pi.locality from " + systemView("dba_indexes") + suffix
+            + " i left join " + systemView("dba_constraints") + suffix
+            + " c on (i.index_name = c.index_name and i.owner = c.index_owner and i.table_owner = c.owner "
+            "and i.table_name = c.table_name) left join " + systemView("dba_part_indexes") + suffix
+            + " pi on (i.index_name = pi.index_name and i.owner = pi.owner and i.table_name = pi.table_name) "
+            "where i.table_owner = %v and i.table_name = %v", schema.upr(), name.upr());
         if (qh.index_name) {
+            # Indexes and their columns are keyed by unqualified name. Never combine two owners' indexes.
+            hash<string, string> owners;
+            foreach hash<auto> row in (qh.contextIterator()) {
+                string key = native_case ? row.index_name : row.index_name.lwr();
+                if (owners.hasKey(key) && owners{key} != row.index_owner) {
+                    throw "TABLE-ERROR", sprintf("indexes of different owners on table %s have the same name %s",
+                        getSchemaMessageName(schema, name), key);
+                }
+                owners{key} = row.index_owner;
+            }
             hash<auto> ih;
             softlist<string> partition_columns = getPartitionKeyColumns();
 
@@ -6034,10 +6058,17 @@ group by p.index_name", schema.upr(), name.upr());
             }
 
             # get column info for all indexes in 1 query
-            *hash<auto> iqh = ds.select("select c.index_name, c.column_name, e.column_expression from " + systemView("dba_ind_columns") + (dblink ? "@" + dblink : "") + " c left join " + systemView("dba_ind_expressions") + (dblink ? "@" + dblink : "") + " e on (c.table_owner = e.index_owner and c.index_name = e.index_name and c.table_name = e.table_name) where c.table_owner = %v and c.table_name = %v order by c.index_name, c.column_position", schema.upr(), name.upr());
+            *hash<auto> iqh = ds.select("select c.index_owner, c.index_name, c.column_name, e.column_expression from "
+                + systemView("dba_ind_columns") + suffix + " c left join " + systemView("dba_ind_expressions") + suffix
+                + " e on (c.index_owner = e.index_owner and c.index_name = e.index_name "
+                "and c.column_position = e.column_position) where c.table_owner = %v and c.table_name = %v "
+                "order by c.index_name, c.column_position", schema.upr(), name.upr());
             foreach hash<auto> row in (iqh.contextIterator()) {
                 if (!native_case)
                     map row.$1 = row.$1.lwr(), ("index_name", "column_name", "column_expression"), row.$1;
+                if (owners{row.index_name} != row.index_owner) {
+                    continue;
+                }
                 # process function indexes
                 if (row.column_expression) {
                     row.column_expression =~ s/"//g;
@@ -6131,7 +6162,15 @@ group by p.index_name", schema.upr(), name.upr());
                     "on_delete": OracleForeignConstraint::actionFromCatalog(row.delete_rule),
                     );
             }
-            qh = ds.select("select c.constraint_name, status, cols1.column_name source_column, cols1.position, cols2.owner target_owner, cols2.table_name target_table, cols2.column_name target_column from " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") + " c, " + systemView("dba_cons_columns") + (dblink ? "@" + dblink : "") + " cols1, " + systemView("dba_cons_columns") + (dblink ? "@" + dblink : "") + " cols2 where c.owner = %v and c.table_name = %v and c.constraint_name = cols1.constraint_name and constraint_type = 'R' and c.r_constraint_name = cols2.constraint_name and cols1.position = cols2.position and cols1.owner = c.owner and cols2.owner = c.owner order by cols1.position", schema.upr(), name.upr());
+            string suffix = dblink ? "@" + dblink : "";
+            string cols = systemView("dba_cons_columns") + suffix;
+            qh = ds.select("select c.constraint_name, cols1.column_name source_column, cols2.owner target_owner, "
+                "cols2.table_name target_table, cols2.column_name target_column from "
+                + systemView("dba_constraints") + suffix + " c join " + cols
+                + " cols1 on cols1.owner = c.owner and c.constraint_name = cols1.constraint_name join " + cols
+                + " cols2 on cols2.owner = c.r_owner and c.r_constraint_name = cols2.constraint_name "
+                "and cols1.position = cols2.position where c.owner = %v and c.table_name = %v "
+                "and c.constraint_type = 'R' order by cols1.position", schema.upr(), name.upr());
             # a target table in another schema than the connection's is given with its schema, as SQL names it
             string user = ds.getUserName().upr();
             foreach hash<auto> row in (qh.contextIterator()) {
@@ -6146,14 +6185,17 @@ group by p.index_name", schema.upr(), name.upr());
                         + row.target_table;
                 }
                 reference<hash> c = \rv.(row.constraint_name);
-                #if (!columns.hasKey(row.source_column))# && c.target.columns.(row.target_column)) {
-                #    printf("ERROR: %y.%y ->  %y.%y (%y): %y\n", name, row.source_column, row.target_table, row.target_column, row.constraint_name, columns.keys());
                 c.columns.(row.source_column) = columns{row.source_column};
                 c.target.table = row.target_table;
                 c.target.columns.(row.target_column) = True;
             }
 
             foreach hash<auto> c in (rv.pairIterator()) {
+                # The foreign key can be visible even when the referenced key is not.
+                if (!exists c.value.target.table) {
+                    throw "FOREIGN-CONSTRAINT-ERROR", sprintf("cannot read the referenced key of foreign constraint "
+                        "%s on table %s from the Oracle catalog", c.key, getSchemaMessageName(schema, name));
+                }
                 # get a description of the target table's columns
                 Columns targ_columns = getReferencedTableColumnsUnlocked(c.value.target.table, opts.table_cache);
                 ForeignConstraintTarget fct(c.value.target.table, targ_columns.subset(c.value.target.columns.keys()));
@@ -6231,11 +6273,15 @@ group by p.index_name", schema.upr(), name.upr());
         hash<string, OracleTrigger> rv;
 
         # get trigger description
-        *hash<auto> qh = ds.select("select * from " + systemView("dba_triggers") + (dblink ? "@" + dblink : "") + " where owner = %v and table_name = %v", schema.upr(), name.upr());
+        *hash<auto> qh = ds.select("select * from " + systemView("dba_triggers") + (dblink ? "@" + dblink : "")
+            + " where table_owner = %v and table_name = %v", schema.upr(), name.upr());
         foreach hash<auto> row in (qh.contextIterator()) {
             if (!native_case)
-                map row.$1 = row.$1.lwr(), ("trigger_name", "trigger_type", "triggering_event", "referencing_names");
-            #printf("%y: %s\n", row.trigger_name, row.description);
+                row.trigger_name = row.trigger_name.lwr();
+            if (rv.hasKey(row.trigger_name)) {
+                throw "TABLE-ERROR", sprintf("multiple triggers on table %s have the same name %s",
+                    getSchemaMessageName(schema, name), row.trigger_name);
+            }
 
             # replace newlines with spaces
             row.description =~ s/\n/ /g;

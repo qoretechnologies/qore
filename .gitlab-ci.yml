@@ -337,12 +337,16 @@ build-alpine-arm64:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - arm64
   variables:
+    # Reserve six CPUs for the Release build and use up to eight when the node has spare capacity.
+    KUBERNETES_CPU_REQUEST: "6"
+    KUBERNETES_CPU_LIMIT: "8"
     # the AOT2 libqore single compilation unit alone is a ~15 GiB process (measured: the whole make -j6 peaks at 16.5 GiB,
     # the other compiles add ~1.4 GiB, so fewer jobs would not lower it): at the runner's default 16Gi limit the arm64
     # build jobs were OOM-killed (pipeline 71092); amd64 is unchanged.  The runner allows a request up to 16Gi and a
     # limit up to 24Gi (memory_*_overwrite_max_allowed).
     KUBERNETES_MEMORY_REQUEST: "16Gi"
     KUBERNETES_MEMORY_LIMIT: "24Gi"
+    MAKE_JOBS: "8"
     # the aarch64 stack check (qore#8725): a gcc Release build, whose frames of the per-call path of interpreted code
     # build.sh checks against tools/stack-usage-budgets-aarch64-alpine-linux-musl.txt (as build-perf checks the x86_64
     # budgets), failing the job when one is over its budget or the build differs from the one the budgets are
@@ -475,7 +479,7 @@ check-third-party-sources:
 early-checks:
   extends: .not-nightly
   stage: early-checks
-  # the checks need 16 minutes on a fast runner and more than 20 on a loaded one
+  # Allow for artifact downloads and cleanup outside the shared deadline for the suites.
   timeout: 35 minutes
   needs: [resolve-qore-test-base-images, build-perf, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
@@ -489,10 +493,10 @@ early-checks:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_EARLY_CHECKS_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: ""
-    # Concurrent whole-tree scans can exceed ten minutes on a busy worker.
     KUBERNETES_CPU_REQUEST: "4"
     KUBERNETES_CPU_LIMIT: "8"
     QORE_CI_MAX_TEST_JOBS: "8"
+    # Concurrent whole-tree scans can exceed ten minutes on a busy worker.
     TEST_TIMEOUT: "900"
   before_script: []
   script:

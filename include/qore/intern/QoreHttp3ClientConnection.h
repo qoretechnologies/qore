@@ -117,6 +117,9 @@ public:
         return max_concurrent_streams_;
     }
 
+    //! Returns true if the poll operation is closed, which it is before the connection is marked as closed (qore#9677)
+    DLLLOCAL bool isOperationClosed() const;
+
     DLLEXPORT int getActiveStreamCount() const override;
 
     //! Pushes the maximum size of a response body received into memory down to the socket of the QUIC session
@@ -244,7 +247,10 @@ private:
     int64_t handshake_timeout_ns_ = 0;
 
     //! Stream ID for the active streaming send request (-1 = none)
-    int64_t streaming_send_stream_id = -1;
+    /** Set and used by the thread that has the streaming-send slot; cancelRequest(), which any thread can call, clears it
+        if it is the ID of the cancelled request, and leaves that of a request submitted since (qore#9734)
+    */
+    std::atomic<int64_t> streaming_send_stream_id{-1};
 
     //! Wake the async I/O controller so pending QUIC writes are driven on the I/O thread.
     DLLLOCAL void wakeController() const;

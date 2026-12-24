@@ -149,4 +149,17 @@ public class FixtureDelegator {
         return call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", obj);
     }
 }
+
+#! Library code that sandboxed code calls with an object that need not be its own
+public class FixtureCaller {
+    #! Makes an object for the code that calls
+    static object make() {
+        return new LoggerWrapper();
+    }
+
+    #! Gives the object a logger with setLoggerOf(), as clients give theirs to their connection manager
+    static nothing give(object obj, *LoggerInterface logger) {
+        LoggerWrapper::setLoggerOf(obj, logger);
+    }
+}
 }

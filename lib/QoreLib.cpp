@@ -556,6 +556,12 @@ const qore_option_s qore_option_list_l[] = {
      QO_OPTION,
      true
    },
+   // HTTPClient::setPersistent() binds the client to its connection since Qore 3.0 (qore#9677)
+   { QORE_OPT_HTTPCLIENT_PERSISTENT_CONNECTION,
+     "HAVE_HTTPCLIENT_PERSISTENT_CONNECTION",
+     QO_OPTION,
+     true
+   },
    // Per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource (qore#9337)
    { QORE_OPT_DATASOURCE_TRANSACTION_ID,
      "HAVE_DATASOURCE_TRANSACTION_ID",

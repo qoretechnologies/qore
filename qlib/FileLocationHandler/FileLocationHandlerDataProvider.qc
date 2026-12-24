@@ -148,31 +148,16 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
         error raised by the write
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
-        StreamPipe pipe(sync_close: False);
-
-        WaitGroup io_counter();
-        io_counter.add();
-        OutputStreamWrapper rv(pipe.getOutputStream(), io_counter);
-
         # the location is read in the background thread as the caller reads it: a floor of the URL parse mode does not
         # pass to a new thread
         UrlParseMode url_mode = get_url_parse_mode();
-        background sub () {
-            # NOTE: done() must fire after the catch block records the error, so that waitForIo() observes the
-            # error before the wait group drops to zero
-            on_exit io_counter.done();
-            try {
-                StreamReader reader(pipe.getInputStream());
-                *binary content = reader.readBinary();
-                call_with_url_parse_mode_floor(url_mode, sub () {
-                    write(location, content ?? binary(), opts);
-                });
-            } catch (hash<ExceptionInfo> ex) {
-                rv.setIoError(ex);
-            }
-        }();
-
-        return rv;
+        return OutputStreamWrapper::startTransfer(sub (Qore::InputStream is) {
+            # nothing is sent if the output stream is cancelled: the read raises an exception then (qore#9760)
+            *binary content = (new StreamReader(is)).readBinary();
+            call_with_url_parse_mode_floor(url_mode, sub () {
+                write(location, content ?? binary(), opts);
+            });
+        });
     }
 
     #! Gets supported read options

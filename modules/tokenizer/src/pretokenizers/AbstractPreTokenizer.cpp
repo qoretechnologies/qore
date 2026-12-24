@@ -25,7 +25,7 @@ namespace QoreTokenizer {
 
 
 std::unique_ptr<AbstractPreTokenizer> AbstractPreTokenizer::fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink, const std::string& path, unsigned depth) {
+        ExceptionSink* xsink, const std::string& path, SequenceScope* parent) {
     if (!config) {
         xsink->raiseException("PRETOKENIZER-CONFIG-ERROR", "pre_tokenizer config is null");
         return nullptr;
@@ -70,7 +70,7 @@ std::unique_ptr<AbstractPreTokenizer> AbstractPreTokenizer::fromConfig(const Qor
     }
 
     if (type == "Sequence") {
-        return std::make_unique<SequencePreTokenizer>(config, xsink, path, depth);
+        return std::make_unique<SequencePreTokenizer>(config, xsink, path, parent);
     }
 
     if (type == "Punctuation") {

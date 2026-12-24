@@ -197,6 +197,8 @@ class CaptureLogger inherits Qore::Logger::Logger {
     }
 
     logArgs(LoggerLevel level, string fmt, *softlist<auto> args) {
-        push messages, vsprintf(fmt, args);
+        SandboxManager::updateSharedObject(self, sub () {
+            push messages, vsprintf(fmt, args);
+        });
     }
 }

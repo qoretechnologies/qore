@@ -503,18 +503,24 @@ public class HttpServerUtilTest inherits QUnit::Test {
         # not end it
         assertEq("/cb?c%6Fde=<masked>&page=2", mask_sensitive_url_query_values("/cb?c%6Fde=x%26y&page=2"));
         # an empty value is kept, as is a parameter without a value
-        assertEq("/cb?code=&state&page=2", mask_sensitive_url_query_values("/cb?code=&state&page=2"));
+        assertEq("/cb?code=&page&sort=2", mask_sensitive_url_query_values("/cb?code=&page&sort=2"));
+        # the text after a sensitive name without a value can be its value (qore#9628)
+        assertEq("/cb?code=&state&<masked>", mask_sensitive_url_query_values("/cb?code=&state&page=2"));
         # the parameters of a fragment are processed as those of the query
         assertEq("/cb?page=2#code=<masked>&x=1", mask_sensitive_url_query_values("/cb?page=2#code=c&x=1"));
         assertEq("/cb#state=<masked>", mask_sensitive_url_query_values("/cb#state=s"));
         # ";" separates parameters too
         assertEq("/cb?a=1;sig=<masked>;b=2", mask_sensitive_url_query_values("/cb?a=1;sig=s;b=2"));
-        # a target without a query is not changed
-        assertEq("/code=c/state", mask_sensitive_url_query_values("/code=c/state"));
+        # a target without a query is not changed, unless its path has a sensitive parameter (qore#9628)
+        assertEq("/code/state", mask_sensitive_url_query_values("/code/state"));
+        assertEq("/<masked>", mask_sensitive_url_query_values("/code=c/state"));
         # masking is idempotent
         assertEq("/cb?code=<masked>", mask_sensitive_url_query_values(mask_sensitive_url_query_values("/cb?code=c")));
-        # a decoded name that is not valid text does not raise an exception
-        assertEq("/cb?%e9code=x&token%e9=<masked>", mask_sensitive_url_query_values("/cb?%e9code=x&token%e9=y"));
+        # a decoded name that is not valid text does not raise an exception; it can hold a parameter with a value itself,
+        # so it is masked with its value and what follows (qore#9628)
+        assertEq("/cb?a=1&<masked>=<masked>&<masked>",
+            mask_sensitive_url_query_values("/cb?a=1&%e9code=x&token%e9=y"));
+        assertEq("/cb?<masked>=<masked>", mask_sensitive_url_query_values("/cb?%e9%26pwd%3DZQX=1"));
 
         # a name that decodes to a NUL character does not raise an exception
         assertEq("/cb?a%00b=1&t%00oken=1&token%00=<masked>",

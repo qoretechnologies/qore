@@ -12,6 +12,7 @@
 %requires QUnit
 %requires DataProvider
 %requires GraphQLDataProvider
+%requires JsonFileDataProvider
 
 %exec-class GraphQLDataProviderTest
 
@@ -668,8 +669,15 @@ class GraphQLDataProviderTest inherits QUnit::Test {
         addTestCase("bridge child-provider mutations", \childMutationTest());
         addTestCase("bridge date-typed filters", \dateFilterTest());
         addTestCase("bridge bulk update and delete", \bulkUpdateDeleteTest());
+        addTestCase("a provider without a record type", \noRecordTypeTest());
 
         set_return_value(main());
+    }
+
+    #! the bridge never calls finishCreate(), which a writer such as jsonwrite needs to write its records: it is refused
+    noRecordTypeTest() {
+        assertThrows("GRAPHQL-SCHEMA-ERROR", "does not expose a record type",
+            \DataProviderGraphQLSchema::createExecutor(), new JsonFileWriteDataProvider({"path": "/nodir/x.json"}));
     }
 
     bulkUpdateDeleteTest() {

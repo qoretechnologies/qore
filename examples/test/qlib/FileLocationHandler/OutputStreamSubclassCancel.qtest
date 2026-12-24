@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+
+%exec-class OutputStreamSubclassCancelTest
+
+#! The code of a Program that declares stream classes of its own
+const SubclassCode = "
+%requires FileLocationHandler
+
+class OwnStream inherits OutputStreamWrapper {
+    public {
+        list<string> calls = ();
+        # called when the data are completed
+        *code<nothing()> on_complete;
+    }
+
+    constructor(Qore::OutputStream stream) : OutputStreamWrapper(stream, new WaitGroup()) {
+    }
+
+    private completeImpl() {
+        calls += 'complete';
+        if (on_complete) {
+            on_complete();
+        }
+        OutputStreamWrapper::completeImpl();
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        calls += 'cancel ' + ex.err;
+        OutputStreamWrapper::cancelImpl(ex);
+    }
+}
+
+# writes a part of the data and gives the write up; the result has the error of cancel(), if any
+hash<auto> sub cancel_stream(Qore::OutputStream stream, bool report) {
+    OwnStream os(stream);
+    os.write(<0102>);
+    hash<auto> rv;
+    try {
+        if (report) {
+            os.reportError({'err': 'SOURCE-ERROR', 'desc': 'test'});
+        } else {
+            os.cancel();
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        rv.err = ex.err;
+    }
+    # does not complete the data any more
+    try {
+        os.close();
+        rv.close = 'closed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.close = ex.err;
+    }
+    rv.calls = os.calls;
+    return rv;
+}
+
+# the stream is cancelled while its data are completed, which fails
+hash<auto> sub cancel_in_close(Qore::OutputStream stream) {
+    OwnStream os(stream);
+    os.write(<0102>);
+    hash<auto> rv;
+    os.on_complete = sub () {
+        try {
+            os.cancel();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.err = ex.err;
+        }
+        throw 'COMPLETE-ERROR', 'test';
+    };
+    try {
+        os.close();
+        rv.close = 'closed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.close = ex.err;
+    }
+    rv.calls = os.calls;
+    delete os.on_complete;
+    return rv;
+}
+";
+
+#! A stream of a class that restricted code derives is cancelled as one of the class of the module
+class OutputStreamSubclassCancelTest inherits QUnit::Test {
+    constructor() : Test("OutputStreamSubclassCancelTest", "1.0") {
+        addTestCase("cancel() gives the write up", \cancelled(), (False, "STREAM-CANCELLED-ERROR"));
+        addTestCase("reportError() gives the write up", \cancelled(), (True, "SOURCE-ERROR"));
+        addTestCase("cancel() while the data are completed", \cancelledInClose());
+
+        set_return_value(main());
+    }
+
+    private static Program getProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(SubclassCode, "subclass");
+        return p;
+    }
+
+    #! Reads the data of a pipe to the end; the result is the error of the reader, or "complete"
+    private static string readAll(StreamPipe pipe) {
+        InputStream input = pipe.getInputStream();
+        try {
+            while (input.read(16)) {
+            }
+            return "complete";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    cancelled(bool report, string err) {
+        StreamPipe pipe(False);
+        assertEq({"close": err, "calls": ("cancel " + err,)},
+            getProgram().callFunction("cancel_stream", pipe.getOutputStream(), report));
+        # the partial data do not look complete
+        assertEq(err, OutputStreamSubclassCancelTest::readAll(pipe));
+    }
+
+    cancelledInClose() {
+        StreamPipe pipe(False);
+        assertEq({"close": "COMPLETE-ERROR", "calls": ("complete", "cancel STREAM-CANCELLED-ERROR")},
+            getProgram().callFunction("cancel_in_close", pipe.getOutputStream()));
+        assertEq("STREAM-CANCELLED-ERROR", OutputStreamSubclassCancelTest::readAll(pipe));
+    }
+}

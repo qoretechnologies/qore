@@ -1,0 +1,166 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  Http2StreamListenerRegistrations.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    Checks the registrations of the listeners of an HTTP/2 connection's streams: a listener is notified when it is
+    registered, and it is notified, removed and replaced without the lock of the registrations.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+
+%exec-class Http2StreamListenerRegistrationsTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 60s;
+
+#! A listener whose destructor uses the operation that held it
+class OpListener {
+    public {
+        int notified = 0;
+    }
+
+    private {
+        code<nothing()> on_destroy;
+    }
+
+    constructor(code<nothing()> on_destroy) {
+        self.on_destroy = on_destroy;
+    }
+
+    destructor() {
+        on_destroy();
+    }
+
+    notifyIo() {
+        ++notified;
+    }
+}
+
+#! A listener that removes itself when it is notified
+class SelfRemovingListener {
+    public {
+        int notified = 0;
+    }
+
+    private {
+        Http2PollOperation op;
+        int stream_id;
+    }
+
+    constructor(Http2PollOperation op, int stream_id) {
+        self.op = op;
+        self.stream_id = stream_id;
+    }
+
+    notifyIo() {
+        ++notified;
+        op.deregisterStreamListener(stream_id);
+    }
+}
+
+#! A listener whose notification fails
+class FailingListener {
+    notifyIo() {
+        throw "TEST-ERROR", "error of the listener";
+    }
+}
+
+class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
+    constructor() : Test("Http2StreamListenerRegistrationsTest", "1.0") {
+        addTestCase("registrations of the streams", \registrationTest());
+        set_return_value(main());
+    }
+
+    #! The registrations of an operation, without a connection
+    registrationTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getPort());
+        Http2PollOperation op(listener.accept(HangGuard));
+        assertEq({"listeners": 0}, op.getStreamRegistrationInfo());
+
+        int destroyed = 0;
+        # the destructor of a listener uses the operation: it must not run with the lock held
+        code<nothing()> on_destroy = sub () {
+            op.getStreamRegistrationInfo();
+            ++destroyed;
+        };
+
+        # a listener is notified when it is registered, whether something has arrived for its stream or not
+        op.onStreamData("1");
+        op.onStreamData("1");
+        OpListener late(on_destroy);
+        op.registerStreamListener(1, late);
+        assertEq(1, late.notified, "a listener that is registered after a notification");
+        OpListener early(on_destroy);
+        op.registerStreamListener(3, early);
+        assertEq(1, early.notified, "a listener that is registered before any notification");
+        assertEq({"listeners": 2}, op.getStreamRegistrationInfo());
+
+        # the later notifications go to the listener of the stream
+        op.onStreamData("1");
+        assertEq(2, late.notified);
+        assertEq(1, early.notified);
+
+        # a removed listener is released and gets none
+        op.deregisterStreamListener(1);
+        op.deregisterStreamListener(1);
+        op.onStreamData("1");
+        assertEq(2, late.notified);
+        assertEq({"listeners": 1}, op.getStreamRegistrationInfo());
+        delete late;
+        op.deregisterStreamListener(3);
+        delete early;
+        destroyed = 0;
+        op.registerStreamListener(5, new OpListener(on_destroy));
+        assertEq(0, destroyed);
+        op.deregisterStreamListener(5);
+        assertEq(1, destroyed, "the listener is released");
+
+        # a listener that replaces another
+        op.registerStreamListener(7, new OpListener(on_destroy));
+        op.registerStreamListener(7, new OpListener(on_destroy));
+        assertEq({"listeners": 1}, op.getStreamRegistrationInfo());
+        assertEq(2, destroyed, "the replaced listener is released");
+        op.deregisterStreamListener(7);
+        assertEq(3, destroyed);
+
+        # a listener can remove itself when it is notified, also in its registration
+        SelfRemovingListener self_removing(op, 9);
+        op.registerStreamListener(9, self_removing);
+        assertEq(1, self_removing.notified);
+        assertEq({"listeners": 0}, op.getStreamRegistrationInfo());
+
+        # an error of the listener is raised to the caller, which removes the listener
+        assertThrows("TEST-ERROR", \op.registerStreamListener(), (11, new FailingListener()));
+        op.deregisterStreamListener(11);
+        assertEq({"listeners": 0}, op.getStreamRegistrationInfo());
+    }
+}

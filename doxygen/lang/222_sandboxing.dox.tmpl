@@ -227,7 +227,9 @@ Program p(opts);
       refused, also in code compiled with \c qcc (a module or an executable)
       (<a href="https://github.com/qoretechnologies/qore/issues/7087">issue 7087</a>)
     - code of such a %Program that the expression of the @ref background "background" operator calls itself, which
-      is not a value when the thread starts: a callable or object that the new thread computes (an element of a list,
+      is not a value when the thread starts: a function, a static method or a constructor that it calls by name (ex:
+      \c "background work(f(x))", where \c f() was imported from such a %Program), a callable or object that the new
+      thread computes (an element of a list,
       a member of a hash, the result of an operator or of a call, a global or static class variable), the code that
       @ref Qore::call_function() "call_function()", @ref Qore::call_function_args() "call_function_args()",
       @ref Qore::call_object_method() "call_object_method()" or
@@ -579,7 +581,7 @@ authenticate();
     While the call runs:
 
     |!Question|!System-policy call|!Trusted build
-    |the caller's filesystem and network policy|masked|does not apply
+    |the caller's filesystem and network policy|masked|does not apply, unless the capability was created to keep it
     |the caller's interrupt|ends an operation that waits|does not reach it
     |the caller's thread limit|counts the threads that are started|does not count them
     |the isolation domain|the caller's|the caller's
@@ -622,6 +624,18 @@ class Catalog {
     }
 }
     @endcode
+
+    A build that opens files or connects because the caller asked for it (a connection of a shared pool, for example)
+    must not give the caller more than its sandbox allows. Create such a capability with
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall(call, True)": the
+    caller's filesystem and network policy applies in the build, and what the build makes still belongs to the host.
+    The caller's other restrictions do not apply there: check those before the build.
+
+    A class that makes a REST client or another object for the first request and keeps it inherits
+    @ref RestClientIo::AbstractOwnedObjects "AbstractOwnedObjects" of the
+    <a href="../../modules/RestClientIo/html/index.html">RestClientIo</a> module, which makes such a build for the code
+    that created the object: an object of the class that is lent to sandboxed code then keeps working for its owner and
+    for others after that code was stopped.
 
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
@@ -1521,6 +1535,10 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     (@ref Qore::SandboxManager::isProcessWideRegistrationAllowedFor() "SandboxManager::isProcessWideRegistrationAllowedFor()")
     refuses an object that sandboxed code created, also in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" (qore#6948).
+
+    A call reference of a binary module (a function of another language, for example) is checked with the values that
+    its class names (\c qore_call_reference_set_values_visitor() in the C++ API), for code that no sandbox governs;
+    code that a sandbox governs cannot register one.
 
     Three registrations of the standard modules store a value without marking it, and the inventory test of the
     registries lists them (\c examples/test/runner/shared-registry-marks.txt):
@@ -2456,12 +2474,33 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       %Qore 3.0); a %Program that host code attached code to, or that such code only removed something from (a
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
-      @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
-      refused in a %Program registered before it.  A registration does not mark a %Program that it accepts as a handle,
-      as its contents belong to the %Program and are not part of the registration: an import or a module load that
-      such code makes into it after the registration follows the rules of the %Program itself.  Host code
-      should therefore not register a %Program that code that a sandbox governs can parse or import code into.  A
-      registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
+      @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, or stored code or an
+      object in it or changed it with the debugging API (the changes named below; not one that the %Program's own code
+      made), while the parse is refused in a %Program registered before it.  A registration does not mark a %Program
+      that it accepts as a handle as registered, as its contents belong to the %Program and are not part of the
+      registration, but such code cannot import into it, load a module or issue a module command into it, parse or
+      commit code into it, create an expression with a closure, a reference to an lvalue or an operator that stores
+      a value in one (an assignment also of plain data, @ref push "push" or @ref splice "splice", for example) in
+      it, store code or an object in it (a thread initialization or entry handler, a global or thread-local
+      variable, a static class member, a parse define, a saved object, saved thread-local data, a queue, the return
+      value), share one of its global variables with another %Program for writing, or attach a debugger or a
+      breakpoint to it, change one, set a local variable of its code, or move one of its threads with the debugging
+      API, from then on (\c SANDBOX-REGISTRATION-ERROR): it would run or be used for whoever reaches the %Program
+      through the registry; plain data can be stored, and the %Program's own code is not affected.  Such an
+      expression rules out a registration that follows it, too, while a %Program of the host that holds only code
+      that such code parsed into it before the registration is accepted: it
+      is a sandboxed %Program, whose own code its sandbox governs.  Host code can parse code into such a %Program and
+      create such an expression in it also when code that a sandbox governs called it, as an application does that
+      compiles the code of its tenants.  The code that makes the call decides: a builtin function that such code calls
+      through the %Program, with @ref Qore::Program::callFunction() "Program::callFunction()", a call reference that
+      the %Program gave or an expression of the %Program (@ref Qore::set_global_var_value() "set_global_var_value()",
+      @ref Qore::load_module() "load_module()" or @ref Qore::parse() "parse()", for example), is a call of that code,
+      and so is a call through a reference or a closure that such code made, also a reference to a function of the
+      host, while a function of the %Program and its top-level code are the %Program's own code, whoever calls or runs
+      them.  A public method of a host's own subclass of @ref Qore::Program "Program" that parses code or creates an
+      expression is code of the host too, also when such code calls it on the handle: the method has to check its
+      caller.  Host code should not register a %Program that code that a sandbox governs could parse code into before.
+      A registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
       to it: it marks the object at once and reads the value that the method is storing with the contents of the
       object, or fails if code that a sandbox governs is attaching code to the object or removing code from it (the
       method is not refused: it was made to an object that was not registered; a registration that fails while such

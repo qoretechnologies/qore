@@ -85,6 +85,14 @@ static void qore_socket_object_raise_poll_result_exception(const QoreHashNode* e
         arg.refSelf());
 }
 
+//! Raises QUIC-ERROR with the session ID as its argument: the socket has no such QUIC session
+/** The argument tells it from the other errors with this code, which have none (see Socket::submitQuicStreamData())
+*/
+static void qore_socket_object_raise_no_quic_session(int64_t session_id, ExceptionSink* xsink) {
+    xsink->raiseExceptionArg("QUIC-ERROR", QoreValue(static_cast<int64>(session_id)),
+        "no QUIC session with id %lld on this socket", (long long)session_id);
+}
+
 static bool qore_socket_object_exec_exception_is(const QoreHashNode& ex, const char* err) {
     QoreValue ex_err = ex.getKeyValue("err");
     // a NT_STRING value may be an inline (SSO) short string with no QoreStringNode; the data
@@ -534,8 +542,7 @@ private:
             if (use_first_quic_session) {
                 xsink->raiseException("QUIC-ERROR", "no active QUIC session on this socket");
             } else {
-                xsink->raiseException("QUIC-ERROR", "no QUIC session with id %lld on this socket",
-                    (long long)quic_session_id);
+                qore_socket_object_raise_no_quic_session(quic_session_id, xsink);
             }
             return false;
         }
@@ -1870,8 +1877,10 @@ public:
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, const QoreHashNode* headers,
-            const void* body_ptr, size_t body_len, bool streaming, bool wake_controller, ExceptionSink* xsink)
-            : sock(sock), action(Action::Request), streaming(streaming), wake_controller(wake_controller) {
+            const void* body_ptr, size_t body_len, bool streaming, bool whole_response, bool wake_controller,
+            ExceptionSink* xsink)
+            : sock(sock), action(Action::Request), streaming(streaming), whole_response(whole_response),
+            wake_controller(wake_controller) {
         qore_get_http2_request_headers(headers, method, path, request_headers, xsink);
         if (body_ptr && body_len) {
             SimpleRefHolder<BinaryNode> b(new BinaryNode);
@@ -1984,7 +1993,7 @@ public:
                 const void* ptr = body ? body->getPtr() : nullptr;
                 size_t len = body ? body->size() : 0;
                 output = h2->submitRequest(method.c_str(), path.c_str(), request_headers, ptr, len, xsink,
-                    streaming);
+                    streaming, whole_response);
                 break;
             }
 
@@ -2135,6 +2144,8 @@ private:
     //! true if the data is the application's WebSocket close frame (see Http2Session::sendStreamCloseFrame())
     bool ws_close = false;
     bool streaming = false;
+    //! true if the response to a request with a streamed body is returned whole (qore#9779)
+    bool whole_response = false;
     bool wake_controller = true;
     int64 output = -1;
     bool done = false;
@@ -2307,14 +2318,24 @@ public:
                         body ? body->size() : 0, end_stream, xsink);
                     // 2: a close frame was staged on the stream before: this one is not sent
                     output = rv == 2 ? 1 : rv;
+                    if (end_stream) {
+                        session->noteHandlerDone(stream_id);
+                    }
                 } else {
                     output = session->sendStreamData(stream_id, body ? body->getPtr() : nullptr,
                         body ? body->size() : 0, end_stream, xsink);
+                    // the application is done with a stream that it ends, also if the stream has failed; an end that
+                    // is refused with its data for a full send buffer (1) is sent again (qore#9740)
+                    if (end_stream && output != 1) {
+                        session->noteHandlerDone(stream_id);
+                    }
                 }
                 break;
 
             case Action::Cancel:
                 output = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+                // also if the stream was gone already (qore#9740)
+                session->noteHandlerDone(stream_id);
                 break;
 
             case Action::Response:
@@ -2369,6 +2390,7 @@ public:
 
             case Action::Reset:
                 output = session->resetStream(stream_id);
+                session->noteHandlerDone(stream_id);
                 break;
 
             case Action::Datagram:
@@ -2493,8 +2515,7 @@ private:
                 xsink->raiseException("QUIC-SESSION-ERROR", "session %lld not found",
                     (long long)session_id);
             } else {
-                xsink->raiseException("QUIC-ERROR", "no QUIC session with id %lld on this socket",
-                    (long long)session_id);
+                qore_socket_object_raise_no_quic_session(session_id, xsink);
             }
         }
         return session;
@@ -6218,7 +6239,8 @@ int QoreSocketObject::submitHttp2ConnectResponse(int32_t stream_id, int status_c
 }
 
 static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, const QoreHashNode* headers,
-        const void* body, size_t body_len, ExceptionSink* xsink, bool streaming, bool wake_controller) {
+        const void* body, size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response,
+        bool wake_controller) {
     // Fast path: if the caller is already running on the async I/O
     // controller's I/O thread or in a controller-owned continuePoll worker,
     // dispatching through the synchronous controller-backed Socket API would
@@ -6239,7 +6261,7 @@ static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, cons
             return -1;
         }
         int32_t stream_id = h2->submitRequest(method.c_str(), path.c_str(), request_headers,
-            body, body_len, xsink, streaming);
+            body, body_len, xsink, streaming, whole_response);
         if (*xsink || stream_id < 0) {
             return stream_id;
         }
@@ -6253,7 +6275,8 @@ static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, cons
     }
 
     QoreSocketObjectHttp2EnqueuePollOperation* poller =
-        new QoreSocketObjectHttp2EnqueuePollOperation(s, headers, body, body_len, streaming, wake_controller, xsink);
+        new QoreSocketObjectHttp2EnqueuePollOperation(s, headers, body, body_len, streaming, whole_response,
+            wake_controller, xsink);
     if (*xsink) {
         poller->deref(xsink);
         return -1;
@@ -6264,12 +6287,13 @@ static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, cons
 
 int32_t QoreSocketObject::submitHttp2Request(const QoreHashNode* headers, const void* body,
         size_t body_len, ExceptionSink* xsink, bool streaming) {
-    return qore_socket_object_submit_http2_request(this, headers, body, body_len, xsink, streaming, true);
+    return qore_socket_object_submit_http2_request(this, headers, body, body_len, xsink, streaming, false, true);
 }
 
 int32_t qore_socket_object_private::submitHttp2RequestNoWake(const QoreHashNode* headers, const void* body,
-        size_t body_len, ExceptionSink* xsink, bool streaming) {
-    return qore_socket_object_submit_http2_request(so, headers, body, body_len, xsink, streaming, false);
+        size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response) {
+    return qore_socket_object_submit_http2_request(so, headers, body, body_len, xsink, streaming, whole_response,
+        false);
 }
 
 void QoreSocketObject::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink) {
@@ -6819,7 +6843,20 @@ void qore_socket_object_private::releaseHttp2Stream(int32_t stream_id) {
 
 std::string qore_socket_object_private::describeHttp2Stream(int32_t stream_id) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
-    return h2 ? h2->describeStream(stream_id) : std::string();
+    if (!h2) {
+        return std::string();
+    }
+    std::string rv = h2->describeStream(stream_id);
+    qore_socket_private* sp;
+    {
+        my_socket_priv* priv = my_socket_priv::getPriv(*so);
+        AutoLocker al(priv->m);
+        sp = qore_socket_private::get(*priv->socket);
+    }
+    QoreString str;
+    sp->describeTransport(str);
+    rv.append(str.c_str(), str.size());
+    return rv;
 }
 
 void qore_socket_object_private::setHttp2StreamBodyConsumer(int32_t stream_id) {
@@ -8005,12 +8042,23 @@ void qore_socket_object_private::installQuicStreamConsumeHook(int64_t session_id
 }
 
 int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
-    if (qore_on_async_io_thread()) {
+    // a thread that runs continuePoll() for the controller must not wait for it either; the session's own lock
+    // serializes the cancel with the I/O thread, which sends it (as QoreSocketObject::cancelHttp2Stream(); qore#9723)
+    if (SocketSyncPoll::onIoExecutionPath()) {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
         if (!session) {
             return 0;
         }
-        return session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+        const int rv = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+        // also if the stream was gone already or the cancel failed, and before the I/O thread is woken, which removes a
+        // closed session that no handler uses (qore#9740)
+        session->noteHandlerDone(stream_id);
+        if (rv) {
+            return -1;
+        }
+        // does nothing on the I/O thread
+        qore_socket_object_wake_async_controller(so, xsink);
+        return *xsink ? -1 : 0;
     }
 
     return static_cast<int>(qore_socket_object_exec_quic_enqueue_int(so,

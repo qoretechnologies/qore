@@ -214,8 +214,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -239,8 +241,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -259,8 +263,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -279,8 +285,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -423,6 +431,18 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional AWS STS endpoint override for tests or private AWS-compatible environments.",
             },
+            "aws_sts_region": <DataProviderOptionInfo>{
+                "display_name": "STS region",
+                "short_desc": "Optional AWS STS region",
+                "type": AbstractDataProviderTypeMap."*string",
+                "desc": "AWS region used for STS AssumeRole signing and endpoint selection (defaults to `us-east-1`).",
+            },
+            "aws_duration_seconds": <DataProviderOptionInfo>{
+                "display_name": "STS session duration",
+                "short_desc": "STS AssumeRole session duration in seconds",
+                "type": AbstractDataProviderTypeMap."*int",
+                "desc": "Session duration in seconds requested from AWS STS AssumeRole (900 to 43200; default 3600).",
+            },
             "aws_imds_disabled": <DataProviderOptionInfo>{
                 "display_name": "Disable instance metadata",
                 "short_desc": "Disable ECS and EC2 instance-role credential lookup",
@@ -551,10 +571,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
             "aws_region": copts.aws_region,
             "aws_service": "bedrock",
         };
-        foreach string key in (("aws_keyid", "aws_secret", "aws_token",
-                "aws_role_arn", "aws_role_session_name", "aws_external_id",
-                "aws_sts_endpoint", "aws_imds_disabled", "aws_imds_url",
-                "aws_imds_timeout")) {
+        foreach string key in (BedrockRestClient::BedrockAwsCredentialOptions) {
             if (exists copts{key}) {
                 opts{key} = copts{key};
             }

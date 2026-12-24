@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in child processes that set their own --exec-mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class GovernedStoreSandboxOnlyTest
+
+#! The store of code by a sandboxed Program is recorded and refused also in a process where no Program has parse options
+#! that restrict it (qore#9790)
+/** The check of the store has a fast path for a process without a sandbox and without a restricted Program: this test is
+    the case that has only the sandbox, and sandbox-governed-store-first.qtest the one that has only the restriction.
+    QUnit makes a restricted Program, so the checks run in a process of their own.
+*/
+class GovernedStoreSandboxOnlyTest inherits QUnit::Test {
+    public {
+        const Expected = "register after a store: SANDBOX-REGISTRATION-ERROR
+register: OK
+store: SANDBOX-REGISTRATION-ERROR
+stored: False
+plain store: OK
+stored: 1
+store of the host: OK
+";
+    }
+
+    constructor() : Test("GovernedStoreSandboxOnlyTest", "1.0", \ARGV) {
+        addTestCase("a store of sandboxed code without a restricted Program in the process", \storeTest());
+        set_return_value(main());
+    }
+
+    private storeTest() {
+        string fixture = get_script_dir() + "/sandbox-governed-store-sandbox-only.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s '%s'",
+                TestInterpreter::qore_interpreter(), mode, fixture));
+            assertEq(Expected, r.stdout, mode);
+            assertEq(0, r.rc, mode + ": " + r.stderr);
+        }
+    }
+}

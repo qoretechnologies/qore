@@ -1,0 +1,507 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation at a lock wait while an exception is masked
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# MaskingLoggerWrapper::maskHandledException() and MaskingLoggerWrapper::maskHandledValue() fail closed: when the code
+# that masks raises an exception, also a cancellation of the thread, the exception is given with its error code and a
+# fixed description, and the value is not given (qore#9668).  An error code can be a value of any type, such as a hash
+# that a server returned: it is given as the masking returned it, and as a fixed code when the masking failed.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerMaskHandledExceptionTest
+
+class ExceptionLike {
+    public {
+        string err = "TEST-ERR";
+        string desc = "desc SECRET";
+    }
+}
+
+class LoggerMaskHandledExceptionTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerMaskHandledException", "1.0", \ARGV) {
+        addTestCase("the masked exception is returned with the chain that the masking gives", \maskedTest());
+        addTestCase("no masking gives NOTHING", \noMaskTest());
+        addTestCase("an exception of the masking gives the error code with a fixed description", \failedTest());
+        addTestCase("a value that is not a hash gives the error code with a fixed description", \notHashTest());
+        addTestCase("a hash without an error code gives the error code with a fixed description", \noErrTest());
+        addTestCase("an error code that is not a string is given as the masking returned it", \errTypeTest());
+        addTestCase("an error code that is not a string is not given when the masking fails", \errTypeFailedTest());
+        addTestCase("maskException() masks an error code that is not a string", \maskExceptionErrTest());
+        addTestCase("an exception without an error code gives the fixed error code", \noCodeTest());
+        addTestCase("an on_error block raises an error code that is not a string as the masking returned it",
+            \onErrorErrTypeTest());
+        addTestCase("an argument that the masking leaves equal is the exception's own", \argIdentityTest());
+        addTestCase("a cancellation while masking gives the fixed description and stays requested", \cancelTest());
+        addTestCase("an on_error block that rethrows the result raises the masked exception and its chain",
+            \onErrorTest());
+        addTestCase("an on_error block whose masking fails raises the error code without the text",
+            \onErrorFailedTest());
+        addTestCase("the chain of the exception being handled is not changed by the method", \chainUnchangedTest());
+        addTestCase("maskHandledValue() gives the masked value, or NOTHING when the masking fails", \valueTest());
+        addTestCase("a cancellation while masking a value gives NOTHING and stays requested", \valueCancelTest());
+        addTestCase("maskHandledValue() gives NOTHING for a result of another type than the value", \valueTypeTest());
+        set_return_value(main());
+    }
+
+    private hash<ExceptionInfo> makeException() {
+        try {
+            throw "TEST-ERR", "desc SECRET", "arg SECRET";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "UNEXPECTED";
+    }
+
+    # the text of an exception and of its chain
+    private string allText(*hash<auto> ex) {
+        string rv;
+        while (ex) {
+            rv += sprintf("%s: %y: %y\n", ex.err, ex.desc, ex.arg);
+            ex = ex.next;
+        }
+        return rv;
+    }
+
+    maskedTest() {
+        hash<ExceptionInfo> ex = makeException();
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            e.desc = replace(e.desc, "SECRET", "<m>");
+            e.arg = replace(e.arg, "SECRET", "<m>");
+            e.next = <ExceptionInfo>{"err": "NEXT-ERR", "desc": "next <m>", "type": "User"};
+            return e;
+        });
+        assertEq("TEST-ERR", rv.err);
+        assertEq("desc <m>", rv.desc);
+        assertEq("arg <m>", rv.arg);
+        assertEq("NEXT-ERR", rv.next.err);
+        assertEq("next <m>", rv.next.desc);
+        assertEq(ex.line, rv.line);
+    }
+
+    noMaskTest() {
+        hash<ExceptionInfo> ex = makeException();
+        assertNothing(MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {}));
+    }
+
+    failedTest() {
+        hash<ExceptionInfo> ex = makeException();
+        ex.next = <ExceptionInfo>{"err": "NEXT-ERR", "desc": "next SECRET", "type": "User"};
+        int calls;
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            ++calls;
+            throw "MASK-ERR", "the mask saw " + e.desc;
+        });
+        assertEq(1, calls);
+        assertEq("TEST-ERR", rv.err);
+        assertEq(MaskFailedDesc, rv.desc);
+        assertNothing(rv.arg);
+        assertNothing(rv.next);
+        assertEq(ex.line, rv.line);
+        assertEq(ex.file, rv.file);
+        assertEq(-1, allText(rv).find("SECRET"));
+        assertEq(-1, allText(rv).find("MASK-ERR"));
+    }
+
+    notHashTest() {
+        hash<ExceptionInfo> ex = makeException();
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            return "desc SECRET";
+        });
+        assertEq("TEST-ERR", rv.err);
+        assertEq(MaskFailedDesc, rv.desc);
+        assertNothing(rv.arg);
+        assertNothing(rv.next);
+
+        # an object with the members of an exception
+        rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            return new ExceptionLike();
+        });
+        assertEq(Type::Hash, rv.type());
+        assertEq("TEST-ERR", rv.err);
+        assertEq(MaskFailedDesc, rv.desc);
+    }
+
+    noErrTest() {
+        foreach hash<auto> bad in (({}, {"desc": "desc"}, {"err": 1, "desc": "desc"})) {
+            hash<ExceptionInfo> ex = makeException();
+            *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                return bad;
+            });
+            assertEq("TEST-ERR", rv.err, sprintf("%y", bad));
+            assertEq(MaskFailedDesc, rv.desc, sprintf("%y", bad));
+            assertNothing(rv.arg, sprintf("%y", bad));
+        }
+    }
+
+    # error codes that are not strings, with their masked forms
+    private list<hash<auto>> getErrCodes() {
+        return (
+            {"err": {"error": "UPSTREAM", "token": "SECRET"}, "masked": {"error": "UPSTREAM", "token": "<m>"}},
+            {"err": ("UPSTREAM", "token=SECRET"), "masked": ("UPSTREAM", "token=<m>")},
+            {"err": binary("SECRET"), "masked": binary("<m>")},
+            {"err": 401, "masked": 401},
+        );
+    }
+
+    private hash<ExceptionInfo> makeCodeException(auto err) {
+        try {
+            throw err, "desc SECRET", "arg SECRET";
+        } catch (hash<ExceptionInfo> ex) {
+            ex.next = <ExceptionInfo>{"err": "NEXT-ERR", "desc": "next SECRET", "type": "User"};
+            return ex;
+        }
+        throw "UNEXPECTED";
+    }
+
+    errTypeTest() {
+        foreach hash<auto> h in (getErrCodes()) {
+            string label = h.err.type();
+            hash<ExceptionInfo> ex = makeCodeException(h.err);
+            assertEq(h.err, ex.err, label + ": premise");
+            *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                return e + {"err": h.masked, "desc": "desc <m>", "arg": "arg <m>", "next": NOTHING};
+            });
+            assertEq(h.masked, rv.err, label);
+            assertEq("desc <m>", rv.desc, label);
+            assertEq("arg <m>", rv.arg, label);
+            assertEq(-1, allText(rv).find("SECRET"), label);
+        }
+    }
+
+    errTypeFailedTest() {
+        foreach hash<auto> h in (getErrCodes()) {
+            hash<string, code> maskers = {
+                "an exception": auto sub (hash<ExceptionInfo> e) { throw "MASK-ERR", sprintf("the mask saw %y", e); },
+                "no hash": auto sub (hash<ExceptionInfo> e) { return "masked"; },
+                "no code": auto sub (hash<ExceptionInfo> e) { return {"desc": "SECRET"}; },
+                "a code of another type": auto sub (hash<ExceptionInfo> e) { return e + {"err": "SECRET"}; },
+            };
+            foreach hash<auto> m in (maskers.pairIterator()) {
+                string label = h.err.type() + ": " + m.key;
+                hash<ExceptionInfo> ex = makeCodeException(h.err);
+                *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, m.value);
+                assertEq(MaskFailedErr, rv.err, label);
+                assertEq(MaskFailedDesc, rv.desc, label);
+                assertNothing(rv.arg, label);
+                assertNothing(rv.next, label);
+                assertEq(ex.line, rv.line, label);
+                assertEq(-1, allText(rv).find("SECRET"), label);
+            }
+        }
+        # a string code of the exception is given, also when the masking returned a code of another type
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(makeException(), auto sub (hash<ExceptionInfo> e) {
+            return e + {"err": {"token": "SECRET"}};
+        });
+        assertEq("TEST-ERR", rv.err);
+        assertEq(MaskFailedDesc, rv.desc);
+    }
+
+    maskExceptionErrTest() {
+        list<code<string(string)>> masks = (string sub (string text) { return replace(text, "SECRET", "<m>"); },);
+        list<hash<auto>> codes = getErrCodes() + (
+            {"err": {"a": ({"b": "SECRET"},)}, "masked": {"a": ({"b": "<m>"},)}},
+            # code compares a string code, which is given as it is
+            {"err": "SECRET-ERR", "masked": "SECRET-ERR"},
+        );
+        foreach hash<auto> h in (codes) {
+            string label = sprintf("%y", h.err);
+            hash<ExceptionInfo> ex = makeCodeException("OUTER-ERR");
+            ex.next = makeCodeException(h.err);
+            # directly, in the chain, and as the masking of an exception that a block handles
+            assertEq(h.masked, MaskingLoggerWrapper::maskException(ex.next, masks).err, label);
+            hash<ExceptionInfo> rv = MaskingLoggerWrapper::maskException(ex, masks);
+            assertEq(("OUTER-ERR", h.masked), (rv.err, rv.next.err), label + ": chained");
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(ex.next, auto sub (hash<ExceptionInfo> e) {
+                return MaskingLoggerWrapper::maskException(e, masks);
+            });
+            assertEq((h.masked, "desc <m>", "arg <m>"), (mex.err, mex.desc, mex.arg), label + ": handled");
+        }
+        # no code
+        assertNothing(MaskingLoggerWrapper::maskException(makeCodeException(NOTHING), masks).err);
+    }
+
+    noCodeTest() {
+        hash<ExceptionInfo> ex = makeCodeException(NOTHING);
+        assertNothing(ex.err, "premise");
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            return e;
+        });
+        assertEq(MaskFailedErr, rv.err);
+        assertEq(MaskFailedDesc, rv.desc);
+        assertNothing(rv.arg);
+        assertNothing(rv.next);
+    }
+
+    onErrorErrTypeTest() {
+        foreach hash<auto> h in (getErrCodes()) {
+            foreach bool fail in ((False, True)) {
+                string label = sprintf("%s: the masking %s", h.err.type(), fail ? "fails" : "succeeds");
+                try {
+                    on_error {
+                        *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1,
+                            auto sub (hash<ExceptionInfo> e) {
+                                if (fail) {
+                                    throw "MASK-ERR";
+                                }
+                                return e + {"err": h.masked, "desc": "desc <m>", "arg": NOTHING};
+                            });
+                        rethrow mex.err, mex.desc, mex.arg;
+                    }
+                    throw h.err, "desc SECRET", "arg SECRET";
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(fail ? MaskFailedErr : h.masked, ex.err, label);
+                    assertEq(fail ? MaskFailedDesc : "desc <m>", ex.desc, label);
+                    assertNothing(ex.arg, label);
+                    assertNothing(ex.next, label + ": the block raised nothing of its own");
+                }
+            }
+        }
+    }
+
+    # a code that recognizes an exception by its argument, as CancellationScope::isOwn() does, recognizes the result
+    # of a masking that changed nothing in the argument, also when the masking returns a copy of it
+    argIdentityTest() {
+        CancellationScope scope(NOTHING, "the scope of the test");
+        *hash<ExceptionInfo> ex;
+        try {
+            # the request of the scope is raised at the next cancellation point
+            scope.cancel();
+            Mutex m();
+            m.lock();
+            m.unlock();
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        # released before the checks, as the request of the scope is raised at each cancellation point while it is
+        # active
+        scope.release();
+        assertEq("THREAD-CANCELLED", ex.err, "premise");
+        assertTrue(scope.isOwn(ex), "premise");
+        # a copy of the argument, as a redaction that finds nothing to redact returns
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            return e + {"arg": (map {$1.key: $1.value}, e.arg.pairIterator())};
+        });
+        assertTrue(scope.isOwn(cast<hash<ExceptionInfo>>(rv)), "the argument of a copy that is equal");
+        # an argument that the masking changed is the masked one
+        rv = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+            return e + {"arg": e.arg + {"masked": True}};
+        });
+        assertTrue(rv.arg.masked);
+        assertFalse(scope.isOwn(cast<hash<ExceptionInfo>>(rv)), "the argument of a masking that changed it");
+    }
+
+    # runs the code in a thread that another thread cancels when the code calls the given closure; returns the
+    # results of the code and whether the cancellation was still requested after it
+    private hash<auto> runCancelled(code run) {
+        hash<auto> rv;
+        Counter done(1);
+        int tid;
+        Counter started(1);
+        code cancel_now = sub () {
+            # the cancellation is requested by another thread, as a thread cannot cancel itself; the wait for it
+            # is no cancellation point
+            Counter c(1);
+            background sub () {
+                on_exit c.dec();
+                cancel_thread(tid);
+            }();
+            defer_thread_cancel(sub () {
+                c.waitForZero();
+            });
+        };
+        tid = background sub () {
+            on_exit done.dec();
+            # the TID is set before the code runs
+            defer_thread_cancel(sub () {
+                started.waitForZero();
+            });
+            try {
+                rv.result = run(cancel_now);
+                rv.pending = defer_thread_cancel(bool sub () {
+                    return thread_cancelled();
+                });
+                # the next cancellation point raises the cancellation
+                Mutex m();
+                m.lock();
+                m.unlock();
+                rv.raised = False;
+            } catch (hash<ExceptionInfo> ex) {
+                rv.raised = ex.err;
+            }
+            clear_thread_cancel();
+        }();
+        started.dec();
+        done.waitForZero();
+        return rv;
+    }
+
+    cancelTest() {
+        hash<ExceptionInfo> ex = makeException();
+        hash<auto> h = runCancelled(auto sub (code cancel_now) {
+            return MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                cancel_now();
+                # a cancellation point of the masking
+                Mutex m();
+                m.lock();
+                m.unlock();
+                return e + {"desc": "masked"};
+            });
+        });
+        assertEq("TEST-ERR", h.result.err);
+        assertEq(MaskFailedDesc, h.result.desc);
+        assertNothing(h.result.arg);
+        assertNothing(h.result.next);
+        assertTrue(h.pending);
+        assertEq("THREAD-CANCELLED", h.raised);
+    }
+
+    private throwMasked(code masker, *bool set_chain) {
+        on_error {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, masker);
+            if (mex) {
+                if (set_chain) {
+                    if (mex.next) {
+                        set_exception_chain(mex.next);
+                    } else {
+                        set_exception_chain();
+                    }
+                }
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        # the exception of the on_error block is chained to the exception that it handles
+        sub () {
+            on_error throw "CHAINED-ERR", "chained SECRET";
+            throw "TEST-ERR", "desc SECRET", "arg SECRET";
+        }();
+    }
+
+    onErrorTest() {
+        try {
+            throwMasked(auto sub (hash<ExceptionInfo> e) {
+                hash<auto> rv = e;
+                rv.desc = replace(e.desc, "SECRET", "<m>");
+                rv.arg = replace(e.arg, "SECRET", "<m>");
+                rv.next.desc = replace(e.next.desc, "SECRET", "<m>");
+                return rv;
+            }, True);
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERR", ex.err);
+            assertEq("desc <m>", ex.desc);
+            assertEq("arg <m>", ex.arg);
+            assertEq("CHAINED-ERR", ex.next.err);
+            assertEq("chained <m>", ex.next.desc);
+            assertEq(-1, allText(ex).find("SECRET"));
+        }
+    }
+
+    onErrorFailedTest() {
+        try {
+            throwMasked(auto sub (hash<ExceptionInfo> e) {
+                throw "MASK-ERR", "the mask saw " + e.desc;
+            }, True);
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERR", ex.err);
+            assertEq(MaskFailedDesc, ex.desc);
+            assertNothing(ex.arg);
+            assertNothing(ex.next);
+            assertEq(-1, allText(ex).find("SECRET"));
+        }
+    }
+
+    chainUnchangedTest() {
+        # without the call of set_exception_chain() of the block, the exception keeps its chain
+        try {
+            throwMasked(auto sub (hash<ExceptionInfo> e) {
+                hash<auto> rv = e - "next";
+                rv.desc = "masked";
+                return rv;
+            });
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("masked", ex.desc);
+            assertEq("CHAINED-ERR", ex.next.err);
+        }
+    }
+
+    valueTest() {
+        assertEq("a <m>", MaskingLoggerWrapper::maskHandledValue("a SECRET", auto sub (auto v) {
+            return replace(v, "SECRET", "<m>");
+        }));
+        assertNothing(MaskingLoggerWrapper::maskHandledValue({"a": "SECRET"}, auto sub (auto v) {
+            throw "MASK-ERR", sprintf("the mask saw %y", v);
+        }));
+    }
+
+    valueTypeTest() {
+        # a string for a hash
+        assertNothing(MaskingLoggerWrapper::maskHandledValue({"a": "SECRET"}, auto sub (auto v) {
+            return "masked";
+        }));
+        # a hash for a string, a list for a hash, a string for a binary
+        assertNothing(MaskingLoggerWrapper::maskHandledValue("a SECRET", auto sub (auto v) {
+            return {"a": "masked"};
+        }));
+        assertNothing(MaskingLoggerWrapper::maskHandledValue({"a": "SECRET"}, auto sub (auto v) {
+            return ("masked",);
+        }));
+        assertNothing(MaskingLoggerWrapper::maskHandledValue(binary("a SECRET"), auto sub (auto v) {
+            return "masked";
+        }));
+        # a value for no value
+        assertNothing(MaskingLoggerWrapper::maskHandledValue(NOTHING, auto sub (auto v) {
+            return {"a": "masked"};
+        }));
+        # the same type: a hash of another declaration, a binary, no value
+        assertEq({"a": "masked"}, MaskingLoggerWrapper::maskHandledValue(<ExceptionInfo>{"err": "SECRET"},
+            auto sub (auto v) {
+                return {"a": "masked"};
+            }));
+        assertEq(binary("masked"), MaskingLoggerWrapper::maskHandledValue(binary("a SECRET"), auto sub (auto v) {
+            return binary("masked");
+        }));
+        assertNothing(MaskingLoggerWrapper::maskHandledValue(NOTHING, auto sub (auto v) {
+        }));
+
+        # the form of the blocks that mask the information of a request: the block raises its own exception
+        hash<auto> info = {"headers": {"Authorization": "Bearer SECRET"}};
+        try {
+            on_error {
+                *hash<auto> safe_info = MaskingLoggerWrapper::maskHandledValue(info, auto sub (auto i) {
+                    return "masked";
+                });
+                info = safe_info ?? {};
+            }
+            throw "REQUEST-ERR", "the request failed";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REQUEST-ERR", ex.err);
+            assertNothing(ex.next, "the block raised nothing of its own");
+        }
+        assertEq({}, info, "the information is not given");
+    }
+
+    valueCancelTest() {
+        hash<auto> h = runCancelled(auto sub (code cancel_now) {
+            return MaskingLoggerWrapper::maskHandledValue("a SECRET", auto sub (auto v) {
+                cancel_now();
+                Mutex m();
+                m.lock();
+                m.unlock();
+                return "masked";
+            });
+        });
+        assertNothing(h.result);
+        assertTrue(h.pending);
+        assertEq("THREAD-CANCELLED", h.raised);
+    }
+}

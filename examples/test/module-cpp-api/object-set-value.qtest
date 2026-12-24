@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# the "cppapiuser" test module is built into the build tree and never installed, so QORE_MODULE_DIR must include the
+# build tree (run_tests.sh does this)
+
+%modern
+
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class ObjectSetValueTest
+
+#! counts the objects destroyed
+class SvLeaf {
+    public {
+        static int destroyed = 0;
+        #! other objects that this one holds
+        auto a;
+        auto b;
+        auto c;
+    }
+
+    destructor() {
+        ++SvLeaf::destroyed;
+    }
+}
+
+#! QoreObject::setValue() keeps the number of the members that the garbage collector must scan
+/** With a number that is too low, the collector does not see the members that are left, and an object in a cycle of
+    references is never destroyed; a debug build of the library ends with an assertion if the number falls below zero
+*/
+class ObjectSetValueTest inherits QUnit::Test {
+    constructor() : Test("object set value test", "1.0", \ARGV) {
+        addTestCase("an object is replaced by plain data", \replaceTest(), (sub (SvLeaf o) {
+            cpp_api_object_set_value(o, "a", 1);
+        }, 2));
+        addTestCase("an object is replaced by nothing", \replaceTest(), (sub (SvLeaf o) {
+            cpp_api_object_set_value(o, "a", NOTHING);
+        }, 2));
+        addTestCase("a list with an object is replaced by plain data", \replaceTest(), (sub (SvLeaf o) {
+            o.a = (new SvLeaf(),);
+            cpp_api_object_set_value(o, "a", ());
+        }, 3));
+        addTestCase("an object is replaced by an object", \replaceTest(), (sub (SvLeaf o) {
+            cpp_api_object_set_value(o, "a", new SvLeaf());
+        }, 3));
+        addTestCase("plain data is replaced by an object and back", \replaceTest(), (sub (SvLeaf o) {
+            cpp_api_object_set_value(o, "a", 1);
+            cpp_api_object_set_value(o, "a", new SvLeaf());
+            cpp_api_object_set_value(o, "a", 1);
+        }, 3));
+        addTestCase("a new member", \replaceTest(), (sub (SvLeaf o) {
+            cpp_api_object_set_value(o, "c", new SvLeaf());
+            remove o.c;
+        }, 3));
+        addTestCase("the only object of an object", \onlyTest());
+        set_return_value(main());
+    }
+
+    #! Changes an object that a cycle holds, which the collector destroys when the last reference outside is gone
+    replaceTest(code change, int expected) {
+        int before = SvLeaf::destroyed;
+        {
+            SvLeaf o();
+            o.a = new SvLeaf();
+            o.b = o;
+            change(o);
+            assertEq(before + expected - 1 - (o.a instanceof SvLeaf ? 1 : 0), SvLeaf::destroyed,
+                "the replaced objects are destroyed");
+        }
+        assertEq(before + expected, SvLeaf::destroyed, "the object in the cycle is destroyed");
+    }
+
+    onlyTest() {
+        int before = SvLeaf::destroyed;
+        SvLeaf o();
+        o.a = new SvLeaf();
+        cpp_api_object_set_value(o, "a", 1);
+        assertEq(before + 1, SvLeaf::destroyed);
+        assertEq(1, o.a);
+        o.a = new SvLeaf();
+        remove o.a;
+        assertEq(before + 2, SvLeaf::destroyed);
+    }
+}

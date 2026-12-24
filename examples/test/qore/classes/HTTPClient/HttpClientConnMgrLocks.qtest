@@ -131,8 +131,9 @@ public class HttpClientConnMgrLocksTest inherits QUnit::Test {
                                 lock.unlock();
                             }
                         } catch (hash<ExceptionInfo> ex) {
-                            # a request while the client is marked persistent and its connection was closed by
-                            # setURL() meanwhile is refused, as documented; any other error is a failure
+                            # a request of the persistent client is refused while a request that another thread
+                            # started before the client was persistent has the client's connection, as documented
+                            # (qore#9677); any other error is a failure
                             if (ex.err != "PERSISTENCE-ERROR") {
                                 rethrow;
                             }
@@ -236,7 +237,8 @@ public class HttpClientConnMgrLocksTest inherits QUnit::Test {
                         }
                     }
                     hc.setURL(url);
-                    # an effective increment and decrement of the count, without setURL() in between (which resets it)
+                    # an effective increment and decrement of the count; the client has a connection, as each of the
+                    # requesting threads has finished a request
                     hc.setPersistent();
                     hc.setPersistent();
                     hc.clearPersistent();

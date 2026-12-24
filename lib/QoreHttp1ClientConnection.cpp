@@ -556,6 +556,10 @@ std::string Http1ClientConnection::getNegotiatedProtocol() const {
     return poll_op_priv->getNegotiatedProtocol();
 }
 
+bool Http1ClientConnection::isOperationClosed() const {
+    return poll_op_priv && poll_op_priv->isClosed();
+}
+
 QoreHashNode* Http1ClientConnection::submitRequest(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         ExceptionSink* xsink, HttpClientEventSink* event_sink) {
@@ -782,6 +786,7 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
         return nullptr;
     }
     setup_guard.markSubmitted();
+    HttpStreamedSubmitGuard submit_guard(this, stream_id);
 
     // Wake the I/O controller
     if (sock_obj) {
@@ -817,6 +822,7 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
             return nullptr;
         }
     }
+    submit_guard.dismiss();
     setup_guard.keepOpen();
     return result.release();
 }

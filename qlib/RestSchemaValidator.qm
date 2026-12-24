@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.11";
+    version = "2.12";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_12 RestSchemaValidator v2.12
+    - a view can give the schema's own base path and logger, also inside the view of another user of the schema (the
+      \c schema_base_path and \c schema_logger keys of
+      @ref RestSchemaValidator::RestSchemaViewInfo "RestSchemaViewInfo"; see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9730">issue 9730</a>)
 
     @subsection restschemavalidator_2_11 RestSchemaValidator v2.11
     - a type build that is stopped by the cancellation or the interruption of its thread leaves no incomplete types in
@@ -461,6 +468,18 @@ public namespace RestSchemaValidator {
 
         #! the logger of the user, if \a set_logger is @ref True
         *Logger::LoggerInterface logger;
+
+        #! @ref True if the schema's own base path applies, also inside a view around it that gives another one;
+        #! \a base_path is then ignored
+        /** @since RestSchemaValidator 2.12
+        */
+        bool schema_base_path = False;
+
+        #! @ref True if the schema's own logger applies, also inside a view around it that gives another one;
+        #! \a set_logger and \a logger are then ignored
+        /** @since RestSchemaValidator 2.12
+        */
+        bool schema_logger = False;
     }
 
     #! The views of the schemas that the thread runs code in (see AbstractRestSchemaValidator::runInView())
@@ -4460,8 +4479,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         private:internal auto runTypeBuildIntern(code build, bool tenant) {
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             # a catalog resolution in the build collects no publication batch, which would take the lock of another
             # schema with this one held (see runPublication()); recorded in this frame, not in a call of the
             # DataProvider module, whose frame between the schema modules' frames would end the walk that gives what a
@@ -4669,7 +4690,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         private:internal undoTypeBuildWrites(int mark) {
-            defer_thread_cancel(\undoTypeBuildWritesIntern(), mark);
+            defer_thread_cancel(sub () { undoTypeBuildWritesIntern(mark); });
         }
 
         # the body of undoTypeBuildWrites(), with the cancellation of the thread deferred
@@ -4725,8 +4746,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             }
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             return runWithSchemaLock(publish);
         }
 
@@ -4757,14 +4780,13 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         *AbstractDataProviderType getBuiltDataType(AbstractRestSchemaObject so, bool required) {
-            # in a type build of the calling thread, the cache is the build's
-            if (type_build_lock.lockOwner()) {
-                return so.getCachedDataType(required);
-            }
+            # in a type build of the calling thread, which has the lock already, the cache is the build's
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             return so.getCachedDataType(required);
         }
 
@@ -4785,29 +4807,63 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.6
         */
         *AbstractDataField getBuiltField(AbstractRestSchemaObject so, bool use, string cache_key, string key) {
-            *Mutex build_lock = lockTypeCaches();
-            on_exit if (build_lock) {
-                build_lock.unlock();
-            }
-            return so.getCachedField(use, cache_key, key);
+            return readTypeCaches(*AbstractDataField sub () {
+                return so.getCachedField(use, cache_key, key);
+            });
         }
 
-        #! Locks the type build lock to read the caches of the schema outside of a type build of the calling thread
+        #! Reads the caches of the schema with the type build lock held
         /** The build of the tenant of an isolation domain writes its types into the caches only until it ends (see
             runTypeBuild()), so the code that reads the caches outside of a type build of its thread holds the lock
             while it reads them (qore#8966)
 
-            @return the lock, which the caller unlocks once it has read the caches, or @ref nothing if the calling
-            thread runs a type build of the schema, and holds the lock already
+            In a type build of the calling thread, which holds the lock already, the caches of the build are read;
+            otherwise it waits for a type build of another thread.  The lock is taken and released only here, so that
+            it is released however the read ends, whatever restrictions the caller of the schema has.
+
+            @param read reads the caches; it must not start a type build
+
+            @return the value that \a read returns
         */
-        private *Mutex lockTypeCaches() {
-            if (type_build_lock.lockOwner()) {
-                return NOTHING;
-            }
+        private auto readTypeCaches(code read) {
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
+            return read();
+        }
+
+        #! Returns the type build lock, for lookups that are made too often to read the caches with readTypeCaches()
+        /** The caller must not hold the lock already (see isTypeBuildActive()).  It keeps the lock in a variable of
+            type @ref Qore::Thread::Mutex "Mutex", never of an optional type, as a call for an optional type is
+            checked with the restrictions of the code that uses the schema too, and unlocks it through this variable,
+            as a schema destroyed by another thread meanwhile no longer gives it.  It calls this method for each
+            lookup, directly before it takes the lock: this call needs more of the stack than the call that unlocks
+            the lock, so the lock is never taken where the stack is too short to unlock it.
+
+            @return the type build lock, not locked by this method
+        */
+        private Mutex getTypeBuildLock() {
+            return type_build_lock;
+        }
+
+        #! Takes the type build lock, unless the calling thread holds it already
+        /** The code of this class takes the lock with this method and never with a call of
+            @ref Qore::Thread::Mutex::lock() "Mutex::lock()" where it unlocks it: this method needs more of the stack
+            than the call that unlocks the lock, so the lock is never taken where the stack is too short to unlock it.
+
+            @param build_lock the type build lock
+
+            @return @ref True if the caller must unlock the lock, @ref False if the calling thread is building types
+        */
+        private:internal bool lockTypeCaches(Mutex build_lock) {
+            if (build_lock.lockOwner()) {
+                return False;
+            }
             build_lock.lock();
-            return build_lock;
+            return True;
         }
 
         #! Returns @ref True if the calling thread is building types of this schema
@@ -4913,8 +4969,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             # a type build of another thread finishes first
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
-            build_lock.lock();
-            on_exit build_lock.unlock();
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
             if (opaque_type_caches) {
                 opaque_type_caches = False;
                 releaseOpaqueTypeCacheHolders();
@@ -4962,10 +5020,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         private releaseTypeCaches() {
             # a thread building types of the schema finishes first; one that starts after this makes no opaque entries
             Mutex build_lock = type_build_lock;
-            bool locked = !build_lock.lockOwner();
-            if (locked) {
-                build_lock.lock();
-            }
+            bool locked = lockTypeCaches(build_lock);
             on_exit if (locked) {
                 build_lock.unlock();
             }
@@ -5348,15 +5403,18 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             the schema of a module that every REST client of an API uses, serves each of them with the settings of its
             own: while \a code runs in the calling thread, getBasePath(), the request and response processing and the
             logging of the schema use the base path and the logger of \a view instead of its own.  Views nest: a view
-            keeps the settings that it does not give from the view of this schema around it.  Other threads see the
-            schema unchanged.
+            keeps the settings that it does not give from the view of this schema around it; a view that gives the
+            schema's own base path or logger (the \c schema_base_path and \c schema_logger keys of
+            @ref RestSchemaViewInfo) does not.  Other threads see the schema unchanged.
 
             A view applies to all code that uses the schema in the thread while \a code runs, also to code of another
-            user that runs there (such as host code that \a code calls, and that uses the same schema through a REST
-            client without a base path or logger of its own): that code then gets the base path of the view and logs
-            to its logger.  This includes the views that sandboxed code makes, also of a published schema: host code
-            that sandboxed code can call, and that depends on the base path or the logger of a schema, gives both in a
-            view of its own.
+            user that runs there (such as host code that \a code calls) and that does not run in a view of its own:
+            that code then gets the base path of the view and logs to its logger.  The REST clients run their calls of
+            the schema in a view of their own that gives both settings: the client's, or the schema's own if the
+            client has none (see @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()"),
+            so a client used in the view of another user of the schema does not get the settings of that user.
+            This includes the views that sandboxed code makes, also of a published schema: host code that sandboxed
+            code can call, and that depends on the base path or the logger of a schema, gives both in a view of its own.
 
             @param view the base path and logger of the user
             @param code the code to run, called with no arguments
@@ -5373,13 +5431,19 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             if (outer) {
                 v += outer;
             }
-            if (view.set_logger) {
+            if (view.schema_logger) {
+                remove v.set_logger;
+                remove v.logger;
+            } else if (view.set_logger) {
                 v.set_logger = True;
                 # a schema that sandboxed code or a tenant created or declared gets the logger only in a
                 # RestrictedLogger, whoever runs the view (qore#9606)
                 v.logger = LoggerWrapper::getLoggerForObject(view.logger, self);
             }
-            if (exists view.base_path) {
+            if (view.schema_base_path) {
+                remove v.base_path;
+                remove v.has_base_path;
+            } else if (exists view.base_path) {
                 string bp = view.base_path;
                 # normalized as setBasePath() normalizes it: no trailing slash, a leading slash
                 bp =~ s/\/+$//;

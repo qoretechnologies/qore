@@ -1,0 +1,1977 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** All copies of an output stream share its state, the first error stays, and code of the stream that calls the stream
+    again cannot complete a part of the data or give up complete data (qore#9760)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires FileLocationHandler
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%exec-class OutputStreamStateTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! A stream that can run code in its methods
+class HookStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+        int writes = 0;
+        int closes = 0;
+        #! "completed", and the errors that the stream was cancelled for
+        list<string> ends = ();
+        #! the code to run once for each place: "write", "close", "cancel"
+        hash<string, code> hooks();
+        #! as for a builtin stream
+        bool closed = False;
+    }
+
+    checkClosed() {
+        if (closed) {
+            throw "OUTPUT-STREAM-CLOSED-ERROR", "the stream has been closed";
+        }
+    }
+
+    run(string place) {
+        if (*code c = remove hooks{place}) {
+            c();
+        }
+    }
+
+    write(binary data) {
+        checkClosed();
+        ++writes;
+        int half = data.size() / 2;
+        self.data += data.substr(0, half);
+        run("write");
+        self.data += data.substr(half);
+    }
+
+    close() {
+        checkClosed();
+        ++closes;
+        run("close");
+        closed = True;
+        ends += "completed";
+    }
+}
+
+#! A stream that can be used after it was closed
+class ReusableStream inherits Qore::OutputStream {
+    public {
+        string data = "";
+        int closes = 0;
+        #! code to run once in write()
+        *code hook;
+    }
+
+    write(binary data) {
+        if (*code c = remove hook) {
+            c();
+        }
+        self.data += data.toString();
+    }
+
+    close() {
+        ++closes;
+    }
+}
+
+#! Notices if it is closed for the first time while it is written
+class OverlapStream inherits Qore::OutputStream {
+    public {
+        int writing = 0;
+        int closing = 0;
+        int overlaps = 0;
+        int closes = 0;
+    }
+
+    write(binary data) {
+        ++writing;
+        check();
+        --writing;
+    }
+
+    close() {
+        ++closing;
+        check();
+        --closing;
+        ++closes;
+    }
+
+    private check() {
+        # other threads can run meanwhile
+        for (int i = 0; i < 3; ++i) {
+            if (writing && closing && !closes) {
+                ++overlaps;
+            }
+        }
+    }
+}
+
+#! A wrapper that tells its stream how it ends
+class HookWrapper inherits OutputStreamWrapper {
+    public {
+        HookStream hook;
+    }
+
+    constructor(HookStream s) : OutputStreamWrapper(s, new WaitGroup()) {
+        hook = s;
+    }
+
+    private dropImpl() {
+        cancel();
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        hook.ends += ex.err;
+        hook.run("cancel");
+    }
+}
+
+#! A wrapper that keeps its data when it is dropped, unless a write failed, as for a local file
+class KeepingWrapper inherits HookWrapper {
+    constructor(HookStream s) : HookWrapper(s) {
+    }
+
+    private dropImpl() {
+        hook.ends += writeFailed() ? "incomplete" : "kept";
+    }
+}
+
+#! A wrapper whose copies can fail
+class NoCopyWrapper inherits HookWrapper {
+    constructor(HookStream s) : HookWrapper(s) {
+    }
+
+    copy() {
+        throw "NO-COPY-ERROR", "cannot copy";
+    }
+}
+
+class NoCopyBase {
+    copy() {
+        throw "NO-COPY-ERROR", "cannot copy";
+    }
+}
+
+#! The copy() method of the first base class fails before the one of the wrapper is called
+class NoCopyBaseWrapper inherits NoCopyBase, HookWrapper {
+    constructor(HookStream s) : HookWrapper(s) {
+    }
+}
+
+#! A wrapper that raises an exception when it is dropped
+class BadDropWrapper inherits HookWrapper {
+    public {
+        static int drops = 0;
+    }
+
+    constructor(HookStream s) : HookWrapper(s) {
+    }
+
+    private dropImpl() {
+        ++BadDropWrapper::drops;
+        HookWrapper::dropImpl();
+        throw "DROP-ERROR", "cannot drop";
+    }
+}
+
+#! Pseudo-random numbers that are the same on every platform
+class Random {
+    private {
+        int state;
+    }
+
+    constructor(int seed) {
+        state = seed;
+    }
+
+    int get(int limit) {
+        state = (state * 1103515245 + 12345) & 0x7fffffff;
+        return (state >> 12) % limit;
+    }
+}
+
+#! Makes random calls with several copies of a wrapper and compares every result with a model
+class ModelTest {
+    private {
+        Random rnd;
+        HookStream stream();
+        list<auto> wrappers;
+        int wrapper_count = 1;
+        int depth = 0;
+        list<string> trace = ();
+
+        # the model
+        list<string> ends = ();
+        bool completed = False;
+        bool completing = False;
+        int writing = 0;
+        *string cancelled;
+        *string pending;
+        *string write_error;
+        #! the data of complete writes, as long as no write has failed
+        string data = "";
+        #! the object that was closed was destroyed by its stream: only a pipe can be told then
+        bool untold = False;
+        #! whether the first object still counts its writes itself, and the number of those that are running
+        bool own = True;
+        int own_writes = 0;
+        #! whether the first object was deleted while it was writing
+        bool interrupted = False;
+
+        const Busy = "OUTPUT-STREAM-BUSY-ERROR";
+        const Closed = "OUTPUT-STREAM-CLOSED-ERROR";
+        const Dropped = "STREAM-CANCELLED-ERROR";
+    }
+
+    public {
+        static hash<string, int> results();
+    }
+
+    constructor(int seed) {
+        rnd = new Random(seed);
+        wrappers += new HookWrapper(stream);
+    }
+
+    *string run() {
+        try {
+            int steps = 3 + rnd.get(10);
+            while (steps--) {
+                step();
+            }
+            map drop($1), xrange(wrappers.size());
+            compare("ends", ends, stream.ends);
+            if (completed && !write_error) {
+                compare("data", data, stream.data.toString());
+            }
+            compare("one end", untold ? 0 : 1, ends.size());
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s; %s", ex.err, ex.desc, trace.join(", "));
+        }
+    }
+
+    private compare(string what, auto expected, auto actual) {
+        if (expected !== actual) {
+            throw "MODEL-ERROR", sprintf("%s: expected %y, got %y", what, expected, actual);
+        }
+    }
+
+    private call(string what, *string expected, code c) {
+        trace += strmul("  ", depth) + what;
+        *string actual;
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MODEL-ERROR") {
+                rethrow;
+            }
+            actual = ex.err;
+        }
+        compare(what, expected, actual);
+        ++ModelTest::results{expected ?? "no error"};
+    }
+
+    private step() {
+        list<int> l = select xrange(wrappers.size()), exists wrappers[$1];
+        if (!l) {
+            return;
+        }
+        int i = l[rnd.get(l.size())];
+        switch (rnd.get(9)) {
+            case 0: case 1: case 2: write(i); break;
+            case 3: case 4: close(i); break;
+            case 5: cancel(i); break;
+            case 6: case 7: copyWrapper(i); break;
+            case 8: drop(i); break;
+        }
+    }
+
+    #! Random calls from inside a method of the stream; ends with the given error, if any
+    private nested(*string err) {
+        if (depth < 2) {
+            ++depth;
+            on_exit --depth;
+            if (own_writes && exists wrappers[0] && !rnd.get(5)) {
+                # rare otherwise: a copy whose original is deleted while it is writing
+                copyWrapper(0);
+                drop(0);
+            }
+            int steps = rnd.get(3);
+            while (steps--) {
+                step();
+            }
+        }
+        if (err) {
+            throw err, "error of the stream";
+        }
+    }
+
+    private write(int i) {
+        OutputStreamWrapper w = wrappers[i];
+        string text = sprintf("<%d>", trace.size());
+        code c = sub () { w.write(binary(text)); };
+        string what = sprintf("%d.write", i);
+        if (cancelled) {
+            call(what, cancelled, c);
+            return;
+        }
+        if (completed) {
+            call(what, Closed, c);
+            return;
+        }
+        if (completing) {
+            call(what, Busy, c);
+            return;
+        }
+        if (write_error) {
+            call(what, write_error, c);
+            return;
+        }
+        *string err = rnd.get(6) == 0 ? "WRITE-ERROR-" + trace.size() : NOTHING;
+        # the stream takes a half of the data before it makes calls, and the other half after them
+        ++writing;
+        bool own_write = own && !i;
+        if (own_write) {
+            ++own_writes;
+        }
+        int half = text.size() / 2;
+        stream.hooks.write = sub () {
+            data += text.substr(0, half);
+            nested(err);
+            data += text.substr(half);
+        };
+        trace += what;
+        *string actual;
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MODEL-ERROR") {
+                rethrow;
+            }
+            actual = ex.err;
+        }
+        --writing;
+        if (own_write) {
+            --own_writes;
+        }
+        *string expected;
+        if (err) {
+            # the calls from inside can have failed before, or have cancelled the stream
+            if (!cancelled) {
+                write_error = write_error ?? err;
+            }
+            expected = cancelled ?? write_error;
+            if (!i) {
+                if (own_write && !exists wrappers[0]) {
+                    # the object was destroyed by its stream: the state cannot be asked for another reason
+                    expected = err;
+                }
+                own = False;
+            }
+        }
+        compare(what, expected, actual);
+    }
+
+    private close(int i) {
+        OutputStreamWrapper w = wrappers[i];
+        code c = \w.close();
+        string what = sprintf("%d.close", i);
+        if (!i) {
+            own = False;
+        }
+        if (cancelled) {
+            call(what, cancelled, c);
+            return;
+        }
+        if (completed) {
+            call(what, Closed, c);
+            return;
+        }
+        if (completing || (writing && !interrupted)) {
+            call(what, Busy, c);
+            return;
+        }
+        if (write_error) {
+            cancelled = write_error;
+            ends += cancelled;
+            call(what, cancelled, c);
+            return;
+        }
+        *string err = rnd.get(5) == 0 ? "CLOSE-ERROR" : NOTHING;
+        completing = True;
+        stream.hooks."close" = sub () { nested(err); };
+        trace += what;
+        *string actual;
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MODEL-ERROR") {
+                rethrow;
+            }
+            actual = ex.err;
+        }
+        completing = False;
+        *string reason = remove pending;
+        if (!err) {
+            completed = True;
+            ends += "completed";
+        } else if (reason) {
+            cancelled = reason;
+            if (exists wrappers[i]) {
+                ends += reason;
+            } else {
+                untold = True;
+            }
+        }
+        compare(what, err, actual);
+    }
+
+    private cancel(int i) {
+        OutputStreamWrapper w = wrappers[i];
+        string err = "REASON-" + trace.size();
+        if (!i) {
+            own = False;
+        }
+        setCancelled(err);
+        call(sprintf("%d.cancel", i), NOTHING, sub () {
+            w.reportError({"err": err, "desc": "the source failed"});
+        });
+    }
+
+    private setCancelled(string err) {
+        if (completed || cancelled) {
+            return;
+        }
+        if (completing) {
+            pending = pending ?? err;
+            return;
+        }
+        cancelled = err;
+        ends += err;
+    }
+
+    private copyWrapper(int i) {
+        if (wrappers.size() == 5) {
+            return;
+        }
+        OutputStreamWrapper w = wrappers[i];
+        if (!i) {
+            own = False;
+        }
+        call(sprintf("%d.copy", i), NOTHING, sub () { wrappers += w.copy(); });
+        ++wrapper_count;
+    }
+
+    private drop(int i) {
+        if (!exists wrappers[i]) {
+            return;
+        }
+        OutputStreamWrapper w = remove wrappers[i];
+        if (!i && own_writes) {
+            # the copies do not know whether these writes are complete
+            interrupted = True;
+            write_error = write_error ?? "STREAM-INTERRUPTED-ERROR";
+        }
+        if (!--wrapper_count) {
+            setCancelled(Dropped);
+        }
+        call(sprintf("%d.delete", i), NOTHING, sub () { delete w; });
+    }
+}
+
+#! Writes a last part when it is completed
+class TrailerWrapper inherits OutputStreamWrapper {
+    constructor(Qore::OutputStream stream) : OutputStreamWrapper(stream, new WaitGroup()) {
+    }
+
+    private completeImpl() {
+        write(binary("trailer"));
+        OutputStreamWrapper::completeImpl();
+    }
+}
+
+public class OutputStreamStateTest inherits QUnit::Test {
+    private {
+        const Busy = "OUTPUT-STREAM-BUSY-ERROR";
+        const Data = <616263646566>;
+        const Text = "abcdef";
+
+        #! the number of random sequences
+        const Sequences = 500;
+    }
+
+    constructor() : Test("OutputStreamStateTest", "1.0", \ARGV) {
+        addTestCase("copies of a local file", \fileCopyTest());
+        addTestCase("copies of a background transfer", \transferCopyTest());
+        addTestCase("copies of an FTP upload", \ftpCopyTest());
+        addTestCase("copies and errors", \errorCopyTest());
+        addTestCase("the last copy drops the stream", \dropCopyTest());
+        addTestCase("copies that fail", \failedCopyTest());
+        addTestCase("the first error of a write stays", \firstErrorTest());
+        addTestCase("a write of the completion fails", \failedTrailerTest());
+        addTestCase("the stream calls the wrapper while it writes", \insideWriteTest());
+        addTestCase("a class that keeps its data is deleted", \deletedKeepingTest());
+        addTestCase("the stream calls the wrapper while it is closed", \insideCloseTest());
+        addTestCase("the stream calls the wrapper while it is cancelled", \insideCancelTest());
+        addTestCase("the stream ends the thread", \threadExitTest());
+        addTestCase("the code of a transfer ends its thread", \transferExitTest());
+        addTestCase("the input stream of a failed transfer is kept", \keptInputTest());
+        addTestCase("another thread writes", \otherThreadTest());
+        addTestCase("another thread writes to a builtin stream", \otherThreadBuiltinTest());
+        addTestCase("a stream that refuses other threads", \threadBoundTest());
+        addTestCase("a write to a file fails after its object was deleted", \deletedDirectTest());
+        addTestCase("close() after everything else than writes", \closeAfterTest());
+        addTestCase("a stream that can be used after it was closed", \reusableTest());
+        addTestCase("other threads between the statements of write() and close()", \betweenStatementsTest());
+        addTestCase("many threads take the count of writes over", \takeOverTest());
+        addTestCase("a cancelled thread", \cancelledThreadTest());
+        addTestCase("an exception when the stream is dropped", \dropErrorTest());
+        addTestCase("random calls", \randomTest());
+        set_return_value(main());
+    }
+
+    private static *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private static hash<ExceptionInfo> getSourceError() {
+        return <ExceptionInfo>{"err": "SOURCE-ERROR", "desc": "the source failed"};
+    }
+
+    fileCopyTest() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "file";
+        code open = OutputStreamWrapper sub () {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(path);
+            os.write(Data);
+            return os;
+        };
+
+        # a completed file is not removed by a copy, whenever it was made
+        foreach bool after in (False, True) {
+            string label = "copied after close(): " + after;
+            OutputStreamWrapper a = open();
+            OutputStreamWrapper b = after ? a : a.copy();
+            a.close();
+            a.waitForIo();
+            if (after) {
+                b = a.copy();
+            }
+            b.cancel();
+            b.reportError({"err": "SOURCE-ERROR", "desc": "the source failed"});
+            assertEq(Text, ReadOnlyFile::readTextFile(path), label);
+            b.waitForIo();
+            # as with a second close() of the same object
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \b.close(), (), label);
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \b.write(), Data, label);
+            remove a;
+            remove b;
+            assertEq(Text, ReadOnlyFile::readTextFile(path), label);
+            unlink(path);
+        }
+
+        # the copy completes the file, and the original cannot remove it
+        {
+            OutputStreamWrapper a = open();
+            OutputStreamWrapper b = a.copy();
+            b.write(Data);
+            b.close();
+            a.cancel();
+            remove a;
+            assertEq(Text + Text, ReadOnlyFile::readTextFile(path));
+            unlink(path);
+        }
+
+        # a cancelled file is not completed by a copy
+        {
+            OutputStreamWrapper a = open();
+            OutputStreamWrapper b = a.copy();
+            a.cancel(getSourceError());
+            assertFalse(is_file(path));
+            assertThrows("SOURCE-ERROR", \b.write(), Data);
+            assertThrows("SOURCE-ERROR", \b.close());
+            assertThrows("SOURCE-ERROR", \b.waitForIo());
+            assertThrows("SOURCE-ERROR", \a.copy().close());
+            assertFalse(is_file(path));
+        }
+
+        # a file whose write failed is removed by the close() of a copy, and by the last copy that is dropped
+        foreach bool close in (True, False) {
+            string label = "close(): " + close;
+            OutputStreamWrapper a = open();
+            OutputStreamWrapper b = a.copy();
+            # the stream was closed by other code
+            b.getStream().close();
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \a.write(), Data, label);
+            if (close) {
+                assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \b.close(), (), label);
+            } else {
+                delete a;
+                assertTrue(is_file(path), label);
+                delete b;
+            }
+            assertFalse(is_file(path), label);
+        }
+    }
+
+    reusableTest() {
+        # the stream decides: it takes more data after close(), and can be closed again, also with a copy
+        ReusableStream stream();
+        OutputStreamWrapper os(stream, new WaitGroup());
+        OutputStreamWrapper other = os.copy();
+        os.write(binary("a"));
+        os.close();
+        os.write(binary("b"));
+        other.write(binary("c"));
+        other.close();
+        os.close();
+        assertEq(("abc", 3), (stream.data, stream.closes));
+        # the data are complete: they cannot be given up any more
+        os.cancel();
+        os.waitForIo();
+    }
+
+    transferCopyTest() {
+        Queue got();
+        code start = OutputStreamWrapper sub () {
+            return OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+                try {
+                    got.push((new StreamReader(is)).readBinary() ?? binary());
+                } catch (hash<ExceptionInfo> ex) {
+                    got.push(ex.err);
+                    rethrow;
+                }
+            });
+        };
+        # each copy writes to the transfer, and any of them completes it
+        {
+            OutputStreamWrapper a = start();
+            OutputStreamWrapper b = a.copy();
+            a.write(Data);
+            remove a;
+            b.write(Data);
+            b.close();
+            b.waitForIo();
+            assertEq(Data + Data, got.get(Guard));
+        }
+        # a stream that is dropped with all its copies ends the transfer
+        {
+            OutputStreamWrapper a = start();
+            OutputStreamWrapper b = a.copy();
+            a.write(Data);
+            remove a;
+            b.write(Data);
+        }
+        assertEq("BROKEN-PIPE-ERROR", got.get(Guard));
+        # an error of the transfer is raised by each copy
+        {
+            OutputStreamWrapper a = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+                throw "TRANSFER-ERROR", "the transfer failed", 1;
+            });
+            OutputStreamWrapper b = a.copy();
+            binary data = binary(strmul("x", 65536));
+            *hash<ExceptionInfo> ex;
+            while (!ex) {
+                ex = getError(sub () { a.write(data); });
+            }
+            assertEq(("TRANSFER-ERROR", 1), (ex.err, ex.arg));
+            # only waitForIo() reports it again
+            b.close();
+            foreach OutputStreamWrapper os in (a, b) {
+                ex = getError(\os.waitForIo());
+                assertEq(("TRANSFER-ERROR", 1), (ex.err, ex.arg));
+            }
+            assertThrows("TRANSFER-ERROR", \b.write(), Data);
+        }
+        # so is one of an older handler
+        {
+            OutputStreamWrapper a(new HookStream(), new WaitGroup());
+            OutputStreamWrapper b = a.copy();
+            b.setIoError(getSourceError());
+            assertThrows("SOURCE-ERROR", \a.waitForIo());
+        }
+    }
+
+    ftpCopyTest() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        server.setFs();
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d/", server.getPort());
+        code read = *string sub (string file) {
+            try {
+                return FileLocationHandler::getTextFileFromLocation(url + file);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        };
+        {
+            OutputStreamWrapper a = FileLocationHandler::getOutputStreamForLocation(url + "f1");
+            OutputStreamWrapper b = a.copy();
+            a.write(Data);
+            b.write(Data);
+            b.close();
+            # another close() has no effect, as before
+            a.close();
+            b.close();
+            a.cancel();
+            assertEq(Text + Text, read("f1"));
+        }
+        {
+            OutputStreamWrapper a = FileLocationHandler::getOutputStreamForLocation(url + "f2");
+            OutputStreamWrapper b = a.copy();
+            a.write(Data);
+            a.cancel(getSourceError());
+            assertThrows("SOURCE-ERROR", \b.close());
+            assertNothing(read("f2"));
+        }
+    }
+
+    errorCopyTest() {
+        foreach string made in ("before", "after") {
+            foreach string how in ("write", "close", "cancel") {
+                string label = sprintf("%s, copy made %s the error", how, made);
+                HookStream stream();
+                HookWrapper a(stream);
+                *OutputStreamWrapper b;
+                if (made == "before") {
+                    b = a.copy();
+                }
+                stream.hooks{how} = sub () { throw "HOOK-ERROR", "error of the stream"; };
+                switch (how) {
+                    case "write": assertThrows("HOOK-ERROR", \a.write(), Data, label); break;
+                    case "close": assertThrows("HOOK-ERROR", \a.close(), (), label); break;
+                    case "cancel": a.cancel(getSourceError()); break;
+                }
+                b = b ?? a.copy();
+                if (how == "close") {
+                    # not completed: it can be tried again, also with the copy
+                    b.close();
+                    b.cancel();
+                    assertEq(("completed",), stream.ends, label);
+                    continue;
+                }
+                string err = how == "write" ? "HOOK-ERROR" : "SOURCE-ERROR";
+                assertThrows(err, \b.write(), Data, label);
+                assertThrows(err, \b.close(), (), label);
+                assertThrows(err, \a.close(), (), label);
+                assertThrows(err, \a.waitForIo(), (), label);
+                b.cancel();
+                remove a;
+                remove b;
+                # the stream is cancelled once, and nothing is written after the error
+                assertEq((err,), stream.ends, label);
+                assertEq((how == "write" ? 1 : 0, 0), (stream.writes, stream.closes), label);
+            }
+        }
+    }
+
+    dropCopyTest() {
+        foreach string first in ("original", "copy") {
+            HookStream stream();
+            HookWrapper a(stream);
+            HookWrapper b = a.copy();
+            HookWrapper c = b.copy();
+            a.write(Data);
+            if (first == "original") {
+                remove a;
+                remove b;
+            } else {
+                remove c;
+                remove b;
+            }
+            assertEq((), stream.ends, first);
+            HookWrapper last = a ?? c;
+            remove a;
+            remove c;
+            last.write(Data);
+            remove last;
+            assertEq(("STREAM-CANCELLED-ERROR",), stream.ends, first);
+            assertEq(Text + Text, stream.data.toString(), first);
+        }
+
+        # a copy that goes away after the others have ended the stream has no effect
+        foreach string how in ("close", "cancel") {
+            HookStream stream();
+            HookWrapper a(stream);
+            HookWrapper b = a.copy();
+            call_object_method(a, how);
+            remove a;
+            remove b;
+            assertEq((how == "close" ? "completed" : "STREAM-CANCELLED-ERROR",), stream.ends, how);
+        }
+    }
+
+    #! the destructor of a copy that could not be made runs as well: it must not count for the original
+    failedCopyTest() {
+        foreach string type in ("copy() of the class", "copy() of another base class") {
+            HookStream stream();
+            HookWrapper a = type == "copy() of the class" ? new NoCopyWrapper(stream) : new NoCopyBaseWrapper(stream);
+            for (int i = 0; i < 3; ++i) {
+                assertThrows("NO-COPY-ERROR", sub () { a.copy(); });
+            }
+            assertEq((), stream.ends, type);
+            a.write(Data);
+            a.close();
+            remove a;
+            assertEq(("completed",), stream.ends, type);
+
+            # and it is still dropped
+            stream = new HookStream();
+            a = type == "copy() of the class" ? new NoCopyWrapper(stream) : new NoCopyBaseWrapper(stream);
+            assertThrows("NO-COPY-ERROR", sub () { a.copy(); });
+            remove a;
+            assertEq(("STREAM-CANCELLED-ERROR",), stream.ends, type);
+        }
+    }
+
+    firstErrorTest() {
+        HookStream stream();
+        OutputStreamWrapper w(stream, new WaitGroup());
+        foreach string err in ("ERR-1", "ERR-2") {
+            stream.hooks.write = sub () { throw err, "error of the stream", err; };
+            *hash<ExceptionInfo> ex = getError(sub () { w.write(Data); });
+            assertEq(("ERR-1", "ERR-1"), (ex.err, ex.arg), err);
+        }
+        # the second write was refused
+        assertEq((1, "abc"), (stream.writes, stream.data.toString()));
+        # an error of a transfer does not replace it
+        w.setIoError(getSourceError());
+        assertThrows("ERR-1", \w.close());
+        assertThrows("ERR-1", \w.waitForIo());
+        assertEq(0, stream.closes);
+    }
+
+    #! Nothing is written after the first error, also if a write failed while the data were completed
+    failedTrailerTest() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "fifo";
+        mkfifo(path, 0600);
+        code open_reader = File sub () {
+            File f();
+            f.open2(path, O_RDONLY | O_NONBLOCK);
+            return f;
+        };
+        File reader = open_reader();
+        TrailerWrapper w(new FileOutputStream(path));
+        w.write(Data);
+        assertEq(Data, reader.readBinary(Data.size()));
+        reader.close();
+        assertThrows("FILE-WRITE-ERROR", \w.close());
+        # the FIFO could take data again
+        reader = open_reader();
+        assertThrows("FILE-WRITE-ERROR", \w.write(), Data);
+        assertThrows("FILE-WRITE-ERROR", \w.copy().write(), Data);
+        assertFalse(reader.isDataAvailable(0));
+        assertThrows("FILE-WRITE-ERROR", \w.close());
+        assertFalse(w.isCompleted());
+    }
+
+    #! Calls a method of a wrapper from inside another call
+    private static callMethod(string call, OutputStreamWrapper w) {
+        switch (call) {
+            case "write": w.write(Data); break;
+            case "cancel": w.cancel(getSourceError()); break;
+            case "copy": w.copy(); break;
+            case "delete": delete w; break;
+            default: call_object_method(w, call); break;
+        }
+    }
+
+    insideWriteTest() {
+        foreach bool copied in (False, True) {
+            foreach string call in ("write", "close", "cancel", "copy", "waitForIo", "delete", "throw") {
+                string label = sprintf("%s, of a copy: %y", call, copied);
+                HookStream stream();
+                HookWrapper w(stream);
+                HookWrapper other = copied ? w.copy() : w;
+                *hash<ExceptionInfo> inner;
+                stream.hooks.write = sub () {
+                    if (call == "throw") {
+                        throw "HOOK-ERROR", "error of the stream";
+                    }
+                    inner = getError(sub () { callMethod(call, other); });
+                };
+                *hash<ExceptionInfo> outer = getError(sub () { w.write(Data); });
+                assertNothing(outer.next, label);
+                # an incomplete write is not completed; the stream decides where the data of its own calls go
+                assertEq(call == "close" ? Busy : NOTHING, inner.err, label);
+                string written = call == "write" ? "abc" + Text + "def" : Text;
+                switch (call) {
+                    case "cancel":
+                        # the stream has taken the data, but they are not completed any more
+                        assertNothing(outer, label);
+                        assertThrows("SOURCE-ERROR", \w.write(), Data, label);
+                        assertThrows("SOURCE-ERROR", \w.close(), (), label);
+                        assertEq(("SOURCE-ERROR",), stream.ends, label);
+                        break;
+                    case "throw":
+                        assertEq("HOOK-ERROR", outer.err, label);
+                        assertThrows("HOOK-ERROR", \w.close(), (), label);
+                        assertEq(("HOOK-ERROR",), stream.ends, label);
+                        break;
+                    case "delete":
+                        if (!copied) {
+                            assertNothing(outer, label);
+                            assertEq(("STREAM-CANCELLED-ERROR",), stream.ends, label);
+                            break;
+                        }
+                        # the other object still writes
+                    default:
+                        assertNothing(outer, label);
+                        assertEq(written, stream.data.toString(), label);
+                        w.write(Data);
+                        w.close();
+                        assertEq(written + Text, stream.data.toString(), label);
+                        assertEq(("completed",), stream.ends, label);
+                        break;
+                }
+            }
+        }
+    }
+
+    #! data that are kept without close() are not kept if the object is deleted while they are written
+    deletedKeepingTest() {
+        foreach string when in ("after", "during", "during, taken over") {
+            HookStream stream();
+            KeepingWrapper w(stream);
+            if (when == "after") {
+                w.write(Data);
+                delete w;
+            } else {
+                stream.hooks.write = sub () {
+                    if (when =~ /taken/) {
+                        assertThrows(Busy, \w.close());
+                    }
+                    delete w;
+                };
+                w.write(Data);
+            }
+            assertEq((when == "after" ? "kept" : "incomplete",), stream.ends, when);
+            assertEq(Text, stream.data.toString(), when);
+        }
+    }
+
+    insideCloseTest() {
+        foreach bool copied in (False, True) {
+            foreach bool fail in (False, True) {
+                foreach string call in ("write", "close", "cancel", "copy", "waitForIo", "delete", "none") {
+                    string label = sprintf("%s, of a copy: %y, close() fails: %y", call, copied, fail);
+                    HookStream stream();
+                    HookWrapper w(stream);
+                    HookWrapper other = copied ? w.copy() : w;
+                    w.write(Data);
+                    *hash<ExceptionInfo> inner;
+                    stream.hooks."close" = sub () {
+                        if (call != "none") {
+                            inner = getError(sub () { callMethod(call, other); });
+                        }
+                        if (fail) {
+                            throw "HOOK-ERROR", "error of the stream";
+                        }
+                    };
+                    *hash<ExceptionInfo> outer = getError(sub () { w.close(); });
+                    assertEq(fail ? "HOOK-ERROR" : NOTHING, outer.err, label);
+                    assertNothing(outer.next, label);
+                    assertEq(call == "write" || call == "close" ? Busy : NOTHING, inner.err, label);
+                    assertEq(Text, stream.data.toString(), label);
+                    if (!fail) {
+                        # complete data stay complete
+                        remove w;
+                        remove other;
+                        assertEq(("completed",), stream.ends, label);
+                    } else if (call == "cancel") {
+                        assertEq(("SOURCE-ERROR",), stream.ends, label);
+                        assertThrows("SOURCE-ERROR", \w.close(), (), label);
+                        assertEq(1, stream.closes, label);
+                    } else if (call == "delete" && !copied) {
+                        # no object is left that could be asked to give the data up; a pipe is told
+                        assertEq((), stream.ends, label);
+                    } else {
+                        # it can be tried again
+                        assertEq((), stream.ends, label);
+                        w.close();
+                        assertEq(("completed",), stream.ends, label);
+                    }
+                }
+            }
+        }
+    }
+
+    insideCancelTest() {
+        foreach string call in ("write", "close", "cancel", "copy", "waitForIo", "delete", "throw") {
+            HookStream stream();
+            HookWrapper w(stream);
+            *hash<ExceptionInfo> inner;
+            stream.hooks.cancel = sub () {
+                if (call == "throw") {
+                    throw "HOOK-ERROR", "error of the stream";
+                }
+                inner = getError(sub () { callMethod(call, w); });
+            };
+            assertNothing(getError(sub () { w.cancel(getSourceError()); }), call);
+            assertEq(call =~ /^(write|close|waitForIo)$/ ? "SOURCE-ERROR" : NOTHING, inner.err, call);
+            assertEq(("SOURCE-ERROR",), stream.ends, call);
+            assertEq((0, 0), (stream.writes, stream.closes), call);
+        }
+    }
+
+    #! Runs the code in a thread that ends before this method returns
+    private static runThread(code c) {
+        Counter ended(1);
+        background OutputStreamStateTest::callInThread(c, ended);
+        ended.waitForZero();
+    }
+
+    private static callInThread(code c, Counter ended) {
+        on_exit ended.dec();
+        c();
+    }
+
+    #! \c thread_exit is no exception, so nothing is raised that could be recorded
+    threadExitTest() {
+        {
+            HookStream stream();
+            HookWrapper w(stream);
+            stream.hooks.write = sub () { thread_exit; };
+            runThread(sub () { w.write(Data); });
+            # nobody knows whether the data were written: they are never completed
+            assertThrows(Busy, \w.copy().close());
+            assertThrows(Busy, \w.close());
+            assertEq((1, 0, ()), (stream.writes, stream.closes, stream.ends));
+            w.cancel();
+            assertEq(("STREAM-CANCELLED-ERROR",), stream.ends);
+        }
+        {
+            HookStream stream();
+            HookWrapper w(stream);
+            stream.hooks."close" = sub () { thread_exit; };
+            runThread(sub () { w.close(); });
+            assertEq((), stream.ends);
+            # not completed, and not busy for ever
+            w.close();
+            assertEq(("completed",), stream.ends);
+        }
+    }
+
+    transferExitTest() {
+        OutputStreamWrapper w = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+            is.read(1);
+            thread_exit;
+        });
+        w.write(Data);
+        # the data were not transferred: this must not look successful, and nothing waits for ever
+        *hash<ExceptionInfo> ex;
+        binary data = binary(strmul("x", 65536));
+        while (!ex) {
+            ex = getError(sub () { w.write(data); });
+        }
+        assertEq("STREAM-INTERRUPTED-ERROR", ex.err);
+        w.close();
+        assertThrows("STREAM-INTERRUPTED-ERROR", \w.waitForIo());
+
+        # also if all data were written before
+        Queue go();
+        w = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+            go.get(Guard);
+            thread_exit;
+        });
+        w.write(Data);
+        w.close();
+        go.push(True);
+        assertThrows("STREAM-INTERRUPTED-ERROR", \w.waitForIo());
+    }
+
+    #! A writer that waits for room gets the error of a transfer that has ended, also if other code keeps its input stream
+    keptInputTest() {
+        *Qore::InputStream kept;
+        OutputStreamWrapper w = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+            kept = is;
+            throw "TRANSFER-ERROR", "the transfer has failed";
+        });
+        Queue errors();
+        binary data = binary(strmul("x", 65536));
+        background sub () {
+            *hash<ExceptionInfo> ex;
+            while (!ex) {
+                ex = getError(sub () { w.write(data); });
+            }
+            errors.push(ex.err);
+        }();
+        # if the error is not reported, the write only ends when the input stream is released
+        on_exit remove kept;
+        assertEq("TRANSFER-ERROR", errors.get(Guard));
+        assertThrows("TRANSFER-ERROR", \w.waitForIo());
+    }
+
+    otherThreadTest() {
+        # the data of a write in another thread are not complete
+        HookStream stream();
+        HookWrapper w(stream);
+        HookWrapper other = w.copy();
+        Queue started();
+        Queue go();
+        stream.hooks.write = sub () {
+            started.push(True);
+            go.get(Guard);
+        };
+        Queue errors();
+        background sub () { errors.push(getError(sub () { other.write(Data); }).err ?? "no error"); }();
+        started.get(Guard);
+        assertThrows(Busy, \w.close());
+        assertEq(0, stream.closes);
+        go.push(True);
+        assertEq("no error", errors.get(Guard));
+        w.close();
+        assertEq((Text, ("completed",)), (stream.data.toString(), stream.ends));
+
+        # a second thread can write at the same time, and the stream itself; it is busy until all have ended
+        stream = new HookStream();
+        w = new HookWrapper(stream);
+        other = w.copy();
+        *string nested;
+        code wait = sub () {
+            started.push(True);
+            go.get(Guard);
+        };
+        stream.hooks.write = sub () {
+            stream.hooks.write = sub () {
+                nested = getError(sub () { other.write(Data); }).err;
+                wait();
+            };
+            background sub () { errors.push(getError(sub () { other.write(Data); }).err ?? "no error"); }();
+            started.get(Guard);
+        };
+        w.write(Data);
+        assertNothing(nested);
+        assertThrows(Busy, \w.close());
+        go.push(True);
+        assertEq("no error", errors.get(Guard));
+        w.write(Data);
+        w.close();
+        assertEq((4, ("completed",)), (stream.writes, stream.ends));
+
+        # the first error stays, also if the write of the other thread fails after it
+        stream = new HookStream();
+        w = new HookWrapper(stream);
+        other = w.copy();
+        stream.hooks.write = sub () {
+            started.push(True);
+            go.get(Guard);
+            throw "ERR-2", "error of the stream";
+        };
+        background sub () { errors.push(getError(sub () { other.write(Data); }).err ?? "no error"); }();
+        started.get(Guard);
+        stream.hooks.write = sub () { throw "ERR-1", "error of the stream"; };
+        assertThrows("ERR-1", \w.write(), Data);
+        go.push(True);
+        assertEq("ERR-1", errors.get(Guard));
+        assertThrows("ERR-1", \other.close());
+        assertEq(("ERR-1",), stream.ends);
+
+        # a thread that waits in write() for room in the pipe of a transfer is released by cancel()
+        Queue got();
+        OutputStreamWrapper t = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+            is.read(1);
+            started.push(True);
+            go.get(Guard);
+            try {
+                is.read(65536);
+            } catch (hash<ExceptionInfo> ex) {
+                got.push(ex.err);
+                rethrow;
+            }
+        });
+        OutputStreamWrapper copy = t.copy();
+        background sub () {
+            errors.push(getError(sub () { copy.write(binary(strmul("x", 65536))); }).err ?? "no error");
+        }();
+        started.get(Guard);
+        t.cancel(getSourceError());
+        assertEq("SOURCE-ERROR", errors.get(Guard));
+        go.push(True);
+        assertEq("SOURCE-ERROR", got.get(Guard));
+        assertThrows("SOURCE-ERROR", \t.waitForIo());
+    }
+
+    #! the stream of a transfer in the background
+    otherThreadBuiltinTest() {
+        binary data = binary(strmul("x", 65536));
+        foreach string how in ("close", "cancel", "copy", "write", "reader fails") {
+            Queue started();
+            Queue go();
+            Queue got();
+            OutputStreamWrapper w = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+                # the byte of the first write, then the first one of the other thread
+                int size = is.read(1).size();
+                size += is.read(1).size();
+                started.push(True);
+                go.get(Guard);
+                if (how == "close") {
+                    # the rest of this write, the next one, and the first byte of the last one
+                    size += is.read(65535).size();
+                    while (size < 65538) {
+                        size += is.read(65538 - size).size();
+                    }
+                    size += is.read(1).size();
+                    started.push(True);
+                    go.get(Guard);
+                }
+                if (how == "reader fails") {
+                    throw "TRANSFER-ERROR", "the transfer failed", 1;
+                }
+                try {
+                    while (*binary b = is.read(65536)) {
+                        size += b.size();
+                    }
+                    got.push(size);
+                } catch (hash<ExceptionInfo> ex) {
+                    got.push(ex.err);
+                    rethrow;
+                }
+            });
+            # a write that has ended before is not relevant
+            w.write(<00>);
+            Queue errors();
+            background sub () { errors.push(getError(sub () { w.write(data); }) ?? {"err": "no error"}); }();
+            # the pipe is too small for the data, so the other thread is in write() until the reader goes on
+            started.get(Guard);
+            switch (how) {
+                case "close":
+                    # refused without effect, more than once
+                    assertThrows(Busy, \w.close(), (), how);
+                    assertThrows(Busy, \w.close(), (), how);
+                    go.push(True);
+                    assertEq("no error", errors.get(Guard).err, how);
+                    w.write(<00>);
+                    # close() is still refused while there is a write
+                    background sub () {
+                        errors.push(getError(sub () { w.write(data); }) ?? {"err": "no error"});
+                    }();
+                    started.get(Guard);
+                    assertThrows(Busy, \w.close(), (), how);
+                    go.push(True);
+                    assertEq("no error", errors.get(Guard).err, how);
+                    w.close();
+                    w.waitForIo();
+                    assertEq(131074, got.get(Guard), how);
+                    break;
+                case "cancel":
+                    w.cancel(getSourceError());
+                    assertEq("SOURCE-ERROR", errors.get(Guard).err, how);
+                    go.push(True);
+                    assertEq("SOURCE-ERROR", got.get(Guard), how);
+                    assertThrows("SOURCE-ERROR", \w.write(), <00>, how);
+                    assertThrows("SOURCE-ERROR", \w.close(), (), how);
+                    break;
+                case "copy": {
+                    OutputStreamWrapper copy = w.copy();
+                    assertThrows(Busy, \copy.close(), (), how);
+                    go.push(True);
+                    assertEq("no error", errors.get(Guard).err, how);
+                    copy.write(<00>);
+                    copy.close();
+                    assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \w.write(), <00>, how);
+                    copy.waitForIo();
+                    assertEq(65538, got.get(Guard), how);
+                    break;
+                }
+                case "write":
+                    # two threads can write at the same time; the stream is busy until both have ended
+                    background sub () { errors.push(getError(sub () { w.write(data); }) ?? {"err": "no error"}); }();
+                    go.push(True);
+                    assertEq("no error", errors.get(Guard).err, how);
+                    assertEq("no error", errors.get(Guard).err, how);
+                    w.close();
+                    w.waitForIo();
+                    assertEq(131073, got.get(Guard), how);
+                    break;
+                case "reader fails": {
+                    go.push(True);
+                    hash<auto> ex = errors.get(Guard);
+                    assertEq(("TRANSFER-ERROR", 1), (ex.err, ex.arg), how);
+                    assertThrows("TRANSFER-ERROR", \w.write(), <00>, how);
+                    w.close();
+                    assertThrows("TRANSFER-ERROR", \w.waitForIo(), (), how);
+                    break;
+                }
+            }
+        }
+    }
+
+    #! such a call changes nothing: the stream has not written anything
+    threadBoundTest() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "file";
+        foreach string how in ("write", "copy", "close", "cancel", "delete") {
+            BinaryOutputStream memory();
+            foreach OutputStreamWrapper os in ((new OutputStreamWrapper(memory, new WaitGroup()),
+                FileLocationHandler::getOutputStreamForLocation(path))) {
+                bool file = $# == 1;
+                string label = sprintf("%s, file: %y", how, file);
+                os.write(Data);
+                Queue errors();
+                *OutputStreamWrapper other = how == "copy" ? os.copy() : NOTHING;
+                background sub () {
+                    errors.push(getError(sub () {
+                        switch (how) {
+                            case "write": os.write(Data); break;
+                            case "copy": other.write(Data); break;
+                            case "close": os.close(); break;
+                            case "cancel": os.cancel(getSourceError()); break;
+                            case "delete": delete os; break;
+                        }
+                    }).err ?? "no error");
+                }();
+                assertEq(how == "cancel" || how == "delete" ? "no error" : "STREAM-THREAD-ERROR", errors.get(Guard),
+                    label);
+                switch (how) {
+                    case "cancel":
+                        assertThrows("SOURCE-ERROR", \os.write(), Data, label);
+                        assertThrows("SOURCE-ERROR", \os.close(), (), label);
+                        assertTrue(!file || !is_file(path), label);
+                        break;
+                    case "delete":
+                        if (file) {
+                            assertEq(Text, ReadOnlyFile::readTextFile(path), label);
+                        }
+                        break;
+                    default:
+                        # writing can go on in the thread of the stream
+                        os.write(Data);
+                        *binary written = file ? NOTHING : memory.getData();
+                        os.close();
+                        assertEq(Text + Text, file ? ReadOnlyFile::readTextFile(path) : written.toString(), label);
+                        break;
+                }
+            }
+        }
+        # a copy and its original see that the other one was cancelled, although the stream would take more data
+        foreach string cancelled in ("original", "copy") {
+            BinaryOutputStream memory();
+            OutputStreamWrapper a(memory, new WaitGroup());
+            a.write(Data);
+            OutputStreamWrapper b = a.copy();
+            (cancelled == "original" ? a : b).cancel(getSourceError());
+            foreach OutputStreamWrapper w in (a, b) {
+                assertThrows("SOURCE-ERROR", \w.write(), Data, cancelled);
+            }
+            assertEq(Text, memory.getData().toString(), cancelled);
+        }
+        # the same error of another stream is one after which nobody knows what was written
+        HookStream stream();
+        HookWrapper w(stream);
+        stream.hooks.write = sub () { throw "STREAM-THREAD-ERROR", "error of the stream"; };
+        assertThrows("STREAM-THREAD-ERROR", \w.write(), Data);
+        assertThrows("STREAM-THREAD-ERROR", \w.close());
+        assertEq((1, ("STREAM-THREAD-ERROR",)), (stream.writes, stream.ends));
+        # and so is another error of such a stream, which is used directly before it and not after it
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(path);
+        os.write(Data);
+        os.getStream().close();
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), Data);
+        }
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.close());
+        assertFalse(is_file(path));
+    }
+
+    #! the caller gets the error of the file, not that the object is gone
+    deletedDirectTest() {
+        TmpDir dir();
+        foreach bool deleted in (False, True) {
+            string label = "deleted: " + deleted;
+            string path = dir.path + DirSep + "fifo" + deleted.toInt();
+            mkfifo(path, 0600);
+            Queue ended();
+            OutputStreamWrapper w;
+            *OutputStreamWrapper copy;
+            background sub () {
+                on_exit ended.push(True);
+                File reader();
+                # opening waits for the writer
+                reader.open2(path, O_RDONLY);
+                # the write has begun, and it is still running: the data have no room in the FIFO
+                reader.readBinary(1);
+                copy = w.copy();
+                if (deleted) {
+                    delete w;
+                }
+                # the write fails now
+                reader.close();
+            }();
+            w = FileLocationHandler::getOutputStreamForLocation("file://" + path);
+            assertThrows("FILE-WRITE-ERROR", \w.write(), binary(strmul("x", 1000000)), label);
+            ended.get(Guard);
+            if (!deleted) {
+                assertThrows("FILE-WRITE-ERROR", \copy.write(), Data, label);
+                assertThrows("FILE-WRITE-ERROR", \copy.close(), (), label);
+            }
+        }
+    }
+
+    #! close() only leaves out what has no effect if nothing but writes has happened
+    /** The memory stream and the file are written to directly; the writes to the other stream are counted
+    */
+    closeAfterTest() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "file";
+        # what happens before close(), and the error of close() for a builtin stream and for the reusable one
+        const string Closed = "OUTPUT-STREAM-CLOSED-ERROR";
+        foreach hash<auto> i in ({
+            "nothing": (NOTHING, NOTHING),
+            "write": (NOTHING, NOTHING),
+            "close": (Closed, NOTHING),
+            "cancel": ("SOURCE-ERROR", "SOURCE-ERROR"),
+            "reportError": ("SOURCE-ERROR", "SOURCE-ERROR"),
+            "failed write": (Closed, "HOOK-ERROR"),
+            "copy": (NOTHING, NOTHING),
+            "copy that is destroyed": (NOTHING, NOTHING),
+            "copy that writes": (NOTHING, NOTHING),
+            "close of a copy": (Closed, NOTHING),
+            "cancel of a copy": ("SOURCE-ERROR", "SOURCE-ERROR"),
+            "failed write of a copy": (Closed, "HOOK-ERROR"),
+            "refused close": (NOTHING, NOTHING),
+        }.pairIterator()) {
+            foreach string kind in ("memory", "file", "own") {
+                string label = i.key + ", " + kind;
+                ReusableStream own();
+                OutputStreamWrapper w = kind == "memory" ? new OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup())
+                    : kind == "file" ? FileLocationHandler::getOutputStreamForLocation(path)
+                    : new OutputStreamWrapper(own, new WaitGroup());
+                if (i.key != "nothing") {
+                    w.write(Data);
+                }
+                OutputStreamWrapper used = i.key =~ /copy/ ? w.copy() : w;
+                bool failed = False;
+                if (i.key =~ /^close/) {
+                    used.close();
+                } else if (i.key =~ /^cancel/) {
+                    used.cancel(getSourceError());
+                } else if (i.key == "reportError") {
+                    used.reportError({"err": "SOURCE-ERROR", "desc": "the source failed"});
+                } else if (i.key =~ /^failed/) {
+                    failed = True;
+                    if (kind == "own") {
+                        own.hook = sub () { throw "HOOK-ERROR", "error of the stream"; };
+                    } else {
+                        used.getStream().close();
+                    }
+                    assertThrows(kind == "own" ? "HOOK-ERROR" : Closed, \used.write(), Data, label);
+                } else if (i.key =~ /writes/) {
+                    used.write(Data);
+                } else if (i.key =~ /destroyed/) {
+                    remove used;
+                } else if (i.key == "refused close" && kind == "own") {
+                    # refused while data are written, and possible after that
+                    own.hook = sub () { assertThrows(Busy, \w.close(), (), label); };
+                    w.write(Data);
+                }
+                int closes = own.closes;
+                assertEq(i.value[kind == "own" ? 1 : 0], getError(\w.close()).err, label);
+                if (kind == "own") {
+                    # the stream is closed, also again, unless the data are not complete
+                    assertEq(closes + (i.value[1] ? 0 : 1), own.closes, label);
+                } else if (kind == "file") {
+                    assertEq(!failed && i.value[0] != "SOURCE-ERROR", is_file(path), label);
+                    unlink(path);
+                }
+            }
+        }
+    }
+
+    #! what other threads do between two statements of a write that takes no lock, and of close()
+    /** The source of the wrapper is parsed with calls of the test at these places, so that nothing depends on time
+    */
+    betweenStatementsTest() {
+        string source = ReadOnlyFile::readTextFile(get_script_dir()
+            + "../../../../qlib/FileLocationHandler/OutputStramWrapper.qc");
+        # the module is loaded already
+        source = replace(source, "public namespace FileLocationHandler {", "public namespace BetweenTest {");
+        # the class for write providers needs the rest of the module
+        int end = source.find("#! An output destination for a write provider");
+        assertGt(0, end);
+        source = source.substr(0, end) + "}\n";
+        # in write(), while the wrapper counts: before a write is counted, after that, before it ends and after that; when
+        # the state counts: before a write is counted, before it looks at "check", and after that; when the state takes
+        # the number over, with the lock held: before and after that; in close(), with the lock held: before "check" is
+        # set, and before the writes are counted
+        foreach hash<auto> i in ({
+            "own begin": "            if (++writers < 0) {\n",
+            "own checked": "                stream.write(data);\n            } catch (hash<ExceptionInfo> ex) {\n"
+                "                OutputStreamWrapper::failOwnWrite(",
+            "own written": "                if (--writers < 0) {\n",
+            "own ended": "                    state.endTakenWrite();\n",
+            "taking": "        if (own >= 0) {\n",
+            "taken": "    }\n\n    #! Ends a write that was taken over while it was running\n",
+            "begin": "        ++st.writers;\n",
+            "counted": "        if (st.check) {\n",
+            "checked": "        try {\n            stream.write(data);\n        } catch (hash<ExceptionInfo> ex) {\n"
+                "            st.failCountedWrite(",
+            "closing": "        check = True;\n        if (completing || (writers && !interrupted)) {\n",
+            "closing checked": "        if (completing || (writers && !interrupted)) {\n",
+        }.pairIterator()) {
+            assertEq(1, source.split(i.value).size() - 1, "the statement for " + i.key);
+            source = replace(source, i.value, sprintf("        BetweenHooks::run(%y);\n%s", i.key, i.value));
+        }
+        # a stream of the test that is written to directly, as a file on a full disk that has room again later
+        string direct = "        direct = stream instanceof FileOutputStream";
+        assertEq(1, source.split(direct).size() - 1);
+        source = replace(source, direct, "        direct = stream instanceof FullStream || stream instanceof FileOutputStream");
+        # a small number, so that the test can make more writes
+        string taken = "const Taken = 1000000000;";
+        assertEq(1, source.split(taken).size() - 1);
+        source = replace(source, taken, "const Taken = 100;");
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        p.parse("%modern\n" + source + '
+public namespace BetweenTest {
+    public class BetweenHooks {
+        public { static hash<string, code> hooks(); }
+        static run(string place) {
+            if (*code c = remove BetweenHooks::hooks{place}) {
+                c();
+            }
+        }
+    }
+    public class BetweenStream inherits OutputStream {
+        public { string data = ""; int closes = 0; bool closed = False; *string fail; }
+        write(binary b) {
+            if (closed) {
+                throw "CLOSED-ERROR", "the stream has been closed";
+            }
+            BetweenHooks::run("stream");
+            if (*string err = remove fail) {
+                throw err, "error of the stream";
+            }
+            data += b.toString();
+        }
+        close() { ++closes; closed = True; }
+    }
+}
+public class FullStream inherits BetweenTest::BetweenStream {
+    public { bool full = True; }
+    write(binary b) {
+        if (remove full) {
+            throw "FULL-ERROR", "no space left";
+        }
+        BetweenTest::BetweenStream::write(b);
+    }
+}
+list<string> sub full() {
+    FullStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    list<string> rv = (get_error(sub () { w.write(<61>); }), get_error(sub () { w.write(<62>); }), get_error(\w.close()));
+    return rv + s.data + s.closes.toString();
+}
+string sub get_error(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "no error";
+}
+
+# another object of the stream makes the call while a write is at the given place
+list<string> sub writing(string place, string call) {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    OutputStreamWrapper other = w.copy();
+    list<string> rv = ();
+    BetweenHooks::hooks{place} = sub () { rv += get_error(sub () { call_object_method(other, call); }); };
+    rv += get_error(sub () { w.write(<61>); });
+    rv += get_error(\w.close());
+    return rv + s.data + s.closes.toString();
+}
+
+# the same object makes the call, in another thread, while a write that it counts itself is at the given place; the result
+# of the call, of a copy or of the object itself if there was none, and what the stream has got
+list<string> sub own(string place, string call, *string stream_error) {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    *OutputStreamWrapper copy;
+    list<string> rv = ();
+    Queue ended();
+    BetweenHooks::hooks{place} = sub () {
+        background sub () {
+            ended.push(get_error(sub () {
+                if (call == "copy") {
+                    copy = w.copy();
+                    copy.close();
+                } else {
+                    call_object_method(w, call);
+                }
+            }));
+        }();
+        rv += ended.get(30s);
+        if (stream_error) {
+            throw stream_error, "error of the stream";
+        }
+    };
+    rv += get_error(sub () { w.write(<61>); });
+    rv += get_error(\(copy ?? w).close());
+    return rv + s.data + s.closes.toString();
+}
+
+# the object is deleted by another thread while a write that it counts itself is at the given place; a copy was made in
+# the write before that, or not; if there is no copy, only the result of the write and what the stream has got are given
+list<string> sub deleted(string place, bool copied, *string stream_error) {
+    BetweenStream s();
+    s.fail = stream_error;
+    OutputStreamWrapper w(s, new WaitGroup());
+    *OutputStreamWrapper copy;
+    code in_thread = sub (code c) {
+        Queue ended();
+        background sub () { ended.push(get_error(c)); }();
+        ended.get(30s);
+    };
+    if (copied) {
+        BetweenHooks::hooks{place == "own checked" ? "own begin" : "own checked"} = sub () {
+            in_thread(sub () { copy = w.copy(); });
+        };
+    }
+    BetweenHooks::hooks{place} = sub () { in_thread(sub () { delete w; }); };
+    list<string> rv = (get_error(sub () { w.write(<61>); }), s.data);
+    if (copied) {
+        # twice: it must not be busy for ever
+        rv += get_error(sub () { copy.write(<62>); });
+        rv += get_error(\copy.close());
+        rv += get_error(\copy.close());
+        rv += s.data + s.closes.toString();
+    }
+    return rv;
+}
+
+# the object is deleted while two threads write with it, and a copy was made before or after the second write has begun;
+# the copy is closed while both are running, and after that
+list<string> sub deleted_two(bool copy_first) {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    *OutputStreamWrapper copy;
+    list<string> rv = ();
+    Queue inside();
+    Queue go();
+    Queue ended();
+    BetweenHooks::hooks.stream = sub () {
+        if (copy_first) {
+            copy = w.copy();
+        }
+        BetweenHooks::hooks.stream = sub () {
+            inside.push(True);
+            go.get(30s);
+        };
+        background sub () { ended.push(get_error(sub () { w.write(<62>); })); }();
+        inside.get(30s);
+        if (!copy_first) {
+            copy = w.copy();
+        }
+        delete w;
+        rv += get_error(\copy.close());
+    };
+    rv += get_error(sub () { w.write(<61>); });
+    go.push(True);
+    rv += ended.get(30s);
+    rv += get_error(\copy.close());
+    return rv + s.data + s.closes.toString();
+}
+
+# a copy is deleted while the original writes, or an original that does not write: the others go on
+list<string> sub deleted_other() {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    list<string> rv = ();
+    BetweenHooks::hooks.stream = sub () {
+        OutputStreamWrapper copy = w.copy();
+        delete copy;
+    };
+    rv += get_error(sub () { w.write(<61>); });
+    OutputStreamWrapper second = w.copy();
+    delete w;
+    rv += get_error(sub () { second.write(<62>); });
+    rv += get_error(\second.close());
+    return rv + s.data + s.closes.toString();
+}
+
+# many writes after the state has begun to count them; the last one must still see what a copy has done
+list<string> sub many() {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    OutputStreamWrapper copy = w.copy();
+    for (int i = 0; i < 250; ++i) {
+        w.write(<61>);
+    }
+    copy.cancel();
+    return (get_error(sub () { w.write(<61>); }), s.data.size().toString());
+}
+
+# two writes of two threads that the object counts itself; both are taken over at the given place, or one of them is
+list<string> sub two(string place) {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    list<string> rv = ();
+    Queue inside();
+    Queue go();
+    Queue ended();
+    BetweenHooks::hooks."own checked" = sub () {
+        BetweenHooks::hooks."own checked" = sub () {
+            inside.push(True);
+            go.get(30s);
+        };
+        background sub () { ended.push(get_error(sub () { w.write(<62>); })); }();
+        inside.get(30s);
+        if (place == "taking" || place == "taken") {
+            # the other write ends while the number is taken over: before that, or after it, when it waits for the lock
+            BetweenHooks::hooks{place} = sub () {
+                BetweenHooks::hooks{place == "taking" ? "own written" : "own ended"} = sub () { inside.push(True); };
+                go.push(True);
+                inside.get(30s);
+            };
+        }
+        rv += get_error(\w.close());
+    };
+    rv += get_error(sub () { w.write(<61>); });
+    if (place == "both") {
+        rv += get_error(\w.close());
+        go.push(True);
+    }
+    rv += ended.get(30s);
+    rv += get_error(\w.close());
+    return rv + s.data + s.closes.toString();
+}
+
+# a write of another thread begins while a close() is at the given place; the close() goes on when the write has ended,
+# or when it has been counted, if it waits for the lock then
+list<string> sub closing(string place) {
+    BetweenStream s();
+    OutputStreamWrapper w(s, new WaitGroup());
+    list<string> rv = ();
+    Queue counted();
+    Queue ended();
+    BetweenHooks::hooks{place} = sub () {
+        if (place == "closing checked") {
+            BetweenHooks::hooks.counted = sub () { counted.push(True); };
+        }
+        background sub () {
+            ended.push(get_error(sub () { w.write(<62>); }));
+            counted.push(True);
+        }();
+        counted.get(30s);
+    };
+    w.write(<61>);
+    rv += get_error(\w.close());
+    rv += ended.get(30s);
+    rv += get_error(\w.close());
+    return rv + s.data + s.closes.toString();
+}
+', "between");
+        assertEq(("FULL-ERROR", "FULL-ERROR", "FULL-ERROR", "", "0"), p.callFunction("full"));
+        # the same while the object counts its writes itself: a write that is not counted yet comes after the close()
+        assertEq(("no error", "CLOSED-ERROR", "no error", "", "2"), p.callFunction("own", "own begin", "close"));
+        assertEq(("no error", "CLOSED-ERROR", "no error", "", "2"), p.callFunction("own", "own begin", "copy"));
+        # one that is counted ends before it, also for a copy that is made meanwhile, and whatever it does next
+        foreach string call in ("close", "copy") {
+            foreach string place in ("own checked", "own written") {
+                assertEq((Busy, "no error", "no error", "a", "1"), p.callFunction("own", place, call), place + call);
+            }
+            assertEq((Busy, "ERR-1", "ERR-1", "", "0"), p.callFunction("own", "own checked", call, "ERR-1"), call);
+        }
+        assertEq(("no error", "STREAM-CANCELLED-ERROR", "STREAM-CANCELLED-ERROR", "", "0"),
+            p.callFunction("own", "own begin", "cancel"));
+        foreach string place in ("own checked", "own written") {
+            assertEq(("no error", "no error", "STREAM-CANCELLED-ERROR", "a", "0"),
+                p.callFunction("own", place, "cancel"), place);
+        }
+        assertEq(("STREAM-CANCELLED-ERROR", "250"), p.callFunction("many"));
+        # an object that is deleted: a write raises an error if and only if the stream has not got its data
+        string gone = "OBJECT-ALREADY-DELETED";
+        assertEq((gone, ""), p.callFunction("deleted", "own checked", False));
+        assertEq(("no error", "a"), p.callFunction("deleted", "stream", False));
+        assertEq(("no error", "a"), p.callFunction("deleted", "own written", False));
+        foreach string err in ("ERR-1", gone) {
+            assertEq((err, ""), p.callFunction("deleted", "stream", False, err), err);
+        }
+        # a copy does not complete the data, as it cannot know that, but it is not blocked either
+        list<string> refused = map "STREAM-INTERRUPTED-ERROR", xrange(3);
+        assertEq((gone, "") + refused + "0", p.callFunction("deleted", "own begin", False) + refused + "0");
+        foreach string place in ("stream", "own written", "own ended") {
+            assertEq(("no error", "a") + refused + "a0", p.callFunction("deleted", place, True), place);
+        }
+        foreach string err in ("ERR-1", gone) {
+            assertEq((err, "") + refused + "0", p.callFunction("deleted", "stream", True, err), err);
+        }
+        foreach bool copy_first in (False, True) {
+            # a write that has begun after the copy was made is counted by the state, and is recorded there
+            assertEq(("STREAM-INTERRUPTED-ERROR", "no error", "no error", "STREAM-INTERRUPTED-ERROR", "ab", "0"),
+                p.callFunction("deleted_two", copy_first), "copy first: " + copy_first);
+        }
+        assertEq(("no error", "no error", "no error", "ab", "1"), p.callFunction("deleted_other"));
+        # each write is taken over exactly once
+        assertEq((Busy, "no error", Busy, "no error", "no error", "ab", "1"), p.callFunction("two", "both"));
+        foreach string place in ("taking", "taken") {
+            assertEq((Busy, "no error", "no error", "no error", "ba", "1"), p.callFunction("two", place), place);
+        }
+        # a write that is not counted yet comes after the close(): the stream decides about it, and about another close()
+        assertEq(("no error", "CLOSED-ERROR", "no error", "", "2"), p.callFunction("writing", "begin", "close"));
+        # one that is counted ends before it, whether it has looked at "check" or not
+        foreach string place in ("counted", "checked") {
+            assertEq((Busy, "no error", "no error", "a", "1"), p.callFunction("writing", place, "close"), place);
+        }
+        foreach string place in ("begin", "counted") {
+            assertEq(("no error", "STREAM-CANCELLED-ERROR", "STREAM-CANCELLED-ERROR", "", "0"),
+                p.callFunction("writing", place, "cancel"), place);
+        }
+        # the stream takes the data, but they are not completed
+        assertEq(("no error", "no error", "STREAM-CANCELLED-ERROR", "a", "0"),
+            p.callFunction("writing", "checked", "cancel"));
+        # one that ends before the writes are counted is a part of the data, and one that is running is seen
+        assertEq(("no error", "no error", "no error", "ab", "2"), p.callFunction("closing", "closing"));
+        assertEq((Busy, "no error", "no error", "ab", "1"), p.callFunction("closing", "closing checked"));
+    }
+
+    #! Writers against threads that call close() and copy() at the same moment
+    /** Whatever the order, no data are completed during a write, and the stream can be completed in the end: each running
+        write was taken over exactly once
+    */
+    takeOverTest() {
+        const int Rounds = 150;
+        const int Writes = 40;
+        hash<string, int> bad();
+        foreach string how in ("close", "copy", "copy of a copy", "both") {
+            for (int round = 0; round < Rounds; ++round) {
+                OverlapStream stream();
+                OutputStreamWrapper w(stream, new WaitGroup());
+                Counter ended(5);
+                # the threads that take over are released together, in the middle of the writes
+                Counter go(1);
+                int at = round % Writes;
+                for (int t = 0; t < 3; ++t) {
+                    background sub (int thread) {
+                        on_exit ended.dec();
+                        for (int i = 0; i < Writes; ++i) {
+                            if (!thread && i == at) {
+                                go.dec();
+                            }
+                            getError(sub () { w.write(<61>); });
+                        }
+                    }(t);
+                }
+                for (int t = 0; t < 2; ++t) {
+                    background sub (int thread) {
+                        on_exit ended.dec();
+                        go.waitForZero(Guard);
+                        getError(sub () {
+                            switch (how) {
+                                case "close": w.close(); break;
+                                case "copy": w.copy().close(); break;
+                                case "copy of a copy": w.copy().copy().close(); break;
+                                case "both": thread ? w.close() : w.copy(); break;
+                            }
+                        });
+                    }(t);
+                }
+                ended.waitForZero(Guard);
+                if (stream.overlaps) {
+                    ++bad{how + ": completed during a write"};
+                }
+                if (!stream.closes && (*hash<ExceptionInfo> ex = getError(\w.close()))) {
+                    ++bad{how + ": " + ex.err};
+                }
+            }
+        }
+        assertEq({}, bad);
+    }
+
+    #! the state is also updated in a cancelled thread
+    cancelledThreadTest() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "file";
+        Queue errors();
+        code cancel_this_thread = sub () {
+            int tid = gettid();
+            background cancel_thread(tid, "test");
+            # the request is still there after this
+            errors.push(getError(sub () { new Counter(1).waitForZero(Guard); }).err);
+        };
+
+        # closing a local file is no point at which a cancelled thread is stopped
+        runThread(sub () {
+            OutputStreamWrapper w = FileLocationHandler::getOutputStreamForLocation(path);
+            w.write(Data);
+            cancel_this_thread();
+            errors.push(getError(sub () { w.copy().close(); }).err ?? "no error");
+        });
+        assertEq("THREAD-CANCELLED", errors.get(Guard));
+        assertEq("no error", errors.get(Guard));
+        assertEq(Text, ReadOnlyFile::readTextFile(path));
+
+        # a write that is stopped is an error like others: the stream is not busy after it
+        HookStream stream();
+        HookWrapper w(stream);
+        stream.hooks.write = sub () { new Counter(1).waitForZero(Guard); };
+        runThread(sub () {
+            cancel_this_thread();
+            errors.push(getError(sub () { w.write(Data); }).err);
+        });
+        assertEq("THREAD-CANCELLED", errors.get(Guard));
+        assertEq("THREAD-CANCELLED", errors.get(Guard));
+        assertThrows("THREAD-CANCELLED", \w.close());
+        assertEq(("THREAD-CANCELLED",), stream.ends);
+
+        # the same for close(), which can be tried again
+        stream = new HookStream();
+        w = new HookWrapper(stream);
+        stream.hooks."close" = sub () { new Counter(1).waitForZero(Guard); };
+        runThread(sub () {
+            cancel_this_thread();
+            errors.push(getError(sub () { w.close(); }).err);
+        });
+        assertEq("THREAD-CANCELLED", errors.get(Guard));
+        assertEq("THREAD-CANCELLED", errors.get(Guard));
+        w.close();
+        assertEq(("completed",), stream.ends);
+    }
+
+    dropErrorTest() {
+        HookStream stream();
+        *hash<ExceptionInfo> ex = getError(sub () {
+            BadDropWrapper w(stream);
+            throw "SOURCE-ERROR", "the source failed";
+        });
+        assertEq("SOURCE-ERROR", ex.err);
+        assertNothing(ex.next);
+        assertNothing(getError(sub () { BadDropWrapper w(stream); }));
+        assertEq(("STREAM-CANCELLED-ERROR", "STREAM-CANCELLED-ERROR"), stream.ends);
+        # a stream that has ended is not dropped
+        assertEq(2, BadDropWrapper::drops);
+        foreach string how in ("close", "cancel") {
+            BadDropWrapper w(new HookStream());
+            call_object_method(w, how);
+        }
+        assertEq(2, BadDropWrapper::drops);
+    }
+
+    #! the seeds are fixed, so that a failure can be repeated
+    randomTest() {
+        ModelTest::results = cast<hash<string, int>>({});
+        for (int seed = 1; seed <= Sequences; ++seed) {
+            ModelTest test(seed);
+            assertNothing(test.run(), "seed " + seed);
+        }
+        foreach string result in ("no error", Busy, "OUTPUT-STREAM-CLOSED-ERROR", "STREAM-INTERRUPTED-ERROR") {
+            assertGt(result == "STREAM-INTERRUPTED-ERROR" ? 20 : 50, ModelTest::results{result} ?? 0, result);
+        }
+    }
+}

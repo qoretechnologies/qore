@@ -1,0 +1,324 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires RestClient
+%requires RestClientIo
+%requires RestHandler
+%requires json
+
+%exec-class NestedClientViewsTest
+
+#! A logger that keeps the messages logged into it
+class CaptureLogger inherits LoggerWrapper {
+    public {
+        list<string> messages = ();
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+    logArgs(int level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+    logArgs(string level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+}
+
+#! A schema that logs each request that it processes, with the base path that applies to it
+class LoggingSchema inherits NullRestSchemaValidator {
+    public {
+        #! the schema logs when it gives its own base path while this is not zero (a Counter: code that acts for
+        #! sandboxed code changes no member of the schema)
+        Counter log_base_path();
+    }
+
+    constructor(LoggerInterface logger) : NullRestSchemaValidator(logger) {
+    }
+
+    private hash<RestRequestClientInfo> processRequestImpl(string method, string path, auto body,
+            *hash<auto> headers, *softlist<string> content_types) {
+        log(LoggerLevel::INFO, "request %s %s", getBasePath(), path);
+        return NullRestSchemaValidator::processRequestImpl(method, path, body, headers, content_types);
+    }
+
+    private string getBasePathImpl() {
+        if (log_base_path.getCount()) {
+            log(LoggerLevel::INFO, "base path");
+        }
+        return "/api";
+    }
+}
+
+#! The code of the sandboxed Program that creates clients, loggers and a schema
+const SandboxCode = "
+%new-style
+%require-types
+%strict-args
+
+class SandboxLogger inherits Logger::LoggerWrapper {
+    public {
+        list<string> messages = ();
+    }
+
+    logArgs(Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+    logArgs(int level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+    logArgs(string level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+}
+
+object sub make_logger() {
+    return new SandboxLogger();
+}
+
+object sub make_schema(string src, object logger) {
+    RestSchemaValidator::AbstractRestSchemaValidator schema = OpenApi3::OpenApi3Loader::fromString(src, True);
+    schema.setLogger(logger);
+    return schema;
+}
+
+object sub make_client(hash<auto> opts) {
+    return new RestClient::RestClient(opts, True);
+}
+
+object sub make_client_io(hash<auto> opts) {
+    return new RestClientIo::RestClientIo(opts);
+}
+
+list<string> sub messages(object logger) {
+    return logger.messages;
+}
+";
+
+#! A client of a schema validator that is used in the view of another user of the same validator gets the settings of
+#! neither that user nor its view: the client's own, or those of the validator (qore#9730)
+class NestedClientViewsTest inherits QUnit::Test {
+    private {
+        Program sandbox;
+
+        #! not reached: the requests fail when they connect, after the validator has processed them
+        const Url = "http://127.0.0.1:1";
+    }
+
+    constructor() : Test("NestedClientViewsTest", "1.0") {
+        sandbox = new Program(PO_NO_THREAD_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sandbox.setSandboxManager(sm);
+        sandbox.parse(SandboxCode, "nested-views-sandbox");
+
+        foreach string schema_owner in (("host", "sandbox")) {
+            foreach string outer in (("host client", "sandbox client", "host handler")) {
+                foreach string inner in (("host client", "sandbox client", "host client with a logger",
+                        "sandbox client with a logger", "host RestClientIo", "sandbox RestClientIo",
+                        "host client with a base path", "sandbox client with a base path",
+                        "host RestClientIo with a base path", "sandbox RestClientIo with a base path")) {
+                    addTestCase(sprintf("%s schema, %s in the view of a %s", schema_owner, inner, outer),
+                        \nestedTest(), (schema_owner, outer, inner));
+                }
+            }
+        }
+        addTestCase("a client's view nested in its own view", \sameClientTest());
+        addTestCase("a view gives the schema's own base path and logger", \schemaSettingsTest());
+        set_return_value(main());
+    }
+
+    #! the source of the OpenAPI 3 test schema, whose base path is "/api"
+    static string schemaSource() {
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1"},
+            "servers": ({"url": "http://localhost/api"},),
+            "paths": {"/things": {"get": {
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+    }
+
+    private list<string> messages(object logger) {
+        return logger instanceof CaptureLogger ? cast<CaptureLogger>(logger).messages
+            : sandbox.callFunction("messages", logger);
+    }
+
+    private object logger(string owner) {
+        return owner == "host" ? new CaptureLogger() : sandbox.callFunction("make_logger");
+    }
+
+    private object client(string owner, hash<auto> opts, bool io) {
+        if (owner == "host") {
+            return io ? new RestClientIo(opts) : new RestClient(opts, True);
+        }
+        return sandbox.callFunction(io ? "make_client_io" : "make_client", opts);
+    }
+
+    nestedTest(string schema_owner, string outer, string inner) {
+        # the schema and its own logger; a host schema also logs the requests that it processes
+        object schema_log = logger(schema_owner);
+        AbstractRestSchemaValidator schema = schema_owner == "host"
+            ? new LoggingSchema(schema_log)
+            : sandbox.callFunction("make_schema", NestedClientViewsTest::schemaSource(), schema_log);
+
+        # the user of the schema whose view the inner client is used in
+        object outer_log = logger(outer =~ /^sandbox/ ? "sandbox" : "host");
+        code run_outer;
+        if (outer == "host handler") {
+            RestHandler rh(outer_log, NOTHING, schema);
+            run_outer = sub (code c) { rh.runInValidatorView(c); };
+        } else {
+            object rc = client(outer =~ /^sandbox/ ? "sandbox" : "host", {
+                "url": Url,
+                "validator": schema,
+                "swagger_base_path": "/outer",
+                "logger": outer_log,
+            }, False);
+            run_outer = sub (code c) { rc.runInValidatorView(c); };
+        }
+
+        string inner_owner = inner =~ /^sandbox/ ? "sandbox" : "host";
+        bool io = inner =~ /RestClientIo/;
+        *object inner_log = inner =~ /with a logger/ ? logger(inner_owner) : NOTHING;
+        # the inner client's own base path, if any; the schema's own otherwise
+        *string inner_base = inner =~ /with a base path/ ? "/inner" : NOTHING;
+        string base = inner_base ?? "/api";
+        hash<auto> opts = {"url": Url, "validator": schema};
+        if (inner_log) {
+            opts.logger = inner_log;
+        }
+        if (inner_base) {
+            opts.swagger_base_path = inner_base;
+        }
+        object ic = client(inner_owner, opts, io);
+
+        run_outer(sub () {
+            assertEq("/outer", outer == "host handler" ? "/outer" : schema.getBasePath(), "the outer view applies");
+            # the host schema logs when it gives its own base path, which the inner client gets without one of its own
+            {
+                *Counter log_base_path = schema instanceof LoggingSchema
+                    ? cast<LoggingSchema>(schema).log_base_path
+                    : NOTHING;
+                if (log_base_path) {
+                    log_base_path.inc();
+                }
+                on_exit if (log_base_path) {
+                    log_base_path.dec();
+                }
+                assertEq(base, ic.getValidatorBasePath(schema), "the inner client's base path");
+            }
+            if (io) {
+                # a schema that manages the URI path gives the request its base path; the host schema logs it
+                if (schema.managesUriPath()) {
+                    assertEq(base + "/things",
+                        ic.resolveRequestTarget(<RestRequestTarget>{"path": "things"}, "GET").path,
+                        "the path of a request of the inner client");
+                }
+                # the validator processes the request, which then fails to connect
+                try {
+                    ic.restGet("things");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                try {
+                    ic.restGetAsync("things").get(30s);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            } else {
+                assertEq(base, ic.runInValidatorView(\schema.getBasePath()), "the inner client's view");
+                ic.runInValidatorView(sub () {
+                    schema.log(LoggerLevel::INFO, "inner");
+                });
+                try {
+                    ic.get("things");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            # the outer view applies again
+            if (outer != "host handler") {
+                assertEq("/outer", schema.getBasePath(), "the outer view after the inner client's view");
+            }
+        });
+
+        # the records of the schema; the clients log their requests too
+        code records = list<string> sub (object logger) {
+            return select messages(logger), $1 == "inner" || $1 == "base path" || $1 =~ /^request /;
+        };
+        list<string> outer_msgs = records(outer_log);
+        list<string> own_msgs = records(schema_log);
+        *list<string> inner_msgs = inner_log ? records(inner_log) : NOTHING;
+        # the records of the inner client
+        list<string> expected = ();
+        if (schema_owner == "host" && !inner_base) {
+            expected += "base path";
+        }
+        if (!io) {
+            expected += "inner";
+        }
+        if (schema_owner == "host") {
+            # RestClientIo gives the schema the path of the request target
+            expected += io
+                ? (sprintf("request %s /things", base), sprintf("request %s /things", base))
+                : (sprintf("request %s things", base),);
+        }
+        assertEq((), outer_msgs, "nothing in the outer logger");
+        if (inner_log) {
+            assertEq(expected, inner_msgs, "the inner client's logger");
+            assertEq((), own_msgs, "nothing in the schema's own logger");
+        } else {
+            assertEq(expected, own_msgs, "the schema's own logger");
+        }
+    }
+
+    #! The view of a client nested in its own view gives the same settings
+    sameClientTest() {
+        CaptureLogger own();
+        CaptureLogger log();
+        LoggingSchema schema(own);
+        RestClient rc({"url": Url, "validator": schema, "swagger_base_path": "/v9", "logger": log}, True);
+        rc.runInValidatorView(sub () {
+            rc.runInValidatorView(sub () {
+                assertEq("/v9", schema.getBasePath());
+                schema.log(LoggerLevel::INFO, "nested");
+            });
+            assertEq("/v9", schema.getBasePath());
+        });
+        assertEq(("nested",), log.messages);
+        assertEq((), own.messages);
+    }
+
+    #! The schema_base_path and schema_logger keys of a view
+    schemaSettingsTest() {
+        CaptureLogger own();
+        CaptureLogger log();
+        LoggingSchema schema(own);
+        schema.runInView(<RestSchemaViewInfo>{"base_path": "/outer", "set_logger": True, "logger": log}, sub () {
+            # only the base path is the schema's own: the logger is the view's around it
+            schema.runInView(<RestSchemaViewInfo>{"schema_base_path": True, "base_path": "/ignored"}, sub () {
+                assertEq("/api", schema.getBasePath());
+                schema.log(LoggerLevel::INFO, "base path");
+            });
+            # only the logger is the schema's own
+            schema.runInView(<RestSchemaViewInfo>{"schema_logger": True, "set_logger": True, "logger": log},
+                    sub () {
+                assertEq("/outer", schema.getBasePath());
+                schema.log(LoggerLevel::INFO, "logger");
+                # a view inside it that gives neither keeps the schema's own logger
+                schema.runInView(<RestSchemaViewInfo>{}, sub () {
+                    schema.log(LoggerLevel::INFO, "inside");
+                });
+            });
+            assertEq("/outer", schema.getBasePath());
+            schema.log(LoggerLevel::INFO, "outer");
+        });
+        assertEq(("base path", "outer"), log.messages);
+        assertEq(("logger", "inside"), own.messages);
+    }
+}

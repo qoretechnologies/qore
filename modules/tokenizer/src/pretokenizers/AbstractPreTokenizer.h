@@ -19,6 +19,8 @@
 
 namespace QoreTokenizer {
 
+class SequenceScope;
+
 //! A pre-token: text fragment with byte offsets into the original input
 struct PreToken {
     std::string text;
@@ -38,13 +40,13 @@ public:
     /** @param config the Qore hash from the tokenizer.json "pre_tokenizer" key
         @param xsink exception sink
         @param path the location of the configuration in tokenizer.json, for error messages
-        @param depth the number of \c Sequence components around the configuration
+        @param parent the \c Sequence component around the configuration or nullptr
         @return the pre-tokenizer, or nullptr on error
     */
     static std::unique_ptr<AbstractPreTokenizer> fromConfig(const QoreHashNode* config,
         ExceptionSink* xsink,
         const std::string& path = "pre_tokenizer",
-        unsigned depth = 0);
+        SequenceScope* parent = nullptr);
 };
 
 } // namespace QoreTokenizer

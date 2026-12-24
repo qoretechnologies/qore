@@ -202,7 +202,8 @@ public class LoggerMaskingTest inherits QUnit::Test {
     wrapperTest() {
         # the results of the HttpServerUtil 1.9 functions, which implemented the masking before it was moved to the
         # Logger module, for the values of this test (LoggerMasking-golden.json, with the credential as a placeholder);
-        # since qore#9392, the excerpt of a URL with user information masks the user information whole
+        # since qore#9628, a sensitive parameter in the path of a request target is masked; since qore#9392, the excerpt
+        # of a URL with user information masks the user information whole
         string json = ReadOnlyFile::readTextFile(get_script_dir() + "LoggerMasking-golden.json");
         hash<auto> golden = parse_json(replace(json, "@SECRET@", Secret));
         foreach string value in (Values) {

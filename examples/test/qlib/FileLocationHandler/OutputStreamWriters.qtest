@@ -1,0 +1,852 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The code that writes to a file location completes it only if all data could be written, and raises every error
+    (qore#9760)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FileLocationHandler
+%requires CsvUtil
+%requires FixedLengthUtil
+%requires EdifactUtil
+%requires YamlDocumentDataProvider
+%requires FtpClientDataProvider
+%requires Mapper
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%exec-class OutputStreamWritersTest
+
+#! What a location has got, and how each write to it can fail
+class Store {
+    public {
+        #! the data and the end of each stream
+        static list<string> ends = ();
+        #! what fails: "write", "close", "transfer" (already known in close()), "late" (only known in waitForIo())
+        static *string fail;
+        #! the code to run once: "open" (in the handler), "write" (after a part of the data), "close"
+        static hash<string, code> hooks();
+    }
+
+    static run(string place) {
+        if (*code c = remove Store::hooks{place}) {
+            c();
+        }
+    }
+}
+
+class StoreStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+    }
+
+    write(binary data) {
+        if (Store::fail == "write") {
+            throw "STORE-WRITE-ERROR", "cannot write";
+        }
+        int half = data.size() / 2;
+        self.data += data.substr(0, half);
+        Store::run("write");
+        self.data += data.substr(half);
+    }
+
+    close() {
+        if (Store::fail == "close") {
+            throw "STORE-CLOSE-ERROR", "cannot close";
+        }
+        Store::run("close");
+        Store::ends += "completed: " + data.toString();
+    }
+}
+
+class StoreStreamWrapper inherits OutputStreamWrapper {
+    constructor() : OutputStreamWrapper(new StoreStream(), new WaitGroup()) {
+        if (Store::fail == "transfer") {
+            setIoErrorLater();
+        }
+    }
+
+    private setIoErrorLater() {
+        try {
+            throw "STORE-TRANSFER-ERROR", "the server refuses the data";
+        } catch (hash<ExceptionInfo> ex) {
+            setIoError(ex);
+        }
+    }
+
+    waitForIo() {
+        if (Store::fail == "late") {
+            setIoErrorLater();
+        }
+        OutputStreamWrapper::waitForIo();
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        Store::ends += "cancelled: " + ex.err;
+    }
+}
+
+class StoreHandler inherits AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        Store::run("open");
+        return new StoreStreamWrapper();
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+#! Collects what is written to it
+class PlainStream inherits StoreStream {
+    close() {
+        throw "TEST-ERROR", "the stream belongs to the caller";
+    }
+}
+
+#! A class that changes the inherited data
+class DerivedYaml inherits YamlDocumentWriteDataProvider {
+    private {
+        string trailer = "";
+    }
+
+    constructor(hash<auto> opts) : YamlDocumentWriteDataProvider(opts) {
+    }
+
+    change(string how) {
+        switch (how) {
+            case "added": buffer += "# note\n"; break;
+            case "cleared": buffer = ""; break;
+            case "replaced": buffer = "---\na: new\n"; break;
+            case "changed": buffer = replace(buffer, "one", "new"); break;
+            case "own output": trailer = "#"; break;
+        }
+    }
+
+    binary getData() {
+        return YamlDocumentWriteDataProvider::getData() + binary(trailer);
+    }
+}
+
+class OwnRecordYaml inherits YamlDocumentWriteDataProvider {
+    constructor(hash<auto> opts) : YamlDocumentWriteDataProvider(opts) {
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        buffer += rec.a + "\n";
+        ++created;
+        return rec;
+    }
+}
+
+public class OutputStreamWritersTest inherits QUnit::Test {
+    private {
+        const Location = "teststore://x";
+
+        const FixedSpec = {
+            "line": {
+                "a": {"length": 3, "type": "string"},
+            },
+        };
+
+        #! the output of the records "one" and "two"
+        const Outputs = {
+            "csv": "one\ntwo\n",
+            "fixed": "one\ntwo\n",
+            "yaml": "---\na: \"one\"\n---\na: \"two\"\n",
+        };
+    }
+
+    constructor() : Test("OutputStreamWritersTest", "1.0", \ARGV) {
+        addTestCase("CSV", \locationTest(), "csv");
+        addTestCase("fixed-length", \locationTest(), "fixed");
+        addTestCase("commit() after each block, CSV", \blockTest(), "csv");
+        addTestCase("commit() after each block, fixed-length", \blockTest(), "fixed");
+        addTestCase("YAML", \yamlTest());
+        addTestCase("classes derived from the YAML provider", \yamlDerivedTest());
+        addTestCase("the output of a mapper", \mapperTest());
+        addTestCase("copies of the CSV provider", \locationCopyTest(), "csv");
+        addTestCase("copies of the fixed-length provider", \locationCopyTest(), "fixed");
+        addTestCase("the location calls the CSV provider", \locationInsideTest(), "csv");
+        addTestCase("the location calls the fixed-length provider", \locationInsideTest(), "fixed");
+        addTestCase("the location calls the YAML provider", \yamlInsideTest());
+        addTestCase("YAML records created by another thread", \yamlThreadTest());
+        addTestCase("copies of the YAML provider", \yamlCopyTest());
+        addTestCase("a failed YAML record", \yamlFailedRecordTest());
+        addTestCase("no output location", \noLocationTest());
+        addTestCase("failed headers and constructors", \constructorTest());
+        addTestCase("no record", \unusedTest());
+        addTestCase("a policy without reading", \writeOnlyTest());
+        addTestCase("a record that cannot be written", \failedRecordTest());
+        addTestCase("get-file-location of the FTP client", \ftpTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        FileLocationHandler::registerHandler("teststore", new StoreHandler());
+    }
+
+    setUp() {
+        Store::ends = ();
+        remove Store::fail;
+        Store::hooks = cast<hash<string, code>>({});
+    }
+
+    private static AbstractDataProvider getProvider(string type, *hash<auto> opts) {
+        switch (type) {
+            case "csv":
+                return new CsvWriteDataProvider({"headers": ("a",), "write_headers": False, "eol": "\n"} + opts);
+            case "fixed":
+                return new FixedLengthWriteDataProvider({"spec": FixedSpec, "eol": "\n"} + opts);
+            case "yaml":
+                return new YamlDocumentWriteDataProvider(opts);
+        }
+        throw "TEST-ERROR", type;
+    }
+
+    private static AbstractDataProvider getFileProvider(string type, string file) {
+        return type == "csv"
+            ? new CsvWriteDataProvider(file, {"headers": ("a",), "write_headers": False, "eol": "\n"})
+            : new FixedLengthWriteDataProvider(file, FixedSpec, {"file_flags": O_TRUNC, "eol": "\n"});
+    }
+
+    private static hash<auto> getRecord(string type, string value) {
+        return type == "fixed" ? {"type": "line", "record": {"a": value}} : {"a": value};
+    }
+
+    private static create(AbstractDataProvider prov, string type) {
+        map prov.createRecord(OutputStreamWritersTest::getRecord(type, $1)), ("one", "two");
+    }
+
+    #! a provider that writes each record to its location at once: finishCreate() completes the output
+    private locationTest(string type) {
+        string complete = "completed: " + Outputs{type};
+        setUp();
+        AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+        create(prov, type);
+        prov.finishCreate();
+        assertEq((complete,), Store::ends);
+        # nothing is written again
+        prov.finishCreate();
+        assertThrows("CREATE-RECORD-ERROR", "closed", \prov.createRecord(),
+            OutputStreamWritersTest::getRecord(type, "six"));
+        remove prov;
+        assertEq((complete,), Store::ends);
+
+        foreach hash<auto> i in ({
+            "close": ("STORE-CLOSE-ERROR", ("cancelled: STORE-CLOSE-ERROR",)),
+            "transfer": ("STORE-TRANSFER-ERROR", (complete,)),
+            "late": ("STORE-TRANSFER-ERROR", (complete,)),
+        }.pairIterator()) {
+            setUp();
+            # the error of a transfer is reported after the end of the data
+            Store::fail = i.key == "transfer" ? "transfer" : NOTHING;
+            prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+            create(prov, type);
+            Store::fail = i.key;
+            assertThrows(i.value[0], \prov.finishCreate(), (), i.key);
+            assertEq(i.value[1], Store::ends, i.key);
+            # a repeated call must not look successful
+            remove Store::fail;
+            assertThrows(i.value[0], \prov.finishCreate(), (), i.key);
+            assertThrows("CREATE-RECORD-ERROR", i.value[0], \prov.createRecord(),
+                OutputStreamWritersTest::getRecord(type, "six"), i.key);
+            remove prov;
+            assertEq(i.value[1], Store::ends, i.key);
+        }
+
+        # a failed write: nothing is written after it
+        setUp();
+        prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+        prov.createRecord(OutputStreamWritersTest::getRecord(type, "one"));
+        Store::fail = "write";
+        assertThrows("CREATE-RECORD-ERROR", "STORE-WRITE-ERROR", \prov.createRecord(),
+            OutputStreamWritersTest::getRecord(type, "two"));
+        remove Store::fail;
+        assertThrows("CREATE-RECORD-ERROR", "STORE-WRITE-ERROR", \prov.createRecord(),
+            OutputStreamWritersTest::getRecord(type, "two"));
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("STORE-WRITE-ERROR", \prov.finishCreate());
+        }
+        assertEq(("cancelled: STORE-WRITE-ERROR",), Store::ends);
+
+        # dropped: the location is not completed
+        setUp();
+        prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+        create(prov, type);
+        remove prov;
+        assertEq((), Store::ends);
+
+        # no records
+        setUp();
+        prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+        prov.finishCreate();
+        assertEq(("completed: ",), Store::ends);
+    }
+
+    #! commit() and rollback() have no effect, as for each provider without transaction management: more records follow
+    private blockTest(string type) {
+        TmpDir dir("output-blocks-");
+        string file = dir.path + "/file";
+        string last = OutputStreamWritersTest::getRecord(type, "six")."record".a ?? "six";
+        foreach string target in ("location", "file", "path argument") {
+            string label = type + " " + target;
+            setUp();
+            AbstractDataProvider prov = target == "path argument"
+                ? OutputStreamWritersTest::getFileProvider(type, file)
+                : OutputStreamWritersTest::getProvider(type, {"path": target == "file" ? file : Location});
+            assertFalse(prov.requiresTransactionManagement(), label);
+            prov.commit();
+            prov.rollback();
+            foreach string a in ("one", "two") {
+                prov.createRecord(OutputStreamWritersTest::getRecord(type, a));
+                prov.commit();
+            }
+            prov.createRecord(OutputStreamWritersTest::getRecord(type, last));
+            prov.rollback();
+            assertEq((), Store::ends, label);
+            prov.finishCreate();
+            string expected = Outputs{type} + last + "\n";
+            assertEq(expected, target == "location" ? Store::ends[0].substr(11) : ReadOnlyFile::readTextFile(file),
+                label);
+
+            # the bulk operation of the provider
+            if (target == "path argument") {
+                continue;
+            }
+            setUp();
+            prov = OutputStreamWritersTest::getProvider(type, {"path": target == "file" ? file : Location});
+            AbstractDataProviderBulkOperation bulk = prov.getBulkInserter();
+            foreach string a in ("one", "two") {
+                bulk.queueData((OutputStreamWritersTest::getRecord(type, a),));
+                bulk.flush();
+                bulk.commit();
+            }
+            prov.finishCreate();
+            assertEq(Outputs{type}, target == "location" ? Store::ends[0].substr(11)
+                : ReadOnlyFile::readTextFile(file), label);
+        }
+        # a local file that is dropped keeps the records written
+        AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": file});
+        prov.createRecord(OutputStreamWritersTest::getRecord(type, "one"));
+        prov.rollback();
+        remove prov;
+        assertEq("one\n", ReadOnlyFile::readTextFile(file));
+    }
+
+    #! a provider that writes all records with commit()
+    yamlTest() {
+        string complete = "completed: " + Outputs.yaml;
+        foreach string how in ("commit", "finishCreate") {
+            setUp();
+            AbstractDataProvider prov = OutputStreamWritersTest::getProvider("yaml", {"path": Location});
+            create(prov, "yaml");
+            foreach string fail in ("write", "close") {
+                Store::fail = fail;
+                assertThrows("STORE-" + fail.upr() + "-ERROR", \call_object_method(), (prov, how), how);
+                assertEq(("cancelled: STORE-" + fail.upr() + "-ERROR",), Store::ends, how);
+                Store::ends = ();
+            }
+            # a failed commit can be repeated
+            remove Store::fail;
+            call_object_method(prov, how);
+            assertEq((complete,), Store::ends, how);
+            # each call writes all records to the location
+            call_object_method(prov, how);
+            assertEq((complete, complete), Store::ends, how);
+            # there is no transaction to discard
+            prov.createRecord({"a": "ten"});
+            prov.rollback();
+            call_object_method(prov, how);
+            assertEq(complete + "---\na: \"ten\"\n", Store::ends[2], how);
+            remove prov;
+            assertEq(3, Store::ends.size(), how);
+        }
+
+        # an error of the transfer
+        AbstractDataProvider prov;
+        foreach string fail in ("transfer", "late") {
+            setUp();
+            prov = OutputStreamWritersTest::getProvider("yaml", {"path": Location});
+            create(prov, "yaml");
+            Store::fail = fail;
+            assertThrows("STORE-TRANSFER-ERROR", \prov.commit(), (), fail);
+        }
+
+        # nothing is written without commit()
+        setUp();
+        prov = OutputStreamWritersTest::getProvider("yaml", {"path": Location});
+        create(prov, "yaml");
+        remove prov;
+        assertEq((), Store::ends);
+
+        # no records
+        prov = OutputStreamWritersTest::getProvider("yaml", {"path": Location});
+        prov.commit();
+        assertEq(("completed: ",), Store::ends);
+
+        # a stream gets all records with each call
+        PlainStream stream();
+        prov = OutputStreamWritersTest::getProvider("yaml", {"stream": stream});
+        create(prov, "yaml");
+        prov.commit();
+        assertEq(Outputs.yaml, stream.data.toString());
+        prov.finishCreate();
+        prov.createRecord({"a": "ünï"});
+        prov.commit();
+        assertEq(Outputs.yaml + Outputs.yaml + Outputs.yaml + "---\na: \"ünï\"\n", stream.data.toString());
+
+        # the caller decides what a failed write of its stream means
+        stream = new PlainStream();
+        prov = OutputStreamWritersTest::getProvider("yaml", {"stream": stream});
+        create(prov, "yaml");
+        Store::hooks.write = sub () { throw "HOOK-ERROR", "error of the output"; };
+        assertThrows("HOOK-ERROR", \prov.commit());
+        assertEq(Outputs.yaml.substr(0, Outputs.yaml.size() / 2), stream.data.toString());
+        stream.data = binary();
+        prov.commit();
+        assertEq(Outputs.yaml, stream.data.toString());
+    }
+
+    #! what is written follows from the data at that moment, also if a derived class has changed them
+    yamlDerivedTest() {
+        foreach hash<auto> i in ({
+            "added": "%s# note\n",
+            "cleared": "---\na: \"six\"\n",
+            # the next block is the same as the one before it, or begins with it
+            "cleared, same block": "%s",
+            "cleared, longer block": "%s---\na: \"six\"\n",
+            "replaced": "---\na: new\n",
+            # as long as before
+            "changed": "---\na: \"new\"\n---\na: \"two\"\n",
+            "own output": "%s#",
+        }.pairIterator()) {
+            foreach string type in ("path", "stream") {
+                foreach bool committed in (True, False) {
+                    string label = sprintf("%s %s %y", i.key, type, committed);
+                    setUp();
+                    PlainStream stream();
+                    DerivedYaml prov(type == "path" ? {"path": Location} : {"stream": stream});
+                    create(prov, "yaml");
+                    if (committed) {
+                        prov.commit();
+                    }
+                    prov.change(i.key.split(",")[0]);
+                    if (i.key =~ / block/) {
+                        create(prov, "yaml");
+                    }
+                    if (i.key == "cleared" || i.key =~ /longer/) {
+                        prov.createRecord({"a": "six"});
+                    }
+                    prov.commit();
+                    # a stream keeps what it has got
+                    string expected = (type == "stream" && committed ? Outputs.yaml : "")
+                        + replace(i.value, "%s", Outputs.yaml);
+                    assertEq(expected, type == "path" ? Store::ends.last().substr(11) : stream.data.toString(), label);
+                }
+            }
+        }
+        # a class that adds the records to the inherited members itself
+        PlainStream stream();
+        OwnRecordYaml prov({"stream": stream});
+        create(prov, "yaml");
+        prov.commit();
+        assertEq("one\ntwo\n", stream.data.toString());
+    }
+
+    #! copies have the same output location: it is completed for all of them
+    private locationCopyTest(string type) {
+        foreach string fail in ("none", "close") {
+            setUp();
+            AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+            AbstractDataProvider other = prov.copy();
+            prov.createRecord(OutputStreamWritersTest::getRecord(type, "one"));
+            other.createRecord(OutputStreamWritersTest::getRecord(type, "two"));
+            string end = "completed: " + Outputs{type};
+            if (fail == "none") {
+                prov.finishCreate();
+                other.finishCreate();
+            } else {
+                Store::fail = fail;
+                assertThrows("STORE-CLOSE-ERROR", \prov.finishCreate(), (), fail);
+                remove Store::fail;
+                assertThrows("STORE-CLOSE-ERROR", \other.finishCreate(), (), fail);
+                end = "cancelled: STORE-CLOSE-ERROR";
+            }
+            assertThrows("CREATE-RECORD-ERROR", \other.createRecord(), OutputStreamWritersTest::getRecord(type, "six"),
+                fail);
+            remove prov;
+            remove other;
+            assertEq((end,), Store::ends, fail);
+        }
+
+        # the copy is not dropped with the original
+        setUp();
+        AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": Location});
+        AbstractDataProvider other = prov.copy();
+        prov.createRecord(OutputStreamWritersTest::getRecord(type, "one"));
+        remove prov;
+        assertEq((), Store::ends);
+        other.createRecord(OutputStreamWritersTest::getRecord(type, "two"));
+        other.finishCreate();
+        assertEq(("completed: " + Outputs{type},), Store::ends);
+    }
+
+    #! code of the location that calls the provider cannot complete the output in the middle of a record
+    private locationInsideTest(string type) {
+        foreach string place in ("open", "headers", "write", "close") {
+            if (place == "headers" && type != "csv") {
+                continue;
+            }
+            foreach string call in ("commit", "finishCreate", "rollback", "createRecord") {
+                string label = place + " " + call;
+                setUp();
+                AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": Location}
+                    + (place == "headers" ? {"write_headers": True} : {}));
+                if (place == "write" || place == "close") {
+                    prov.createRecord(OutputStreamWritersTest::getRecord(type, "one"));
+                }
+                *string err;
+                Store::hooks{place == "headers" ? "write" : place} = sub () {
+                    try {
+                        if (call == "createRecord") {
+                            prov.createRecord(OutputStreamWritersTest::getRecord(type, "six"));
+                        } else {
+                            call_object_method(prov, call);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err + ex.desc;
+                    }
+                };
+                if (place == "open" || place == "headers") {
+                    prov.createRecord(OutputStreamWritersTest::getRecord(type, "one"));
+                }
+                prov.createRecord(OutputStreamWritersTest::getRecord(type, "two"));
+                prov.finishCreate();
+                string expected = (place == "headers" ? "a\n" : "") + Outputs{type};
+                if (place == "write" && call == "createRecord") {
+                    # the stream decides where the data of its own calls go
+                    assertNothing(err, label);
+                    expected = "one\ntwsix\no\n";
+                } else if (call == "finishCreate" || call == "createRecord") {
+                    assertRegex("OUTPUT-STREAM-BUSY-ERROR", err ?? "no error", label);
+                } else {
+                    # there is no transaction: no effect
+                    assertNothing(err, label);
+                }
+                remove prov;
+                assertEq(("completed: " + expected,), Store::ends, label);
+            }
+        }
+    }
+
+    #! records created meanwhile are not lost, and the provider can be deleted
+    yamlInsideTest() {
+        string six = "---\na: \"six\"\n";
+        foreach string type in ("path", "stream") {
+            foreach string place in (type == "path" ? ("write", "close") : ("write",)) {
+                foreach string call in ("createRecord", "getData", "copy", "delete") {
+                    string label = sprintf("%s %s %s", type, place, call);
+                    setUp();
+                    PlainStream stream();
+                    AbstractDataProvider prov = OutputStreamWritersTest::getProvider("yaml",
+                        type == "path" ? {"path": Location} : {"stream": stream});
+                    create(prov, "yaml");
+                    *string err;
+                    *AbstractDataProvider other;
+                    Store::hooks{place} = sub () {
+                        try {
+                            switch (call) {
+                                case "createRecord": prov.createRecord({"a": "six"}); break;
+                                case "copy": other = prov.copy(); break;
+                                case "delete": delete prov; break;
+                                default: call_object_method(prov, call); break;
+                            }
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = ex.err;
+                        }
+                    };
+                    # what the output has got
+                    code got = list<string> sub () {
+                        return type == "path" ? (map $1.substr(11), Store::ends) : (stream.data.toString(),);
+                    };
+                    prov.commit();
+                    assertNothing(err, label);
+                    assertEq((Outputs.yaml,), got(), label);
+                    if (call == "createRecord") {
+                        prov.commit();
+                        assertEq((type == "path" ? "" : Outputs.yaml) + Outputs.yaml + six, got().last(), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! records that another thread creates while commit() runs are written now or later, but never lost
+    /** A provider must not be used like this, but a mistake must not lose data without an error
+    */
+    yamlThreadTest() {
+        const int Count = 200;
+        string expected = (map sprintf("---\na: %d\n", $1), xrange(Count)).join("");
+        foreach string type in ("path", "stream") {
+            setUp();
+            PlainStream stream();
+            AbstractDataProvider prov = OutputStreamWritersTest::getProvider("yaml",
+                type == "path" ? {"path": Location} : {"stream": stream});
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                map prov.createRecord({"a": $1}), xrange(Count);
+            }();
+            while (ended.getCount()) {
+                prov.commit();
+            }
+            stream.data = binary();
+            prov.commit();
+            assertEq(expected, type == "path" ? Store::ends.last().substr(11) : stream.data.toString(), type);
+        }
+    }
+
+    #! copies have their own documents
+    yamlCopyTest() {
+        PlainStream stream();
+        AbstractDataProvider prov = OutputStreamWritersTest::getProvider("yaml", {"stream": stream});
+        prov.createRecord({"a": "one"});
+        prov.commit();
+        AbstractDataProvider other = prov.copy();
+        prov.createRecord({"a": "two"});
+        other.createRecord({"a": "six"});
+        stream.data = binary();
+        prov.commit();
+        other.commit();
+        assertEq(Outputs.yaml + "---\na: \"one\"\n---\na: \"six\"\n", stream.data.toString());
+
+        # each copy writes its documents to a location
+        setUp();
+        prov = OutputStreamWritersTest::getProvider("yaml", {"path": Location});
+        prov.createRecord({"a": "one"});
+        other = prov.copy();
+        prov.createRecord({"a": "two"});
+        prov.commit();
+        other.commit();
+        assertEq(("completed: " + Outputs.yaml, "completed: ---\na: \"one\"\n"), Store::ends);
+
+        # a provider without a stream can be serialized
+        other = Serializable::deserialize(Serializable::serialize(prov));
+        other.createRecord({"a": "six"});
+        other.commit();
+        assertEq("completed: " + Outputs.yaml + "---\na: \"six\"\n", Store::ends[2]);
+    }
+
+    #! a record that cannot be converted leaves nothing in the data
+    yamlFailedRecordTest() {
+        AbstractDataProvider prov = OutputStreamWritersTest::getProvider("yaml", {"path": Location});
+        prov.createRecord({"a": "one"});
+        assertThrows("CREATE-RECORD-ERROR", \prov.createRecord(), {"a": new Mutex()});
+        prov.createRecord({"a": "two"});
+        prov.commit();
+        assertEq(("completed: " + Outputs.yaml,), Store::ends);
+    }
+
+    #! a mapper does not complete its output: finishCreate() of the output provider does
+    mapperTest() {
+        foreach string end in ("commit", "finishCreate", "rollback", "none") {
+            setUp();
+            {
+                CsvReadDataProvider input({"data": "a\none\ntwo\n", "header_names": True});
+                CsvWriteDataProvider output({"path": Location, "fields": {"a": "string"}, "write_headers": False,
+                    "eol": "\n"});
+                Mapper mapv({"a": True}, {"input_provider": input, "output_provider": output});
+                mapv.runAutonomous();
+                switch (end) {
+                    case "commit": mapv.commit(); break;
+                    case "finishCreate": mapv.getOutputProvider().finishCreate(); break;
+                    case "rollback": mapv.rollback(); break;
+                }
+                assertEq(end == "finishCreate" ? ("completed: " + Outputs.csv,) : (), Store::ends, end);
+            }
+            assertEq(end == "finishCreate" ? ("completed: " + Outputs.csv,) : (), Store::ends, end);
+        }
+    }
+
+    noLocationTest() {
+        # the caller's stream is not closed
+        foreach string type in ("csv", "fixed") {
+            PlainStream stream();
+            AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"stream": stream});
+            create(prov, type);
+            prov.commit();
+            prov.rollback();
+            assertEq(Outputs{type}, stream.data.toString(), type);
+        }
+        AbstractDataProvider prov = OutputStreamWritersTest::getProvider("csv");
+        create(prov, "csv");
+        prov.commit();
+        assertEq(Outputs.csv, prov.finishCreate()."data".toString());
+        prov = OutputStreamWritersTest::getProvider("fixed");
+        create(prov, "fixed");
+        prov.commit();
+        assertNothing(prov.finishCreate());
+    }
+
+    #! an error of the headers, and of a constructor
+    constructorTest() {
+        # the headers are written with the first record: without them, nothing is written
+        Store::fail = "write";
+        CsvWriteDataProvider prov({"path": Location, "headers": ("a",)});
+        assertEq((), Store::ends);
+        assertThrows("CREATE-RECORD-ERROR", "STORE-WRITE-ERROR", \prov.createRecord(), {"a": "one"});
+        assertEq(("cancelled: STORE-WRITE-ERROR",), Store::ends);
+        remove Store::fail;
+        assertThrows("CREATE-RECORD-ERROR", "STORE-WRITE-ERROR", \prov.createRecord(), {"a": "one"});
+        assertThrows("STORE-WRITE-ERROR", \prov.finishCreate());
+        remove prov;
+        assertEq(("cancelled: STORE-WRITE-ERROR",), Store::ends);
+        # the location is not opened
+        setUp();
+        assertThrows("RECORD-WRITER-ERROR", sub () {
+            new FixedLengthWriteDataProvider({"path": Location, "spec": FixedSpec, "eol": "?"});
+        });
+        assertEq((), Store::ends);
+    }
+
+    #! a location is not opened, and a file is left alone, if there is no record and no finishCreate()
+    unusedTest() {
+        TmpDir dir("output-unused-");
+        string file = dir.path + "/file";
+        foreach string type in ("csv", "fixed", "yaml") {
+            File f();
+            f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("original");
+            f.close();
+            foreach string path in (Location, file) {
+                AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": path});
+                prov.rollback();
+                if (type != "yaml") {
+                    prov.commit();
+                }
+                remove prov;
+            }
+            assertEq((), Store::ends, type);
+            assertEq("original", ReadOnlyFile::readTextFile(file), type);
+        }
+    }
+
+    #! a policy that allows writing a file, but not reading it
+    writeOnlyTest() {
+        TmpDir dir("output-writeonly-");
+        string root = realpath(dir.path);
+        foreach string type in ("stream", "csv", "fixed", "yaml", "failed") {
+            string file = root + "/" + type;
+            code<nothing()> write = nothing sub () {
+                if (type == "stream" || type == "failed") {
+                    OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(file);
+                    os.write(binary("one\ntwo\n"));
+                    if (type == "failed") {
+                        os.cancel();
+                    } else {
+                        os.close();
+                    }
+                    return;
+                }
+                AbstractDataProvider prov = OutputStreamWritersTest::getProvider(type, {"path": file});
+                create(prov, type);
+                prov.finishCreate();
+            };
+            SandboxManager::callWithFilesystemRoot(root, QSEC_WRITE | QSEC_CREATE, write);
+            # a cancelled file stays: it cannot be looked at, so it could be another one, and it cannot be deleted
+            assertEq(Outputs{type} ?? "one\ntwo\n", ReadOnlyFile::readTextFile(file), type);
+        }
+    }
+
+    #! a record that cannot be written: finishCreate() says so, also with a file path, and nothing is written after it
+    failedRecordTest() {
+        if (!is_writable("/dev/full")) {
+            testSkip("there is no /dev/full");
+        }
+        hash<string, code> providers = {
+            "csv": auto sub () { return new CsvWriteDataProvider("/dev/full", {"headers": ("a",)}); },
+            "csv location": auto sub () { return new CsvWriteDataProvider({"path": "/dev/full", "headers": ("a",)}); },
+            "fixed": auto sub () { return new FixedLengthWriteDataProvider("/dev/full", FixedSpec); },
+            "fixed location": auto sub () {
+                return new FixedLengthWriteDataProvider({"path": "/dev/full", "spec": FixedSpec});
+            },
+            "edifact": auto sub () { return new EdifactWriteDataProvider({"path": "/dev/full"}); },
+        };
+        foreach hash<auto> i in (providers.pairIterator()) {
+            AbstractDataProvider prov = i.value();
+            hash<auto> rec = i.key == "edifact" ? {"tag": "UNH", "elements": ("1",)}
+                : OutputStreamWritersTest::getRecord(i.key.split(" ")[0], "one");
+            for (int j = 0; j < 2; ++j) {
+                assertThrows("CREATE-RECORD-ERROR", "FILE-WRITE-ERROR", \prov.createRecord(), rec, i.key);
+            }
+            for (int j = 0; j < 2; ++j) {
+                assertThrows("FILE-WRITE-ERROR", \prov.finishCreate(), (), i.key);
+            }
+        }
+    }
+
+    ftpTest() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        server.setFs();
+        server.setDirect();
+        string ftp = "ftp://user:pass@127.0.0.1:" + server.getPort();
+        FtpClientDataProvider root({"url": ftp});
+        root.getChildProviderEx("create-file").doRequest({"path": "/f.txt", "data": "contents"});
+        FtpClientGetFileLocationDataProvider prov({"url": ftp});
+        prov.doRequest({"path": "/f.txt", "location": Location});
+        assertEq(("completed: contents",), Store::ends);
+
+        foreach string fail in ("write", "close") {
+            setUp();
+            Store::fail = fail;
+            assertThrows("STORE-" + fail.upr() + "-ERROR", \prov.doRequest(),
+                {"path": "/f.txt", "location": Location});
+            assertEq(("cancelled: STORE-" + fail.upr() + "-ERROR",), Store::ends);
+        }
+
+        setUp();
+        Store::fail = "late";
+        assertThrows("STORE-TRANSFER-ERROR", \prov.doRequest(), {"path": "/f.txt", "location": Location});
+
+        setUp();
+        assertThrows("FTP-GET-ERROR", \prov.doRequest(), {"path": "/missing.txt", "location": Location});
+        assertEq(("cancelled: FTP-GET-ERROR",), Store::ends);
+    }
+}

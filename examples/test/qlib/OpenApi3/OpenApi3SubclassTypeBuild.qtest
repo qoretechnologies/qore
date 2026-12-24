@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3SubclassTypeBuildTest
+
+#! The code of a Program that declares a schema class of its own
+const SubclassCode = "
+%requires OpenApi3
+%requires json
+
+class OwnSchema inherits OpenApi3Schema {
+    constructor(string doc) : OpenApi3Schema(doc, parse_json(doc)) {
+    }
+}
+
+# returns the name of the type of each component schema, or the error of its build
+list<string> sub get_types(string doc, list<string> names) {
+    OwnSchema schema(doc);
+    list<string> rv = ();
+    foreach string name in (names) {
+        try {
+            rv += schema.components.schemas{name}.getDataType().getName();
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err;
+        }
+    }
+    return rv;
+}
+";
+
+#! The type builds of a schema of a subclass undo their cache writes as those of the class of the module
+class OpenApi3SubclassTypeBuildTest inherits QUnit::Test {
+    constructor() : Test("OpenApi3SubclassTypeBuildTest", "1.0") {
+        addTestCase("the first build of a type in the schema of a tenant", \tenantBuild());
+        addTestCase("a build that fails raises its own error, and its type is not cached", \failedBuild());
+
+        set_return_value(main());
+    }
+
+    private static string getDocument() {
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Subclass", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Node": {"type": "object", "properties": {"id": {"type": "string"}}},
+                # cannot be built, as a boolean enumerates a value that is none
+                "BadNode": {"type": "object", "properties": {
+                    "node": {"\$ref": "#/components/schemas/Node"},
+                    "flag": {"type": "boolean", "enum": ("maybe",)},
+                }},
+            }},
+        });
+    }
+
+    #! Returns a sandboxed Program that may not control threads, optionally of the tenant of an isolation domain
+    private static Program getProgram(*string domain) {
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(True);
+        manager.setNetworkDefaultPolicy(True);
+        if (domain) {
+            manager.setUncontrolledApiPolicy(True);
+            manager.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.setSandboxManager(manager);
+        p.parse(SubclassCode, "subclass");
+        return p;
+    }
+
+    #! The build of a tenant undoes its writes also when it succeeds
+    tenantBuild() {
+        assertEq(("Node", "Node"),
+            getProgram("subclass-type-build").callFunction("get_types", getDocument(), ("Node", "Node")));
+    }
+
+    failedBuild() {
+        list<string> names = ("BadNode", "BadNode", "Node");
+        list<string> expected = ("TYPE-VALUE-ERROR", "TYPE-VALUE-ERROR", "Node");
+        assertEq(expected, getProgram().callFunction("get_types", getDocument(), names), "no tenant");
+        assertEq(expected, getProgram("subclass-type-build").callFunction("get_types", getDocument(), names),
+            "tenant");
+    }
+}

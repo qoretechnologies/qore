@@ -44,7 +44,7 @@ public namespace QoreRagUtils {
     @ref QoreTokenizerUtils::CrossEncoderReranker "CrossEncoderReranker" engine,
     so the in-process gateway path and this RAG-backend path stay in sync.
 */
-public class SGLangReranker inherits AbstractReranker {
+public class SGLangReranker inherits AbstractReranker, RestClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<RerankerConfig> config;
@@ -124,21 +124,27 @@ public class SGLangReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!reranker) {
-                # the reranker that reads the URL is created with the mode of the code that created this one as the
-                # floor, also when other code sends the first request
-                reranker = call_with_url_parse_mode_floor(creator_url_mode,
-                    QoreTokenizerUtils::CrossEncoderReranker sub () {
-                        return new QoreTokenizerUtils::CrossEncoderReranker(
-                            <QoreTokenizerUtils::RerankerConfig>{
-                                "mode": "sglang",
-                                "url": config.url,
-                                "model": config.model,
-                                "api_key": config.api_key,
-                                "batch_size": config.batch_size,
-                            });
-                    });
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("reranker");
             }
         }
+    }
+
+    #! Makes the reranker; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        # the reranker that reads the URL is created with the mode of the code that created this one as the
+        # floor, also when other code sends the first request
+        reranker = call_with_url_parse_mode_floor(creator_url_mode,
+            QoreTokenizerUtils::CrossEncoderReranker sub () {
+                return new QoreTokenizerUtils::CrossEncoderReranker(
+                    <QoreTokenizerUtils::RerankerConfig>{
+                        "mode": "sglang",
+                        "url": config.url,
+                        "model": config.model,
+                        "api_key": config.api_key,
+                        "batch_size": config.batch_size,
+                    });
+            });
     }
 }
 }

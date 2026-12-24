@@ -88,6 +88,7 @@
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_url_authority.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 
@@ -95,6 +96,8 @@
 #include <atomic>
 #include <cassert>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <functional>
 #include <memory>
@@ -1181,6 +1184,164 @@ struct HttpRedirectTarget {
     bool drop_body = false;
 };
 
+//! The connection that a client is pinned to with HTTPClient::setPersistent() (qore#9677)
+/** While the client has one, its requests are sent on this connection only.  The client and each request that started
+    while the client was pinned hold it; the connection itself knows nothing of it, so there is no reference cycle.
+
+    The connection is held against the idle timeout and the maximum age of its pool while the client is pinned to it.
+    The client ends the hold with release() or kill() under its own lock, so that a hold that it sets afterwards on
+    the same connection is not ended by a request that still has the old pin.
+
+    The last reference to a pin releases a reference to its connection, which can close it, and must not be released
+    with the client's lock held.
+*/
+class HttpConnectionPin {
+public:
+    //! Takes the reference to a connection that qore_http_manager_ops::pinConnection() returned with its hold
+    DLLLOCAL explicit HttpConnectionPin(HttpClientConnectionBase* conn) : conn(conn) {
+        assert(conn);
+    }
+
+    DLLLOCAL ~HttpConnectionPin() {
+        ExceptionSink xsink;
+        conn->deref(&xsink);
+        xsink.clear();
+    }
+
+    HttpConnectionPin(const HttpConnectionPin&) = delete;
+    HttpConnectionPin& operator=(const HttpConnectionPin&) = delete;
+
+    //! Returns the connection
+    DLLLOCAL HttpClientConnectionBase* get() const {
+        return conn;
+    }
+
+    //! Returns true if no request can be sent on the connection any more
+    DLLLOCAL bool isDead() const {
+        return dead.load(std::memory_order_acquire) || conn->isClosed() || conn->isDraining()
+            || conn->isInvalidated();
+    }
+
+    //! Applies the client's settings for its responses to the connection, which need no other connection
+    /** Called with the lock of the client's connection manager held (qore_httpclient_priv::conn_mgr_lock)
+
+        @param max_size the maximum size of a response body received into memory; 0 = no limit
+        @param enc the encoding assumed for text whose encoding is not determined otherwise
+    */
+    DLLLOCAL void applyResponseSettings(int64 max_size, const QoreEncoding* enc) {
+        if (applied_max_size != max_size) {
+            conn->setMaxResponseBodySizeHook(max_size);
+            applied_max_size = max_size;
+        }
+        if (applied_enc != enc) {
+            conn->setAssumedEncodingHook(enc);
+            applied_enc = enc;
+        }
+    }
+
+    //! Ends the hold on the connection when the client is unpinned; called with the client's lock held
+    DLLLOCAL void release() {
+        // a pin that was killed has no hold any more
+        if (!dead.load(std::memory_order_relaxed)) {
+            conn->setIdleCloseHold(false);
+        }
+    }
+
+    //! Ends the hold and the use of the connection for a client that stays pinned; called with the client's lock held
+    DLLLOCAL void kill() {
+        release();
+        dead.store(true, std::memory_order_release);
+    }
+
+    //! The turn of a blocking request on a connection that serves one request at a time
+    /** Taken by a request for all of its messages: its redirects and authentication retries follow without a request
+        of another thread in between
+    */
+    class Turn {
+    public:
+        DLLLOCAL Turn() = default;
+
+        DLLLOCAL ~Turn() {
+            if (pin) {
+                {
+                    std::lock_guard<std::mutex> l(pin->turn_lock);
+                    assert(pin->turn_tid == q_gettid());
+                    pin->turn_tid = -1;
+                }
+                pin->turn_cond.notify_one();
+            }
+        }
+
+        Turn(const Turn&) = delete;
+        Turn& operator=(const Turn&) = delete;
+
+        //! Waits for the turn
+        /** @param p the pin, which must exist as long as this object
+            @param timeout_ms the longest wait in milliseconds; <= 0: no limit
+            @param xsink raises \c PERSISTENCE-ERROR if the wait timed out, or if this thread has the turn already: a
+            request made by a callback of another one would wait for itself; or the cancellation of the thread
+
+            @return 0 if this object has the turn, -1 if an exception was raised
+        */
+        DLLLOCAL int take(HttpConnectionPin& p, int timeout_ms, ExceptionSink* xsink) {
+            assert(!pin);
+            std::unique_lock<std::mutex> l(p.turn_lock);
+            int tid = q_gettid();
+            if (p.turn_tid == tid) {
+                l.unlock();
+                xsink->raiseException("PERSISTENCE-ERROR", "the connection that the client is bound to with "
+                    "HTTPClient::setPersistent() is in use by a request of the same thread, and no other connection "
+                    "can be used");
+                return -1;
+            }
+            if (p.turn_tid != -1) {
+                std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
+                    + std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 0);
+                while (p.turn_tid != -1) {
+                    int rc = qore_cond_wait_cancellable(p.turn_cond, l, timeout_ms > 0 ? &deadline : nullptr, xsink,
+                        "waiting for the connection of a persistent HTTP client");
+                    if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                        assert(*xsink);
+                        // a wakeup that this thread consumed is passed on
+                        l.unlock();
+                        p.turn_cond.notify_one();
+                        return -1;
+                    }
+                    if (rc == QORE_COND_RESULT_TIMEOUT && p.turn_tid != -1) {
+                        l.unlock();
+                        xsink->raiseException("PERSISTENCE-ERROR", "timed out after %d ms waiting for the connection "
+                            "that the client is bound to with HTTPClient::setPersistent(), which is in use by a "
+                            "request of another thread", timeout_ms);
+                        return -1;
+                    }
+                }
+            }
+            p.turn_tid = tid;
+            pin = &p;
+            return 0;
+        }
+
+    private:
+        //! the pin whose turn this object has, if any
+        HttpConnectionPin* pin = nullptr;
+    };
+
+private:
+    //! the connection (referenced)
+    HttpClientConnectionBase* conn;
+    //! true once the client changed to a target or settings that the connection does not serve
+    std::atomic<bool> dead{false};
+    //! the settings that applyResponseSettings() applied; none of the client's before its first call
+    int64 applied_max_size = -1;
+    const QoreEncoding* applied_enc = nullptr;
+    //! protects @ref turn_tid
+    std::mutex turn_lock;
+    //! notified when the turn ends
+    std::condition_variable turn_cond;
+    //! the thread of the request that has the turn, or -1
+    int turn_tid = -1;
+};
+
 //! One consistent copy of the client's URL, proxy URL and default path (qore#9291, qore#9509)
 /** Taken once per request under the client's lock; the request derives everything from the copy that depends on the
     client's URL: its target, the credentials that belong to the origin of the URL, the Host header and the origin
@@ -1217,6 +1378,8 @@ struct ClientUrlSnapshot {
     bool redirect_passthru = false;
     bool encoding_passthru = false;
     bool pre_encoded_urls = false;
+    //! The connection that the client was pinned to when the copy was taken, if any (qore#9677)
+    std::shared_ptr<HttpConnectionPin> pin;
 
     DLLLOCAL ClientUrlSnapshot() = default;
 };
@@ -1778,14 +1941,17 @@ static std::string mask_status_message(std::string msg) {
 //
 // The body is passed in with any Content-Encoding already decoded by the
 // operation (with the rules of the blocking API), preserving the contract
-// that poll-API callers don't see the compressed bytes.
+// that poll-API callers don't see the compressed bytes.  Without with_body,
+// the output has no body: that of an operation that ends with the response
+// header can come with the first data of the body, which arrived together with
+// the header over HTTP/2 or HTTP/3 (qore#9724).
 //
 // Only called from @c HttpClientConnMgrPollOp::getOutput.
 //
 // See LEGACY RESPONSE SHAPE ADAPTERS block above for the rationale and
 // the full list of callers — do not reuse this function for anything else.
 static QoreHashNode* toLegacyPollApiOutputShape(const QoreHashNode* src, const SimpleValueQoreNode* decoded_body,
-        ExceptionSink* xsink) {
+        bool with_body, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
     QoreValue sc = src->getKeyValue("status_code");
     if (!sc.isNullOrNothing()) {
@@ -1799,7 +1965,7 @@ static QoreHashNode* toLegacyPollApiOutputShape(const QoreHashNode* src, const S
     QoreValue hdrs_v = src->getKeyValue("headers");
     if (decoded_body) {
         body_ref = decoded_body->refSelf();
-    } else {
+    } else if (with_body) {
         QoreValue body = src->getKeyValue("body");
         if (body.hasNode()) {
             body_ref = body.getInternalNode()->refSelf();
@@ -2065,8 +2231,6 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             the client
         */
         proxy_connected = false,
-        // turns off implicit connections for the current connection only
-        persistent = false,
         // HTTP response errors do not result in exceptions being thrown
         error_passthru = false,
         // redirect messages will not be processed but rather passed to the caller
@@ -2170,6 +2334,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         the sync HTTPClient conversion.
     */
     std::shared_ptr<HttpClientConnectionManagerBase> conn_mgr;
+    //! true if a connection of @ref conn_mgr has other settings for its responses than the manager's options, as they
+    //! were changed while the client was persistent: a request of a client that is not persistent any more replaces the
+    //! manager; protected by @ref conn_mgr_lock (qore#9677)
+    bool conn_mgr_adjusted = false;
     mutable std::mutex conn_mgr_lock;
     //! The number of upgrades to HTTP/3 made with replaceConnMgrIf(); protected by @ref conn_mgr_lock
     /** The request that made an upgrade falls back from it with fallbackFromUpgrade() only while the client is still
@@ -2851,10 +3019,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
           started with, and the manager of the requests started later is not replaced; such a manager is retired and
           closed with the client's manager (see @ref stale_conn_mgrs)
 
-        @param conn the request's copy of the client's URL (see ClientUrlSnapshot)
-        @param proxy the request's copy of the client's proxy URL (see ClientUrlSnapshot)
-        @param settings_gen the generation of the client's settings that the copy was taken at (see
-        ClientUrlSnapshot::settings_gen); a caller that holds the client's lock passes the current one
+        @param snap the request's copy of the client's settings (see ClientUrlSnapshot).  With a pin
+        (ClientUrlSnapshot::pin), it is one of a request of a persistent client, which opens no connection: a change
+        of the connect timeout or of the client's timeout, which the request applies itself, does not replace the
+        manager and so does not close the client's connection, and a change of the maximum response body size or of
+        the assumed encoding is applied to the connection here (qore#9677)
         @param xsink for exceptions
         @param client_locked true if the caller holds the client's lock (\c msock->m)
         @param disconnect_gen if not nullptr, set to the number of user resets of the client's managers when the
@@ -2867,6 +3036,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         const con_info& conn = snap.conn;
         const con_info& proxy = snap.proxy;
         uint64_t settings_gen = snap.settings_gen;
+        // a request of a persistent client (see snap above; qore#9677)
+        const bool pinned = (bool)snap.pin;
         // the proxy settings of the manager come from the request's copy only, never from the client's current
         // settings, which another thread can change at any time (qore#9509)
         // the proxy is the host and the port that the proxy URL was read with in the URL parse mode of the caller that
@@ -2925,10 +3096,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                         || opts.protocol_required != want_required
                         || opts.proxy_url != proxy_url
                         || opts.proxy_authorization != proxy_authorization
-                        || opts.connect_timeout_ms != snap.connect_timeout_ms
-                        || opts.request_timeout_ms != snap.timeout
-                        || opts.max_response_body_size != snap.max_response_body_size
-                        || opts.assumed_encoding != getAssumedHttpEncoding()
+                        || (!pinned && (opts.connect_timeout_ms != snap.connect_timeout_ms
+                            || opts.request_timeout_ms != snap.timeout
+                            || opts.max_response_body_size != snap.max_response_body_size
+                            || opts.assumed_encoding != getAssumedHttpEncoding()
+                            || (conn_mgr_adjusted && conn_mgr && &opts == &conn_mgr->getOptions())))
                         || opts.ssl_verify_mode != msock->socket->priv->getSslVerifyModeSetting()
                         || opts.accept_all_certs != msock->socket->priv->ssl_accept_all_certs
                         || opts.ssl_ca_file != msock->socket->priv->ssl_ca_file
@@ -3009,6 +3181,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                     rv = std::move(new_mgr);
                 } else {
                     conn_mgr = std::move(new_mgr);
+                    conn_mgr_adjusted = false;
                     // Mirror the manager's effective protocol to the
                     // legacy-style @c http2_active / @c http3_active flags so
                     // @c isHttp2Active() / @c isHttp3Active() report correctly
@@ -3024,6 +3197,15 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             if (!rv) {
                 rv = conn_mgr;
             }
+            // not with an older copy: the settings of a request started later stay
+            if (pinned && !stale_copy) {
+                const QoreEncoding* enc = getAssumedHttpEncoding();
+                snap.pin->applyResponseSettings(snap.max_response_body_size, enc);
+                const HttpClientConnectionManagerBase::Options& opts = rv->getOptions();
+                if (opts.max_response_body_size != snap.max_response_body_size || opts.assumed_encoding != enc) {
+                    conn_mgr_adjusted = true;
+                }
+            }
         }
         // the managers of older settings that no request holds any more are retired: their idle connections are
         // closed now, and they are released when all have closed (qore#9509)
@@ -3034,7 +3216,12 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return rv;
     }
 
-    // persistent count
+    //! The connection that the client is pinned to with setPersistent(), if any (qore#9677)
+    /** Set exactly while the client is persistent (@ref persistent_count is not 0), also after the connection has
+        closed, so that a persistent client never sends on another connection; protected by the client's lock
+    */
+    std::shared_ptr<HttpConnectionPin> pin;
+    //! The number of setPersistent() calls not undone by clearPersistent(); protected by the client's lock
     unsigned persistent_count = 0;
 
     int default_port = HTTPCLIENT_DEFAULT_PORT,
@@ -3187,6 +3374,14 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         try {
             disconnect_unlocked();
         } catch (const std::bad_alloc&) {
+        }
+        // cleanup() ended the persistence of the client; any pin that is left ends with the client as well, and with it
+        // the hold on the connection: a request or poll operation that still has the pin keeps the connection object
+        // only, on which it can send nothing more, as its manager is closed (qore#9677); released outside the lock
+        std::shared_ptr<HttpConnectionPin> old_pin;
+        {
+            AutoLocker al(msock->m);
+            old_pin = takePinUnlocked();
         }
         // cleanup() closed the connection managers; any that is left ends with the client, not with its last poll
         // operation; released outside the locks
@@ -3548,8 +3743,6 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             close_priv = nullptr;
         }
         proxy_connected = false;
-        persistent = false;
-        persistent_count = 0;
         clearH2Session();
         clearH2ConnectStream();
         clearH3ConnectStream();
@@ -3557,8 +3750,70 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return close_priv;
     }
 
+    //! Makes the client not persistent, whatever its count; called with the client's lock held (qore#9677)
+    /** @return the pin of the client, if any, which the caller releases after the lock
+    */
+    [[nodiscard]] DLLLOCAL std::shared_ptr<HttpConnectionPin> takePinUnlocked() {
+        persistent_count = 0;
+        std::shared_ptr<HttpConnectionPin> rv = std::move(pin);
+        pin.reset();
+        if (rv) {
+            rv->release();
+        }
+        return rv;
+    }
+
+    //! Ends the use of the pinned connection of a client that stays persistent (qore#9677)
+    /** For a change of the client's target or proxy: every request fails from then on until the client is not
+        persistent any more, as the connection does not serve the new target; called with the client's lock held
+    */
+    DLLLOCAL void killPinUnlocked() {
+        if (pin) {
+            pin->kill();
+        }
+    }
+
     DLLLOCAL void disconnect_unlocked() {
         closeReferencedSocket(disconnect_unlocked_prepare_close());
+    }
+
+    //! Closes the client's connections; must not be called with the client's lock held
+    /** @param end_persistence true for HTTPClient::disconnect(): the client is not persistent any more; false if the
+        client itself, or code that uses it (HTTPClient::closeConnections()), has to give up a response that it
+        does not read to its end: a persistent client then stays persistent, and its requests raise
+        \c PERSISTENCE-ERROR, as the server must not be able to make it reconnect (qore#9677)
+        @param expected if not nullptr, the channel of the streamed response that a read gives up: nothing is done if it
+        is not held any more, as the response was given up already, and the client can hold the response of the next
+        request (qore#9718)
+    */
+    DLLLOCAL void disconnectClient(bool end_persistence, const QoreChannel* expected = nullptr) {
+        qore_socket_private* close_priv = nullptr;
+        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+        // the managers derived from the client's (qore#9201, qore#9281)
+        HttpDerivedConnMgrs old_xo_mgr;
+        // released after the lock (qore#9677)
+        std::shared_ptr<HttpConnectionPin> old_pin;
+        {
+            AutoLocker al(msock->m);
+            if (expected && streaming_recv_channel != expected) {
+                return;
+            }
+            close_priv = disconnect_unlocked_prepare_close();
+            if (end_persistence) {
+                old_pin = takePinUnlocked();
+            } else {
+                killPinUnlocked();
+            }
+            // User-initiated disconnect: reset conn_mgr so pending poll ops fail
+            // with SOCKET-NOT-OPEN and new connections are created on next request
+            old_mgr = resetConnMgr(old_xo_mgr);
+        }
+        // the connections are closed after the lock is released; see resetConnMgr()
+        closeDetachedConnMgr(old_mgr);
+        closeDetachedXoConnMgr(old_xo_mgr);
+        // the managers that the client retired are closed with it (qore#7741)
+        closeRetiredConnMgrs();
+        closeReferencedSocket(close_priv);
     }
 
     //! User-initiated conn_mgr reset; called with priv->m held
@@ -3610,6 +3865,9 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
 
         my_socket_priv* adopted_msock = my_socket_priv::getPriv(*adopted_priv);
         qore_socket_private* close_priv = nullptr;
+        // a persistent client stays persistent: the upgrade was started before the client was persistent, as an upgrade
+        // of a persistent client is refused, and has a connection of its own, which the client's requests do not use
+        // (qore#9677)
         {
             AutoLocker al(msock->m);
             AutoLocker bl(adopted_msock->m);
@@ -3653,8 +3911,6 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             active->setEncoding(old->enc.load());
 
             proxy_connected = false;
-            persistent = false;
-            persistent_count = 0;
             clearH2Session();
             clearH2ConnectStream();
             clearH3ConnectStream();
@@ -3666,7 +3922,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return *xsink ? -1 : 0;
     }
 
-    //! Connect via the conn_mgr for HTTPClient::connect() / persistent warm-up.
+    //! Connect via the conn_mgr for HTTPClient::connect()
     /** Returns 0 on success, -1 on error (with xsink set).  Called from
         QoreHttpClientObject::connect() so the legacy HTTPClient::connect()
         API still does what callers expect for HTTP traffic: fail fast on an
@@ -3678,16 +3934,14 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         then releases its stream reservation.  The manager connects through the proxy of \a proxy, if any, so the
         correct scheme/host/port is used for proxied setups.
 
-        @param conn the client's URL: a copy taken under the client's lock, or the client's own if the caller holds
-        it, so that a setURL() in another thread meanwhile cannot give the connection the host of one URL and the
-        port or scheme of another (qore#9509)
-        @param proxy the client's proxy URL, taken with \a conn
-        @param settings_gen the generation of the client's settings that \a conn and \a proxy were taken at (see
-        ClientUrlSnapshot::settings_gen)
+        @param snap one copy of the client's settings taken under the client's lock, so that a setURL() in another
+        thread meanwhile cannot give the connection the host of one URL and the port or scheme of another (qore#9509);
+        it has no pin, as an explicit connect ends the persistence of the client (qore#9677)
         @param xsink for exceptions
         @param client_locked true if the caller holds the client's lock (\c msock->m)
     */
     DLLLOCAL int connectViaConnMgr(const ClientUrlSnapshot& snap, ExceptionSink* xsink, bool client_locked) {
+        assert(!snap.pin);
         const con_info& conn = snap.conn;
         if (!conn.has_url()) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
@@ -3720,6 +3974,50 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return 0;
     }
 
+    //! Returns the channel of the streamed response held, referenced, or nullptr if there is none
+    /** A read of more than one part of a response takes it once: the next request of the client can replace the
+        response in another thread meanwhile, and the reference keeps the address of the channel from being used for
+        the channel of that request (qore#9718)
+
+        @param content_type if not nullptr, receives the Content-Type that the body is decoded with
+
+        Must be called without the client lock held.
+    */
+    DLLLOCAL QoreChannel* refStreamingChannel(std::string* content_type = nullptr) {
+        AutoLocker al(msock->m);
+        if (!streaming_recv_channel) {
+            return nullptr;
+        }
+        if (content_type) {
+            *content_type = streaming_content_type;
+        }
+        streaming_recv_channel->ref();
+        return streaming_recv_channel;
+    }
+
+    //! Reads the next part of a streamed response from its channel; must be called without the client lock held
+    /** @param expected the channel of the response that the caller reads, or nullptr for the one held; if another
+        channel, or none, is held in its place, no part of another response is read (qore#9718), and an exception is
+        raised if the response was given up (qore#9828)
+        @param timeout_ms the limit of the wait for data; no limit if it is not positive
+        @param xsink exception sink
+
+        @return a hash with the data under \c "body"; without it, the response has ended; nullptr if an exception was
+        raised, or if \a expected is nullptr and there is no channel
+    */
+    DLLLOCAL QoreHashNode* readStreamingChunk(QoreChannel* expected, int timeout_ms, ExceptionSink* xsink);
+
+    //! Raises the error that a streamed response ended with; the caller has checked that \a h has one
+    DLLLOCAL static void raiseStreamError(const QoreHashNode& h, ExceptionSink* xsink);
+
+    //! Raises an exception for a read of a streamed response that is cut before its end (qore#9828)
+    /** The error that the response ended with, if any, is raised, also if another read has reported it already;
+        otherwise an exception is raised if the response was given up.  Must be called without the client lock held.
+
+        @return true if an exception was raised, false if the response had neither
+    */
+    DLLLOCAL static bool raiseIfCut(QoreChannel* channel, ExceptionSink* xsink);
+
     //! Returns the end of the body read from the streaming receive channel and clears the channel
     /** @return an empty hash, or one with the trailer fields of the response under \c "trailers" (qore#6811)
 
@@ -3734,7 +4032,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             streaming_trailers = nullptr;
             rv->setKeyValue("trailers", trailers, nullptr);
         }
-        clearStreamingChannel(expected);
+        clearStreamingChannel(expected, true);
         return rv.release();
     }
 
@@ -3759,12 +4057,26 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     }
 
     //! Clears the streaming receive channel, closing it if open, with everything that belongs to its response
-    DLLLOCAL void clearStreamingChannel(QoreChannel* expected = nullptr) {
+    /** @param expected if not nullptr, nothing is done if another channel, or none, is held
+        @param ended true if the end of the response was read; otherwise the response is given up, and another thread
+        that reads it gets an exception (qore#9828)
+
+        Must be called with the client lock held.
+    */
+    DLLLOCAL void clearStreamingChannel(QoreChannel* expected = nullptr, bool ended = false) {
         if (expected && streaming_recv_channel != expected) {
             return;
         }
         if (streaming_recv_channel) {
-            streaming_recv_channel->close();
+            if (ended) {
+                streaming_recv_channel->close();
+            } else {
+                streaming_recv_channel->giveUp();
+#ifdef DEBUG
+                // tests let a waiting reader see the closed channel here (qore#9828)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamGivenUp);
+#endif
+            }
             ExceptionSink xsink;
             streaming_recv_channel->deref(&xsink);
             streaming_recv_channel = nullptr;
@@ -3785,13 +4097,18 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     }
 
     //! Keeps the data of a read of the whole streamed body that timed out for the next read (qore#8991)
-    /** Nothing is kept if the read failed otherwise, or if the stream is gone: the response was abandoned then.  The
-        read has taken the data kept before, so its body starts with it.
+    /** Nothing is kept if the read failed otherwise, or if the stream is gone or was replaced by the one of the next
+        request: the response was abandoned then.  The read has taken the data kept before, so its body starts with it.
+
+        @param body the data; taken over if it is kept
+        @param channel the channel that the read used
+        @param xsink the exception of the read
 
         Must be called with the client lock held.
     */
-    DLLLOCAL void keepTimedOutStreamedBody(SimpleRefHolder<BinaryNode>& body, ExceptionSink& xsink) {
-        if (!streaming_recv_channel || !body->size()
+    DLLLOCAL void keepTimedOutStreamedBody(SimpleRefHolder<BinaryNode>& body, const QoreChannel* channel,
+            ExceptionSink& xsink) {
+        if (streaming_recv_channel != channel || !body->size()
                 || QoreStringDataHelper(xsink.getExceptionErr()) != "SOCKET-TIMEOUT") {
             return;
         }
@@ -3872,60 +4189,124 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return nodelay;
     }
 
+    //! Pins the client to its connection (qore#9677)
+    /** No connection is made here: the client must be connected.  A client that is persistent already keeps its
+        connection, and only the count is increased.
+    */
     DLLLOCAL void setPersistent(ExceptionSink* xsink) {
+        // released after the client's lock: another thread can replace the client's manager meanwhile and close the
+        // connection, and the last reference to either closes connections, which waits for the I/O thread, which can
+        // wait for the client's lock
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr;
+        struct ConnectionHolder {
+            HttpClientConnectionBase* conn = nullptr;
+
+            ~ConnectionHolder() {
+                if (conn) {
+                    ExceptionSink rel_xsink;
+                    conn->deref(&rel_xsink);
+                    rel_xsink.clear();
+                }
+            }
+        } holder;
         AutoLocker al(msock->m);
 
-        // Persistence pins the current logical HTTPClient session to an
-        // already-open manager connection.  Warm the pool here so later
-        // sends can fail with PERSISTENCE-ERROR instead of silently
-        // creating a replacement connection.
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr = getConnMgrIfPresent();
-        if ((!mgr || !mgr->getConnectionCount(connection.host.c_str(), connection.port, connection.ssl))
-                && connectViaConnMgr(snapshotClientUrlUnlocked(), xsink, true)) {
+        if (pin) {
+            assert(persistent_count);
+            if (pin->isDead()) {
+                qore_http_manager_ops::raisePinnedClosed(xsink);
+                return;
+            }
+            ++persistent_count;
             return;
         }
+        assert(!persistent_count);
 
-        if (!persistent) {
-            persistent = true;
+        mgr = getConnMgrIfPresent();
+        if (mgr) {
+            holder.conn = qore_http_manager_ops(mgr.get()).pinConnection(connection.host.c_str(), connection.port,
+                connection.ssl, xsink);
         }
-        ++persistent_count;
-    }
-
-    //! Returns the persistent flag, which the client's lock protects (setPersistent(), clearPersistent(),
-    //! disconnect and setURL() write it under it)
-    /** Must not be called with the client's lock held, nor with @ref conn_mgr_lock or a lock of a connection
-        manager held: the order of the locks is the client's lock, then @ref conn_mgr_lock, then the locks of the
-        manager and its connections (qore#9516)
-    */
-    DLLLOCAL bool isPersistent() const {
-        AutoLocker al(msock->m);
-        return persistent;
-    }
-
-    //! Raises PERSISTENCE-ERROR if the client was marked persistent and the connection it was marked for is gone
-    /** Must not be called with the client's lock held (see @ref isPersistent()) */
-    DLLLOCAL bool checkPersistentConnMgrConnection(const con_info& c, ExceptionSink* xsink) const {
-        // the flag is read before anything of the manager is locked
-        bool is_persistent = isPersistent();
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr = getConnMgrIfPresent();
-        if (is_persistent && (!mgr || !mgr->getConnectionCount(c.host.c_str(), c.port, c.ssl))) {
-            xsink->raiseException("PERSISTENCE-ERROR", "the current connection has been temporarily marked as "
-                "persistent, but has been disconnected");
-            return false;
+        if (!holder.conn) {
+            if (!*xsink) {
+                xsink->raiseException("PERSISTENCE-ERROR", "HTTPClient::setPersistent() can only be called once an "
+                    "initial connection has been established; currently there is no connection to the server");
+            }
+            return;
         }
-        return true;
+        try {
+            pin = std::make_shared<HttpConnectionPin>(holder.conn);
+        } catch (...) {
+            holder.conn->setIdleCloseHold(false);
+            throw;
+        }
+        // the pin has the reference now
+        holder.conn = nullptr;
+        persistent_count = 1;
     }
 
     DLLLOCAL void clearPersistent() {
+        // released after the lock
+        std::shared_ptr<HttpConnectionPin> old_pin;
         AutoLocker al(msock->m);
 
         if (!persistent_count) {
             return;
         }
+        assert(pin);
         if (!--persistent_count) {
-            assert(persistent);
-            persistent = false;
+            old_pin = takePinUnlocked();
         }
+    }
+
+    //! Raises \c PERSISTENCE-ERROR for a request of a persistent client that needs another connection (qore#9677)
+    DLLLOCAL static void raisePinnedOther(ExceptionSink* xsink, const char* what) {
+        xsink->raiseException("PERSISTENCE-ERROR", "%s needs a connection of its own, but the client is bound to its "
+            "current connection with HTTPClient::setPersistent()", what);
+    }
+
+    //! Raises \c PERSISTENCE-ERROR instead of the error of a pinned connection that was closed before the submit
+    /** For an error of the wait for the connection or of the submit: the request was not sent (qore#9677); the
+        cancellation of the thread is still reported as such
+
+        @return true if the error was replaced
+    */
+    DLLLOCAL static bool replacePinnedUnsentError(const HttpConnectionPin* p, ExceptionSink* xsink) {
+        if (!p || !*xsink || !(p->isDead() || qore_http_manager_ops::isConnectionClosedError(*xsink)
+                || qore_http_manager_ops::isOperationClosed(*p->get()))
+                || qore_http_manager_ops::isCancelPending()) {
+            return false;
+        }
+        xsink->clear();
+        qore_http_manager_ops::raisePinnedClosed(xsink);
+        return true;
+    }
+
+    //! Acquires the connection of a request: the pinned one, if any, or one from the pool (qore#9677)
+    DLLLOCAL HttpClientConnectionBase* acquireRequestConnection(HttpClientConnectionManagerBase& mgr,
+            const HttpConnectionPin* p, const con_info& c, bool streaming_send, ExceptionSink* xsink) {
+        if (p && p->isDead()) {
+            // also when the connection itself is still open: the client was changed to another target meanwhile
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+            return nullptr;
+        }
+        return p
+            ? qore_http_manager_ops(mgr).acquirePinned(p->get(), c.host.c_str(), c.port, c.ssl, streaming_send, xsink)
+            : qore_http_manager_ops(mgr).acquireConnectionRefForSink(c.ssl ? "https" : "http", c.host.c_str(), c.port,
+                streaming_send, event_sink, xsink);
+    }
+
+    //! As acquireRequestConnection() for a poll operation: a connection from the pool may still be connecting
+    DLLLOCAL static HttpClientConnectionBase* acquireAsyncRequestConnection(HttpClientConnectionManagerBase& mgr,
+            const HttpConnectionPin* p, const con_info& c, ExceptionSink* xsink) {
+        if (p && p->isDead()) {
+            // see acquireRequestConnection()
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+            return nullptr;
+        }
+        return p
+            ? qore_http_manager_ops(mgr).acquirePinned(p->get(), c.host.c_str(), c.port, c.ssl, false, xsink)
+            : mgr.acquireConnectionAsyncRef(c.ssl ? "https" : "http", c.host.c_str(), c.port, xsink);
     }
 
     // issue #3474: process redirect messages correctly
@@ -4196,6 +4577,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         snap.redirect_passthru = redirect_passthru;
         snap.encoding_passthru = encoding_passthru;
         snap.pre_encoded_urls = pre_encoded_urls;
+        snap.pin = pin;
         return snap;
     }
 
@@ -4477,6 +4859,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         // the copies of the requests in progress are older than the client's settings from now on; a URL that is
         // refused changes nothing (qore#9509)
         settings_gen.fetch_add(1, std::memory_order_acq_rel);
+        // the connection of a persistent client does not serve another origin (qore#9677)
+        if (!is_same_origin(connection, next)) {
+            killPinUnlocked();
+        }
         connection = next;
         return 0;
     }
@@ -6717,7 +7103,6 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
 
     ClientUrlSnapshot client_snapshot = http_priv->snapshotClientUrl();
     con_info this_connection = client_snapshot.conn;
-    const char* scheme = this_connection.ssl ? "https" : "http";
     int timeout_ms = client_snapshot.timeout;
 
     if (this_connection.is_unix) {
@@ -6750,8 +7135,9 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
     }
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
-    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
-        this_connection.host.c_str(), this_connection.port, true, http_priv->getEventSink(), xsink);
+    // a persistent client opens the stream on its connection (qore#9677)
+    HttpClientConnectionBase* conn = http_priv->acquireRequestConnection(mgr, client_snapshot.pin.get(),
+        this_connection, true, xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -6770,6 +7156,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR",
                 "connection closed before HTTP/2 CONNECT request");
         }
+        qore_httpclient_priv::replacePinnedUnsentError(client_snapshot.pin.get(), xsink);
         close_and_evict_conn();
         return nullptr;
     }
@@ -6809,6 +7196,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         conn->submitRequestStreamingSend("CONNECT", msgpath, *h2_headers, true, channel_raw, xsink, event_sink),
         xsink);
     reservation.release();
+    qore_httpclient_priv::replacePinnedUnsentError(client_snapshot.pin.get(), xsink);
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
         return nullptr;
@@ -6972,7 +7360,17 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         return nullptr;
     }
 
-    bool forced_h3 = !http_priv->http3_active.load(std::memory_order_acquire);
+    // a change of the client to HTTP/3 would leave the connection that a persistent client is bound to (qore#9677)
+    if (client_snapshot.pin && client_snapshot.pin->get()->getProtocol() != HttpClientProtocol::H3) {
+        if (client_snapshot.pin->isDead()) {
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+        } else {
+            qore_httpclient_priv::raisePinnedOther(xsink, "an HTTP/3 CONNECT request");
+        }
+        return nullptr;
+    }
+
+    bool forced_h3 = !client_snapshot.pin && !http_priv->http3_active.load(std::memory_order_acquire);
     std::shared_ptr<HttpClientConnectionManagerBase> existing_mgr = http_priv->getConnMgrIfPresent();
     // the manager is replaced by an HTTP/3 one as one decision, and the old one is retired, so that the requests of
     // other threads in progress on it complete; when another thread's request changes the manager meanwhile, the
@@ -6980,7 +7378,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     // the number of the upgrade made by this request, if any (qore#9509)
     uint64_t upgrade_epoch = 0;
     bool upgraded = false;
-    for (int i = 0; i < 2 && (forced_h3 || (existing_mgr
+    for (int i = 0; i < 2 && !client_snapshot.pin && (forced_h3 || (existing_mgr
             && existing_mgr->getOptions().protocol != HttpClientProtocol::H3)); ++i) {
         if (http_priv->replaceConnMgrIf(existing_mgr, true, client_snapshot.settings_gen, &upgrade_epoch)) {
             upgraded = true;
@@ -7005,8 +7403,9 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     }
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
-    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink("https",
-        this_connection.host.c_str(), this_connection.port, true, http_priv->getEventSink(), xsink);
+    // a persistent client opens the stream on its connection (qore#9677)
+    HttpClientConnectionBase* conn = http_priv->acquireRequestConnection(mgr, client_snapshot.pin.get(),
+        this_connection, true, xsink);
     if (!conn || *xsink) {
         restore_forced_h3();
         return nullptr;
@@ -7026,6 +7425,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR",
                 "connection closed before HTTP/3 CONNECT request");
         }
+        qore_httpclient_priv::replacePinnedUnsentError(client_snapshot.pin.get(), xsink);
         close_and_evict_conn();
         restore_forced_h3();
         return nullptr;
@@ -7067,6 +7467,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         conn->submitRequestStreamingSend("CONNECT", msgpath, *h3_headers, true, channel_raw, xsink, event_sink),
         xsink);
     reservation.release();
+    qore_httpclient_priv::replacePinnedUnsentError(client_snapshot.pin.get(), xsink);
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
         restore_forced_h3();
@@ -7575,6 +7976,9 @@ int QoreHttpClientObject::setProxyURL(const char* proxy, ExceptionSink* xsink)  
         }
 
         close_priv = http_priv->disconnect_unlocked_prepare_close();
+        // the client's connections are closed: a persistent client stays persistent and sends no request until it is
+        // not persistent any more (qore#9677)
+        http_priv->killPinUnlocked();
         if (!proxy || !proxy[0]) {
             http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
             http_priv->proxy_connection.clear();
@@ -7629,6 +8033,8 @@ void QoreHttpClientObject::clearProxyURL() {
     {
         SafeLocker sl(priv->m);
         close_priv = http_priv->disconnect_unlocked_prepare_close();
+        // see setProxyURL() (qore#9677)
+        http_priv->killPinUnlocked();
         http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
         http_priv->proxy_connection.clear();
         old_mgr = http_priv->resetConnMgr(old_xo_mgr);
@@ -7683,6 +8089,10 @@ void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, Excep
         }
     }
     http->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
+    if (secure != http->connection.ssl) {
+        // the connection of a persistent client does not serve another origin (qore#9677)
+        http->killPinUnlocked();
+    }
     http->connection.ssl = secure;
 }
 
@@ -7713,6 +8123,8 @@ bool QoreHttpClientObject::isProxySecure() const {
 int QoreHttpClientObject::connect(ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "connect", xsink);
     qore_socket_private* close_priv = nullptr;
+    // released after the lock, also if the copy below cannot be made (qore#9677)
+    std::shared_ptr<HttpConnectionPin> old_pin;
     SafeLocker sl(priv->m);
 
     if (priv->checkNonBlock(xsink)) {
@@ -7723,12 +8135,17 @@ int QoreHttpClientObject::connect(ExceptionSink* xsink) {
     // Regular HTTP sends also use the conn_mgr, so extracting the socket here
     // would strand constructor-time eager connects on a connection that the
     // subsequent request path cannot reuse.
+    // an explicit connect is not one of the implicit reconnections that a persistent client refuses: the client is
+    // not persistent afterwards; the pin is taken before the copy, so that the connect is not one of a pinned request
+    // (qore#9677)
+    old_pin = http_priv->takePinUnlocked();
     // one consistent copy of the URL and proxy URL, taken under the client's lock: the connection is made with the
     // copy only, so that a setURL() or setProxyURL() in another thread meanwhile cannot give it the host of one URL
     // and the port or scheme of another (qore#9509)
     ClientUrlSnapshot snap = http_priv->snapshotClientUrlUnlocked();
     close_priv = http_priv->disconnect_unlocked_prepare_close();
     sl.unlock();
+    old_pin.reset();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
 #ifdef DEBUG
     http_priv->debugSetUrlAfterSnapshot();
@@ -7737,23 +8154,7 @@ int QoreHttpClientObject::connect(ExceptionSink* xsink) {
 }
 
 void QoreHttpClientObject::disconnect() {
-    qore_socket_private* close_priv = nullptr;
-    std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-    // the managers derived from the client's (qore#9201, qore#9281)
-    HttpDerivedConnMgrs old_xo_mgr;
-    {
-        SafeLocker sl(priv->m);
-        close_priv = http_priv->disconnect_unlocked_prepare_close();
-        // User-initiated disconnect: reset conn_mgr so pending poll ops fail
-        // with SOCKET-NOT-OPEN and new connections are created on next request
-        old_mgr = http_priv->resetConnMgr(old_xo_mgr);
-    }
-    // the connections are closed after the lock is released; see qore_httpclient_priv::resetConnMgr()
-    qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
-    qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
-    // the managers that the client retired are closed with it (qore#7741)
-    http_priv->closeRetiredConnMgrs();
-    qore_httpclient_priv::closeReferencedSocket(close_priv);
+    http_priv->disconnectClient(true);
 }
 
 void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int port) {
@@ -7973,6 +8374,67 @@ private:
     int64_t stream_id;
 };
 
+//! The most data of a response that is not used that is read so that its connection can send the next message
+static constexpr int64 MaxUnusedResponseSize = 1024 * 1024;
+
+//! Returns the limit for the data that is read of a response that is not used (qore#9677)
+/** @param max_response_body_size the client's maximum response body size, which applies if it is smaller; 0 = none
+*/
+static int64 get_max_unused_response_size(int64 max_response_body_size) {
+    return max_response_body_size > 0 ? std::min(max_response_body_size, MaxUnusedResponseSize)
+        : MaxUnusedResponseSize;
+}
+
+//! Reads the rest of a streamed response whose content is not used, a redirect or an authentication challenge, so that
+//! its connection can send the next message (qore#9677)
+/** @param channel the channel of the response
+    @param h the part of the response that was read last, which can be its end
+    @param max_size the most data that is read
+    @param timeout_ms the longest time for the whole rest in milliseconds; <= 0: no limit
+    @param xsink raises an exception if the wait for the data was cancelled
+
+    @return true if the response was read to its end, false if not: a limit was exceeded, the connection was closed, or
+    an exception was raised
+*/
+static bool read_unused_response(QoreChannel& channel, const QoreHashNode* h, int64 max_size, int timeout_ms,
+        ExceptionSink* xsink) {
+    const int64 deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + (int64)timeout_ms * 1000 : 0;
+    int64 size = 0;
+    ValueHolder rv(xsink);
+    while (true) {
+        if (h) {
+            if (!h->getKeyValue("err").isNullOrNothing()) {
+                return false;
+            }
+            QoreValue body = h->getKeyValue("body");
+            if (body.getType() == NT_BINARY) {
+                size += body.get<const BinaryNode>()->size();
+            }
+            if (h->getKeyValue("end_stream").getAsBool()) {
+                return true;
+            }
+            if (size > max_size) {
+                return false;
+            }
+        }
+        int wait_ms = 0;
+        if (deadline_us) {
+            int64 left_us = deadline_us - q_get_monotonic_us();
+            if (left_us <= 0) {
+                return false;
+            }
+            wait_ms = (int)((left_us + 999) / 1000);
+        }
+        bool timed_out = false;
+        bool has_value = false;
+        rv = channel.recv(wait_ms, xsink, timed_out, has_value);
+        if (*xsink || timed_out || !has_value) {
+            return false;
+        }
+        h = rv->getType() == NT_HASH ? rv->get<const QoreHashNode>() : nullptr;
+    }
+}
+
 //! Ends the connection of a streamed request that a 101 response ended (qore#7487)
 /** The request asked for a protocol upgrade with an \c Upgrade header (a 101 response to any other request fails it,
     qore#7483), and the client operation ended its response with the 101 header, which has no content: the data that
@@ -8124,6 +8586,34 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int64 request_deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + (int64)timeout_ms * 1000 : 0;
     // the timeout of the request itself, which a repetition reduces to what remains of it
     int request_timeout_ms = timeout_ms;
+    // the connection of a persistent client: the only one that this request, its redirects and its authentication
+    // retries can be sent on; none of the repetitions on a new connection below is made (qore#9677)
+    HttpConnectionPin* pin = client_snapshot.pin.get();
+    // requests that the connection cannot serve at the same time wait for each other: every one on an HTTP/1.x
+    // connection, and those with a streamed body on the others
+    HttpConnectionPin::Turn pin_turn;
+    if (pin && (stream_body || pin->get()->getProtocol() == HttpClientProtocol::H1)) {
+        if (pin_turn.take(*pin, timeout_ms, xsink)) {
+            return nullptr;
+        }
+        if (request_deadline_us) {
+            request_timeout_ms = (int)std::max((request_deadline_us - q_get_monotonic_us()) / 1000, (int64)1);
+        }
+    }
+    // Closes the channel of a redirect or an authentication challenge whose content is not used; true if the response
+    // was read to its end, so that nothing of it is left to abandon.  An HTTP/1.x connection can send the next message
+    // only then, and the next message of a persistent client can be sent on no other connection (qore#9677).  The rest
+    // of the response is read only for such a client: another one takes another connection, and does not wait for a
+    // server that sends the rest late or without end.  On an HTTP/2 or HTTP/3 connection, only the stream of the
+    // response is abandoned.  If the rest exceeds a limit, the connection is closed when the request is abandoned, and
+    // the next message raises PERSISTENCE-ERROR
+    auto end_unused_response = [&](QoreChannel& ch, HttpClientConnectionBase* conn, const QoreHashNode* h) -> bool {
+        bool ended = pin && conn->getProtocol() == HttpClientProtocol::H1
+            && read_unused_response(ch, h, get_max_unused_response_size(client_snapshot.max_response_body_size),
+                timeout_ms, xsink);
+        ch.close();
+        return ended;
+    };
     // the manager that the last pass of the request used
     std::shared_ptr<HttpClientConnectionManagerBase> last_mgr;
     bool has_body = stream_body || body_len;
@@ -8166,6 +8656,18 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
+        // checked before anything of the request is reported; decided when the connection is acquired
+        if (pin) {
+            if (pin->isDead()) {
+                qore_http_manager_ops::raisePinnedClosed(xsink);
+                return nullptr;
+            }
+            // the target of sendUrl(), or of a redirect
+            if (!is_same_origin(client_connection, this_connection)) {
+                raisePinnedOther(xsink, "a request to another origin than the client's");
+                return nullptr;
+            }
+        }
         const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded,
             &client_snapshot.default_path, client_snapshot.pre_encoded_urls);
         if (*xsink) {
@@ -8219,10 +8721,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         bool attempted_h3_upgrade = false;
         // the number of the upgrade made, for its fallback (qore#9509)
         uint64_t upgrade_epoch = 0;
-        // the persistent flag is read last, as it takes the client's lock: a request that cannot upgrade, as a plain
-        // HTTP one, does not take it here (qore#9516)
-        if (!request_target && !this_connection.is_unix && !http3_active
-                && http3_mode != HTTP3_MODE_DISABLED && this_connection.ssl && !isPersistent()) {
+        // a request of a persistent client stays on the connection that it has (qore#9677)
+        if (!pin && !request_target && !this_connection.is_unix && !http3_active
+                && http3_mode != HTTP3_MODE_DISABLED && this_connection.ssl) {
             // the manager that the decision is made for: another thread's request can change it meanwhile
             std::shared_ptr<HttpClientConnectionManagerBase> cur_mgr = getConnMgrIfPresent();
             auto alt = lookupAltSvc(this_connection.host.c_str(),
@@ -8247,7 +8748,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // anything is sent) because another thread of the client replaced and retired it meanwhile is repeated on the
         // client's current manager, within its timeout; not when the client is disconnected (qore#7741)
         auto repeat_on_retired_mgr = [&]() -> bool {
-            if (!*xsink || shutdown_repeats >= MaxShutdownRepeats || userDisconnectedSince(disconnect_gen)
+            if (!*xsink || pin || shutdown_repeats >= MaxShutdownRepeats || userDisconnectedSince(disconnect_gen)
                     || getConnMgrIfPresent() == mgr_holder) {
                 return false;
             }
@@ -8301,9 +8802,6 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             }
         }
         HttpClientConnectionManagerBase& mgr = xo_mgr_holder ? *xo_mgr_holder : *mgr_holder;
-        if (!checkPersistentConnMgrConnection(this_connection, xsink)) {
-            return nullptr;
-        }
 
         // Report the send event before the request is handed to the connection manager, as the socket
         // does before it writes a request message.  Each attempt of a redirect or authentication chain
@@ -8324,8 +8822,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
             // Acquire connection manually (can't use mgr.request() because
             // body must be pushed between submit and future-get)
-            HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
-                this_connection.host.c_str(), this_connection.port, true, event_sink, xsink);
+            HttpClientConnectionBase* conn = acquireRequestConnection(mgr, pin, this_connection, true, xsink);
             if (!conn || *xsink) {
                 if (repeat_on_retired_mgr()) {
                     continue;
@@ -8348,10 +8845,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     close_and_evict_conn();
                 }
             };
-            auto push_end_best_effort = [&]() {
-                ExceptionSink end_xsink;
-                conn->pushSendData(nullptr, 0, &end_xsink);
-                end_xsink.clear();
+            // ends the sending of a body that is not complete.  The regular end is not sent: the server would take the
+            // data that it has for the whole body.  The request is given up when the caller returns: the connection
+            // is closed (HTTP/1.1), or the stream is reset (HTTP/2 and HTTP/3; qore#9734)
+            auto end_incomplete_send = [&]() {
                 conn->finishStreamingSend();
             };
 
@@ -8362,6 +8859,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR",
                         "connection closed before streaming send request");
                 }
+                replacePinnedUnsentError(pin, xsink);
                 close_and_evict_conn();
                 return nullptr;
             }
@@ -8385,6 +8883,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     streaming_recv, channel_raw, xsink, event_sink), xsink);
             reservation.release();
             if (*xsink || !submit_result) {
+                replacePinnedUnsentError(pin, xsink);
                 close_channel_raw();
                 close_and_evict_if_unusable();
                 return nullptr;
@@ -8427,7 +8926,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 while (true) {
                     ValueHolder res(send_callback->invoke(nullptr, xsink), xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8442,7 +8941,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             } else {
                                 conn->pushSendData(str->c_str(), str->size(), xsink);
                                 if (*xsink) {
-                                    push_end_best_effort();
+                                    end_incomplete_send();
                                     close_channel_raw();
                                     close_and_evict_if_unusable();
                                     return nullptr;
@@ -8457,7 +8956,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             } else {
                                 conn->pushSendData(b->getPtr(), b->size(), xsink);
                                 if (*xsink) {
-                                    push_end_best_effort();
+                                    end_incomplete_send();
                                     close_channel_raw();
                                     close_and_evict_if_unusable();
                                     return nullptr;
@@ -8474,7 +8973,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 "send_callback returned type '%s'; expected "
                                 "'string', 'binary', or NOTHING",
                                 res->getTypeName());
-                            push_end_best_effort();
+                            end_incomplete_send();
                             close_channel_raw();
                             close_and_evict_if_unusable();
                             return nullptr;
@@ -8500,7 +8999,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     int64 r = is->read(const_cast<void*>(buf->getPtr()),
                         chunk_size, xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8510,7 +9009,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     }
                     conn->pushSendData(buf->getPtr(), (size_t)r, xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8522,7 +9021,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             if (trailer_callback) {
                 ValueHolder trailer_result(trailer_callback->invoke(nullptr, xsink), xsink);
                 if (*xsink) {
-                    push_end_best_effort();
+                    end_incomplete_send();
                     close_channel_raw();
                     close_and_evict_if_unusable();
                     return nullptr;
@@ -8530,7 +9029,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 if (trailer_result->getType() == NT_HASH) {
                     conn->setTrailers(trailer_result->get<const QoreHashNode>(), xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8557,6 +9056,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 }
                 ReferenceHolder<QoreChannel> channel(channel_raw, xsink);
                 bool channel_done = false;
+                // false if a redirect or an authentication challenge was not read to its end
+                bool response_ended = true;
                 bool got_headers = false;
                 bool keep_channel_open = false;
                 // a 101 response ends the request and HTTP/1.x on the connection (qore#7487)
@@ -8700,14 +9201,20 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                     return nullptr;
                                 }
                                 auth_retried = true;
-                                channel->close();
+                                response_ended = end_unused_response(**channel, conn, h);
+                                if (*xsink) {
+                                    return nullptr;
+                                }
                                 channel_done = true;
                                 break;
                             }
                         }
 
                         if (!client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
-                            channel->close();
+                            response_ended = end_unused_response(**channel, conn, h);
+                            if (*xsink) {
+                                return nullptr;
+                            }
                             channel_done = true;
                             break;
                         }
@@ -8815,8 +9322,12 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
                 // Every exit from the drain loop above means the response
                 // stream is no longer pending: it ended, the peer closed it,
-                // or it was handed to the caller.  Nothing left to abandon.
-                ss_guard.disarm();
+                // or it was handed to the caller.  Nothing left to abandon,
+                // except for a redirect or an authentication challenge that was not read to its end: the next message
+                // of a persistent client would find its connection in use (qore#9677).
+                if (!pin || response_ended) {
+                    ss_guard.disarm();
+                }
 
                 if (!keep_channel_open) {
                     channel->close();
@@ -8921,13 +9432,17 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         } else if (recv_callback || os) {
             // Streaming receive path: use Channel-based delivery
             QoreChannel* channel_raw = nullptr;
+            // stays false for a request on the connection of a persistent client, which is not repeated (qore#9677)
             bool conn_reused = false;
             // true if the request is repeated on a new connection
             bool stream_retry = false;
             HttpClientConnectionBase* stream_conn_raw = nullptr;
-            int64_t stream_id = mgr.requestStreaming(meth, scheme,
-                this_connection.host.c_str(), this_connection.port,
-                msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, &conn_reused, &stream_conn_raw);
+            int64_t stream_id = pin
+                ? qore_http_manager_ops(mgr).requestStreamingOnce(meth, scheme, this_connection.host.c_str(),
+                    this_connection.port, msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, nullptr,
+                    nullptr, &stream_conn_raw, pin->get())
+                : mgr.requestStreaming(meth, scheme, this_connection.host.c_str(), this_connection.port,
+                    msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, &conn_reused, &stream_conn_raw);
             ReferenceHolder<HttpClientConnectionBase> stream_conn(stream_conn_raw, xsink);
             // a request that could not be submitted because its reused connection was found closed has been
             // repeated on a new connection by the connection manager, which then reports no reused connection
@@ -9199,7 +9714,12 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 return nullptr;
                             }
                             auth_retried = true;
-                            channel->close();
+                            if (end_unused_response(**channel, *stream_conn, h)) {
+                                abandon_guard.disarm();
+                            }
+                            if (*xsink) {
+                                return nullptr;
+                            }
                             channel_done = true;
                             break;
                         }
@@ -9208,7 +9728,12 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // Check for redirect
                     if (!client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
                         // Drain and close channel, then reloop
-                        channel->close();
+                        if (end_unused_response(**channel, *stream_conn, h)) {
+                            abandon_guard.disarm();
+                        }
+                        if (*xsink) {
+                            return nullptr;
+                        }
                         channel_done = true;
                         break;  // break out of channel loop; redirect handling below
                     }
@@ -9416,9 +9941,12 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // store the channel for later readHTTPChunk/readServerSentEvent
             QoreChannel* channel_raw = nullptr;
             HttpClientConnectionBase* stream_conn_raw = nullptr;
-            int64_t stream_id = mgr.requestStreaming(meth, scheme,
-                this_connection.host.c_str(), this_connection.port,
-                msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, nullptr, &stream_conn_raw);
+            int64_t stream_id = pin
+                ? qore_http_manager_ops(mgr).requestStreamingOnce(meth, scheme, this_connection.host.c_str(),
+                    this_connection.port, msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, nullptr,
+                    nullptr, &stream_conn_raw, pin->get())
+                : mgr.requestStreaming(meth, scheme, this_connection.host.c_str(), this_connection.port,
+                    msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, nullptr, &stream_conn_raw);
             ReferenceHolder<HttpClientConnectionBase> stream_conn(stream_conn_raw, xsink);
             if (*xsink || stream_id < 0 || !channel_raw) {
                 if (repeat_on_retired_mgr()) {
@@ -9517,7 +10045,12 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
                     // Check for redirect
                     if (!client_snapshot.redirect_passthru && is_followed_redirect_status(code)) {
-                        channel->close();
+                        if (end_unused_response(**channel, *stream_conn, h)) {
+                            abandon_guard.disarm();
+                        }
+                        if (*xsink) {
+                            return nullptr;
+                        }
                         channel_done = true;
                     } else {
                         // Store the channel for later reads via
@@ -9547,8 +10080,12 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         } else {
             // Non-streaming path: submit and await complete response
             ReferenceHolder<QoreHashNode> raw_resp(
-                mgr.request(meth, scheme, this_connection.host.c_str(), this_connection.port,
-                    msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink),
+                pin
+                    ? qore_http_manager_ops(mgr).requestOnce(meth, scheme, this_connection.host.c_str(),
+                        this_connection.port, msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink,
+                        nullptr, pin->get())
+                    : mgr.request(meth, scheme, this_connection.host.c_str(), this_connection.port,
+                        msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink),
                 xsink);
             // HttpClientConnectionManagerBase::request() documents FUTURE-TIMEOUT for its own callers, but
             // this class documents SOCKET-TIMEOUT for a request that exceeds its "timeout" option; translate
@@ -9567,7 +10104,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 // a new connection (RFC 9110 section 9.2.2): the next pass takes the Alt-Svc upgrade again, and
                 // falls back to HTTP/1.1 or HTTP/2 if HTTP/3 fails there; another request raises the error, and the
                 // next request takes a new connection (qore#6930); not for a cancelled request, which is reported
-                if (http3_active && !attempted_h3_upgrade && !undelivered_h3_retried && *xsink
+                if (!pin && http3_active && !attempted_h3_upgrade && !undelivered_h3_retried && *xsink
                         && qore_http_manager_ops::isIdempotentMethod(meth)
                         && !qore_http_manager_ops::isCancelPending()) {
                     QoreStringValueHelper err(xsink->getExceptionErr());
@@ -9967,6 +10504,15 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     if (!this_connection.has_url()) {
         xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR",
             "no URL set - cannot make WebSocket Upgrade request");
+        return nullptr;
+    }
+    // the upgrade is made on a connection of its own (qore#9677)
+    if (client_snapshot.pin) {
+        if (client_snapshot.pin->isDead()) {
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+        } else {
+            raisePinnedOther(xsink, "a WebSocket Upgrade request");
+        }
         return nullptr;
     }
 
@@ -10716,6 +11262,36 @@ private:
     is deleted, and one to that private data (@ref priv_ref).  QoreObject::isValid() decides only whether the operation
     goes on: it can still return true while the client is being destroyed.
 */
+//! Creates the action of a request that completes with the headers of its response (startPollSendAndStream())
+/** The redirect of a persistent client is sent on the connection of the response: an HTTP/1.x response that is a
+    redirect is read to its end first, with a limit for its size; the caller, which drives the operation, limits the
+    time (qore#9677; see end_unused_response in send_internal_conn_mgr() for other clients and protocols)
+
+    @param promise the promise of the response
+    @param notifier the notifier of the operation
+    @param notifier_obj the object of the notifier
+    @param pin the connection that the client was pinned to when the request was started, or nullptr
+    @param follow true if redirects are followed
+    @param max_response_body_size the client's maximum response body size; 0 = no limit
+    @param redirect_ended output: set to true by the action when a redirect response was read to its end; nullptr if it
+    is not read
+*/
+static StreamingHeadersPromiseNotifierAction* new_streaming_headers_action(QorePromise* promise,
+        QoreEventNotifier* notifier, QoreObject* notifier_obj, const HttpConnectionPin* pin, bool follow,
+        int64 max_response_body_size, std::shared_ptr<std::atomic<bool>>& redirect_ended) {
+    redirect_ended.reset();
+    if (pin && follow && pin->get()->getProtocol() == HttpClientProtocol::H1) {
+        redirect_ended = std::make_shared<std::atomic<bool>>(false);
+    }
+    StreamingHeadersPromiseNotifierAction* rv = new StreamingHeadersPromiseNotifierAction(promise, notifier,
+        notifier_obj);
+    if (redirect_ended) {
+        rv->readRedirectToEnd(is_followed_redirect_status, get_max_unused_response_size(max_response_body_size),
+            redirect_ended);
+    }
+    return rv;
+}
+
 class HttpClientConnMgrPollOp : public SocketPollOperationBase {
 public:
     //! Two-phase async state for sendRecv mode.
@@ -10734,6 +11310,19 @@ public:
         disconnect_gen = gen;
     }
 
+    //! Sets the connection that the client was pinned to when the request was started, if any (qore#9677)
+    /** Called after initRequest(), before the operation is returned; the redirects are sent on it only
+
+        @param pin the connection, or nullptr
+        @param ended the flag of the request submitted before, if any (see new_streaming_headers_action())
+    */
+    DLLLOCAL void setPin(const std::shared_ptr<HttpConnectionPin>& pin,
+            const std::shared_ptr<std::atomic<bool>>& ended) {
+        assert(request);
+        request->pin = pin;
+        redirect_ended = ended;
+    }
+
     //! The state of a send/receive request, including any redirects followed
     /** Set once by initRequest() before the operation is returned to the caller; afterwards only accessed with
         @ref op_lock held
@@ -10746,6 +11335,8 @@ public:
             qore_httpclient_priv::getCrossOriginConnMgr(); qore#9201)
         */
         std::shared_ptr<HttpClientConnectionManagerBase> origin_mgr;
+        //! The connection that the client was pinned to when the request was started, if any (qore#9677)
+        std::shared_ptr<HttpConnectionPin> pin;
         //! The redirects followed and the origin-bound headers of the original request
         HttpRedirectChain chain;
         //! The connection of the current request
@@ -10791,6 +11382,8 @@ public:
 
         //! True when the acquisition of a redirect connection has finished; valid in Phase::WAITING_REDIRECT
         bool task_done = false;
+        //! The number of connections that started to drain before the request could be sent on them (qore#9700)
+        int drained = 0;
         //! The connection acquired for the next request of a redirect chain (referenced), or nullptr
         /** It is installed by continuePollLocked() on the thread that drives the operation: submitting a request can
             wait for the async I/O thread, which must never happen on a callback worker with op_lock held, because
@@ -10994,7 +11587,7 @@ public:
         // we skip op_lock here.  Acquiring it would be wasted work and also
         // risk asserting under a debug mutex if the lock is ever promoted.
         ExceptionSink xsink;
-        closeSubmittedConnection();
+        endSubmittedRequest();
         clearPendingUnlocked(&xsink);
         if (future) {
             future->deref(&xsink);
@@ -11299,7 +11892,7 @@ public:
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
-            closeSubmittedConnection();
+            endSubmittedRequest();
             return nullptr;
         }
 
@@ -11338,7 +11931,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             // the connection is installed here, on the thread that drives the operation
@@ -11346,15 +11939,24 @@ public:
             request->task_conn = nullptr;
             assert(conn);
             Phase next_phase = Phase::DONE;
-            if (installRedirectConnection(conn, next_phase, xsink)) {
-                if (!mapUserDisconnectError(xsink) && !*xsink) {
+            int rc = installRedirectConnection(conn, next_phase, xsink);
+            if (rc > 0) {
+                return reacquireConnection(acquire, xsink);
+            }
+            if (rc) {
+                // the disconnect of the user is reported first; otherwise the request was not sent, as the connection
+                // of a persistent client was closed (qore#9677)
+                if (!mapUserDisconnectError(xsink)) {
+                    qore_httpclient_priv::replacePinnedUnsentError(request->pin.get(), xsink);
+                }
+                if (!*xsink) {
                     xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot send the redirected request to "
                         "'%s'", get_request_url_msg(request->conn, request->target).c_str());
                 }
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             phase = next_phase;
@@ -11364,7 +11966,7 @@ public:
         // Phase 1: WAITING_CONNECT — wait for pending_conn to transition
         // READY (then submit the request) or CLOSED (surface error).
         if (phase == Phase::WAITING_CONNECT) {
-            return continueWaitingConnect(xsink);
+            return continueWaitingConnect(xsink, acquire);
         }
 
         if (future && future->isDone()) {
@@ -11373,7 +11975,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             // follow a redirect response; a redirect that is followed starts the next request
@@ -11398,7 +12000,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             done = true;
@@ -11434,7 +12036,7 @@ public:
                 pv.discard(&peek_xsink);
                 peek_xsink.clear();
             }
-            closeSubmittedConnection();
+            endSubmittedRequest();
             // If the future was rejected (error), surface the error.
             // Map HTTP1-ABORT to SOCKET-NOT-OPEN only when a user-initiated
             // disconnect closed the operation's manager (see reportsDisconnect()).
@@ -11589,7 +12191,10 @@ public:
 
     //! Handles WAITING_CONNECT phase.  Waits for notifier readiness, then
     //! submits the request and transitions to WAITING_RESPONSE.
-    DLLLOCAL QoreHashNode* continueWaitingConnect(ExceptionSink* xsink) {
+    /** @param xsink exception sink
+        @param acquire output: see continuePollLocked(); set when the connection cannot take the request any more
+    */
+    DLLLOCAL QoreHashNode* continueWaitingConnect(ExceptionSink* xsink, bool& acquire) {
         // The first controller pass arms the notifier fd; later passes are
         // driven by the async controller when the notifier becomes readable.
         // Public poll-operation users may also call continuePoll() manually
@@ -11605,14 +12210,15 @@ public:
             clearPendingUnlocked(xsink);
             return nullptr;
         }
-        bool decided = pending_conn->isClosed() || pending_conn->isReady();
+        // a connection that was ready and drains already signals the notifier no more (qore#9700)
+        bool decided = pending_conn->isReady() || pending_conn->isDraining() || pending_conn->isClosed();
         if (!decided) {
             waiting_connect_armed = true;
             return getSocketPollInfoHash(xsink, SOCK_POLLIN);
         }
         waiting_connect_armed = false;
 
-        // Connection reached a decided state (READY or CLOSED).
+        // Connection reached a decided state (READY, DRAINING or CLOSED).
         if (pending_conn->isClosed()) {
             recordConnectTiming();
             if (!mapUserDisconnectError(xsink)) {
@@ -11640,6 +12246,10 @@ public:
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
             return nullptr;
+        }
+
+        if (pending_conn->isDraining()) {
+            return reacquireConnection(acquire, xsink);
         }
 
         // READY: an ALPN-negotiating connection is transitional and cannot carry
@@ -11681,6 +12291,9 @@ public:
             }
             // decided between the check and the registration — fall through and
             // let the state checks below handle it
+        }
+        if (pending_conn->isDraining()) {
+            return reacquireConnection(acquire, xsink);
         }
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
             recordConnectTiming();
@@ -11731,7 +12344,9 @@ public:
         // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
         ReferenceHolder<AbstractAsyncAction> action(pending_streaming_response
             ? static_cast<AbstractAsyncAction*>(
-                new StreamingHeadersPromiseNotifierAction(pending_promise, notifier, *notifier_obj))
+                new_streaming_headers_action(pending_promise, notifier, *notifier_obj,
+                    request ? request->pin.get() : nullptr, request && request->follow,
+                    request ? request->max_response_body_size : 0, redirect_ended))
             : static_cast<AbstractAsyncAction*>(
                 new PromiseNotifierAction(pending_promise, notifier, *notifier_obj)), xsink);
         attachEventSink(*action);
@@ -11752,6 +12367,9 @@ public:
         pending_mgr = nullptr;
         if (*xsink || stream_id < 0) {
             // submitRequestWithAction deref'd the action on failure
+            if (refusedAsDraining(pending_conn, xsink)) {
+                return reacquireConnection(acquire, xsink);
+            }
             mapUserDisconnectError(xsink);
             done = true;
             phase = Phase::DONE;
@@ -11827,6 +12445,11 @@ public:
 
     DLLLOCAL int decodeResponseBody(ExceptionSink* xsink) const {
         if (request->decode_state > 0) {
+            return 0;
+        }
+        if (request->streaming_response) {
+            // the body is not returned; the part of it that arrived with the header cannot be decoded (qore#9724)
+            request->decode_state = 1;
             return 0;
         }
         ExceptionSink peek_xsink;
@@ -11961,7 +12584,12 @@ public:
         if (*xsink) {
             return -1;
         }
-        closeSubmittedConnection();
+        // the next request of a persistent client needs the connection (qore#9677)
+        if (redirect_ended && redirect_ended->load(std::memory_order_acquire)) {
+            releaseSubmittedConnection();
+        } else {
+            endSubmittedRequest();
+        }
 
         QoreValue hv = resp->getKeyValue("headers");
         const QoreHashNode* resp_headers = hv.getType() == NT_HASH ? hv.get<const QoreHashNode>() : nullptr;
@@ -12067,16 +12695,16 @@ public:
 
         @param mgr the connection manager
         @param target the target of the connection
+        @param pin the connection that the client was pinned to when the request was started, or nullptr (qore#9677)
         @param sandbox_context the sandbox of the thread that started the request, which governs the connection
         @param xsink exception sink
     */
     DLLLOCAL static HttpClientConnectionBase* acquireRedirectConnection(
             const std::shared_ptr<HttpClientConnectionManagerBase>& mgr, const con_info& target,
-            const QoreSandboxContext& sandbox_context, ExceptionSink* xsink) {
+            const HttpConnectionPin* pin, const QoreSandboxContext& sandbox_context, ExceptionSink* xsink) {
         QoreSandboxContextHelper sch(sandbox_context);
         // the acquire returns a reference of the caller
-        return mgr->acquireConnectionAsyncRef(target.ssl ? "https" : "http", target.host.c_str(), target.port,
-            xsink);
+        return qore_httpclient_priv::acquireAsyncRequestConnection(*mgr, pin, target, xsink);
     }
 
     //! Returns the client's connection manager for a redirect to another origin than the original request's
@@ -12113,6 +12741,63 @@ public:
             dv ? dv.c_str() : "connection closed before the redirected request could be sent");
     }
 
+    //! Returns true if a connection refused the submit of the request because it drains, and clears the error
+    /** Nothing was sent then (qore#9700).  A disconnect of the client and a cancellation of the thread are reported as
+        such
+    */
+    DLLLOCAL bool refusedAsDraining(HttpClientConnectionBase* conn, ExceptionSink* xsink) const {
+        if (!*xsink || !conn->isDraining() || clientDisconnected() || qore_http_manager_ops::isCancelPending()) {
+            return false;
+        }
+        xsink->clear();
+        return true;
+    }
+
+    //! Has the current request sent on another connection, as the server ends the one acquired for it (qore#9700)
+    /** Called with op_lock held when the connection drains and nothing of the request was sent.  The connection is
+        released, not closed, as it can have requests of other threads in progress; the next one is acquired like the
+        connection for a redirect, a limited number of times.  A persistent client has no other connection.
+
+        @param acquire output: set to true if a connection must be acquired (see continuePollLocked())
+        @param xsink exception sink
+
+        @return the poll information, or nullptr if an exception was raised, which ends the operation
+    */
+    DLLLOCAL QoreHashNode* reacquireConnection(bool& acquire, ExceptionSink* xsink) {
+        // the most connections that drain before one request is sent
+        constexpr int MaxDrained = 3;
+        assert(request);
+        assert(!*xsink);
+        ReferenceHolder<QoreHashNode> poll_info(xsink);
+        if (request->pin) {
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+        } else if (++request->drained > MaxDrained) {
+            xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR", "the server ended %d connections in succession before "
+                "the request could be sent", request->drained);
+        } else {
+            // the body of a request whose redirects are not followed is kept with the pending request only
+            if (!request->body) {
+                request->body = pending_body;
+                pending_body = nullptr;
+            }
+            poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+        }
+        clearPendingUnlocked(xsink);
+        if (*xsink) {
+            done = true;
+            phase = Phase::DONE;
+            return nullptr;
+        }
+        if (future) {
+            future->deref(xsink);
+            future = nullptr;
+        }
+        phase = Phase::WAITING_REDIRECT;
+        request->task_done = false;
+        acquire = true;
+        return poll_info.release();
+    }
+
     //! Starts the next request of a redirect chain on an acquired connection
     /** Called with op_lock held by continuePollLocked(), on the thread that drives the operation.  Mirrors
         startPollSendRecvConnMgr(): a ready connection receives the request immediately; otherwise the request is
@@ -12122,7 +12807,8 @@ public:
         @param next_phase output: the phase for the request
         @param xsink exception sink
 
-        @return 0 for OK, -1 if an exception was raised
+        @return 0 for OK, 1 if the connection drains and the request was not sent (see reacquireConnection()), -1 if an
+        exception was raised
     */
     DLLLOCAL int installRedirectConnection(HttpClientConnectionBase* conn, Phase& next_phase,
             ExceptionSink* xsink) {
@@ -12143,6 +12829,12 @@ public:
                 raiseConnectionError(conn, xsink);
                 mgr.closeAndEvict(conn, xsink);
                 return -1;
+            }
+
+            // the server ends the connection: it takes no new request, but stays open for those in progress; it is
+            // neither ready nor connecting, so there is nothing to wait for (qore#9700)
+            if (conn->isDraining()) {
+                return 1;
             }
 
             if (conn->isReady()) {
@@ -12175,7 +12867,8 @@ public:
                 // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
                 ReferenceHolder<AbstractAsyncAction> action(request->streaming_response
                     ? static_cast<AbstractAsyncAction*>(
-                        new StreamingHeadersPromiseNotifierAction(*promise, notifier, *notifier_obj))
+                        new_streaming_headers_action(*promise, notifier, *notifier_obj, request->pin.get(),
+                            request->follow, request->max_response_body_size, redirect_ended))
                     : static_cast<AbstractAsyncAction*>(new PromiseNotifierAction(*promise, notifier, *notifier_obj)),
                     xsink);
                 attachEventSink(*action);
@@ -12187,7 +12880,7 @@ public:
                     request->body ? request->body->size() : 0, action.release(), xsink);
                 reservation.release();
                 if (*xsink || stream_id < 0) {
-                    return -1;
+                    return refusedAsDraining(conn, xsink) ? 1 : -1;
                 }
                 if (request->streaming_response) {
                     submitted_conn = conn_holder.release();
@@ -12256,6 +12949,7 @@ public:
     //! Runs the redirect task on a callback worker
     DLLLOCAL void runRedirectTask(ExceptionSink* xsink) {
         std::shared_ptr<HttpClientConnectionManagerBase> mgr;
+        std::shared_ptr<HttpConnectionPin> pin;
         con_info target;
         bool cross_origin;
         {
@@ -12266,6 +12960,7 @@ public:
             mgr = request->origin_mgr;
             target = request->conn;
             cross_origin = !is_same_origin(request->chain.origin, target);
+            pin = request->pin;
         }
 
         // the connection is acquired without op_lock, so that the operation can be aborted meanwhile; the request
@@ -12274,10 +12969,16 @@ public:
         // a redirect to another origin than the original request's is sent without the TLS settings bound to the
         // original origin, on connections of their own (qore#9201)
         if (cross_origin) {
-            mgr = getCrossOriginConnMgr(mgr, &task_xsink);
+            if (pin) {
+                // the client is persistent: the connection that it is bound to serves one origin only (qore#9677)
+                qore_httpclient_priv::raisePinnedOther(&task_xsink, "a request to another origin than the client's");
+                mgr = nullptr;
+            } else {
+                mgr = getCrossOriginConnMgr(mgr, &task_xsink);
+            }
         }
         HttpClientConnectionBase* conn = mgr
-            ? acquireRedirectConnection(mgr, target, request->sandbox_context, &task_xsink)
+            ? acquireRedirectConnection(mgr, target, pin.get(), request->sandbox_context, &task_xsink)
             : nullptr;
 
         AutoLocker al(op_lock);
@@ -12354,7 +13055,7 @@ public:
         done = true;
         phase = Phase::DONE;
         clearPendingUnlocked(xsink);
-        closeSubmittedConnection();
+        endSubmittedRequest();
         cleanup(xsink);
     }
 
@@ -12386,7 +13087,8 @@ public:
                     return QoreValue();
                 }
                 QoreHashNode* src = rv.get<QoreHashNode>();
-                out = toLegacyPollApiOutputShape(src, request ? *request->decoded_body : nullptr, &xsink);
+                out = toLegacyPollApiOutputShape(src, request ? *request->decoded_body : nullptr,
+                    !request || !request->streaming_response, &xsink);
                 if (out && request && !xsink) {
                     addRequestInfo(*out, &xsink);
                 }
@@ -12473,29 +13175,48 @@ public:
         return false;
     }
 
-    //! Closes the connection of a streaming request that has ended, and releases it
-    /** The pool of the request's manager decides which thread closes the connection, as a second closeConnection()
-        must not run beside the first (#5814): the thread that takes the connection from the pool, with the pool's
-        lock held.  A disconnect or the deletion of the client takes it in closeAll(), also from a manager that was
-        retired.  A connection that is not in the pool any more is closed by the thread that took it, or by its last
-        release.  A connection that another request is closing (invalidated, not closed yet) is left to that request,
-        which evicts it.  Called with op_lock held or in the destructor, never with a lock of the manager or of the
-        client.
+    //! Ends the request of a streaming operation that has ended, and releases its connection
+    /** The connection can have requests of other threads by now, so it is closed only if this request still needs it
+        to be (qore#9723); see HttpClientConnectionManagerBase::abandonRequest():
+        - the response was received to its end: nothing is done, as the connection may already serve another request
+        - HTTP/2 and HTTP/3: only the stream of the request is ended; the connection is closed if that fails, as the
+          server could send the data of the stream without end
+        - HTTP/1.1 otherwise: the connection is closed, as the rest of the response would precede the next one; the
+          connection takes no other request from the decision on
+
+        A connection that is closed here is taken out of the pool.  The pool of the request's manager decides which
+        thread closes the connection, as a second closeConnection() must not run beside the first (#5814): the thread
+        that takes the connection from the pool, with the pool's lock held.  A disconnect or the deletion of the client
+        takes it in closeAll(), also from a manager that was retired.  A connection that is not in the pool any more is
+        closed by the thread that took it, or by its last release.  A connection that another thread is closing
+        (invalidated, not closed yet) ends its requests itself.  Called with op_lock held or in the destructor, never
+        with a lock of the manager or of the client.
     */
-    void closeSubmittedConnection() {
+    void endSubmittedRequest() {
         if (!close_submitted_on_done || !submitted_conn) {
             return;
         }
-        ExceptionSink close_xsink;
-        if (!submitted_conn->isInvalidated() || submitted_conn->isClosed()) {
-            if (request) {
-                request->mgr->closeAndEvict(submitted_conn, &close_xsink);
-            } else {
-                // the start call failed before it set the request, and no other thread has the operation
-                submitted_conn->closeConnection(&close_xsink);
+        if (request) {
+            request->mgr->abandonRequest(submitted_conn, submitted_stream_id);
+        } else {
+            // the start call failed before it set the request; the pool drops the connection if it is closed here.  A
+            // cancellation of the thread is deferred, as in abandonRequest()
+            QoreCancelDeferralHelper cdh;
+            ExceptionSink cancel_xsink;
+            if (submitted_conn->cancelRequest(submitted_stream_id, &cancel_xsink) && cancel_xsink) {
+                submitted_conn->closeConnection(&cancel_xsink);
             }
-            close_xsink.clear();
+            cancel_xsink.clear();
         }
+        releaseSubmittedConnection();
+    }
+
+    //! Releases the connection of a streaming request without closing it
+    void releaseSubmittedConnection() {
+        if (!submitted_conn) {
+            return;
+        }
+        ExceptionSink close_xsink;
         submitted_conn->deref(&close_xsink);
         close_xsink.clear();
         submitted_conn = nullptr;
@@ -12548,6 +13269,9 @@ private:
     HttpClientConnectionBase* submitted_conn = nullptr;
     int64_t submitted_stream_id = -1;
     bool close_submitted_on_done = false;
+    //! Set to true by the action of the current request when a redirect response was read to its end, so that the
+    //! connection can carry the next request; nullptr if redirect responses are not read (qore#9677)
+    std::shared_ptr<std::atomic<bool>> redirect_ended;
 
     //! The state of a send/receive request; nullptr for connect and deferred error operations
     std::unique_ptr<RequestState> request;
@@ -12619,8 +13343,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         return static_cast<BinaryNode*>(body_node->refSelf());
     };
 
-    // Determine scheme and path
-    const char* scheme = this_connection.ssl ? "https" : "http";
+    // Determine the path
     QoreString pathstr(client_snapshot.enc ? client_snapshot.enc : QCS_UTF8);
     bool path_already_encoded = false;
     const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
@@ -12643,8 +13366,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // manager reserves it: the error is reported through the poll operation, as for a connection found closed below,
     // and as startPollConnect() does (qore#6111)
     ExceptionSink acquire_xsink;
-    HttpClientConnectionBase* conn = mgr.acquireConnectionAsyncRef(scheme,
-        this_connection.host.c_str(), this_connection.port, &acquire_xsink);
+    // a persistent client sends on its connection only; an error of its connection is reported in the same way
+    HttpClientConnectionBase* conn = acquireAsyncRequestConnection(mgr, client_snapshot.pin.get(), this_connection,
+        &acquire_xsink);
     if (!conn || acquire_xsink) {
         return deferredAcquireErrorPollOp(acquire_xsink, "received", disconnect_gen, self, xsink);
     }
@@ -12710,6 +13434,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // the object's reference: taken once the object exists
     notifier_raw->ref();
 
+    // set if a redirect response is read to its end (see new_streaming_headers_action())
+    std::shared_ptr<std::atomic<bool>> redirect_ended;
     ReferenceHolder<HttpClientConnMgrPollOp> poller(xsink);
     QoreFuture* future_raw = *future_holder;
     QoreEventNotifier* notifier_for_op = *notifier_holder;
@@ -12721,7 +13447,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     auto deferred_error = [&] (const std::string& err_str, const std::string& desc_str) -> QoreObject* {
         // a connection that another thread is closing (invalidated, not closed yet) is left to that thread: a second
         // closeConnection() must not run beside it; the pool drops it once it is closed (#5814)
-        if (conn->isClosed() || !conn->isInvalidated()) {
+        // a draining connection can still have requests of other threads in progress (qore#9677)
+        if (conn->isClosed() || (!conn->isInvalidated() && !conn->isDraining())) {
             mgr.closeAndEvict(conn, xsink);
         }
         release_local_conn_ref();
@@ -12748,6 +13475,17 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
     // the error of a connection found closed, as the poll operation reports it
     auto closed_conn_error = [&] () -> QoreObject* {
+        if (client_snapshot.pin) {
+            // the request was not sent, and it can be sent on no other connection (qore#9677)
+            ExceptionSink pin_xsink;
+            qore_http_manager_ops::raisePinnedClosed(&pin_xsink);
+            QoreStringValueHelper err(pin_xsink.getExceptionErr());
+            QoreStringValueHelper desc(pin_xsink.getExceptionDesc());
+            std::string err_str(err->c_str());
+            std::string desc_str(desc->c_str());
+            pin_xsink.clear();
+            return deferred_error(err_str, desc_str);
+        }
         ReferenceHolder<QoreHashNode> err_info(
             conn->getReferencedErrorInfo(), xsink);
         std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
@@ -12780,7 +13518,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         // invalidates it before it closes it, and refuses new calls meanwhile, also the read of its error below): the
         // connection was closed after it was found ready, whatever the error of the submit (#5814, qore#6111: the
         // stored error that the submit raised could no longer be matched once the connection was invalidated)
-        if (conn->isClosed() || conn->isInvalidated()) {
+        // the same if its operation has ended and the connection is not marked as closed yet (qore#9677)
+        if (conn->isClosed() || conn->isInvalidated() || qore_http_manager_ops::isOperationClosed(*conn)) {
+            return true;
+        }
+        // a draining connection refused the request, which a persistent client can send on no other one (qore#9677)
+        if (client_snapshot.pin && conn->isDraining()) {
             return true;
         }
         QoreStringValueHelper err(xsink->getExceptionErr());
@@ -12799,6 +13542,10 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
     // reports the error of a submit on a connection closed meanwhile through the poll operation
     auto deferred_submit_error = [&] () -> QoreObject* {
+        if (client_snapshot.pin) {
+            xsink->clear();
+            return closed_conn_error();
+        }
         QoreStringValueHelper err(xsink->getExceptionErr());
         QoreStringValueHelper desc(xsink->getExceptionDesc());
         std::string err_str(err->c_str());
@@ -12879,7 +13626,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
         ReferenceHolder<AbstractAsyncAction> action(streaming_response
             ? static_cast<AbstractAsyncAction*>(
-                new StreamingHeadersPromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj))
+                new_streaming_headers_action(promise_raw, notifier_raw, *notifier_obj, client_snapshot.pin.get(),
+                    !client_snapshot.redirect_passthru, client_snapshot.max_response_body_size, redirect_ended))
             : static_cast<AbstractAsyncAction*>(
                 new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj)), xsink);
         action->setEventSink(event_sink);
@@ -12944,7 +13692,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             // held until the submit takes it, as above
             ReferenceHolder<AbstractAsyncAction> action(streaming_response
                 ? static_cast<AbstractAsyncAction*>(
-                    new StreamingHeadersPromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj))
+                    new_streaming_headers_action(promise_raw, notifier_raw, *notifier_obj, client_snapshot.pin.get(),
+                        !client_snapshot.redirect_passthru, client_snapshot.max_response_body_size, redirect_ended))
                 : static_cast<AbstractAsyncAction*>(
                     new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj)), xsink);
             action->setEventSink(event_sink);
@@ -12998,6 +13747,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         release_local_conn_ref();
         return nullptr;
     }
+    poller->setPin(client_snapshot.pin, redirect_ended);
 
     // Release our local ref on the connection now that ownership has
     // transferred to the poll op (WAITING_CONNECT ctor did pending_conn->ref())
@@ -13090,7 +13840,6 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
     debugSetUrlAfterSnapshot();
 #endif
     const con_info& this_connection = client_snapshot.conn;
-    const char* scheme = this_connection.ssl ? "https" : "http";
 
     // Acquire connection without waiting.  A fresh connection is returned
     // in CONNECTING state so the returned poll op can report "connecting"
@@ -13107,8 +13856,9 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
     // and return a poll op that defers it to the continuePoll loop, matching
     // legacy startPollConnect behavior.
     ExceptionSink connect_xsink;
-    HttpClientConnectionBase* conn = mgr.acquireConnectionAsyncRef(scheme,
-        this_connection.host.c_str(), this_connection.port, &connect_xsink);
+    // a persistent client is connected already, unless its connection has been closed (qore#9677)
+    HttpClientConnectionBase* conn = acquireAsyncRequestConnection(mgr, client_snapshot.pin.get(), this_connection,
+        &connect_xsink);
     if (!conn || connect_xsink) {
         return deferredAcquireErrorPollOp(connect_xsink, "connect", disconnect_gen, self, xsink);
     }
@@ -13338,40 +14088,58 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     if (*xsink) {
         return nullptr;
     }
+    return http_priv->readStreamingChunk(nullptr, timeout_ms, xsink);
+}
 
+QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, int timeout_ms, ExceptionSink* xsink) {
     QoreChannel* ch_raw = nullptr;
+    bool replaced = false;
     {
-        SafeLocker sl(priv->m);
-        if (http_priv->streaming_recv_channel) {
+        SafeLocker sl(msock->m);
+        if (expected && streaming_recv_channel != expected) {
+            replaced = true;
+        } else if (streaming_recv_channel) {
             // the data that came with the response header (qore#9718), or that a read of the whole body received before
             // it timed out (qore#8991), comes first
-            if (http_priv->streaming_pending_body) {
+            if (streaming_pending_body) {
                 // the data is taken after the hash for it is made, so that it stays for the next read if there is no
                 // memory for the hash
                 ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
-                result->setKeyValue("body", http_priv->streaming_pending_body->binRefSelf(), xsink);
-                http_priv->streaming_pending_body->deref();
-                http_priv->streaming_pending_body = nullptr;
+                result->setKeyValue("body", streaming_pending_body->binRefSelf(), xsink);
+                streaming_pending_body->deref();
+                streaming_pending_body = nullptr;
                 return result.release();
             }
-            ch_raw = http_priv->streaming_recv_channel;
+            ch_raw = streaming_recv_channel;
             ch_raw->ref();
         }
+    }
+    if (replaced) {
+        // data that is still in the channel is not read: what came before it can have been released with the response
+        if (raiseIfCut(expected, xsink)) {
+            return nullptr;
+        }
+        // another read of the response has read its end
+        return new QoreHashNode(autoTypeInfo);
     }
     if (!ch_raw) {
         // No channel — not in conn_mgr streaming mode
         return nullptr;
     }
     ReferenceHolder<QoreChannel> ch(ch_raw, xsink);
+#ifdef DEBUG
+    // tests give up the response here, as while the read waits (qore#9828)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamReadWait);
+#endif
 
-    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    HttpClientEventSink* event_sink = getEventSink();
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
     bool timed_out = false;
     bool has_value = false;
     ValueHolder rv(ch->recv(timeout_ms <= 0 ? 0 : timeout_ms, xsink, timed_out, has_value), xsink);
     if (*xsink) {
-        SafeLocker sl(priv->m);
-        http_priv->clearStreamingChannel(*ch);
+        SafeLocker sl(msock->m);
+        clearStreamingChannel(*ch);
         return nullptr;
     }
     if (timed_out) {
@@ -13384,36 +14152,29 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
         return nullptr;
     }
     if (!has_value) {
+        // the response was given up before its end was received, or another read has taken its error (qore#9828)
+        if (ch->isCut() && raiseIfCut(*ch, xsink)) {
+            return nullptr;
+        }
         // Channel closed = EOF
-        SafeLocker sl(priv->m);
-        return http_priv->takeStreamingEnd(*ch);
+        SafeLocker sl(msock->m);
+        return takeStreamingEnd(*ch);
     }
 
     if (rv->getType() != NT_HASH) {
         // Skip non-hash values (recurse)
-        return readHTTPChunkConnMgr(timeout_ms, xsink);
+        return readStreamingChunk(*ch, timeout_ms, xsink);
     }
     QoreHashNode* h = rv->get<QoreHashNode>();
 
     // Check for error
     QoreValue err_val = h->getKeyValue("err");
     if (!err_val.isNullOrNothing()) {
-        SafeLocker sl(priv->m);
-        http_priv->clearStreamingChannel(*ch);
-        std::string err_str = "HTTP-CLIENT-RECEIVE-ERROR";
-        if (err_val.getType() == NT_STRING) {
-            QoreStringValueHelper err(err_val);
-            err_str = err->c_str();
+        {
+            SafeLocker sl(msock->m);
+            clearStreamingChannel(*ch);
         }
-        QoreValue desc_val = h->getKeyValue("desc");
-        std::string desc_str = "streaming request failed";
-        if (desc_val.getType() == NT_STRING) {
-            QoreStringValueHelper desc(desc_val);
-            desc_str = desc->c_str();
-        }
-        xsink->raiseExceptionArg(err_str.c_str(), h->getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
-        // a cancellation of this thread that ended the stream first is reported as such
-        qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+        raiseStreamError(*h, xsink);
         return nullptr;
     }
 
@@ -13423,12 +14184,12 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     if (end_val.getAsBool()) {
         QoreValue tv = h->getKeyValue("trailers");
         if (tv.getType() == NT_HASH && !tv.get<const QoreHashNode>()->empty()) {
-            SafeLocker sl(priv->m);
-            if (http_priv->streaming_recv_channel == *ch) {
-                if (http_priv->streaming_trailers) {
-                    http_priv->streaming_trailers->deref(xsink);
+            SafeLocker sl(msock->m);
+            if (streaming_recv_channel == *ch) {
+                if (streaming_trailers) {
+                    streaming_trailers->deref(xsink);
                 }
-                http_priv->streaming_trailers = tv.get<QoreHashNode>()->hashRefSelf();
+                streaming_trailers = tv.get<QoreHashNode>()->hashRefSelf();
             }
         }
     }
@@ -13443,12 +14204,57 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
 
     // Check for end_stream
     if (!end_val.isNullOrNothing()) {
-        SafeLocker sl(priv->m);
-        return http_priv->takeStreamingEnd(*ch);  // EOF: empty, or with the trailer fields
+        ReferenceHolder<QoreHashNode> result(xsink);
+        {
+            SafeLocker sl(msock->m);
+            result = takeStreamingEnd(*ch);  // EOF: empty, or with the trailer fields
+        }
+        // the trailer fields of a response that was given up after its end was received (qore#9828)
+        QoreValue tv = h->getKeyValue("trailers");
+        if (tv.getType() == NT_HASH && !tv.get<const QoreHashNode>()->empty()
+                && result->getKeyValue("trailers").isNothing()) {
+            result->setKeyValue("trailers", tv.refSelf(), xsink);
+        }
+        return result.release();
     }
 
     // Unknown message type — skip (recurse)
-    return readHTTPChunkConnMgr(timeout_ms, xsink);
+    return readStreamingChunk(*ch, timeout_ms, xsink);
+}
+
+void qore_httpclient_priv::raiseStreamError(const QoreHashNode& h, ExceptionSink* xsink) {
+    std::string err_str = "HTTP-CLIENT-RECEIVE-ERROR";
+    QoreValue err_val = h.getKeyValue("err");
+    if (err_val.getType() == NT_STRING) {
+        QoreStringValueHelper err(err_val);
+        err_str = err->c_str();
+    }
+    QoreValue desc_val = h.getKeyValue("desc");
+    std::string desc_str = "streaming request failed";
+    if (desc_val.getType() == NT_STRING) {
+        QoreStringValueHelper desc(desc_val);
+        desc_str = desc->c_str();
+    }
+    xsink->raiseExceptionArg(err_str.c_str(), h.getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
+    // a cancellation of this thread that ended the stream first is reported as such
+    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+}
+
+bool qore_httpclient_priv::raiseIfCut(QoreChannel* channel, ExceptionSink* xsink) {
+    {
+        ReferenceHolder<QoreHashNode> failure(channel->refFailure(), xsink);
+        if (failure) {
+            raiseStreamError(**failure, xsink);
+            return true;
+        }
+    }
+    if (!channel->isGivenUp()) {
+        return false;
+    }
+    xsink->raiseException("HTTPCLIENT-STREAM-CLOSED", "the streamed response was given up before its end was read: "
+        "the client was disconnected, connected again or deleted, or another response took its place");
+    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+    return true;
 }
 
 QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringNode* content_encoding,
@@ -13461,18 +14267,22 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
 
     const char* alg = CompressionTransforms::getContentCodingAlgorithm(content_encoding
         ? content_encoding->c_str() : nullptr);
-    // true once the stream has been read from the channel; if the channel is then gone, the stream has ended
-    bool reading = false;
+    // the stream is read from this channel only, also if another request of the client has put its own channel in its
+    // place meanwhile (qore#9718); a stream that was given up raises an exception (qore#9828)
+    ReferenceHolder<QoreChannel> ch(http_priv->refStreamingChannel(), xsink);
+    if (!ch) {
+        return nullptr;
+    }
     while (true) {
         // process received data until an event is complete
         std::string event_text;
         {
             SafeLocker sl(priv->m);
-            if (!http_priv->streaming_recv_channel) {
-                eof = reading;
+            if (http_priv->streaming_recv_channel != *ch) {
+                sl.unlock();
+                eof = !qore_httpclient_priv::raiseIfCut(*ch, xsink);
                 return nullptr;
             }
-            reading = true;
             int rc = http_priv->setupSseDecoder(alg, xsink);
             if (!rc) {
                 rc = http_priv->processSseData(event_text, max_event_size, xsink);
@@ -13481,7 +14291,7 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
                 // the rest of the stream cannot be read, and the connection would otherwise keep receiving it into
                 // the channel
                 sl.unlock();
-                disconnect();
+                http_priv->disconnectClient(false, *ch);
                 return nullptr;
             }
             if (rc > 0) {
@@ -13497,10 +14307,14 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
         }
 
         // Read more data from channel
-        ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
+        ReferenceHolder<QoreHashNode> chunk(http_priv->readStreamingChunk(*ch, timeout_ms, xsink), xsink);
         if (*xsink) {
             return nullptr;
         }
+#ifdef DEBUG
+        // tests let another request take the place of the response here (qore#9718)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamPartTaken);
+#endif
         if (!chunk) {
             // the channel was closed while reading
             eof = true;
@@ -13513,7 +14327,10 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
             std::string remaining;
             {
                 SafeLocker sl(priv->m);
-                remaining = http_priv->sse_framer.take();
+                // the data of another response is left for its own read
+                if (!http_priv->streaming_recv_channel || http_priv->streaming_recv_channel == *ch) {
+                    remaining = http_priv->sse_framer.take();
+                }
             }
             if (!remaining.empty()) {
                 QoreString event_str(remaining.c_str(), remaining.size(), QCS_UTF8);
@@ -13541,10 +14358,9 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
         }
         if (len) {
             SafeLocker sl(priv->m);
-            if (!http_priv->streaming_recv_channel) {
-                // the channel was closed while reading
-                eof = true;
-                return nullptr;
+            if (http_priv->streaming_recv_channel != *ch) {
+                // the channel was closed while reading: the check at the beginning of the loop ends the read
+                continue;
             }
             http_priv->sse_recv_buffer.append(ptr, len);
         }
@@ -13562,31 +14378,35 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyConnMgr(int timeout_ms, E
         return nullptr;
     }
 
-    {
-        SafeLocker sl(priv->m);
-        if (!http_priv->streaming_recv_channel) {
-            return nullptr;
-        }
+    // only this channel is read, also if another request of the client has put its own channel in its place meanwhile
+    // (qore#9718); the read of a response that was given up raises an exception (qore#9828)
+    std::string content_type;
+    ReferenceHolder<QoreChannel> ch(http_priv->refStreamingChannel(&content_type), xsink);
+    if (!ch) {
+        return nullptr;
     }
 
     // Drain all chunks, then decode them as a string by the rules shared by all HTTP clients
     // the body is received into memory, so it is limited like a body that is returned whole
     int64 max_size = getMaxResponseBodySize();
-    std::string content_type;
-    {
-        SafeLocker sl(priv->m);
-        content_type = http_priv->streaming_content_type;
-    }
     SimpleRefHolder<BinaryNode> body(new BinaryNode);
     ReferenceHolder<QoreHashNode> trailers(xsink);
     while (true) {
-        ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
+        ReferenceHolder<QoreHashNode> chunk(http_priv->readStreamingChunk(*ch, timeout_ms, xsink), xsink);
         if (*xsink) {
+#ifdef DEBUG
+            // tests let another request take the place of the response here (qore#9718)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamReadFailed);
+#endif
             // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
             SafeLocker sl(priv->m);
-            http_priv->keepTimedOutStreamedBody(body, *xsink);
+            http_priv->keepTimedOutStreamedBody(body, *ch, *xsink);
             return nullptr;
         }
+#ifdef DEBUG
+        // tests let another request take the place of the response here (qore#9718)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamPartTaken);
+#endif
         if (!chunk) {
             break;
         }
@@ -13611,7 +14431,7 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyConnMgr(int timeout_ms, E
                 "exceeds the maximum response body size of %lld bytes", static_cast<long long>(body->size()),
                 static_cast<long long>(max_size));
             // abandon the response, as the connection would otherwise keep receiving it into the channel
-            disconnect();
+            http_priv->disconnectClient(false, *ch);
             return nullptr;
         }
     }
@@ -13639,11 +14459,10 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyBinaryConnMgr(int timeout
         return nullptr;
     }
 
-    {
-        SafeLocker sl(priv->m);
-        if (!http_priv->streaming_recv_channel) {
-            return nullptr;
-        }
+    // see readHTTPChunkedBodyConnMgr() (qore#9718)
+    ReferenceHolder<QoreChannel> ch(http_priv->refStreamingChannel(), xsink);
+    if (!ch) {
+        return nullptr;
     }
 
     // Drain all chunks into a binary node
@@ -13652,13 +14471,21 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyBinaryConnMgr(int timeout
     SimpleRefHolder<BinaryNode> body(new BinaryNode());
     ReferenceHolder<QoreHashNode> trailers(xsink);
     while (true) {
-        ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
+        ReferenceHolder<QoreHashNode> chunk(http_priv->readStreamingChunk(*ch, timeout_ms, xsink), xsink);
         if (*xsink) {
+#ifdef DEBUG
+            // tests let another request take the place of the response here (qore#9718)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamReadFailed);
+#endif
             // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
             SafeLocker sl(priv->m);
-            http_priv->keepTimedOutStreamedBody(body, *xsink);
+            http_priv->keepTimedOutStreamedBody(body, *ch, *xsink);
             return nullptr;
         }
+#ifdef DEBUG
+        // tests let another request take the place of the response here (qore#9718)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamPartTaken);
+#endif
         if (!chunk) {
             break;
         }
@@ -13683,7 +14510,7 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyBinaryConnMgr(int timeout
                 "exceeds the maximum response body size of %lld bytes", static_cast<long long>(body->size()),
                 static_cast<long long>(max_size));
             // abandon the response, as the connection would otherwise keep receiving it into the channel
-            disconnect();
+            http_priv->disconnectClient(false, *ch);
             return nullptr;
         }
     }
@@ -14009,9 +14836,12 @@ void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, Exception
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
     // the managers derived from the client's (qore#9201, qore#9281)
     HttpDerivedConnMgrs old_xo_mgr;
+    // released after the lock (qore#9677)
+    std::shared_ptr<HttpConnectionPin> old_pin;
     {
         AutoLocker al(b->priv->m);
         close_priv = b->http_priv->disconnect_unlocked_prepare_close();
+        old_pin = b->http_priv->takePinUnlocked();
         old_mgr = b->http_priv->resetConnMgr(old_xo_mgr);
         b->priv->invalidate();
     }
@@ -14043,6 +14873,10 @@ void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, Exception
     b->http_priv->getEventSink()->clear(xsink);
     b->http_priv->getEventSink()->clearWarningQueue(xsink);
     b->priv->socket->cleanup(xsink);
+}
+
+void qore_http_client_object_ops::closeConnectionsImpl(QoreHttpClientObject* b) {
+    b->http_priv->disconnectClient(false);
 }
 
 void qore_http_client_object_ops::addSensitiveHeadersImpl(QoreHttpClientObject* b, const QoreListNode* names,

@@ -130,6 +130,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         string list_format = "unix";
         #! the commands and names that are refused with 550, as command -> name -> True (see setRefused())
         hash<string, hash<string, bool>> refused;
+        #! called with each command of all clients, if set (see setCommandHook())
+        *code command_hook;
         #! if True, SIZE in ASCII mode (transfer_type != "I") is refused with 550 like stock pyftpdlib (qore#9356)
         bool refuse_size_in_ascii = False;
         #! optional override reply for SIZE as {"code": int, "msg": string} (qore#9356)
@@ -221,8 +223,13 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         list_format = fmt;
     }
 
+    #! Calls the given code with each command that a client sends, before the command is executed
+    setCommandHook(code command_hook) {
+        self.command_hook = command_hook;
+    }
+
     #! Answers a command for the file with the given name (in any directory) with 550, as for a file that cannot be read
-    /** @param cmd \c "RETR", \c "MDTM" or \c "SIZE"
+    /** @param cmd \c "RETR", \c "STOR", \c "MDTM" or \c "SIZE"
         @param name the name of the file
     */
     setRefused(string cmd, string name) {
@@ -258,6 +265,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     shutdown() {
         quit = True;
         cnt.waitForZero();
+        # no client can connect any more
+        s.close();
     }
 
     # qget runs in its own process. Both control and passive data sockets must belong to the same test.
@@ -324,6 +333,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         trim str;
         if (verbose > 2)
             printf("FTP < %s\n", str);
+        if (command_hook) {
+            command_hook(str);
+        }
         return str;
     }
 
@@ -509,6 +521,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
                     }
+                }
+                if (refused.STOR{basename(file)}) {
+                    ftpSend(ns, 550, "Failed to open file %y.", file);
+                    termWaitData(data, dcnt, \dataquit);
+                    if (data.isOpen()) {
+                        data.close();
+                    }
+                    continue;
                 }
                 # Poll for data-accept completion; abort on shutdown so
                 # serv.shutdown() doesn't hang when the client never

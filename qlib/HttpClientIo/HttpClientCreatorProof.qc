@@ -22,8 +22,114 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+#! The ID of the Program that owns the clients that the thread makes now; see @ref HttpClientIo::HttpClientOwnerScope
+thread_local *int http_client_owner_program_id;
+
 #! Main namespace
 public namespace HttpClientIo {
+
+#! The code that created an object, for a client that library code makes for that object later (qore#9899)
+/** Library code that makes a client for the first request makes it in a trusted build
+    (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), so that it does
+    not end with the sandboxed code that makes that request.  There the library has no caller: the client and its
+    connection manager would have no owner, and code that they are lent to could not use them.  An object of this class
+    is created with the object that will need the client, and keeps the ID of the %Program whose code creates it; see
+    @ref HttpClientIo::HttpClientOwnerScope "HttpClientOwnerScope".
+
+    @since HttpClientIo 1.16
+*/
+public final class HttpClientOwnerIdentity {
+    public {
+        #! The ID that stands for trusted code that is not known, in place of a %Program ID
+        /** No %Program has this ID, so no calling code is this owner; the client and its connection manager know
+            each other by it
+        */
+        const TrustedOwnerId = -1;
+    }
+
+    private:internal {
+        #! The ID of the Program of the calling code, or of the owner of the object that library code makes this one for
+        *int program_id = HttpClientOwnerIdentity::getCurrentProgramId();
+    }
+
+    #! A copy would name another owner
+    /** @throw PERMISSION-DENIED always
+    */
+    copy() {
+        throw "PERMISSION-DENIED", "an HTTP client owner identity cannot be copied";
+    }
+
+    #! Returns the ID of the %Program of the code that created the object; see getCurrentProgramId()
+    *int getProgramId() {
+        return program_id;
+    }
+
+    #! Returns the ID of the %Program that owns a client that is made now
+    /** @return
+        - the ID of the %Program of the calling code
+        - in a trusted build without a caller, that of the current
+          @ref HttpClientIo::HttpClientOwnerScope "HttpClientOwnerScope"
+        - without a scope, @ref TrustedOwnerId, as for a shared object that is made in a trusted build for whichever
+          caller needs it first
+        - @ref nothing if the caller is not known and a sandbox governs the code
+    */
+    static *int getCurrentProgramId() {
+        # nothing if a sandbox governs code without a caller: fails closed, no way to this state is known
+        return SandboxManager::getCallerProgramId() ?? http_client_owner_program_id
+            ?? (SandboxManager::isProcessWideRegistrationAllowed() ? TrustedOwnerId : NOTHING);
+    }
+}
+
+#! The clients that library code makes in a trusted build while the object exists belong to the given owner (qore#9899)
+/** The scope applies only where the library has no caller: a client that any known code makes in the scope belongs to
+    that code.  It applies to every client that library code makes in the scope, also in another trusted build, such as
+    a client that a module makes there for whichever caller needs it first: that client belongs to the owner as well.
+    The scope is that of the current thread: it does not reach a thread that is started in it
+
+    @par Example:
+    @code{.py}
+# the callback of a trusted build call of library code
+static makeClientIntern(MyObject obj) {
+    HttpClientOwnerScope scope(obj.owner);
+    obj.makeClient();
+}
+    @endcode
+
+    @since HttpClientIo 1.16
+*/
+public final class HttpClientOwnerScope {
+    private:internal {
+        #! The owner of the enclosing scope
+        *int previous;
+    }
+
+    #! Begins the scope in the current thread
+    /** @param owner the owner
+
+        @throw PERMISSION-DENIED the calling code is not library code in a trusted build, or serves sandboxed code: only
+        the library may say for whom it makes a client
+    */
+    constructor(HttpClientOwnerIdentity owner) {
+        if (SandboxManager::isSandboxed() || exists SandboxManager::getCallerProgramId()) {
+            throw "PERMISSION-DENIED", "only library code in a trusted build can set the owner of the clients that it "
+                "makes";
+        }
+        previous = http_client_owner_program_id;
+        http_client_owner_program_id = owner.getProgramId();
+    }
+
+    #! Ends the scope
+    destructor() {
+        http_client_owner_program_id = previous;
+    }
+
+    #! Copying is not supported
+    /** @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", "HttpClientOwnerScope objects cannot be copied";
+    }
+}
 
 #! The register of the creator proofs that were issued and of their grants (qore#7262, qore#7236)
 /** Not public: only HttpClientCreatorProof uses it.  It is referenced by the class's static member and by every proof,
@@ -161,7 +267,7 @@ public final class HttpClientCreatorProof {
         *string ca_path;
 
         #! the ID of the Program of the code that took the proof, if known (qore#7544)
-        *int owner_pgm_id = SandboxManager::getCallerProgramId();
+        *int owner_pgm_id = HttpClientOwnerIdentity::getCurrentProgramId();
 
         #! the register of the proofs that were issued and of their grants (see HttpClientCreatorProofRegistry)
         static HttpClientCreatorProofRegistry registry();
@@ -243,6 +349,9 @@ public final class HttpClientCreatorProof {
         and \c ssl_ca_path (the CA certificate locations, if any)
 
         @return a proof that the calling code passed the caller check of a connection manager
+
+        @note A proof must not be given to code that is not trusted: the managers of the same owner accept it as the
+        owner's, and one that was taken in a trusted build is accepted by the managers of all trusted builds
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain
     */

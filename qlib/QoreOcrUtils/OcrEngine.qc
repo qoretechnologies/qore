@@ -78,7 +78,7 @@ OcrEngine engine(<OcrConfig>{"mode": "http", "url": "http://ocr-service:8080"});
 hash<OcrResult> result = engine.extractText(image_data);
     @endcode
 */
-public class OcrEngine {
+public class OcrEngine inherits RestClientIo::AbstractOwnedObjects {
     private {
         #! Backend mode
         string mode;
@@ -199,16 +199,22 @@ public class OcrEngine {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
-                # certificate and host name are verified unless they opt out
-                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
-                    "url": url,
-                    "connect_timeout": connect_timeout_ms,
-                    "timeout": timeout_ms,
-                    "data": "json",
-                } + HttpClientIo::http_client_tls_client_options(tls_options)));
+                # made for the owner of this object, not for the caller that needs it first (qore#9899)
+                makeForOwner("rest_client");
             }
         }
+    }
+
+    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
+        # certificate and host name are verified unless they opt out
+        rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
+            "url": url,
+            "connect_timeout": connect_timeout_ms,
+            "timeout": timeout_ms,
+            "data": "json",
+        } + HttpClientIo::http_client_tls_client_options(tls_options)));
     }
 }
 

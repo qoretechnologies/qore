@@ -798,6 +798,8 @@ if (NOT CARES_FOUND_SYSTEM)
     FetchContent_Declare(cares
         ${_qore_cares_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
+        # Open every file in bundled c-ares with O_CLOEXEC on POSIX (qore#9120)
+        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchCaresCloexec.cmake
         EXCLUDE_FROM_ALL
     )
     FetchContent_MakeAvailable(cares)
@@ -5314,6 +5316,8 @@ endif()
     # docs depends on docs-lang-final (the final lang docs with module cross-refs)
     add_dependencies(docs docs-lang-final)
 endif()
+
+include(cmake/QorePerfTargets.cmake)
 
 # print info
 message(STATUS "")

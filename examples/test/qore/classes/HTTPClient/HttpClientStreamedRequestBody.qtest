@@ -1,0 +1,372 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The body of a streamed HTTP/1.1 request is sent whole, and with no data of another request, when the request before
+    it on the connection has just ended (qore#9729)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestConnectionCount.qm
+
+%exec-class HttpClientStreamedRequestBodyTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
+const ClientTimeout = 10m;
+
+#! An HTTP/1.1 server that reports each request with its body and its trailer fields
+class BodyServer {
+    public {
+        int port;
+        #! the number of the connection, the path, the body, and the trailer fields of each request
+        Queue requests();
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        list<Socket> socks = ();
+        int count = 0;
+        bool stop = False;
+        Counter running();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, Guard);
+        wake.close();
+        list<Socket> open;
+        {
+            AutoLock al(m);
+            open = socks;
+        }
+        map $1.close(), open;
+        if (running.waitForZero(Guard)) {
+            throw "TEST-ERROR", "the server did not stop";
+        }
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        try {
+            while (True) {
+                Socket s = listener.accept();
+                {
+                    # checked first: the connection of shutdown() can be closed already
+                    AutoLock al(m);
+                    if (stop) {
+                        break;
+                    }
+                }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
+                AutoLock al(m);
+                if (stop) {
+                    break;
+                }
+                socks += s;
+                running.inc();
+                int id = ++count;
+                background serve(s, id);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the listener was closed
+        }
+    }
+
+    private serve(Socket s, int id) {
+        on_exit {
+            s.close();
+            running.dec();
+        }
+        try {
+            while (True) {
+                hash<auto> req = s.readHTTPHeader();
+                hash<auto> body = req."transfer-encoding" == "chunked" ? s.readHTTPChunkedBody() : {};
+                requests.push({
+                    "id": id,
+                    "path": req.path,
+                    "body": body.body ?? "",
+                    "trailers": body.trailers ?? {},
+                });
+                s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "keep-alive"},
+                    req.method == "HEAD" ? "" : "ok");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection has ended
+        }
+    }
+}
+
+#! The parts of a request body; code can be run before a part is given, when the client has queued the ones before it
+class PartStream inherits InputStream {
+    private {
+        list<string> parts;
+        *hash<string, code> before;
+        int pos = 0;
+    }
+
+    constructor(list<string> parts, *hash<string, code> before) {
+        self.parts = parts;
+        self.before = before;
+    }
+
+    *binary read(int limit) {
+        int i = pos++;
+        if (*code c = before{string(i)}) {
+            c();
+        }
+        return i < parts.size() ? binary(parts[i]) : NOTHING;
+    }
+
+    int peek() {
+        return pos < parts.size() ? ord(parts[pos]) : -1;
+    }
+}
+
+public class HttpClientStreamedRequestBodyTest inherits QUnit::Test {
+    private {
+        #! how the request before is made: a poll operation, and calls that get the response in parts or whole
+        const Kinds = {
+            # the I/O thread reports with this point that it has reset its state after the response
+            "poll": "h1-last-part",
+            "callback": "h1-last-part",
+            "whole": "after-recv-accounting",
+        };
+
+        const Trailers = {"x-end": "1"};
+    }
+
+    constructor() : Test("HttpClientStreamedRequestBodyTest", "1.0", \ARGV) {
+        addTestCase("the whole body is queued as the request before ends", \wholeTest());
+        addTestCase("a part of the body is queued as the request before ends", \partTest());
+        addTestCase("the request before was given up and not sent", \cancelTest());
+        set_return_value(main());
+    }
+
+    private skipIfNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+    }
+
+    #! runs the code in another thread; "ok" or its error is pushed on the queue returned
+    private static Queue start(code c) {
+        Queue results();
+        background sub () {
+            try {
+                c();
+                results.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return results;
+    }
+
+    #! arms the point, which only reports that it was reached if no counter to wait for is given
+    private static Counter holdAt(string point, Counter release = new Counter()) {
+        Counter reached(1);
+        call_function("dbg_http_hold_at", point, reached, release);
+        return reached;
+    }
+
+    private static HTTPClient connected(BodyServer server) {
+        HTTPClient hc({
+            "url": "http://127.0.0.1:" + server.port,
+            "timeout": ClientTimeout,
+            "connect_timeout": ClientTimeout,
+        });
+        hc.connect();
+        return hc;
+    }
+
+    private static upload(HTTPClient hc, string path, InputStream body, *hash<auto> trailers,
+            timeout request_timeout = 0) {
+        hc.sendChunked(new BinaryOutputStream(), body, "POST", 4096, path, NOTHING, request_timeout, NOTHING, NOTHING,
+            NOTHING, *hash<auto> sub () { return trailers; });
+    }
+
+    #! Runs the code with the I/O thread held after it released the stream of a response, and before anything else
+    /** @param label the label for assertions
+        @param kind the kind of the request
+        @param c called with the client, the server, the counter that releases the I/O thread, and a counter that is
+        zero when the I/O thread has completed the request
+    */
+    private heldTest(string label, string kind, code c) {
+        BodyServer server();
+        on_exit server.shutdown();
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+        HTTPClient hc = connected(server);
+        on_exit delete hc;
+        Counter reached = holdAt("h1-stream-released", release);
+        Counter complete = holdAt(Kinds{kind});
+        *AbstractPollOperation op;
+        *Queue first;
+        switch (kind) {
+            case "poll":
+                # the blocking requests of a persistent client wait for each other, but not for a poll operation
+                hc.setPersistent();
+                op = hc.startPollSendAndStream("HEAD", "/first");
+                while (op.getState() == "connecting") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    if (info && op.getState() == "connecting") {
+                        Socket::poll((info,), Guard);
+                    }
+                }
+                break;
+            case "callback":
+                first = start(sub () {
+                    hc.sendWithRecvCallback(sub (hash<auto> h) {}, NOTHING, "GET", "/first");
+                });
+                break;
+            case "whole":
+                first = start(sub () { hc.get("/first"); });
+                break;
+        }
+        assertEq({"id": 1, "path": "/first", "body": "", "trailers": {}}, server.requests.get(Guard), label);
+        assertEq(0, reached.waitForZero(Guard), label + ": the stream was released");
+        c(hc, server, release, complete);
+        if (first) {
+            assertEq("ok", first.get(Guard), label + ": the first request");
+        }
+        remove op;
+        # the connection is still in order
+        upload(hc, "/last", new PartStream(("last",)));
+        assertEq({"id": 1, "path": "/last", "body": "last", "trailers": {}}, server.requests.get(Guard), label);
+    }
+
+    wholeTest() {
+        skipIfNoDebug();
+        foreach string kind in (keys Kinds) {
+            heldTest(kind, kind, sub (HTTPClient hc, BodyServer server, Counter release, Counter complete) {
+                Counter queued = holdAt("h1-body-end-queued");
+                Queue results = start(sub () {
+                    upload(hc, "/next", new PartStream(("one ", "two")), Trailers);
+                });
+                assertEq(0, queued.waitForZero(Guard), kind + ": the body was queued");
+                release.dec();
+                assertEq({"id": 1, "path": "/next", "body": "one two", "trailers": Trailers},
+                    server.requests.get(Guard), kind);
+                assertEq("ok", results.get(Guard), kind);
+            });
+        }
+    }
+
+    #! the server must never get a body without its beginning
+    partTest() {
+        skipIfNoDebug();
+        foreach string kind in (keys Kinds) {
+            heldTest(kind, kind, sub (HTTPClient hc, BodyServer server, Counter release, Counter complete) {
+                int rc = -1;
+                code second = sub () {
+                    # the first part was queued; the second one is given when the I/O thread has reset its state
+                    release.dec();
+                    rc = complete.waitForZero(Guard);
+                };
+                Queue results = start(sub () {
+                    upload(hc, "/next", new PartStream(("one ", "two"), {"1": second}), Trailers);
+                });
+                assertEq({"id": 1, "path": "/next", "body": "one two", "trailers": Trailers},
+                    server.requests.get(Guard), kind);
+                assertEq("ok", results.get(Guard), kind);
+                assertEq(0, rc, kind + ": the second part was given after the reset");
+            });
+        }
+    }
+
+    #! the data of a request that was never sent must not be sent with the next one
+    cancelTest() {
+        skipIfNoDebug();
+        foreach bool persistent in ((False, True)) {
+            foreach string how in (("timeout", "cancel")) {
+                string label = sprintf("%s, persistent: %y", how, persistent);
+                BodyServer server();
+                on_exit server.shutdown();
+                Counter release(1);
+                on_exit {
+                    if (release.getCount()) {
+                        release.dec();
+                    }
+                    call_function("dbg_http_hold_clear");
+                }
+                HTTPClient hc = connected(server);
+                on_exit delete hc;
+                if (persistent) {
+                    hc.setPersistent();
+                }
+                # the I/O thread is held when it has completed the first request, and sends nothing; the blocking
+                # requests of a persistent client wait for each other, but not for a poll operation
+                Counter reached = holdAt(Kinds{persistent ? "poll" : "whole"}, release);
+                *AbstractPollOperation op;
+                *Queue first;
+                if (persistent) {
+                    op = hc.startPollSendAndStream("HEAD", "/first");
+                } else {
+                    first = start(sub () { hc.get("/first"); });
+                }
+                assertEq({"id": 1, "path": "/first", "body": "", "trailers": {}}, server.requests.get(Guard), label);
+                assertEq(0, reached.waitForZero(Guard), label);
+
+                # the request is given up when its body was queued and it waits for the response
+                if (how == "timeout") {
+                    # no response can arrive, as the request is not sent: the time has no effect on the result
+                    assertThrows("HTTP-CLIENT-TIMEOUT", sub () {
+                        upload(hc, "/given-up", new PartStream(("secret",)), Trailers, 100ms);
+                    }, NOTHING, label);
+                } else {
+                    Counter queued = holdAt("h1-body-end-queued");
+                    Queue results();
+                    int tid = background sub () {
+                        try {
+                            upload(hc, "/given-up", new PartStream(("secret",)), Trailers);
+                            results.push("ok");
+                        } catch (hash<ExceptionInfo> ex) {
+                            clear_thread_cancel();
+                            results.push(ex.err);
+                        }
+                    }();
+                    assertEq(0, queued.waitForZero(Guard), label + ": the body was queued");
+                    assertTrue(cancel_thread(tid, "test"), label);
+                    assertEq("THREAD-CANCELLED", results.get(Guard), label);
+                }
+
+                release.dec();
+                upload(hc, "/next", new PartStream(("one ", "two")));
+                assertEq({"id": 1, "path": "/next", "body": "one two", "trailers": {}}, server.requests.get(Guard),
+                    label);
+                if (first) {
+                    assertEq("ok", first.get(Guard), label + ": the first request");
+                }
+                remove op;
+            }
+        }
+    }
+}

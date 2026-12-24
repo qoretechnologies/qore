@@ -895,11 +895,11 @@ private:
     /** Each one is read with the size limit of a response header, so the bytes a server can send before the final
         response are bounded too.
     */
-    static constexpr int MAX_INTERIM_RESPONSES = 16;
+    static constexpr int MAX_INTERIM_RESPONSES = QORE_HTTP_MAX_INTERIM_RESPONSES;
 
     //! Returns true if the status is that of an interim response: 1xx other than 101 (RFC 9110 section 15.2)
     DLLLOCAL static constexpr bool isInterimStatus(int code) {
-        return code >= 100 && code < 200 && code != 101;
+        return qore_http_is_interim_status(code);
     }
 
     // --- Internal methods (I/O thread only) ---
@@ -1018,7 +1018,7 @@ private:
     /** Releases the send operation, enters @ref SendState::ABANDONED and saves the send error, which setError()
         reports if no response arrives (see @ref send_failure_pending).  The response read is left as it is.  For a
         streaming send, data that the application pushes afterwards is discarded with the queue when the exchange
-        ends (resetSendState()).
+        ends (see dispatchResponse() and dispatchStreamingEnd()).
 
         @param err the error code of the failed send
         @param desc the error description of the failed send
@@ -1209,7 +1209,33 @@ private:
         @since %Qore 3.0
     */
     DLLLOCAL void dispatchStreamingSwitchEnd(ExceptionSink* xsink);
-    DLLLOCAL QoreHashNode* dispatchStreamingEnd(ExceptionSink* xsink);
+    //! The last part of a response that is delivered with its end
+    enum class LastPart : unsigned char {
+        //! the last part was delivered before, or it was not known to be the last
+        None,
+        //! the header of a response that has no body (to HEAD, 204, 304)
+        HeaderNoBody,
+        //! the header of a response with a \c Content-Length of 0
+        HeaderEmptyBody,
+        //! the data that completes the \c Content-Length of the response
+        Body,
+    };
+
+    //! Delivers the last part of the response, if any, and the end of the stream
+    /** A connection that can carry another request is released before the last part is delivered, as the caller of the
+        request then has the whole response and can send its next request (qore#9677).  I/O thread only.
+
+        @param last the last part of the response, if it was not delivered yet
+        @param data the data for LastPart::Body, and nullptr otherwise
+    */
+    DLLLOCAL QoreHashNode* dispatchStreamingEnd(ExceptionSink* xsink, LastPart last = LastPart::None,
+            const BinaryNode* data = nullptr);
+    //! Delivers the last part of the response while the stream still has the connection
+    /** @return false if the delivery of the header raised an exception
+    */
+    DLLLOCAL bool dispatchLastPart(LastPart last, const BinaryNode* data, ExceptionSink* xsink);
+    //! Returns the response header as it is delivered to a stream
+    DLLLOCAL QoreHashNode* makeStreamingHeaders(int stream_id, ExceptionSink* xsink) const;
     DLLLOCAL void resetResponseState(ExceptionSink* xsink);
 
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
@@ -1354,7 +1380,10 @@ private:
     //! Releases the concurrent request-body send operation
     DLLLOCAL void releaseSendOp(ExceptionSink* xsink);
 
-    //! Tears down full-duplex send state (send op, queue, trailers, sub-state)
+    //! Tears down the full-duplex send state of the I/O thread (send op, sub-state)
+    /** The queue and the trailers are taken when the request's stream is released, as they are those of the next request
+        from then on (qore#9729)
+    */
     DLLLOCAL void resetSendState(ExceptionSink* xsink);
 
     //! Convert binary body to string based on Content-Type charset

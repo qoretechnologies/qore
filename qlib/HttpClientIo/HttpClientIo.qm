@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.15";
+    version = "1.16";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -315,7 +315,63 @@ if (state == HttpClientConnectionState::Draining) {
     connections that the restricted code asks for, with the options that its creator gave.  Code that runs while it
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
+    What a manager keeps belongs to the code that created the manager, whoever's request made it: the connections of
+    the pool, with their I/O operations and timers.  If a sandbox governs the code that makes a request, an interrupt
+    of this sandbox (see @ref Qore::SandboxManager::requestInterrupt() "SandboxManager::requestInterrupt()") ends the
+    request, also while it waits for a new connection, but not the connection, which the other users of the manager go
+    on using.  The network and filesystem policy of the calling code decides if its request can open a connection or
+    use an open one of the pool, unless the host masks this policy (see
+    @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()").  A manager that
+    sandboxed code creates belongs to that sandbox with all of its connections.
+
+    The request of a caller that is stopped by an interrupt, a cancellation of its thread or a sandbox limit is
+    cancelled, and its place on the connection is free for the next request; an HTTP/1.1 connection that waits for the
+    response is closed.  An asynchronous request goes on once its caller has the Future, as other code can have it too.
+
+    Asynchronous requests to the same server that need a new connection at the same time wait for the same attempt to
+    connect.  If the policy of the code that started this attempt denies it, all of them fail with the same error
+    (\c NETWORK-ACCESS-DENIED, for example), also those of other code; a request that is made afterwards starts an
+    attempt of its own.
+
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_16 Version 1.16
+    - the connections that a manager keeps belong to the code that created the manager, not to the sandboxed code whose
+      request opened them (see
+      @ref httpclientio_caller_domains; <a href="https://github.com/qoretechnologies/qore/issues/9806">issue 9806</a>)
+    - a request whose caller is interrupted or cancelled while it waits for the response is cancelled as well, and it no
+      longer keeps its place on the connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9806">issue 9806</a>)
+    - added
+      @ref HttpClientIo::HttpClientConnectionManager::getLogMaskAdder() "HttpClientConnectionManager::getLogMaskAdder()"
+      and
+      @ref HttpClientIo::HttpClientConnectionManager::getLoggerChangePass()
+      "HttpClientConnectionManager::getLoggerChangePass()", with which a client that creates its manager gives it
+      the masks and the logger of whoever may change the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/9655">issue 9655</a>)
+    - @ref HttpClientIo::HttpClientConnectionManager::removeLogMask() "HttpClientConnectionManager::removeLogMask()"
+      removes the registration also on a thread that is cancelled, which left the mask registered
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a connection whose I/O operation cannot be submitted to the I/O controller is closed and not left in the pool
+      of the @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", where requests waited for
+      it until the connect timeout of the manager; one whose operation cannot be submitted again is closed and leaves
+      the pool, and the reason of its close (see
+      @ref HttpClientIo::HttpClientConnectionManager::getStats() "HttpClientConnectionManager::getStats()") gives the
+      description of the error masked as its log message does
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - the reasons of the close of a connection that give the error of a failed I/O operation, of a failed submission
+      of a candidate of a protocol race or of a request, or of an operation that closed or cannot go on reading give
+      its description masked as the log messages of the manager do, in
+      @ref HttpClientIo::HttpClientConnectionManager::getStats() "HttpClientConnectionManager::getStats()", in
+      @ref HttpClientIo::HttpClientConnection::getConnectionInfo() "HttpClientConnection::getConnectionInfo()" and
+      in the debug log of the manager; the errors that the callers get are unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a client that trusted code makes in a trusted build has an owner, so that code that it is lent to can use it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - added @ref HttpClientIo::HttpClientOwnerIdentity "HttpClientOwnerIdentity" and @ref
+      HttpClientIo::HttpClientOwnerScope "HttpClientOwnerScope", with which library code makes a client for the owner
+      of an object
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection httpclientio_v1_15 Version 1.15
     - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in

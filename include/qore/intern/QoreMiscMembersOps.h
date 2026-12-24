@@ -383,6 +383,37 @@ public:
 
 };
 
+//! Gives up a streamed request whose submission is not completed
+/** After the request was submitted, only an allocation can fail (std::bad_alloc).  The caller gets no stream ID then and
+    cannot give the request up, whose body would never end (qore#9734).
+*/
+class HttpStreamedSubmitGuard {
+public:
+    DLLLOCAL HttpStreamedSubmitGuard(HttpClientConnectionBase* conn, int64_t stream_id)
+            : conn(conn), stream_id(stream_id) {
+    }
+
+    DLLLOCAL ~HttpStreamedSubmitGuard() {
+        if (conn) {
+            ExceptionSink xsink;
+            conn->cancelRequest(stream_id, &xsink);
+            xsink.clear();
+        }
+    }
+
+    HttpStreamedSubmitGuard(const HttpStreamedSubmitGuard&) = delete;
+    HttpStreamedSubmitGuard& operator=(const HttpStreamedSubmitGuard&) = delete;
+
+    //! The caller has the stream ID and ends the request
+    DLLLOCAL void dismiss() {
+        conn = nullptr;
+    }
+
+private:
+    HttpClientConnectionBase* conn;
+    int64_t stream_id;
+};
+
 //! The library-internal operations of HttpClientConnectionBase (qore#4380)
 class qore_http_client_connection_base_ops {
 public:
@@ -450,6 +481,27 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL static bool tryReleaseStreamReservationImpl(HttpClientConnectionBase* b);
+    //! Holds the connection against its idle timeout if it accepts requests (qore#9677)
+    /** The state is checked and the hold is set in one step, so that an idle close cannot begin in between; the hold
+        is released with HttpClientConnectionBase::setIdleCloseHold()
+
+        @return true if the connection is held, false if it is draining, closed or closing for its idle timeout
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static bool tryHoldIdleCloseImpl(HttpClientConnectionBase* b);
+    DLLLOCAL bool tryHoldIdleClose() {
+        return tryHoldIdleCloseImpl(b);
+    }
+
+    //! Returns true if the connection is held against its idle timeout (qore#9677)
+    /** @since %Qore 3.0
+    */
+    DLLLOCAL static bool isIdleCloseHeldImpl(const HttpClientConnectionBase* b);
+    DLLLOCAL bool isIdleCloseHeld() const {
+        return isIdleCloseHeldImpl(b);
+    }
+
     DLLLOCAL bool tryReleaseStreamReservation() {
         return tryReleaseStreamReservationImpl(b);
     }
@@ -606,6 +658,12 @@ public:
     DLLLOCAL static void cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink);
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
         cleanupImpl(b, xsink);
+    }
+
+    //! Closes the connections as QoreHttpClientObject::disconnect() does, but a persistent client stays persistent
+    DLLLOCAL static void closeConnectionsImpl(QoreHttpClientObject* b);
+    DLLLOCAL void closeConnections() {
+        closeConnectionsImpl(b);
     }
 
     DLLLOCAL static void addSensitiveHeadersImpl(QoreHttpClientObject* b, const QoreListNode* names,

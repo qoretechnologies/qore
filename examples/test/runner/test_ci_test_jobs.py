@@ -105,6 +105,15 @@ class CiTestJobsTest(unittest.TestCase):
             self.assertIn("cgroup.cpu.stat=usage_usec 54321", result.stdout.splitlines())
             self.assertIn("cgroup.memory.events=oom_kill 12345", result.stdout.splitlines())
 
+    def test_alpine_arm64_build_can_use_eight_cpus(self):
+        _, blocks = ci_blocks()
+        build = blocks["build-alpine-arm64"]
+        self.assertIn('    KUBERNETES_CPU_REQUEST: "6"', build)
+        self.assertIn('    KUBERNETES_CPU_LIMIT: "8"', build)
+        self.assertIn('    MAKE_JOBS: "8"', build)
+        self.assertIn('    KUBERNETES_MEMORY_REQUEST: "16Gi"', build)
+        self.assertIn('    KUBERNETES_MEMORY_LIMIT: "24Gi"', build)
+
     def test_parallel_linux_jobs_fit_the_runner_budget(self):
         text, blocks = ci_blocks()
         # A job-only variable cannot identify a pipeline when GitLab expands resource groups.

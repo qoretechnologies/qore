@@ -25,10 +25,10 @@
 # minimum Qore version
 %requires qore >= 1.10
 
-%requires HttpServerUtil >= 1.11
-%requires WebSocketUtil >= 1.6
+%requires HttpServerUtil >= 1.17
+%requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.2
+%requires AsyncSocketIo >= 3.3
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.3
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,38 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_13 Version 2.13
+    - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
+      to the other connections after a connection whose client reset its stream, and that connection is closed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
+    - a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") gives all the
+      clients that cannot take the message at once the same time, the \c send_timeout; an HTTP/2 or HTTP/3 client that
+      cannot take it within this time is disconnected now, also if it took some data
+    - connections can be established and can end while a broadcast waits or a message is sent to one connection
+    - a broadcast goes on to the other connections after a client that reset its HTTP/2 stream or whose connection is
+      lost, and after any other error for one connection, which is raised at the end
+      (<a href="https://github.com/qoretechnologies/qore/issues/9743">issue 9743</a>)
+    - the listener of a stream is removed when the stream ends
+    - an HTTP/2 or HTTP/3 connection that the server closes while it is being set up, for example for its first message,
+      waits for the client's close frame up to the close timeout, as at any other time
+    - @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()" and
+      @ref WebSocketHandler::WebSocketHandler::stopOne() "WebSocketHandler::stopOne()" take a close code and a reason
+      in new variants, so that a client knows why the server closed the connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
+    - added @ref WebSocketHandler::WebSocketConnection::refuseMessages() "WebSocketConnection::refuseMessages()", which
+      ends the exchange of messages on a connection before it is closed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
+    - the settings of a connection (the maximum message size, the minimum send rate, the heartbeat, and the idle, send
+      and close timeouts) are read with the methods of the handler, such as
+      @ref WebSocketHandler::WebSocketHandler::getMaxMessageSize() "WebSocketHandler::getMaxMessageSize()", so that an
+      override in a subclass applies over HTTP/1.1, HTTP/2 and HTTP/3
+    - added the \c max_queue_bytes handler option and
+      @ref WebSocketHandler::WebSocketHandler::setMaxQueueBytes() "setMaxQueueBytes()", which limit the bytes queued for
+      a client on HTTP/1.1 that does not read fast enough
+      (<a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
+    - once a client has been dropped because its queue reached \c max_queue_size, a send on its connection raises a
+      \c WEBSOCKET-CLOSING-ERROR exception, as after any other close; it discarded the message without an error
 
     @section websockethandler_v2_12 Version 2.12
     - on HTTP/2 and HTTP/3, the minimum rate of a send that waits for the client (the \c send_min_rate option) applies
@@ -471,6 +503,9 @@ public class WebSocketConnection {
 
         # wait a maximum of 1/4 second for data
         const DefaultQueuePollingInterval = 250ms;
+
+        #! The maximum size of the reason of a close frame in bytes (RFC 6455 section 5.5: 125 bytes with the code)
+        const MaxCloseReasonSize = 123;
     }
 
     private {
@@ -513,6 +548,16 @@ public class WebSocketConnection {
             @since WebSocketHandler 2.8
         */
         bool force_stop = False;
+
+        #! The code of the close frame of @ref stop() or @ref forceStop(): the first call sets it
+        /** Set and read under @ref io_mutex.
+
+            @since WebSocketHandler 2.13
+        */
+        *int stop_code;
+
+        #! The reason of the close frame of @ref stop(), in UTF-8; set with @ref stop_code
+        string stop_reason = "";
 
         #! True once the transport has been closed without delivering the queued frames
         /** Set by @ref signalTransportClose() under @ref io_mutex.
@@ -597,6 +642,9 @@ public class WebSocketConnection {
     }
 
     private:internal {
+        #! True once @ref refuseMessages() was called; never cleared
+        bool messages_refused = False;
+
         # Counter::waitForZero() caps each positive wait at INT_MAX milliseconds.
         const MaxEndWaitMs = 2147483647;
 
@@ -610,6 +658,11 @@ public class WebSocketConnection {
 
         #! The socket used by the server for this connection
         Socket sock;
+
+        #! The end of the wait of a broadcast for this client on the monotonic clock in microseconds, or 0 for none
+        /** Only set while a broadcast writes its waiting frames; read and written under @ref send_lock
+        */
+        int send_deadline_us = 0;
 
         #! Optional WebSocket poll operation for async H1 I/O
         /** Internal, so that no subclass (of any code) can take it, as it holds the connection's socket (qore#7476)
@@ -700,13 +753,76 @@ public class WebSocketConnection {
 
         @ref gotMessage() is NOT called when echo mode is active.
 
+        It cannot be enabled after @ref refuseMessages().
+
         @param enabled True to enable, False to disable
 
         @since WebSocketHandler 2.8
     */
     setEchoMode(bool enabled = True) {
         if (async_ws_poll_op) {
-            async_ws_poll_op.setEchoMode(enabled);
+            async_ws_poll_op.setEchoMode(enabled && !messages_refused);
+            # refuseMessages() can have run between the test and the change
+            if (enabled && messages_refused) {
+                async_ws_poll_op.setEchoMode(False);
+            }
+        }
+    }
+
+    #! Ends the exchange of messages on the connection for good, without closing it
+    /** For an application that ends a connection for a reason of its own, for example when the client's access rights
+        were withdrawn: no message is exchanged from this call on, whatever happens until the connection is closed.
+        - a message to the client raises \c WEBSOCKET-CLOSING-ERROR, whether it is given to @ref send() or already
+          encoded to @ref sendEncoded(); @ref WebSocketHandler::sendAll() skips the connection
+        - the messages that still wait for the setup of the connection are discarded
+        - a message from the client is discarded: @ref WebSocketHandler::messageReceived(), @ref gotRawMessage() and
+          @ref gotMessage() are not called for it; @ref gotRawMessage() is still called for control frames
+        - the echo mode (see @ref setEchoMode()) ends
+
+        The connection stays open until it is closed; the close frame of @ref stop() is sent with its code and
+        reason.  The call cannot be undone, and a subclass cannot prevent it, also if it overrides the methods that
+        send messages or stop the connection.
+
+        The method does not wait: a message whose sending has started before can still reach the client, as can the
+        messages already queued for a client on HTTP/1.1 that reads slowly (@ref forceStop() discards those), and a
+        call of @ref gotMessage() that is running goes on.  It does not apply to code that writes to the
+        connection's socket itself (see @ref getSocket()).
+
+        @par Example:
+        @code{.py}
+# the client's rights were withdrawn: it gets no further message, and is told why
+conn.refuseMessages();
+conn.stop(WSCC_PolicyViolation, "access rights changed");
+        @endcode
+
+        @see @ref refusesMessages()
+
+        @since %WebSocketHandler 2.13
+    */
+    final refuseMessages() {
+        # no lock: a send that waits for a slow client can hold send_lock until its timeout, and the flag is only ever
+        # set; each frame is checked with it under that lock just before it is given to the transport
+        messages_refused = True;
+        if (stream_ctx) {
+            stream_ctx.refuseWebSocketData();
+        }
+        if (async_ws_poll_op) {
+            async_ws_poll_op.setEchoMode(False);
+        }
+    }
+
+    #! Returns @ref True if @ref refuseMessages() was called for the connection
+    /** @since %WebSocketHandler 2.13
+    */
+    final bool refusesMessages() {
+        return messages_refused;
+    }
+
+    #! Raises an exception if @ref refuseMessages() was called for the connection
+    private:internal checkMessagesRefused() {
+        if (messages_refused) {
+            throw "WEBSOCKET-CLOSING-ERROR", "cannot send a message on this WebSocket connection: the server exchanges "
+                "no more messages on it";
         }
     }
 
@@ -751,6 +867,9 @@ public class WebSocketConnection {
     */
     setStreamContext(*AsyncSocketIo::AbstractStreamContext ctx) {
         self.stream_ctx = ctx;
+        if (ctx && messages_refused) {
+            ctx.refuseWebSocketData();
+        }
         # the rate applies to the stream's connection, across all its streams: the connection's own rate, set from
         # its listener when it was accepted, governs, also with a rate of 0; without one, this one applies, and a rate
         # of 0 (set explicitly: the default is not 0) exempts the stream (qore#7280)
@@ -911,11 +1030,33 @@ public class WebSocketConnection {
     */
     private bool dropIfQueueFull() {
         int limit = handler.getMaxQueueSize();
-        if (!limit || getOutboundQueueSize() < limit) {
+        # the send of a message on a connection that is closing or refuses messages raises an exception
+        if (!limit || isClosing() || messages_refused || getOutboundQueueSize() < limit) {
             return False;
         }
-        handler.logWarn("WebSocket connection outbound queue reached the limit (%d frames); dropping the slow "
-            "client to protect server memory", limit);
+        dropSlowClient(limit, "frames");
+        return True;
+    }
+
+    #! Drops the connection if the frames queued for a slow client on HTTP/1.1 have reached the handler's limit in bytes
+    /** An HTTP/2 or HTTP/3 stream has a send buffer with a limit of its own; see @ref streamSendOrDrop()
+
+        @return @ref True if the connection was dropped; the caller must then skip sending
+    */
+    private:internal bool dropIfQueueBytesFull() {
+        int limit = handler.getMaxQueueBytes();
+        if (!limit || !async_ws_poll_op || isClosing() || messages_refused
+                || async_ws_poll_op.getSendQueueBytes() < limit) {
+            return False;
+        }
+        dropSlowClient(limit, "bytes");
+        return True;
+    }
+
+    #! Drops the connection of a client that does not read fast enough
+    private:internal dropSlowClient(int limit, string unit) {
+        handler.logWarn("WebSocket connection outbound queue reached the limit (%d %s); dropping the slow client to "
+            "protect server memory", limit, unit);
         try {
             # the client does not read its messages, so they are discarded rather than delivered first
             forceStop();
@@ -923,7 +1064,6 @@ public class WebSocketConnection {
             handler.logError("error dropping overflowing WebSocket connection: %s",
                 log_get_masked_exception_string(ex));
         }
-        return True;
     }
 
     #! Returns the number of frames currently queued for sending on the async send path (0 if not async)
@@ -943,9 +1083,9 @@ public class WebSocketConnection {
         not stall a broadcast or have frames silently dropped — closing is the only stream-safe response).  When no
         limit is set, @ref AsyncSocketIo::AbstractStreamContext::sendDataWithTimeout() "sendDataWithTimeout()" waits
         for a full stream send buffer to drain, and the connection is closed once the peer has taken none of the
-        stream's data for the send timeout.  A frame that cannot be sent because the client's QUIC connection is closed
-        or the client stopped the stream (\c QUIC-STREAM-CLOSED) closes the connection too, without an error for the
-        sender.
+        stream's data for the send timeout.  A frame that cannot be sent because the stream is closed (see
+        @ref AsyncSocketIo::AbstractStreamContext::isStreamEndError()) closes the connection too, without an error for
+        the sender.
 
         @since %WebSocketHandler 2.8
     */
@@ -953,19 +1093,19 @@ public class WebSocketConnection {
         try {
             streamSendOrDropIntern(encoded);
         } catch (hash<ExceptionInfo> ex) {
-            # the client's connection is closed, or it stopped the stream: the frame cannot be sent, and the
-            # connection is stopped as for a client that takes nothing, so that a broadcast goes on to the other
-            # connections (qore#8432)
-            if (ex.err != "QUIC-STREAM-CLOSED") {
+            # the stream or its connection is closed: the frame cannot be sent, and the connection is stopped as for a
+            # client that takes nothing, so that a broadcast goes on to the other connections (qore#8432, qore#9740)
+            if (!AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex)) {
                 rethrow;
             }
-            handler.logInfo("WebSocket stream closed by the client or its connection; disconnecting: %s",
-                log_get_masked_exception_desc(ex));
+            # stopped before the hook for the message runs, so that a broadcast of the hook does not send to this client
             try {
                 forceStop();
             } catch (hash<ExceptionInfo> ex1) {
                 handler.logError("error disconnecting the WebSocket client: %s", log_get_masked_exception_string(ex1));
             }
+            handler.logInfo("WebSocket stream closed by the client or its connection; disconnecting: %s",
+                log_get_masked_exception_desc(ex));
         }
     }
 
@@ -973,33 +1113,51 @@ public class WebSocketConnection {
     private streamSendOrDropIntern(binary encoded) {
         if (handler.getMaxQueueSize() > 0) {
             if (!stream_ctx.trySendData(encoded)) {
-                handler.logWarn("WebSocket stream outbound send buffer is full (backpressure); dropping the slow "
-                    "client to protect server resources");
+                # stopped before the hook for the message runs, as above
                 try {
                     forceStop();
                 } catch (hash<ExceptionInfo> ex) {
                     handler.logError("error dropping backpressured WebSocket connection: %s",
                         log_get_masked_exception_string(ex));
                 }
+                handler.logWarn("WebSocket stream outbound send buffer is full (backpressure); dropping the slow "
+                    "client to protect server resources");
                 return;
             }
         } else {
+            *WebSocketBroadcast broadcast = current_broadcast ? getBroadcast() : NOTHING;
+            if (broadcast) {
+                # a broadcast waits for its slow clients together, once the others have the message
+                if ((broadcast.waiting && broadcast.isWaiting(self)) || !stream_ctx.trySendData(encoded)) {
+                    broadcast.wait(self, encoded);
+                    return;
+                }
+                notifyIo();
+                return;
+            }
             # a full stream send buffer is waited for, as on HTTP/1.1; a client that takes none of the data for the
-            # send timeout is disconnected, so the peer never sees a gap in the message stream
+            # send timeout is disconnected, so the peer never sees a gap in the message stream; for a broadcast that
+            # waits, the client has until the end of its wait
             try {
-                stream_ctx.sendDataWithTimeout(encoded, get_duration_milliseconds(handler.getSendTimeout()));
+                if (send_deadline_us) {
+                    stream_ctx.sendDataUntil(encoded, send_deadline_us);
+                } else {
+                    stream_ctx.sendDataWithTimeout(encoded, get_duration_milliseconds(handler.getSendTimeout()));
+                }
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "STREAM-SEND-TIMEOUT") {
                     rethrow;
                 }
-                handler.logWarn("WebSocket stream send timed out; disconnecting the client: %s",
-                    log_get_masked_exception_desc(ex));
+                # stopped before the hook for the message runs, so that a broadcast of the hook does not wait for this
+                # client
                 try {
                     forceStop();
                 } catch (hash<ExceptionInfo> ex1) {
                     handler.logError("error disconnecting the WebSocket client: %s",
                         log_get_masked_exception_string(ex1));
                 }
+                handler.logWarn("WebSocket stream send timed out; disconnecting the client: %s",
+                    log_get_masked_exception_desc(ex));
                 return;
             }
         }
@@ -1017,8 +1175,91 @@ public class WebSocketConnection {
         @since WebSocketHandler 2.8
     */
     private sendFrame(binary encoded) {
+        if (current_broadcast) {
+            *WebSocketBroadcast broadcast = getBroadcast();
+            if (broadcast) {
+                sendBroadcastFrame(broadcast, encoded);
+                return;
+            }
+        }
         AutoLock al(send_lock);
         sendFrameLocked(encoded);
+    }
+
+    #! Returns the broadcast of this thread, if it sends to the connections of this connection's handler
+    /** To be called only if @ref current_broadcast is set
+    */
+    private:internal *WebSocketBroadcast getBroadcast() {
+        WebSocketBroadcast broadcast = current_broadcast;
+        return broadcast.first_pass && broadcast.handler === handler ? broadcast : NOTHING;
+    }
+
+    #! Writes a frame of a broadcast if that needs no wait; otherwise the broadcast waits with it later
+    private:internal sendBroadcastFrame(WebSocketBroadcast broadcast, binary encoded) {
+        checkMessagesRefused();
+        # the frames of a broadcast for a connection stay in order
+        if (broadcast.waiting && broadcast.isWaiting(self)) {
+            broadcast.wait(self, encoded);
+            return;
+        }
+        # another thread holds the lock while it sends, also while it waits for the client
+        if (send_lock.trylock()) {
+            if (stop_flag) {
+                throw "WEBSOCKET-CLOSING-ERROR", "cannot send a message on a WebSocket connection that is closing; "
+                    "no data frame may follow a close frame (RFC 6455 section 5.5.1)";
+            }
+            broadcast.wait(self, encoded);
+            return;
+        }
+        on_exit send_lock.unlock();
+        # a frame does not overtake the one of an earlier broadcast that waits for this client, or frames that were
+        # queued before direct sends were enabled and that would be sent first
+        if (handler.hasWaitingBroadcast(self) || (direct_send_enabled && stream_ctx && channel.size())) {
+            broadcast.wait(self, encoded);
+            return;
+        }
+        sendFrameLocked(encoded);
+    }
+
+    #! Writes the frames of a broadcast that had to wait for the client; drops the client if they cannot be sent in time
+    /** @param frames the frames in the order in which they were sent
+        @param deadline_us the end of the wait on the monotonic clock in microseconds, or 0 for no limit
+
+        @note Internal API, for @ref WebSocketHandler::sendAll() only
+    */
+    sendWaitingFrames(list<binary> frames, int deadline_us) {
+        if (deadline_us) {
+            if (send_lock.lock(max(1, (deadline_us - clock_get_monotonic_us() + 999) / 1000))) {
+                # another send has waited for this client until now
+                dropWaiting();
+                return;
+            }
+        } else {
+            send_lock.lock();
+        }
+        on_exit send_lock.unlock();
+        send_deadline_us = deadline_us;
+        on_exit send_deadline_us = 0;
+        foreach binary frame in (frames) {
+            sendFrameLocked(frame);
+        }
+    }
+
+    #! Drops a client that did not take the frame of a broadcast before the end of its wait
+    /** @note Internal API, for @ref WebSocketHandler::sendAll() only
+    */
+    dropWaiting() {
+        # a connection that refuses messages stays open: it is closed with the code and the reason of its application
+        if (stop_flag || messages_refused) {
+            return;
+        }
+        # stopped before the hook for the message runs, so that a broadcast of the hook does not wait for this client
+        try {
+            forceStop();
+        } catch (hash<ExceptionInfo> ex) {
+            handler.logError("error disconnecting the WebSocket client: %s", log_get_masked_exception_string(ex));
+        }
+        handler.logWarn("WebSocket client did not take the message of a broadcast in time; disconnected the client");
     }
 
     #! Writes an encoded frame; @ref send_lock must be held
@@ -1033,6 +1274,7 @@ public class WebSocketConnection {
             throw "WEBSOCKET-CLOSING-ERROR", "cannot send a message on a WebSocket connection that is closing; no "
                 "data frame may follow a close frame (RFC 6455 section 5.5.1)";
         }
+        checkMessagesRefused();
         if (direct_send_enabled && (async_ws_poll_op || stream_ctx)) {
             flushBufferedFramesLocked();
             sendDirectLocked(encoded);
@@ -1060,6 +1302,9 @@ public class WebSocketConnection {
     /** @since WebSocketHandler 2.8
     */
     private sendDirectLocked(binary encoded) {
+        # also checked here, as a subclass can override the methods that call this one, or call it itself; the frames
+        # that waited for the setup of the connection are refused here (see flushBufferedFramesLocked())
+        checkMessagesRefused();
         if (async_ws_poll_op) {
             async_ws_poll_op.sendRawFrame(encoded);
             notifyIo();
@@ -1099,7 +1344,8 @@ public class WebSocketConnection {
                 if (ex.err != "WEBSOCKET-CLOSING-ERROR") {
                     rethrow;
                 }
-                # the client started closing the connection: the frames buffered before cannot be sent any more
+                # the client started closing the connection, or no more messages are exchanged on it: the frames
+                # buffered before cannot be sent any more
                 while (pollDataImmediate()) {
                 }
                 return;
@@ -1112,7 +1358,7 @@ public class WebSocketConnection {
         client's close frame was answered): no data frame may follow a close frame (RFC 6455 section 5.5.1)
     */
     sendEncoded(binary msg) {
-        if (dropIfQueueFull()) {
+        if (dropIfQueueFull() || dropIfQueueBytesFull()) {
             return;
         }
         sendFrame(msg);
@@ -1141,7 +1387,7 @@ public class WebSocketConnection {
         client's close frame was answered): no data frame may follow a close frame (RFC 6455 section 5.5.1)
     */
     send(data msg) {
-        if (dropIfQueueFull()) {
+        if (dropIfQueueFull() || dropIfQueueBytesFull()) {
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
@@ -1159,7 +1405,7 @@ public class WebSocketConnection {
         client's close frame was answered): no data frame may follow a close frame (RFC 6455 section 5.5.1)
     */
     send(data msg, int op, bool fin) {
-        if (dropIfQueueFull()) {
+        if (dropIfQueueFull() || dropIfQueueBytesFull()) {
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
@@ -1522,6 +1768,54 @@ stop();
         stopIntern(False);
     }
 
+    #! Closes the connection with a close code and a reason after delivering the messages already sent on it
+    /** Works as @ref stop(), which always sends the code 1001 (going away), but tells the client why the server closes
+        the connection, so that it can decide if it is useful to connect again.  On all transports, the client gets the
+        messages sent before this call, then the close frame with the code and the reason.
+
+        The first call of any stop method decides the code and the reason: a later call does not change them.
+
+        @par Example:
+        @code{.py}
+# an application code (4000 - 4999) that the client knows
+conn.stop(4001, "login expired");
+        @endcode
+
+        @param code the close code: 1000 - 1003 or 1007 - 1014 except the reserved code 1004, for example
+        @ref WebSocketUtil::WSCC_PolicyViolation "WSCC_PolicyViolation" (1008), or 3000 - 4999 for libraries,
+        frameworks and applications (RFC 6455 section 7.4); 1005, 1006 and 1015 are never sent in a close frame
+        @param reason the reason, at most 123 bytes in UTF-8 (RFC 6455 section 5.5); a reason in another encoding is
+        converted
+
+        @throw WEBSOCKET-CLOSE-ERROR the code may not be sent in a close frame, or the reason is too long or is not
+        valid in its encoding; the connection is not closed then
+        @throw ENCODING-CONVERSION-ERROR the reason cannot be converted to UTF-8; the connection is not closed then
+
+        @note a subclass that overrides @ref stop() to observe the closes of the connection must override this variant
+        too
+
+        @since %WebSocketHandler 2.13
+    */
+    stop(int code, *string reason) {
+        if (!ws_close_code_valid(code)) {
+            throw "WEBSOCKET-CLOSE-ERROR", sprintf("the code %d may not be sent in a WebSocket close frame; expecting "
+                "1000 - 1003, 1007 - 1014, or 3000 - 4999", code);
+        }
+        string utf8_reason = "";
+        if (reason.val()) {
+            if (!reason.isEncodingValid()) {
+                throw "WEBSOCKET-CLOSE-ERROR", sprintf("the reason of a WebSocket close frame is not valid %s",
+                    reason.encoding());
+            }
+            utf8_reason = convert_encoding(reason, "UTF-8");
+            if (utf8_reason.size() > MaxCloseReasonSize) {
+                throw "WEBSOCKET-CLOSE-ERROR", sprintf("the reason of a WebSocket close frame has %d bytes in UTF-8; "
+                    "the maximum is %d", utf8_reason.size(), MaxCloseReasonSize);
+            }
+        }
+        stopIntern(False, code, utf8_reason);
+    }
+
     #! Closes the connection immediately, discarding the messages not yet delivered to the client
     /** The handler uses this when its listener or the server stops, and to drop a client that does not read its
         messages; a connection still delivering its messages after @ref stop() is closed at once.
@@ -1544,10 +1838,21 @@ stop();
     }
 
     #! Stops the connection; delivers the messages already sent first unless \a force is @ref True
-    private stopIntern(bool force) {
-        if (force) {
+    /** @param force discard the messages not yet delivered
+        @param code the close code, unless an earlier call has set it
+        @param reason the close reason, in UTF-8; used with \a code
+    */
+    private stopIntern(bool force, int code = WSCC_GoingAway, string reason = "") {
+        {
             AutoLock al(io_mutex);
-            force_stop = True;
+            if (force) {
+                force_stop = True;
+            }
+            # the first call decides the code and the reason
+            if (!exists stop_code) {
+                stop_code = code;
+                stop_reason = reason;
+            }
         }
         stop_flag = True;
         # initiate the transport close (no-op if the async transport is not wired yet — the
@@ -1585,6 +1890,8 @@ stop();
     signalTransportClose() {
         bool force;
         bool queue_close;
+        int code;
+        string reason;
         {
             AutoLock al(io_mutex);
             if (!async_ws_poll_op && !stream_processor) {
@@ -1602,6 +1909,8 @@ stop();
             }
             queue_close = !transport_close_signaled;
             transport_close_signaled = True;
+            code = stop_code ?? WSCC_GoingAway;
+            reason = stop_reason;
         }
         # For async H1 WebSocket: initiate close handshake via poll op
         if (async_ws_poll_op) {
@@ -1611,7 +1920,7 @@ stop();
                 # thread already holding send_lock (a send that drops a slow client)
                 if (force) {
                     try {
-                        async_ws_poll_op.sendClose(WSCC_GoingAway);
+                        async_ws_poll_op.sendClose(code, reason);
                     } catch () {}
                 } else {
                     AutoLock al(send_lock);
@@ -1626,7 +1935,7 @@ stop();
                     flushBufferedFramesLocked();
                     close_frame_queued = True;
                     try {
-                        async_ws_poll_op.sendClose(WSCC_GoingAway);
+                        async_ws_poll_op.sendClose(code, reason);
                     } catch () {}
                 }
             }
@@ -1671,7 +1980,7 @@ stop();
                     return;
                 }
                 try {
-                    startStreamCloseLocked(WSCC_GoingAway, "");
+                    startStreamCloseLocked(code, reason);
                 } catch (hash<ExceptionInfo> ex) {
                     handler.logError("error closing WebSocket stream: %s", log_get_masked_exception_string(ex));
                     try {
@@ -2100,6 +2409,9 @@ class WebSocketStreamProcessor {
         #! a frame (see @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()",
         #! qore#9323); decided once, for the handler of the stream
         bool tld_frame;
+
+        #! Removes this object as the stream's data listener; called once, when the stream is closed
+        *code<nothing()> deregister;
     }
 
     #! Logs why a message received fails the stream, with the logError() of the handler
@@ -2123,9 +2435,13 @@ class WebSocketStreamProcessor {
         @ref HttpServer::AbstractHttpSocketHandlerInterface::grantServerStart() "grantServerStart()"); only then can
         the handler verify the frames of its messages (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker",
         qore#9079)
+        @param stream_ctx the stream context that the handler created for the connection
+        @param deregister removes this object as the stream's data listener; called when the stream is closed, after
+        which @ref notifyIo() does nothing (since %WebSocketHandler 2.13)
     */
     constructor(WebSocketConnection wsc, WebSocketHandler handler, Counter done, bool server_started = False,
-            *AsyncSocketIo::AbstractStreamContext stream_ctx) {
+            *AsyncSocketIo::AbstractStreamContext stream_ctx, *code<nothing()> deregister) {
+        self.deregister = deregister;
         self.wsc = wsc;
         self.stream_ctx = stream_ctx;
         self.handler = handler;
@@ -2180,6 +2496,7 @@ class WebSocketStreamProcessor {
     private bool markClosedOnce() {
         *int close_timer;
         *code<nothing()> cb;
+        *code<nothing()> dereg;
         {
             AutoLock al(close_lock);
             if (closed) {
@@ -2188,6 +2505,7 @@ class WebSocketStreamProcessor {
             closed = True;
             close_timer = remove close_timer_id;
             cb = remove done_callback;
+            dereg = remove deregister;
         }
         # on the thread that processes the frames (which holds process_mutex), the frames not read yet are read for
         # the client's close frame before the end of the stream reports the close code (connectionClosed() runs on
@@ -2202,6 +2520,16 @@ class WebSocketStreamProcessor {
             } catch () {}
         }
         cancelHeartbeatTimer();
+        # a closed stream needs no notification (see notifyIo()): the HTTP connection, which can outlive any number of
+        # streams, does not keep this object and the WebSocket connection
+        if (dereg) {
+            try {
+                dereg();
+            } catch (hash<ExceptionInfo> ex) {
+                handler.logError("exception removing the listener of an ended WebSocket stream: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
         done.dec();
         if (cb) {
             try {
@@ -2538,6 +2866,9 @@ class WebSocketStreamProcessor {
                     return;
                 }
                 if (type == "text" || type == "binary") {
+                    if (wsc.refusesMessages()) {
+                        continue;
+                    }
                     # The C++ frame state always pushes `binary` payloads;
                     # decode text frames to string so gotMessage(string)
                     # overloads dispatch correctly (matches ws_parse_frame).
@@ -2969,6 +3300,80 @@ class WebSocketStreamProcessor {
     }
 }
 
+# The broadcast that this thread is making; the innermost one, if a hook of a broadcast makes another one
+thread_local *WebSocketBroadcast current_broadcast;
+
+# The state of one broadcast (WebSocketHandler::sendAll()): the clients that could not take its message at once
+/* The first pass offers the message to every client without waiting; each client that is waited for has an entry here
+   and the ID of the broadcast in the handler's list for the connection, so that later broadcasts do not overtake this
+   one.
+   Nothing here holds a lock while code of the application runs, so that a hook can wait for another broadcast.
+*/
+class WebSocketBroadcast {
+    public {
+        #! the clients that are waited for, with their frames, in the order of the broadcast
+        hash<string, hash<auto>> waiting;
+        #! the end of the wait on the monotonic clock in microseconds, or 0 for no limit
+        /** set when the first client waits
+        */
+        int deadline_us = 0;
+        #! the broadcast of the same thread whose hook makes this one, if any
+        *WebSocketBroadcast outer;
+        #! True in the first pass, which offers the message to each client without waiting
+        bool first_pass = True;
+        #! the handler whose clients get the message
+        WebSocketHandler handler;
+        #! the ID of the broadcast, which gives its place in the order of the broadcasts
+        int id;
+    }
+
+    constructor(WebSocketHandler handler, int id, *WebSocketBroadcast outer) {
+        self.handler = handler;
+        self.id = id;
+        self.outer = outer;
+    }
+
+    #! returns the broadcast of the same handler whose hook makes this one, directly or through another handler's
+    *WebSocketBroadcast getOuter() {
+        *WebSocketBroadcast rv = outer;
+        while (rv && rv.handler !== handler) {
+            rv = rv.outer;
+        }
+        return rv;
+    }
+
+    #! returns @ref True if the ID is the one of a broadcast that cannot go on before this one has ended
+    bool isOuter(int id) {
+        for (*WebSocketBroadcast b = getOuter(); b; b = b.getOuter()) {
+            if (b.id == id) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    bool isWaiting(WebSocketConnection wsc) {
+        return waiting{get_object_unique_hash(wsc)} ? True : False;
+    }
+
+    wait(WebSocketConnection wsc, binary frame) {
+        string key = get_object_unique_hash(wsc);
+        if (waiting && waiting{key}) {
+            waiting{key}.frames += frame;
+            return;
+        }
+        if (!waiting) {
+            int timeout_ms = get_duration_milliseconds(handler.getSendTimeout());
+            deadline_us = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0;
+        }
+        waiting{key} = {
+            "wsc": wsc,
+            "frames": (frame,),
+        };
+        handler.addWaitingBroadcast(wsc, id);
+    }
+}
+
 public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Logger::LoggerWrapper {
     private:internal {
         #! the access of this class's trusted code to the server's values of a connection of a handler of
@@ -3035,6 +3440,7 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             "asyncapi_channel",
             "validator",
             "max_queue_size",
+            "max_queue_bytes",
             "idle_timeout",
             "close_timeout",
             "send_timeout",
@@ -3047,6 +3453,15 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
     private {
         #! connection read-write lock
         RWLock rwl();
+
+        #! The number of broadcasts so far, which gives each one its ID; see @ref sendAll()
+        int broadcast_count = 0;
+        #! The IDs of the broadcasts that wait for a client, in their order, by the connection's hash
+        hash<string, list<int>> waiting_broadcasts;
+        #! Protects @ref broadcast_count and @ref waiting_broadcasts; no other lock is taken while it is held
+        Mutex broadcast_lock();
+        #! Signaled when a broadcast no longer waits for a client
+        Condition broadcast_cond();
 
         #! connection hash
         hash<string, WebSocketConnection> ch;
@@ -3070,6 +3485,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
 
         #! maximum per-connection outbound frame queue before the connection is dropped (0 = unlimited)
         int max_queue_size = 0;
+
+        #! maximum size in bytes of the frames queued for a client on HTTP/1.1 before it is dropped (0 = unlimited)
+        int max_queue_bytes = 0;
 
         #! idle timeout in seconds: a connection with no inbound activity for this interval is closed (0 = disabled)
         int idle_timeout = 0;
@@ -3184,6 +3602,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           client that stays below the minimum rate runs out of credit and is disconnected, the closer to the rate the
           later: after a full credit of 10 minutes, at half of the rate in 20 minutes.  A client that shows no
           progress for 10 minutes is disconnected even if it is reading a very large receive buffer very slowly.
+        - \c max_queue_size: the maximum number of messages queued for a client on HTTP/1.1; a send that finds this
+          number queued disconnects the client; if this option is set, a client on HTTP/2 or HTTP/3 is disconnected
+          when the send buffer of its stream is full (default: 0 = unlimited; since WebSocketHandler 2.8)
+        - \c max_queue_bytes: the maximum size in bytes of the messages queued for a client on HTTP/1.1; a send that
+          finds this size queued disconnects the client; see @ref setMaxQueueBytes() for what is counted (default:
+          0 = unlimited; since WebSocketHandler 2.13)
         - \c close_timeout: a relative date/time value giving how long a close started by the server (with
           @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()", when the server or a
           listener stops, on an idle timeout, or on a protocol error) waits for the client's close frame once the
@@ -3317,6 +3741,16 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                             h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     max_queue_size = int(h.value);
+                    break;
+                }
+                case "max_queue_bytes": {
+                    if (!h.value.intp() || int(h.value) < 0) {
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s is not a non-negative "
+                            "integer giving the maximum size in bytes of the messages queued for a client on "
+                            "HTTP/1.1 (0 = unlimited)", h.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(h.value));
+                    }
+                    max_queue_bytes = int(h.value);
                     break;
                 }
                 case "idle_timeout": {
@@ -3626,8 +4060,9 @@ handler.setCloseTimeout(2s);
 
             # The per-stream decoder is registered before routing. Configure it before the server accepts CONNECT.
             *code<nothing(int)> set_limit = cx."header-info".set_websocket_message_limit;
-            if (max_message_size > 0 && set_limit) {
-                set_limit(max_message_size);
+            int message_limit = getMaxMessageSize();
+            if (message_limit > 0 && set_limit) {
+                set_limit(message_limit);
             }
             # Negotiate extensions if supported
             *hash<auto> ext_result = negotiateExtensions(http_get_list_field(hdr, "sec-websocket-extensions"));
@@ -4059,14 +4494,18 @@ handler.setCloseTimeout(2s);
                     usleep(delay_ms.toInt() * 1000);
                 }
             }
-            ws_poll_op.setHeartbeat(heartbeat * 1000);
-            ws_poll_op.setIdleTimeout(idle_timeout * 1000);
-            ws_poll_op.setSendTimeout(get_duration_microseconds(send_timeout) / 1000);
-            ws_poll_op.setSendTimeoutScaled(!send_timeout_set);
-            ws_poll_op.setSendMinRate(send_min_rate, get_duration_milliseconds(send_min_rate_window));
-            ws_poll_op.setCloseTimeout(close_timeout);
-            if (max_message_size > 0) {
-                ws_poll_op.setMaxFrameSize(max_message_size);
+            # the settings are read with the handler's methods, which a subclass can override
+            ws_poll_op.setHeartbeat(getHeartbeat() * 1000);
+            ws_poll_op.setIdleTimeout(getIdleTimeout() * 1000);
+            date connection_send_timeout = getSendTimeout();
+            ws_poll_op.setSendTimeout(get_duration_microseconds(connection_send_timeout) / 1000);
+            # only the default is scaled: a time that was set, or that an override returns, is applied exactly
+            ws_poll_op.setSendTimeoutScaled(!send_timeout_set && connection_send_timeout == send_timeout);
+            ws_poll_op.setSendMinRate(getSendMinRate(), get_duration_milliseconds(getSendMinRateWindow()));
+            ws_poll_op.setCloseTimeout(getCloseTimeout());
+            int message_limit = getMaxMessageSize();
+            if (message_limit > 0) {
+                ws_poll_op.setMaxFrameSize(message_limit);
             }
             # the RSV bits of the negotiated extensions; another RSV bit fails the connection in C++, also in echo
             # mode (qore#6604)
@@ -4192,7 +4631,11 @@ handler.setCloseTimeout(2s);
         *code<nothing(code<nothing()>)> submit_end = server_info.ws_submit;
         *code<nothing()> accept_end = server_info.ws_accept_end;
         Counter stream_done(1);
-        WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx);
+        *code<nothing()> deregister_listener = server_info.deregister_stream_listener;
+        WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx,
+            deregister_listener);
+        # set before the listener is registered: a message can stop the connection from then on
+        stream_proc.setCloseTimeout(get_duration_milliseconds(getCloseTimeout()));
         wsc.setStreamProcessor(stream_proc);
         on_exit if (!deferred) {
             wsc.setStreamProcessor();
@@ -4202,6 +4645,11 @@ handler.setCloseTimeout(2s);
         # The I/O controller dispatches onStreamData() to a worker for both H2 and H3
         *code<nothing(object)> register_listener =
             server_info.register_stream_listener;
+        # an exception, or a stream that closed before its listener was registered: the stream processor has removed no
+        # listener then, or removed it too early
+        on_exit if (deregister_listener && (!deferred || stream_proc.isClosed())) {
+            deregister_listener();
+        }
         if (register_listener) {
             logDebug("WebSocketHandler: registering stream listener for cid %y (h2=%y h3=%y)",
                 cid, is_http2, is_http3);
@@ -4223,8 +4671,7 @@ handler.setCloseTimeout(2s);
         # Heartbeat is handled by AsyncSocketIoController timers in the stream
         # processor. PINGs are sent only when no inbound WebSocket frame has
         # arrived within the configured heartbeat interval.
-        stream_proc.setCloseTimeout(get_duration_milliseconds(close_timeout));
-        stream_proc.startHeartbeat(heartbeat, heartbeat_msg, idle_timeout);
+        stream_proc.startHeartbeat(getHeartbeat(), getHeartbeatMessage(), getIdleTimeout());
 
         if (server_end && submit_end && accept_end) {
             # the stream processor ends the stream when it closes, on a thread of the server's handler pool
@@ -4235,6 +4682,9 @@ handler.setCloseTimeout(2s);
                 endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold, server_started);
             };
             deferred = True;
+            on_error if (deregister_listener) {
+                deregister_listener();
+            }
             accept_end();
             stream_proc.setDoneCallback(sub () {
                 # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
@@ -4344,19 +4794,24 @@ handler.setCloseTimeout(2s);
         }
     }
 
-    #! Releases the end's reference to a connection that has ended
+    #! Releases a reference to a connection that can have ended
     /** The connection's destructor runs here when this was its last reference, as it ran when startImpl() returned
         while it waited for the connection; an error that it raises is logged instead of escaping the handler-pool
         task.
 
-        @param wsc the end's reference, which is cleared
+        @param wsc the reference, which is cleared
     */
     private releaseEndedConnection(reference<*WebSocketConnection> wsc) {
         try {
             wsc = NOTHING;
         } catch (hash<ExceptionInfo> ex) {
-            logError("WebSocket connection destructor error: %s", log_get_masked_exception_string(ex));
+            logDestructorError(ex);
         }
+    }
+
+    #! Logs the error of a connection's destructor
+    private:internal logDestructorError(hash<ExceptionInfo> ex) {
+        logError("WebSocket connection destructor error: %s", log_get_masked_exception_string(ex));
     }
 
     #! This handler's cleanup of a connection that has ended
@@ -4491,6 +4946,54 @@ handler.setCloseTimeout(2s);
         max_queue_size = size;
     }
 
+    #! Returns the maximum size in bytes of the messages queued for a client on HTTP/1.1 (0 = unlimited)
+    /** @see @ref setMaxQueueBytes()
+
+        @since %WebSocketHandler 2.13
+    */
+    int getMaxQueueBytes() {
+        return max_queue_bytes;
+    }
+
+    #! Sets the maximum size in bytes of the messages queued for a client on HTTP/1.1 (0 = unlimited)
+    /** A client that does not read fast enough is disconnected when a message is sent and at least this size is queued.
+        That send returns without an error and its message is discarded with those in the queue, so that
+        @ref sendAll() goes on to the other clients; a later send on the connection raises a
+        \c WEBSOCKET-CLOSING-ERROR exception.
+
+        The size is checked before a message is queued, so the queue can exceed the limit by one message.  The data
+        that the server took from the queue for the current write is not included: the messages sent by the application
+        to a client can use the memory of about twice the limit and two messages.
+
+        Only the messages that the application sends check the limit; the answers of a connection in echo mode are not
+        counted.
+
+        On HTTP/2 and HTTP/3 this limit does not apply: each stream has a send buffer with a fixed limit, and a send
+        waits while the buffer is full, for at most the send timeout (see the \c send_timeout and \c max_queue_size
+        options of the constructor).
+
+        @par Example:
+        @code{.py}
+# a client may have up to 16 MiB of unread messages
+WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
+        @endcode
+
+        @param size the maximum size in bytes; \c 0 disables the limit
+
+        @throw WEBSOCKETHANDLER-OPTION-ERROR the value is negative
+
+        @see @ref setMaxQueueSize() for a limit of the number of messages
+
+        @since %WebSocketHandler 2.13
+    */
+    setMaxQueueBytes(softint size) {
+        if (size < 0) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("max_queue_bytes value %y is not a non-negative integer",
+                size);
+        }
+        max_queue_bytes = size;
+    }
+
     #! returns the idle timeout in seconds: a connection idle for this interval is closed (0 = disabled)
     /** @since %WebSocketHandler 2.8
     */
@@ -4521,40 +5024,223 @@ handler.setCloseTimeout(2s);
         A connection that is closing is skipped: no message can be sent after its close frame (RFC 6455 section
         5.5.1).
 
+        The message is first sent to every client that can take it at once.  Then the broadcast waits for the others,
+        that is, for the HTTP/2 and HTTP/3 clients whose stream send buffer is full, for all of them together at most
+        \c send_timeout; a client that still has no room for the message then is disconnected, also if it has taken a
+        part of the data sent before.  With \c max_queue_size set, such a client is disconnected at once, so the
+        broadcast does not wait.  Applications that send very large messages to slow clients should set \c send_timeout
+        accordingly.  Connections can be established and can end while a broadcast waits; a connection established
+        after its start does not get the message.
+
+        Every client gets the messages of the broadcasts in the order in which they were sent.
+
+        No exception is raised for a client that is gone: it is disconnected.  Any other error for one client, such as a
+        message that its AsyncAPI validator refuses, does not keep the message from the other clients: the first such
+        error is raised once the message was sent to all others, and further ones are logged.
+
         Connections without active extensions or an AsyncAPI validator share a single pre-encoded frame
         for efficiency.  Connections that need per-connection transforms (e.g., permessage-deflate) are
         encoded individually via
         @ref WebSocketHandler::WebSocketConnection::send() "WebSocketConnection::send()".
 
         @since WebSocketHandler 2.3 per-connection extension transforms are now properly applied
+        @since WebSocketHandler 2.13 a broadcast waits at most once for \c send_timeout, and an error for one client no
+        longer ends it
     */
     sendAll(data d) {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
+        list<*WebSocketConnection> conns = getConnections();
+        if (!conns) {
+            return;
+        }
 
         # pre-encode once for connections that need no per-connection transforms
         *binary encoded;
+        *hash<ExceptionInfo> error;
+        WebSocketBroadcast broadcast(self, nextBroadcastId(), current_broadcast);
+        current_broadcast = broadcast;
+        on_exit {
+            current_broadcast = broadcast.outer;
+            endBroadcast(broadcast);
+        }
 
-        # push the data on all connection channels; a connection that is closing takes no message
-        foreach WebSocketConnection wsc in (ch.iterator()) {
-            if (wsc.isClosing()) {
-                continue;
-            }
+        # first pass: push the data on all connection channels without waiting; a connection that is closing or
+        # refuses messages takes no message
+        int size = conns.size();
+        for (int i = 0; i < size; ++i) {
+            # the broadcast keeps no connection longer than it needs it, as this can be the last reference to one that
+            # has ended
+            *WebSocketConnection wsc = conns[i];
+            conns[i] = NOTHING;
             try {
-                if (wsc.needsPerConnectionEncoding()) {
-                    wsc.send(d);
-                } else {
-                    wsc.sendEncoded(encoded ?? (encoded = ws_encode_message(d)));
+                if (!wsc.isClosing() && !wsc.refusesMessages()) {
+                    if (wsc.needsPerConnectionEncoding()) {
+                        wsc.send(d);
+                    } else {
+                        wsc.sendEncoded(encoded ?? (encoded = ws_encode_message(d)));
+                    }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the connection started closing during the broadcast
-                if (ex.err != "WEBSOCKET-CLOSING-ERROR") {
-                    rethrow;
-                }
+                noteBroadcastError(ex, \error);
+            }
+            try {
+                wsc = NOTHING;
+            } catch (hash<ExceptionInfo> ex) {
+                logDestructorError(ex);
             }
         }
 
-        #if (ch) logDebug("sending data to connections: %y", ch.keys());
+        # second pass: the clients that could not take the message at once, all with the same end of the wait
+        broadcast.first_pass = False;
+        # in a list of their own: a loop over the "keys" expression holds the hash, so each connection, until its end
+        list<string> keys_waiting = keys broadcast.waiting ?? ();
+        foreach string key in (keys_waiting) {
+            try {
+                sendWaiting(broadcast, key);
+            } catch (hash<ExceptionInfo> ex) {
+                noteBroadcastError(ex, \error);
+            }
+        }
+
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
+    }
+
+    #! Sends the frames of a broadcast that wait for one client, once it is the turn of the broadcast
+    /** @param broadcast the broadcast
+        @param key the hash of the connection; nothing is done if the broadcast does not wait for it any more
+    */
+    private:internal sendWaiting(WebSocketBroadcast broadcast, string key) {
+        # a broadcast of this thread whose hook makes this one cannot go on before this one has ended: its frames for
+        # the client are sent here, before the ones of this broadcast
+        *WebSocketBroadcast outer = broadcast.getOuter();
+        if (outer) {
+            sendWaiting(outer, key);
+        }
+        # taken here, so that a hook that broadcasts does not send them again
+        *hash<auto> client = remove broadcast.waiting{key};
+        if (!client) {
+            return;
+        }
+        *WebSocketConnection wsc = remove client.wsc;
+        on_exit releaseEndedConnection(\wsc);
+        on_exit removeWaitingBroadcast(key, broadcast.id);
+        if (wsc.isClosing() || wsc.refusesMessages()) {
+            return;
+        }
+        if (waitForEarlierBroadcasts(key, broadcast)) {
+            wsc.sendWaitingFrames(client.frames, broadcast.deadline_us);
+        } else {
+            wsc.dropWaiting();
+        }
+    }
+
+    #! Returns the current connections; the lock is not held while they are used
+    private:internal list<*WebSocketConnection> getConnections() {
+        rwl.readLock();
+        on_exit rwl.readUnlock();
+        list<*WebSocketConnection> rv = ();
+        foreach WebSocketConnection wsc in (ch.iterator()) {
+            rv += wsc;
+        }
+        return rv;
+    }
+
+    #! Handles the error of a broadcast for one connection: keeps the first one for the sender
+    /** The error of a thread that is being stopped ends the broadcast
+    */
+    private:internal noteBroadcastError(hash<ExceptionInfo> ex, reference<*hash<ExceptionInfo>> error) {
+        if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        # the connection started closing, or refuses messages, during the broadcast
+        if (ex.err == "WEBSOCKET-CLOSING-ERROR") {
+            return;
+        }
+        if (error) {
+            logError("error sending a broadcast to a WebSocket connection: %s", log_get_masked_exception_string(ex));
+            return;
+        }
+        error = ex;
+    }
+
+    #! Returns the ID of a new broadcast
+    private:internal int nextBroadcastId() {
+        AutoLock al(broadcast_lock);
+        return ++broadcast_count;
+    }
+
+    #! Returns @ref True if a broadcast waits for the client of the connection
+    /** @note Internal API
+    */
+    bool hasWaitingBroadcast(WebSocketConnection wsc) {
+        # not locked if no broadcast waits for any client
+        if (!waiting_broadcasts) {
+            return False;
+        }
+        AutoLock al(broadcast_lock);
+        return waiting_broadcasts{get_object_unique_hash(wsc)} ? True : False;
+    }
+
+    #! Adds a broadcast that waits for the client of the connection
+    /** @note Internal API
+    */
+    addWaitingBroadcast(WebSocketConnection wsc, int id) {
+        AutoLock al(broadcast_lock);
+        string key = get_object_unique_hash(wsc);
+        waiting_broadcasts{key} = (waiting_broadcasts{key} ?? ()) + id;
+    }
+
+    #! Waits until the broadcast is the first one that waits for the client; returns @ref False if its time is over
+    private:internal bool waitForEarlierBroadcasts(string key, WebSocketBroadcast broadcast) {
+        int id = broadcast.id;
+        AutoLock al(broadcast_lock);
+        # a broadcast that is sending to this client in this thread has a hook that makes this broadcast
+        while (waiting_broadcasts{key}[0] != id && !broadcast.isOuter(waiting_broadcasts{key}[0])) {
+            if (!broadcast.deadline_us) {
+                broadcast_cond.wait(broadcast_lock);
+                continue;
+            }
+            int left_ms = (broadcast.deadline_us - clock_get_monotonic_us() + 999) / 1000;
+            if (left_ms <= 0) {
+                return False;
+            }
+            broadcast_cond.wait(broadcast_lock, left_ms);
+        }
+        return True;
+    }
+
+    #! Removes a broadcast that no longer waits for the client of the connection
+    private:internal removeWaitingBroadcast(string key, int id) {
+        AutoLock al(broadcast_lock);
+        *list<int> ids = waiting_broadcasts{key};
+        if (!ids) {
+            return;
+        }
+        ids = select ids, $1 != id;
+        if (ids) {
+            waiting_broadcasts{key} = ids;
+        } else {
+            remove waiting_broadcasts{key};
+        }
+        broadcast_cond.broadcast();
+    }
+
+    #! Removes what a broadcast that ended early left behind
+    private:internal endBroadcast(WebSocketBroadcast broadcast) {
+        map removeWaitingBroadcast($1, broadcast.id), keys broadcast.waiting;
+    }
+
+    #! Returns the connection with the given ID; the lock is not held while it is used
+    private:internal WebSocketConnection getConnection(string id) {
+        rwl.readLock();
+        on_exit rwl.readUnlock();
+        *WebSocketConnection wsc = ch{id};
+        if (!wsc) {
+            throw "WEBSOCKET-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)", id,
+                keys ch);
+        }
+        return wsc;
     }
 
     #! sends a message to the given connection ID
@@ -4565,30 +5251,40 @@ handler.setCloseTimeout(2s);
         Messages are automatically encoded with @ref WebSocketUtil::ws_encode_message() before sending.
     */
     sendOne(softstring id, data d) {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
-
-        if (!exists ch{id}) {
-            throw "WEBSOCKET-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)", id,
-                keys ch);
-        }
-        #logDebug("sending data to connection: %y", id);
-        ch{id}.send(d);
+        *WebSocketConnection wsc = getConnection(id);
+        on_exit releaseEndedConnection(\wsc);
+        wsc.send(d);
     }
 
     #! stops the given connection after delivering the messages already sent on it
     /** @see @ref WebSocketConnection::stop()
     */
     stopOne(softstring id) {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
+        *WebSocketConnection wsc = getConnection(id);
+        on_exit releaseEndedConnection(\wsc);
+        wsc.stop();
+    }
 
-        if (!exists ch{id}) {
-            throw "WEBSOCKET-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)", id,
-                keys ch);
-        }
-        #logDebug("stopping connection: %y", id);
-        ch{id}.stop();
+    #! Closes the given connection with a close code and a reason after delivering the messages already sent on it
+    /** @par Example:
+        @code{.py}
+handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
+        @endcode
+
+        @param id the connection ID
+        @param code the close code; see @ref WebSocketConnection::stop() for the codes accepted
+        @param reason the reason, at most 123 bytes in UTF-8
+
+        @throw WEBSOCKET-CONNECTION-ERROR the connection does not exist
+        @throw WEBSOCKET-CLOSE-ERROR the code may not be sent in a close frame, or the reason is too long or is not
+        valid in its encoding; the connection is not closed then
+
+        @since WebSocketHandler 2.13
+    */
+    stopOne(softstring id, int code, *string reason) {
+        *WebSocketConnection wsc = getConnection(id);
+        on_exit releaseEndedConnection(\wsc);
+        wsc.stop(code, reason);
     }
 
     #! Called when a specific listener is stopped; signals all connections to wake up blocked threads
@@ -4624,20 +5320,21 @@ handler.setCloseTimeout(2s);
         @since WebSocketHandler 2.8
     */
     *date startClosingConnections(*softstring lid) {
-        if (close_timeout <= 0s) {
+        date timeout = getCloseTimeout();
+        if (timeout <= 0s) {
             return;
         }
         list<WebSocketConnection> conns = getConnectionsOf(lid);
         if (!conns) {
             return;
         }
-        date deadline = now_us() + close_timeout;
+        date deadline = now_us() + timeout;
         # the wait is measured on the monotonic clock: a step of the system clock does not change it (see
         # waitForConnectionsClosed())
         {
             AutoLock al(close_deadline_lock);
             close_deadline = deadline;
-            close_deadline_us = clock_get_monotonic_us() + close_timeout.durationMicroseconds();
+            close_deadline_us = clock_get_monotonic_us() + timeout.durationMicroseconds();
         }
         foreach WebSocketConnection wsc in (conns) {
             try {

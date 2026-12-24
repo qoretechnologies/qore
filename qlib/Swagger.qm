@@ -1723,10 +1723,13 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         so a type read outside of a build is never one of a build in progress (qore#8966)
     */
     private *AbstractDataProviderType getBuiltCachedType(string id, bool required) {
-        *Mutex build_lock = lockTypeCaches();
-        on_exit if (build_lock) {
-            build_lock.unlock();
+        if (isTypeBuildActive()) {
+            return typemap{id}{required ? "Y" : "N"};
         }
+        # as readTypeCaches(), without a closure, as this is called for every type
+        Mutex build_lock = getTypeBuildLock();
+        build_lock.lock();
+        on_exit build_lock.unlock();
         return typemap{id}{required ? "Y" : "N"};
     }
 
@@ -1883,14 +1886,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (shared && SandboxManager::isSharedObject(type)) {
             # the response copy of a type of the document that was made before, read with the type build lock held
             # outside of a type build of the calling thread, as the document's caches are (qore#8966)
-            *AbstractDataProviderType rv;
-            {
-                *Mutex build_lock = lockTypeCaches();
-                on_exit if (build_lock) {
-                    build_lock.unlock();
-                }
-                rv = response_types{get_object_unique_hash(type)};
-            }
+            *AbstractDataProviderType rv = readTypeCaches(*AbstractDataProviderType sub () {
+                return response_types{get_object_unique_hash(type)};
+            });
             if (rv) {
                 return rv;
             }
@@ -1909,14 +1907,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
                 return rv;
             }
-            hash<string, AbstractDataProviderType> copies;
-            {
-                *Mutex build_lock = lockTypeCaches();
-                on_exit if (build_lock) {
-                    build_lock.unlock();
-                }
-                copies = response_types;
-            }
+            hash<string, AbstractDataProviderType> copies
+                = readTypeCaches(hash<string, AbstractDataProviderType> sub () {
+                    return response_types;
+                });
             code make = AbstractDataProviderType sub () {
                 return SwaggerHashDataType::forResponse(type, \copies);
             };

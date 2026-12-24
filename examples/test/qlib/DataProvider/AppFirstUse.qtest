@@ -1,0 +1,474 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires DataProvider
+
+%exec-class AppFirstUseTest
+
+#! the owner of an action registration
+class FirstUseOwner inherits PublishedSchemaObject {
+}
+
+#! An app that a module starts on demand: once, for the catalog, for its connection scheme or directly
+/** One thread at a time starts the app, the others wait until it has ended.  The start registers the connection
+    scheme, then the app, then its action; it stops at a latch before it registers anything, so that the test
+    decides which threads have come to their waits by then
+*/
+class DemandApp {
+    public {
+        #! the name of the app
+        string name;
+
+        #! the name of its connection scheme
+        string scheme;
+
+        #! released when a thread has begun to start the app
+        Counter begun(1);
+
+        #! the start goes on when it is released
+        Counter go(1);
+
+        #! the TIDs of the threads that came to wait for the thread that starts the app
+        Queue waiting();
+
+        #! the starts that ran
+        int starts = 0;
+    }
+
+    private {
+        Mutex m();
+        Condition cond();
+        *int owner;
+
+        #! how many times a thread has begun to start the app
+        int claims = 0;
+        bool started = False;
+
+        #! the threads that wait give up: after a deadlock that failed the test
+        bool abandoned = False;
+
+        #! how the action is registered: "one", "list" or "owner"
+        string how;
+
+        #! where the start raises an exception: "begin", "action" or "end"
+        *string fail_at;
+
+        #! how many starts raise it
+        int failures;
+    }
+
+    constructor(string how = "one", *string fail_at, int failures = 0) {
+        self.how = how;
+        self.fail_at = fail_at;
+        self.failures = failures;
+        name = "FirstUse" + get_random_string();
+        scheme = "firstuse" + get_random_string(8).lwr();
+        ConnectionSchemeCache::registerPendingScheme(scheme, \start());
+        DataProviderActionCatalog::registerPendingApp(name, \start());
+    }
+
+    #! Starts the app if it is not started
+    start() {
+        {
+            AutoLock al(m);
+            if (owner == gettid()) {
+                return;
+            }
+            bool noted = False;
+            while (owner) {
+                if (!noted) {
+                    noted = True;
+                    waiting.push(gettid());
+                }
+                # checked before the wait: abandon() wakes only the threads that wait already
+                if (abandoned) {
+                    throw "ABANDONED", "the wait for the start of the app was given up";
+                }
+                cond.wait(m);
+            }
+            if (started) {
+                return;
+            }
+            owner = gettid();
+            if (!claims++) {
+                begun.dec();
+            }
+        }
+        # also when the thread is cancelled: the threads that wait must go on
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(m);
+            remove owner;
+            cond.broadcast();
+        });
+        go.waitForZero();
+        ++starts;
+        checkFailure("begin");
+        ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+            "cls": Class::forName("HttpConnection"),
+            "schemes": {scheme: True},
+            "options": {},
+        });
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": "An app started on demand",
+            "desc": "An app started on demand",
+            "scheme": scheme,
+            "groups": (AppGroup::WebAutomation,),
+            "logo": "<svg/>",
+            "logo_file_name": "app.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        registerAction();
+        checkFailure("end");
+        started = True;
+    }
+
+    #! Lets the threads that wait for the start end with an exception
+    abandon() {
+        AutoLock al(m);
+        abandoned = True;
+        cond.broadcast();
+    }
+
+    #! Ends the threads that are still in the start or wait for it, after a failure, and removes the app
+    cleanup() {
+        abandon();
+        if (go.getCount()) {
+            go.dec();
+        }
+        DataProviderActionCatalog::deregisterDynamicApp(name);
+        ConnectionSchemeCache::deregisterScheme(scheme);
+    }
+
+    private checkFailure(string at) {
+        if (fail_at == at && failures > 0) {
+            --failures;
+            throw "START-ERROR", "the start of the app fails";
+        }
+    }
+
+    private registerAction() {
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
+            "app": name,
+            "path": "/act",
+            "action": "act",
+            "display_name": "Act",
+            "short_desc": "An action",
+            "desc": "An action",
+            "action_code": DPAT_API,
+        };
+        if (fail_at == "action" && failures > 0) {
+            --failures;
+            # refused by the registration itself
+            action.action = "not a name";
+        }
+        switch (how) {
+            case "one":
+                DataProviderActionCatalog::registerAction(action);
+                break;
+            case "list":
+                DataProviderActionCatalog::registerActions((action,));
+                break;
+            case "owner":
+                DataProvider::runRegistrationScope(auto sub () {
+                    DataProvider::noteRegistrationOwner(name, action.action, new FirstUseOwner());
+                    DataProviderActionCatalog::registerAction(action);
+                    return NOTHING;
+                });
+                break;
+        }
+    }
+}
+
+#! Regression test for the first use of an app by several threads at once
+/** An app that a module starts on demand can be used first through the catalog, through its connection scheme, or
+    directly through its module.  The thread that starts it must not wait for the app in the catalog when it registers
+    the app's actions, as another thread that initializes the app there can wait for the start.
+
+    The orders are fixed with latches, with no sleeps: the first thread is in the start when the second one begins,
+    and the start goes on when the second one waits for it, if it comes there.  A deadlock fails the test after
+    @ref Deadline instead of hanging it.
+*/
+class AppFirstUseTest inherits QUnit::Test {
+    public {
+        #! the most to wait for a thread
+        const Deadline = 20s;
+
+        #! the ways to use an app first: a catalog reader, a sandboxed one, a lookup of the scheme, a direct start
+        const Uses = ("catalog", "sandbox", "scheme", "direct");
+
+        #! code of a sandboxed reader of the catalog
+        const ReaderCode = "%modern
+%requires DataProvider
+string sub read_app(string app) {
+    return DataProviderActionCatalog::getAppEx(app).name;
+}
+";
+    }
+
+    constructor() : Test("first use of an app by several threads", "1.0", \ARGV) {
+        addTestCase("two threads, every order", \orderTest());
+        addTestCase("actions registered as a list and with an owner", \registrationTest());
+        addTestCase("a start that fails once", \failedStartTest());
+        addTestCase("a start that always fails", \alwaysFailingStartTest());
+        addTestCase("four threads", \fourThreadsTest());
+        addTestCase("a thread cancelled while it waits for the start", \cancelledWaiterTest());
+        addTestCase("a thread cancelled in the start", \cancelledStartTest());
+        addTestCase("the time limit of a sandboxed reader that waits", \timeLimitTest());
+        addTestCase("other apps and schemes can be used while an app starts", \otherAppsTest());
+        set_return_value(main());
+    }
+
+    #! Uses an app
+    static string use(DemandApp app, string how, *SandboxManager sm) {
+        switch (how) {
+            case "catalog":
+                return DataProviderActionCatalog::getAppEx(app.name).name;
+            case "sandbox": {
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+                p.parse(ReaderCode, "reader");
+                p.setSandboxManager(sm ?? new SandboxManager());
+                return p.callFunction("read_app", app.name);
+            }
+            case "scheme":
+                ConnectionSchemeCache::getSchemeEx(app.scheme);
+                return app.name;
+            case "direct":
+                app.start();
+                return app.name;
+        }
+        throw "USE-ERROR", how;
+    }
+
+    #! Uses an app in a new thread
+    /** @return the queue that gets the result: the name of the app or the exception code
+    */
+    static Queue useInThread(DemandApp app, string how, *SandboxManager sm, *Queue tids) {
+        Queue rv();
+        background sub () {
+            if (tids) {
+                tids.push(gettid());
+            }
+            try {
+                rv.push(AppFirstUseTest::use(app, how, sm));
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex.err);
+            }
+        }();
+        return rv;
+    }
+
+    #! Returns @ref True if a second thread comes to wait for the start, and not only in the registries
+    /** Two readers of the catalog wait for each other there, as two lookups of the scheme in the scheme registry
+    */
+    static bool joinsStart(string first, string second) {
+        hash<string, string> place = {"catalog": "catalog", "sandbox": "catalog", "scheme": "scheme"};
+        return !place{first} || place{first} != place{second};
+    }
+
+    #! Returns the result of a thread; a deadlock fails the test, and the threads are released
+    private *string result(DemandApp app, Queue q, string desc) {
+        try {
+            return q.get(Deadline);
+        } catch (hash<ExceptionInfo> ex) {
+            app.abandon();
+            fail(sprintf("%s: %s", desc, ex.err));
+        }
+    }
+
+    #! Two threads use an app first; returns their results
+    private list<*string> runOrder(DemandApp app, string first, string second) {
+        string desc = first + " then " + second;
+        Queue r1 = AppFirstUseTest::useInThread(app, first);
+        assertEq(0, app.begun.waitForZero(Deadline), desc + ": the first thread starts the app");
+        Queue tids();
+        Queue r2 = AppFirstUseTest::useInThread(app, second, NOTHING, tids);
+        int tid = tids.get(Deadline);
+        if (AppFirstUseTest::joinsStart(first, second)) {
+            # a catalog worker waits in place of a sandboxed reader
+            int waiter = app.waiting.get(Deadline);
+            if (second != "sandbox") {
+                assertEq(tid, waiter, desc + ": the second thread waits for the start");
+            }
+        }
+        app.go.dec();
+        return (result(app, r1, desc + ", first"), result(app, r2, desc + ", second"));
+    }
+
+    #! Checks that an app is registered with its action and scheme
+    private checkApp(DemandApp app, string desc) {
+        assertEq(app.name, DataProviderActionCatalog::getAppEx(app.name).name, desc + ": the app");
+        assertEq(("act",), (map $1.action, DataProviderActionCatalog::getActions(app.name)), desc + ": the action");
+        assertEq({app.scheme: True}, ConnectionSchemeCache::getSchemeEx(app.scheme).schemes, desc + ": the scheme");
+    }
+
+    orderTest() {
+        foreach string first in (Uses) {
+            foreach string second in (Uses) {
+                DemandApp app();
+                on_exit app.cleanup();
+                string desc = first + " then " + second;
+                assertEq((app.name, app.name), runOrder(app, first, second), desc);
+                assertEq(1, app.starts, desc + ": started once");
+                checkApp(app, desc);
+            }
+        }
+    }
+
+    registrationTest() {
+        foreach string how in ("list", "owner") {
+            foreach string first in ("scheme", "direct", "catalog") {
+                string second = first == "catalog" ? "scheme" : "catalog";
+                DemandApp app(how);
+                on_exit app.cleanup();
+                string desc = sprintf("%s: %s then %s", how, first, second);
+                assertEq((app.name, app.name), runOrder(app, first, second), desc);
+                checkApp(app, desc);
+            }
+        }
+    }
+
+    failedStartTest() {
+        foreach string at in ("begin", "action", "end") {
+            foreach string first in (Uses) {
+                foreach string second in (Uses) {
+                    if (!AppFirstUseTest::joinsStart(first, second)) {
+                        continue;
+                    }
+                    DemandApp app("one", at, 1);
+                    on_exit app.cleanup();
+                    string desc = sprintf("fails at %s: %s then %s", at, first, second);
+                    list<*string> res = runOrder(app, first, second);
+                    # the first thread gets the error, or a reader what is registered; the second one starts the app
+                    assertEq(app.name, res[1], desc + ": the second thread starts the app");
+                    if (first == "direct") {
+                        assertEq(at == "action" ? "APP-ERROR" : "START-ERROR", res[0], desc + ": the error");
+                    }
+                    assertEq(2, app.starts, desc + ": started again");
+                    checkApp(app, desc);
+                }
+            }
+        }
+    }
+
+    alwaysFailingStartTest() {
+        foreach string first in (Uses) {
+            foreach string second in (Uses) {
+                if (!AppFirstUseTest::joinsStart(first, second)) {
+                    continue;
+                }
+                DemandApp app("one", "begin", 100);
+                on_exit app.cleanup();
+                string desc = "always fails: " + first + " then " + second;
+                hash<string, string> errors = {
+                    "catalog": "APP-ERROR", "sandbox": "APP-ERROR", "scheme": "START-ERROR", "direct": "START-ERROR",
+                };
+                assertEq((errors{first}, errors{second}), runOrder(app, first, second), desc);
+            }
+        }
+    }
+
+    fourThreadsTest() {
+        foreach string first in (Uses) {
+            DemandApp app();
+            on_exit app.cleanup();
+            Queue r1 = AppFirstUseTest::useInThread(app, first);
+            assertEq(0, app.begun.waitForZero(Deadline), first + ": the first thread starts the app");
+            hash<string, Queue> others = map {$1: AppFirstUseTest::useInThread(app, $1)}, Uses, $1 != first;
+            # of the readers of the catalog, one waits for the start, and the other one for that one; if one of them
+            # starts the app, the lookup of the scheme and the direct start wait for it
+            app.waiting.get(Deadline);
+            app.waiting.get(Deadline);
+            app.go.dec();
+            assertEq(app.name, result(app, r1, first + " of four"), first + " of four");
+            foreach hash<auto> i in (others.pairIterator()) {
+                string desc = i.key + " after " + first;
+                assertEq(app.name, result(app, i.value, desc), desc);
+            }
+            assertEq(1, app.starts, first + ": started once");
+            checkApp(app, first + " of four");
+        }
+    }
+
+    cancelledWaiterTest() {
+        foreach string second in ("catalog", "scheme", "direct") {
+            string first = second == "direct" ? "scheme" : "direct";
+            DemandApp app();
+            on_exit app.cleanup();
+            Queue r1 = AppFirstUseTest::useInThread(app, first);
+            assertEq(0, app.begun.waitForZero(Deadline), second + ": the first thread starts the app");
+            Queue r2 = AppFirstUseTest::useInThread(app, second);
+            assertTrue(cancel_thread(app.waiting.get(Deadline), "test"), second + ": cancelled");
+            # it ends while the app is still being started
+            *string res = result(app, r2, second + " cancelled");
+            assertEq("THREAD-CANCELLED", res, second + ": the cancelled thread ends");
+            app.go.dec();
+            assertEq(app.name, result(app, r1, first), first + ": goes on");
+            checkApp(app, second + " cancelled");
+        }
+    }
+
+    cancelledStartTest() {
+        foreach string first in ("catalog", "scheme", "direct") {
+            string second = first == "catalog" ? "scheme" : "catalog";
+            DemandApp app();
+            on_exit app.cleanup();
+            Queue tids();
+            Queue r1 = AppFirstUseTest::useInThread(app, first, NOTHING, tids);
+            assertEq(0, app.begun.waitForZero(Deadline), first + ": the first thread starts the app");
+            Queue r2 = AppFirstUseTest::useInThread(app, second);
+            app.waiting.get(Deadline);
+            assertTrue(cancel_thread(tids.get(Deadline), "test"), first + ": cancelled");
+            assertEq("THREAD-CANCELLED", result(app, r1, first + " cancelled"), first + ": the cancelled thread ends");
+            # the second thread starts the app now
+            app.go.dec();
+            assertEq(app.name, result(app, r2, second), second + ": starts the app");
+            checkApp(app, first + " cancelled");
+        }
+    }
+
+    timeLimitTest() {
+        DemandApp app();
+        on_exit app.cleanup();
+        Queue r1 = AppFirstUseTest::useInThread(app, "scheme");
+        assertEq(0, app.begun.waitForZero(Deadline), "the first thread starts the app");
+        SandboxManager sm();
+        sm.setWallTimeLimit(500);
+        Queue r2 = AppFirstUseTest::useInThread(app, "sandbox", sm);
+        # the reader ends at its limit, while the app is still being started
+        assertEq("SANDBOX-TIMEOUT", result(app, r2, "limited reader"), "the reader's time limit");
+        # it had come to wait for the start
+        app.waiting.get(Deadline);
+        app.go.dec();
+        assertEq(app.name, result(app, r1, "scheme"), "the first thread goes on");
+        checkApp(app, "after the time limit");
+    }
+
+    otherAppsTest() {
+        foreach string first in ("scheme", "direct", "catalog") {
+            DemandApp app();
+            on_exit app.cleanup();
+            Queue r1 = AppFirstUseTest::useInThread(app, first);
+            assertEq(0, app.begun.waitForZero(Deadline), first + ": the first thread starts the app");
+            foreach string how in (Uses) {
+                DemandApp other();
+                on_exit other.cleanup();
+                other.go.dec();
+                assertEq(other.name, result(other, AppFirstUseTest::useInThread(other, how), how),
+                    how + " of another app while an app is started by " + first);
+            }
+            app.go.dec();
+            assertEq(app.name, result(app, r1, first), first + ": goes on");
+        }
+    }
+}

@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in child processes that set their own execution mode, or are compiled
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class BackgroundThreadControlTest
+
+#! the expression of the background operator and code of a Program that may not control threads (qore#7087, qore#9827)
+/** A call that the expression makes itself, of code of a Program with @ref Qore::PO_NO_THREAD_CONTROL
+    "PO_NO_THREAD_CONTROL", is refused in the new thread, in each form of a call and in each execution mode; a call that
+    a function called by the expression makes is not checked, nor is a call made before the thread is started.
+*/
+class BackgroundThreadControlTest inherits QUnit::Test {
+    private {
+        string qore_bin = realpath(TestInterpreter::qore_interpreter());
+        string script = get_script_dir() + "/background-thread-control.q";
+        string env;
+
+        #! the number of times that the program starts each form
+        const Starts = 4;
+
+        #! the forms whose call is refused
+        const Refused = ("function", "no_argument", "temporary", "operand", "integer", "nested", "default", "rest",
+            "synchronized", "overloaded", "soft", "reference", "call_function", "conditional", "map", "constructor",
+            "method", "static", "optional", "closure_constant", "closure_argument", "closure_captured", "closure_body",
+            "closure_map");
+
+        #! the forms whose call is made, and the value that the thread passes on
+        const Made = {
+            "own_function": "a",
+            "through": "fa",
+            "none": "fa",
+            "own_closure": "8",
+            "closure_through": "8",
+            "through_again": "fa",
+            "closure_often": "330",
+        };
+
+        const Refusal = "PERMISSION-DENIED: background operator: the code that the expression calls was created by code "
+            "that may not control threads";
+    }
+
+    constructor() : Test("background thread control", "1.0", \ARGV) {
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", lib_dir, lib_dir, lib_dir);
+
+        map addTestCase("execution mode " + $1, \modeTest(), $1), ExecModeHarness::ExecModes;
+        addTestCase("the IR tier", \irTierTest());
+        addTestCase("qcc -O0 executable", \aotTest(), "-O0");
+        addTestCase("qcc -O3 executable", \aotTest(), "-O3");
+        set_return_value(main());
+    }
+
+    #! checks what each thread did, and that each refused call ended its thread with the refusal
+    private check(hash<ExecModeHarness::ModeRunResult> r, string label) {
+        assertEq(0, r.rc, label + ": exit status: " + r.stderr);
+        list<string> expected = map $1 + ":" + strmul(" refused", Starts), Refused;
+        expected += map $1.key + ":" + strmul(" " + $1.value, Starts), Made.pairIterator();
+        assertEq(expected, (select r.stdout.split("\n"), $1 != ""), label);
+        list<string> lines = r.stderr.split("\n");
+        assertEq(Refused.size() * Starts, (select lines, $1.find(Refusal) == 0).size(), label + ": refusals");
+        assertEq(Refused.size() * Starts, (select lines, $1 =~ /^unhandled QORE/).size(), label + ": exceptions");
+    }
+
+    modeTest(string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env %s %s --exec-mode=%s %s", env,
+            qore_bin, mode, script));
+        ExecModeHarness::check_native(r);
+        check(r, mode);
+    }
+
+    irTierTest() {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env %s %s --exec-mode=tiered %s",
+            env, qore_bin, script), NOTHING, ExecModeHarness::IRTierEnv);
+        check(r, ExecModeHarness::IRTierName);
+    }
+
+    aotTest(string level) {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-background-thread-control-");
+        string exe = tmp.path + "/probe";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env %s %s %s -o %s %s", env, qcc,
+            level, exe, script));
+        assertEq(0, r.rc, r.out);
+        check(ExecModeHarness::run_command(sprintf("env %s %s", env, exe)), "qcc " + level);
+    }
+}

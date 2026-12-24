@@ -35,6 +35,8 @@
 
 #include <qore/AbstractQoreNode.h>
 
+#include <typeinfo>
+
 class RuntimeConfig;
 class ResolvedCallReferenceNode;
 
@@ -273,5 +275,39 @@ protected:
     ExceptionSink* xsink;
     ResolvedCallReferenceNode* ref;
 };
+
+//! feature macro for qore_call_reference_set_values_visitor() (since %Qore 3.0)
+#define QORE_HAVE_CALL_REFERENCE_VALUE_CHECK 1
+
+//! Returns the Qore values that a call reference of a module's class holds or can reach, for the checks of a
+//! process-wide registration or publication
+/** The function must neither run Qore code nor throw a C++ exception, and follows the rules of
+    @ref q_private_data_values_t: the values are read under the lock that protects them.
+
+    @param ref the call reference; its exact class is the one that the function was registered for
+
+    @return a new list with a reference to each value, empty if there is none, or nullptr if the values cannot be read
+    safely now or if the call reference must not be registered; the value is then refused.  A function that found a
+    lock held calls qore_private_data_values_busy() before it returns nullptr
+
+    @since %Qore 3.0
+*/
+typedef QoreListNode* (*q_call_reference_values_t)(const ResolvedCallReferenceNode* ref);
+
+//! Registers the function that names the values that the call references of a module's class hold
+/** The checks of a process-wide registration or publication cannot see what a class that a module derives from
+    @ref ResolvedCallReferenceNode holds.  With this function they check the values that the class names, as they check
+    the values of private data (qore_class_set_private_data_visitor()), when no sandbox governs the calling code.
+    Code that a sandbox governs cannot register a call reference of a module's class, with or without a function.
+
+    The function applies to the exact class \a type, not to the classes derived from it; a later registration for the
+    same class replaces the earlier one.  It is called in the module's initialization.
+
+    @param type the \c type_info object of the class, ex: \c typeid(MyCallReference)
+    @param visitor returns the values; must not be nullptr
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_call_reference_set_values_visitor(const std::type_info& type, q_call_reference_values_t visitor);
 
 #endif

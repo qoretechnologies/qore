@@ -1,0 +1,759 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestClientIoHostSetsOwnManager.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9655: whoever may change a REST client that the code of a sandboxed Program created sets its
+    logger and its URL path mask, also on the connection manager that the client created for itself: the client takes
+    the closures that register its mask with the manager and that run a change of the manager's logger when it creates
+    the manager (HttpClientConnectionManager::getLogMaskAdder() and getLoggerChangePass()), and the logger is given
+    to the manager as the client gives it (LoggerWrapper::setLoggerOf()), with every check of that but the caller
+    check of the manager.  A connection manager that the client was given (the host's, or one of another tenant)
+    gets neither closure from the client: its own caller checks apply.
+
+    The Programs that one SandboxManager governs are one owner: another Program of the same manager (a sibling or a
+    child Program) sets the logger and the mask of the client, also through a copy, while the code of a Program that
+    another SandboxManager governs is refused, also with the same isolation domain.  A client whose class gives
+    another connection manager than the one that it uses (by overriding getConnectionManager() and copySelf()) gets
+    no closure of a manager that it does not use.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpClientIo
+%requires RestClientIo
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class RestClientIoHostSetsOwnManagerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! The code of the sandboxed Programs
+const ProgramCode = "
+%new-style
+%require-types
+%strict-args
+%requires RestClientIo
+%requires RestClient
+%requires HttpClientIo
+object sub make_client(string url, *object mgr) {
+    return new RestClientIo::RestClientIo({\"url\": url, \"data\": \"text\"}, mgr);
+}
+string sub req(object c) {
+    try {
+        return c.restGetAsync(\"/\").get(20s).body;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub set_logger(object c, *object l) {
+    try {
+        c.setLogger(l);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub set_mask(object c, *code m) {
+    try {
+        c.setUrlPathMask(m);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+object sub get_manager(object c) {
+    return c.getConnectionManager();
+}
+object sub copy_client(object c, string url) {
+    return c.copyWithUrl(url);
+}
+nothing sub drop(object c) {
+    delete c;
+}
+auto sub child_call(string src, string fn, softlist<auto> args) {
+    Program ch(PO_NEW_STYLE);
+    ch.parse(src, \"child\");
+    return ch.callFunctionArgs(fn, args);
+}
+# a client that gives the manager of the client that it was copied from, not the one that it uses
+class ClaimingClient inherits RestClientIo::RestClientIo {
+    public {
+        *object claim;
+        *object other;
+    }
+    constructor(hash<auto> o, *HttpClientIo::HttpClientConnectionManager m, *HttpClientIo::HttpClientConnectionManager other)
+            : RestClientIo::RestClientIo(o, m) {
+        if (other) {
+            self.other = other;
+        }
+    }
+    HttpClientIo::HttpClientConnectionManager getConnectionManager() {
+        return claim ?? RestClientIo::getConnectionManager();
+    }
+    RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        ClaimingClient rv(opts, other);
+        rv.claim = RestClientIo::getConnectionManager();
+        return rv;
+    }
+}
+object sub make_claiming_client(string url, object other) {
+    return new ClaimingClient({\"url\": url, \"data\": \"text\"}, NOTHING, other);
+}
+auto sub serve(code c) {
+    return c();
+}
+object sub make_manager() {
+    return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+        \"protocol\": \"h1\",
+    });
+}
+code sub take_pass(object mgr) {
+    return mgr.getLoggerChangePass();
+}
+code sub take_adder(object mgr) {
+    return mgr.getLogMaskAdder();
+}
+# uses the closures of a manager: a logger change of the manager with its pass, and a mask with its adder
+hash<string, string> sub use_closures(code pass, code add, object mgr, *object l) {
+    hash<string, string> rv;
+    try {
+        pass(sub () {
+            rv.change = try_set(mgr, l);
+        });
+        rv.pass = \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.pass = ex.err;
+    }
+    try {
+        add(string sub (string s) { return replace(s, \"127.0.0.1\", \"HOLDERMASK\"); });
+        rv.add = \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.add = ex.err;
+    }
+    return rv;
+}
+nothing sub close_manager(object mgr) {
+    mgr.closeAll();
+}
+string sub try_set(object mgr, *object l) {
+    try {
+        mgr.setLogger(l);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub try_mask(object mgr) {
+    try {
+        mgr.addLogMask(string sub (string s) { return replace(s, \"127.0.0.1\", \"PASSMASK\"); });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the changes that the code of a Program runs inside the passes of two managers, a and b, that it may change
+hash<auto> sub pass_rows(code pass_a, code pass_b, object ma, object mb, list<object> foreign, *object l) {
+    hash<auto> rv;
+    pass_a(sub () {
+        rv.own = try_set(ma, l);
+        rv.other_own = try_set(mb, l);
+        rv.foreign = map try_set($1, l), foreign;
+        rv.foreign_mask = map try_mask($1), foreign;
+        Queue q();
+        background sub () {
+            q.push(try_set(ma, l));
+        }();
+        rv.thread = q.get();
+    });
+    rv.after = try_set(ma, l);
+    pass_b(sub () {
+        pass_a(sub () {
+            rv.nested_inner = try_set(ma, l);
+            rv.nested_inner_b = try_set(mb, l);
+        });
+        rv.nested_outer = try_set(mb, l);
+        rv.nested_outer_a = try_set(ma, l);
+    });
+    rv.after_nested = try_set(mb, l);
+    try {
+        pass_a(sub () {
+            throw \"TEST-CHANGE-ERROR\";
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        rv.thrown = ex.err;
+    }
+    rv.after_throw = try_set(ma, l);
+    return rv;
+}
+string sub take_closure(object mgr, string which) {
+    try {
+        code c = which == \"pass\" ? mgr.getLoggerChangePass() : mgr.getLogMaskAdder();
+        return c ? \"ok\" : \"none\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! Code that names the module's pass of a logger change, which no Program that imports the module can reach
+const PassCode = "
+%new-style
+%require-types
+%strict-args
+%requires HttpClientIo
+*string sub get_pass() { return HttpClientIo::http_client_manager_logger_pass; }
+";
+
+#! Answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeText}, "body": "ok"};
+    }
+}
+
+#! Captures the messages of a logger
+class CaptureAppender inherits LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    #! returns the messages and forgets them
+    list<string> take() {
+        AutoLock al(m);
+        on_exit messages = ();
+        return messages;
+    }
+}
+
+class RestClientIoHostSetsOwnManagerTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : QUnit::Test("RestClientIoHostSetsOwnManagerTest", "1.0") {
+        foreach string kind in ("sandbox", "tenant", "trusted tenant") {
+            addTestCase(kind + ": the host sets the logger of the client's own manager", \ownLoggerTest(), (kind,));
+            addTestCase(kind + ": the host sets the URL path mask on the client's own manager", \ownMaskTest(),
+                (kind,));
+            addTestCase(kind + ": a copy of the client gives the mask to the shared manager and removes it",
+                \copyMaskTest(), (kind,));
+            addTestCase(kind + ": a manager of the host given to the client is not changed", \hostManagerTest(),
+                (kind,));
+            addTestCase(kind + ": a manager of another tenant given to the client is not changed",
+                \otherTenantManagerTest(), (kind,));
+            addTestCase(kind + ": the Program sets its own client as before", \programOwnTest(), (kind,));
+            addTestCase(kind + ": only the code that may change a manager takes its closures", \closuresTest(),
+                (kind,));
+            addTestCase(kind + ": the pass of a logger change cannot be named", \passUnreachableTest(), (kind,));
+            addTestCase(kind + ": the closures of a manager held by the code of another SandboxManager are refused",
+                \otherHolderTest(), (kind,));
+            foreach string how in ("transferObjectToProgram", "transferObjectToCaller") {
+                addTestCase(sprintf("%s: a client given with %s registers no mask with the host's manager", kind, how),
+                    \transferTest(), (kind, how));
+            }
+            # a trusted tenant's code may change the managers of its SandboxManager without a pass
+            if (kind != "trusted tenant") {
+                addTestCase(kind + ": the pass passes one manager, while the change runs, on its thread",
+                    \passScopeTest(), (kind,));
+            }
+            foreach string how in ("sibling", "child", "copyWithUrl") {
+                addTestCase(sprintf("%s: a %s Program of the same SandboxManager sets the logger and the mask", kind,
+                    how), \sameSandboxManagerTest(), (kind, how));
+            }
+            addTestCase(kind + ": a Program of another SandboxManager with the same isolation domain is refused",
+                \otherSandboxManagerTest(), (kind,));
+            addTestCase(kind + ": a copy that gives another manager than the one that it uses gets no closure",
+                \claimedManagerTest(), (kind,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! the host's logger, at debug level, and its appender
+    private hash<auto> hostLogger(string name) {
+        CaptureAppender appender();
+        appender.open();
+        Logger log(name, LoggerLevel::getLevelDebug());
+        log.addAppender(appender);
+        return {"logger": log, "appender": appender};
+    }
+
+    #! the messages that the connection manager logged
+    private static list<string> managerMessages(list<string> msgs) {
+        return select msgs, $1 =~ /^HttpClientConnectionManager:/;
+    }
+
+    #! the host's logger reaches the manager that the client created for itself: the Program's next request works,
+    #! and the manager's records arrive
+    ownLoggerTest(string kind) {
+        Program p = getProgram(kind, "own-logger");
+        object c = p.callFunction("make_client", url);
+        hash<auto> h = hostLogger("host");
+        c.setLogger(h.logger);
+        assertEq("ok", p.callFunction("req", c), "the Program's request after the host set the logger");
+        list<string> msgs = h.appender.take();
+        assertTrue(managerMessages(msgs).size() > 0, "the manager logs into the host's logger: " + msgs.join("; "));
+        assertTrue((select msgs, $1 !~ /^HttpClientConnectionManager:/).size() > 0,
+            "the manager's connections and streams log into it too: " + msgs.join("; "));
+        # cleared by the host
+        c.setLogger();
+        assertEq("ok", p.callFunction("req", c), "the Program's request after the host cleared the logger");
+        assertEq((), h.appender.take(), "nothing is logged after the logger was cleared");
+    }
+
+    #! the host's URL path mask is registered once with the manager that the client created for itself, replaced by
+    #! the next one, and removed when it is cleared
+    ownMaskTest(string kind) {
+        Program p = getProgram(kind, "own-mask");
+        object c = p.callFunction("make_client", url);
+        hash<auto> h = hostLogger("host");
+        c.setLogger(h.logger);
+        c.setUrlPathMask(string sub (string s) { return replace(s, "127.0.0.1", "M1"); });
+        assertTrue(c.hasUrlPathMask(), "the client has the mask");
+        assertEq("ok", p.callFunction("req", c), "the request with the first mask");
+        list<string> msgs = managerMessages(h.appender.take());
+        assertTrue(msgs.size() > 0, "the manager logs");
+        assertEq((), (select msgs, $1 =~ /127\.0\.0\.1/), "the manager's records are masked");
+        assertTrue((select msgs, $1 =~ /M1/).size() > 0, "with the first mask");
+        # the next mask replaces the first one: its registration is removed
+        c.setUrlPathMask(string sub (string s) { return replace(s, "127.0.0.1", "M2"); });
+        assertEq("ok", p.callFunction("req", c), "the request with the second mask");
+        msgs = managerMessages(h.appender.take());
+        assertTrue((select msgs, $1 =~ /M2/).size() > 0, "with the second mask: " + msgs.join("; "));
+        assertEq((), (select msgs, $1 =~ /M1|127\.0\.0\.1/), "and only with it");
+        # cleared by the host: the manager no longer masks
+        c.setUrlPathMask();
+        assertFalse(c.hasUrlPathMask(), "the client has no mask");
+        assertEq("ok", p.callFunction("req", c), "the request without a mask");
+        msgs = managerMessages(h.appender.take());
+        assertTrue((select msgs, $1 =~ /127\.0\.0\.1/).size() > 0, "the registration was removed: " + msgs.join("; "));
+    }
+
+    #! a copy of the client shares its manager: the host's mask of the copy is registered with it, and removed when
+    #! the Program deletes the copy
+    copyMaskTest(string kind) {
+        Program p = getProgram(kind, "copy-mask");
+        object c = p.callFunction("make_client", url);
+        hash<auto> h = hostLogger("host");
+        c.setLogger(h.logger);
+        object copy = p.callFunction("copy_client", c, url);
+        assertTrue(p.callFunction("get_manager", copy) == p.callFunction("get_manager", c), "the copy shares it");
+        copy.setUrlPathMask(string sub (string s) { return replace(s, "127.0.0.1", "C"); });
+        assertEq("ok", p.callFunction("req", c), "the original's request");
+        list<string> msgs = managerMessages(h.appender.take());
+        assertTrue(msgs.size() > 0, "the shared manager logs");
+        assertEq((), (select msgs, $1 =~ /127\.0\.0\.1/), "with the copy's mask");
+        p.callFunction("drop", copy);
+        remove copy;
+        assertEq("ok", p.callFunction("req", c), "the original's request after the copy was deleted");
+        msgs = managerMessages(h.appender.take());
+        assertTrue((select msgs, $1 =~ /127\.0\.0\.1/).size() > 0,
+            "the copy's registration was removed with it: " + msgs.join("; "));
+    }
+
+    #! a manager of the host that the host gave to the Program's client keeps its logger and gets no mask from the
+    #! client
+    hostManagerTest(string kind) {
+        Program p = getProgram(kind, "host-mgr");
+        hash<auto> mh = hostLogger("host-mgr");
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        mgr.setLogger(mh.logger);
+        object c = p.callFunction("make_client", url, mgr);
+        hash<auto> h = hostLogger("host-client");
+        c.setLogger(h.logger);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", refusal(sub () {
+            c.setUrlPathMask(string sub (string s) { return replace(s, "127.0.0.1", "HOSTMASK"); });
+        }), "the mask is refused");
+        assertFalse(c.hasUrlPathMask(), "the client is unchanged");
+        assertEq("ok", p.callFunction("req", c), "the Program's request");
+        assertEq((), managerMessages(h.appender.take()), "the manager does not log into the client's logger");
+        list<string> msgs = managerMessages(mh.appender.take());
+        assertTrue(msgs.size() > 0, "the manager keeps its logger");
+        assertEq((), (select msgs, $1 =~ /HOSTMASK/), "and gets no mask");
+    }
+
+    #! a manager of another tenant that the Program put in its client (from a client that the tenant lent it) gets no
+    #! mask from the host's call on the Program's client
+    otherTenantManagerTest(string kind) {
+        Program p = getProgram(kind, "planted");
+        Program b = getProgram("tenant", "owner-b");
+        object bc = b.callFunction("make_client", url);
+        hash<auto> bh = hostLogger("tenant-b");
+        assertEq("ok", b.callFunction("set_logger", bc, bh.logger), "the tenant sets the logger of its client");
+        object bmgr = p.callFunction("get_manager", bc);
+        object c = p.callFunction("make_client", url, bmgr);
+        # the logger that the host gives such a client also reaches the other tenant's manager, which the Program
+        # chose: a known limit of the host's authority to give its logger (LoggerWrapper::setLoggerOf()), not checked
+        # here
+        string err = refusal(sub () {
+            c.setUrlPathMask(string sub (string s) { return replace(s, "127.0.0.1", "PLANTMASK"); });
+        });
+        assertTrue(err == "PERMISSION-DENIED" || err == "SANDBOX-OBJECT-ACCESS-ERROR", "the mask is refused: " + err);
+        assertFalse(c.hasUrlPathMask(), "the client is unchanged");
+        assertEq("ok", p.callFunction("req", c), "the Program's request");
+        bh.appender.take();
+        assertEq("ok", b.callFunction("req", bc), "the other tenant's request");
+        list<string> msgs = managerMessages(bh.appender.take());
+        assertTrue(msgs.size() > 0, "the other tenant's manager logs into its logger");
+        assertEq((), (select msgs, $1 =~ /PLANTMASK/), "and gets no mask");
+    }
+
+    #! the Program sets the logger and the mask of its own client, and cannot change a manager of the host
+    programOwnTest(string kind) {
+        Program p = getProgram(kind, "self");
+        object c = p.callFunction("make_client", url);
+        hash<auto> h = hostLogger("program");
+        assertEq("ok", p.callFunction("set_logger", c, h.logger), "its own client's logger");
+        assertEq("ok", p.callFunction("set_mask", c, string sub (string s) { return replace(s, "127.0.0.1", "S"); }),
+            "its own client's mask");
+        assertEq("ok", p.callFunction("req", c), "its request");
+        list<string> msgs = managerMessages(h.appender.take());
+        assertTrue(msgs.size() > 0, "its own manager logs into the logger");
+        assertEq((), (select msgs, $1 =~ /127\.0\.0\.1/), "masked");
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        object hc = p.callFunction("make_client", url, mgr);
+        *string err = p.callFunction("set_mask", hc, string sub (string s) { return s; });
+        assertTrue(err == "PERMISSION-DENIED" || err == "SANDBOX-OBJECT-ACCESS-ERROR",
+            "the mask is refused with a manager of the host: " + err);
+        assertFalse(hc.hasUrlPathMask(), "the client is unchanged");
+    }
+
+    #! the closure is given only to the code that may change the manager
+    closuresTest(string kind) {
+        Program p = getProgram(kind, "closures");
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        code add = mgr.getLogMaskAdder();
+        assertEq(Type::String, add(string sub (string s) { return s; }).type(), "the host takes it for its own");
+        code pass = mgr.getLoggerChangePass();
+        hash<auto> h = hostLogger("closures");
+        assertEq("none", refusal(sub () { pass(sub () { mgr.setLogger(h.logger); }); }),
+            "the host's change runs with the pass");
+        object c = p.callFunction("make_client", url);
+        foreach string which in ("adder", "pass") {
+            string err = p.callFunction("take_closure", mgr, which);
+            assertTrue(err == "PERMISSION-DENIED" || err == "SANDBOX-OBJECT-ACCESS-ERROR",
+                sprintf("the Program cannot take the %s of a manager of the host: %s", which, err));
+            assertEq("ok", p.callFunction("take_closure", p.callFunction("get_manager", c), which),
+                sprintf("the Program takes the %s of its own manager", which));
+        }
+    }
+
+    #! the pass of a manager's logger change, which a Program takes for a manager that it may change, passes only that
+    #! manager, only while the change runs and only on its thread: a sibling Program of the same SandboxManager, which
+    #! the managers' own caller check refuses, uses the passes of two managers that the first Program created
+    passScopeTest(string kind) {
+        SandboxManager sm = getSandboxManager(kind, "scope");
+        Program p1 = getProgram(kind, "scope-one", sm);
+        Program p2 = getProgram(kind, "scope-two", sm);
+        object ma = p1.callFunction("make_manager");
+        on_exit p1.callFunction("close_manager", ma);
+        object mb = p1.callFunction("make_manager");
+        on_exit p1.callFunction("close_manager", mb);
+        code pass_a = p1.callFunction("take_pass", ma);
+        code pass_b = p1.callFunction("take_pass", mb);
+        # a manager of the host, with its logger
+        hash<auto> mh = hostLogger("scope-host");
+        HttpClientConnectionManager hm(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit hm.closeAll();
+        hm.setLogger(mh.logger);
+        # a manager of another tenant, with its logger
+        Program b = getProgram("tenant", "scope-b");
+        object bc = b.callFunction("make_client", url);
+        hash<auto> bh = hostLogger("scope-b");
+        assertEq("ok", b.callFunction("set_logger", bc, bh.logger), "the other tenant sets its client's logger");
+        object bm = b.callFunction("get_manager", bc);
+        hash<auto> h = hostLogger("scope-program");
+        # the premise: without a pass, the sibling cannot set the logger of the managers that the first Program created
+        assertEq("PERMISSION-DENIED", p2.callFunction("try_set", ma, h.logger), "premise: refused without a pass");
+        hash<auto> rv = p2.callFunction("pass_rows", pass_a, pass_b, ma, mb, (hm, bm), h.logger);
+        assertEq("ok", rv.own, "the pass of a manager passes that manager");
+        assertEq("PERMISSION-DENIED", rv.other_own, "it does not pass another manager that the Program created");
+        foreach string err in (rv.foreign + rv.foreign_mask) {
+            assertTrue(err == "PERMISSION-DENIED" || err == "SANDBOX-OBJECT-ACCESS-ERROR",
+                "a manager of the host or of another tenant is refused inside the pass: " + err);
+        }
+        assertEq(4, rv.foreign.size() + rv.foreign_mask.size(), "both managers were tried");
+        assertEq("PERMISSION-DENIED", rv.thread, "a thread started inside the change has no pass");
+        assertEq("PERMISSION-DENIED", rv.after, "the pass ends with the change");
+        assertEq("ok", rv.nested_inner, "the inner pass passes its manager");
+        assertEq("PERMISSION-DENIED", rv.nested_inner_b, "the inner pass replaces the outer one while it runs");
+        assertEq("ok", rv.nested_outer, "the outer pass is restored after the inner one");
+        assertEq("PERMISSION-DENIED", rv.nested_outer_a, "and the inner one ends");
+        assertEq("PERMISSION-DENIED", rv.after_nested, "both end with the outer change");
+        assertEq("TEST-CHANGE-ERROR", rv.thrown, "the exception of the change is raised");
+        assertEq("PERMISSION-DENIED", rv.after_throw, "the pass ends with a change that raised");
+        # the managers of the host and of the other tenant are unchanged: they log into their own loggers
+        RestClientIo::RestClientIo hc({"url": url, "data": "text"}, hm);
+        assertEq("ok", hc.restGetAsync("/").get(HangGuard).body, "a request through the host's manager");
+        assertTrue(managerMessages(mh.appender.take()).size() > 0, "the host's manager keeps its logger");
+        assertEq("ok", b.callFunction("req", bc), "the other tenant's request");
+        list<string> msgs = managerMessages(bh.appender.take());
+        assertTrue(msgs.size() > 0, "the other tenant's manager keeps its logger");
+        assertEq((), (select msgs, $1 =~ /PASSMASK/), "and gets no mask");
+        assertEq((), (select managerMessages(h.appender.take()), $1 =~ /scope/), "the Program's logger got nothing");
+    }
+
+    #! the closures of a manager that a Program took for its own manager are called by the code of a Program of another
+    #! SandboxManager: both are refused, and the manager is unchanged; the owner's own calls pass
+    otherHolderTest(string kind) {
+        Program p = getProgram(kind, "holder-owner");
+        Program q = getProgram(kind, "holder-other");
+        object c = p.callFunction("make_client", url);
+        object m = p.callFunction("get_manager", c);
+        hash<auto> h = hostLogger("holder-owner");
+        assertEq("ok", p.callFunction("set_logger", c, h.logger), "the owner sets its client's logger");
+        code pass = p.callFunction("take_pass", m);
+        code add = p.callFunction("take_adder", m);
+        hash<auto> qh = hostLogger("holder-other");
+        hash<string, string> rv = q.callFunction("use_closures", pass, add, m, qh.logger);
+        foreach string which in ("pass", "add") {
+            assertTrue(rv{which} == "SANDBOX-OBJECT-ACCESS-ERROR" || rv{which} == "PERMISSION-DENIED",
+                sprintf("the %s is refused: %y", which, rv{which}));
+        }
+        assertEq(NOTHING, rv.change, "the change does not run");
+        assertEq("ok", p.callFunction("req", c), "the owner's request");
+        list<string> msgs = managerMessages(h.appender.take());
+        assertTrue(msgs.size() > 0, "the manager keeps the owner's logger");
+        assertEq((), (select msgs, $1 =~ /HOLDERMASK/), "and gets no mask of the other Program");
+        assertEq((), managerMessages(qh.appender.take()), "the other Program's logger gets nothing of the manager");
+        # the owner's own calls of the closures pass
+        hash<string, string> own = p.callFunction("use_closures", pass, add, m, h.logger);
+        assertEq({"pass": "ok", "change": "ok", "add": "ok"}, own, "the owner uses the closures");
+    }
+
+    #! the host creates a client and keeps a copy of it, which shares the client's own connection manager, and gives the
+    #! client to the code of a Program; that code may change the client but does not own the manager: it cannot
+    #! register its mask with the manager, which logs the host's requests through the copy, and its logger change
+    #! does not reach the manager
+    transferTest(string kind, string how) {
+        Program p = getProgram(kind, "transfer");
+        object c;
+        object kept;
+        code make = sub () {
+            c = new RestClientIo::RestClientIo({"url": url, "data": "text"});
+            kept = c.copyWithUrl(url);
+        };
+        if (how == "transferObjectToProgram") {
+            make();
+            SandboxManager::transferObjectToProgram(c, p);
+        } else {
+            # created while the host serves the Program's code, and given to it
+            p.callFunction("serve", sub () {
+                make();
+                SandboxManager::transferObjectToCaller(c);
+            });
+        }
+        object m = c.getConnectionManager();
+        on_exit m.closeAll();
+        assertTrue(m == kept.getConnectionManager(), "premise: the copy shares the manager");
+        hash<auto> h = hostLogger("transfer-host");
+        kept.setLogger(h.logger);
+        # premise: the Program's code may change the client, but not the manager
+        hash<auto> ph = hostLogger("transfer-program");
+        assertEq("ok", p.callFunction("set_logger", c, ph.logger), "premise: the Program changes the client");
+        assertTrue(p.callFunction("try_set", m, ph.logger) != "ok", "premise: the Program does not own the manager");
+        list<string> seen = ();
+        code mask = string sub (string s) {
+            push seen, s;
+            return replace(s, "127.0.0.1", "TRANSFERMASK");
+        };
+        string err = p.callFunction("set_mask", c, mask);
+        assertTrue(err == "SANDBOX-OBJECT-ACCESS-ERROR" || err == "PERMISSION-DENIED", "the mask is refused: " + err);
+        assertFalse(c.hasUrlPathMask(), "the client is unchanged");
+        assertEq("ok", kept.restGetAsync("/").get(HangGuard).body, "the host's request through its copy");
+        list<string> msgs = managerMessages(h.appender.take());
+        assertTrue(msgs.size() > 0, "the manager logs the host's request into the host's logger");
+        assertEq((), (select msgs, $1 =~ /TRANSFERMASK/), "with no mask of the Program");
+        assertEq((), seen, "the Program's mask saw nothing");
+        assertEq((), managerMessages(ph.appender.take()), "the Program's logger gets nothing of the manager");
+    }
+
+    #! the pass of a logger change is the module's: the code of a Program that imports the module cannot name it
+    passUnreachableTest(string kind) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(getSandboxManager(kind, "pass"));
+        string err;
+        try {
+            p.parse(PassCode, "q9655-pass");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("PARSE-EXCEPTION", err, "the pass cannot be named");
+    }
+
+    #! another Program of the SandboxManager of the Program that created the client (a sibling, a child Program, or a
+    #! sibling through a copy) sets the logger and the mask, also on the manager that the client created for itself
+    sameSandboxManagerTest(string kind, string how) {
+        SandboxManager sm = getSandboxManager(kind, "same-sm");
+        Program p1 = getProgram(kind, "same-one", sm);
+        Program p2 = getProgram(kind, "same-two", sm);
+        object c = p1.callFunction("make_client", url);
+        hash<auto> h = hostLogger("same");
+        code mask = string sub (string s) { return replace(s, "127.0.0.1", "SAMEMASK"); };
+        object target = c;
+        string rl;
+        string rm;
+        switch (how) {
+            case "sibling":
+                rl = p2.callFunction("set_logger", c, h.logger);
+                rm = p2.callFunction("set_mask", c, mask);
+                break;
+            case "child":
+                rl = p1.callFunction("child_call", ProgramCode, "set_logger", (c, h.logger));
+                rm = p1.callFunction("child_call", ProgramCode, "set_mask", (c, mask));
+                break;
+            case "copyWithUrl":
+                target = p2.callFunction("copy_client", c, url);
+                assertTrue(p2.callFunction("get_manager", target) == p2.callFunction("get_manager", c),
+                    "the copy shares the manager");
+                rl = p2.callFunction("set_logger", target, h.logger);
+                rm = p2.callFunction("set_mask", target, mask);
+                break;
+        }
+        assertEq("ok", rl, "the logger is set");
+        assertEq("ok", rm, "the mask is set");
+        assertTrue(target.hasUrlPathMask(), "the client has the mask");
+        assertEq("ok", p1.callFunction("req", c), "the request of the Program that created the client");
+        list<string> msgs = managerMessages(h.appender.take());
+        assertTrue(msgs.size() > 0, "the client's own manager logs into the logger");
+        assertEq((), (select msgs, $1 =~ /127\.0\.0\.1/), "masked");
+        assertTrue((select msgs, $1 =~ /SAMEMASK/).size() > 0, "with the mask: " + msgs.join("; "));
+    }
+
+    #! a Program that another SandboxManager governs, with the same isolation domain (none for a sandbox), cannot
+    #! set the logger or the mask; the client keeps its logger and has no mask
+    otherSandboxManagerTest(string kind) {
+        Program p1 = getProgram(kind, "domain");
+        Program p3 = getProgram(kind, "domain");
+        object c = p1.callFunction("make_client", url);
+        hash<auto> own = hostLogger("own");
+        assertEq("ok", p1.callFunction("set_logger", c, own.logger), "the Program sets the logger of its client");
+        hash<auto> h = hostLogger("other");
+        string rl = p3.callFunction("set_logger", c, h.logger);
+        assertTrue(rl == "PERMISSION-DENIED" || rl == "SANDBOX-OBJECT-ACCESS-ERROR", "the logger is refused: " + rl);
+        string rm = p3.callFunction("set_mask", c, string sub (string s) { return replace(s, "127.0.0.1", "OTHERMASK"); });
+        assertTrue(rm == "PERMISSION-DENIED" || rm == "SANDBOX-OBJECT-ACCESS-ERROR", "the mask is refused: " + rm);
+        assertFalse(c.hasUrlPathMask(), "the client has no mask");
+        assertEq("ok", p1.callFunction("req", c), "the Program's request");
+        assertEq((), h.appender.take(), "nothing is logged into the refused logger");
+        list<string> msgs = managerMessages(own.appender.take());
+        assertTrue(msgs.size() > 0, "the manager keeps the logger of the client's Program");
+        assertEq((), (select msgs, $1 =~ /OTHERMASK/), "and gets no mask");
+    }
+
+    #! a copy whose class gives the manager of the original from getConnectionManager(), while the copy uses a manager
+    #! of the host: the host's logger of the copy does not reach the original's manager, and the mask of the copy is
+    #! refused by the manager of the host
+    claimedManagerTest(string kind) {
+        Program p = getProgram(kind, "claim");
+        hash<auto> mh = hostLogger("host-mgr");
+        HttpClientConnectionManager m2(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit m2.closeAll();
+        m2.setLogger(mh.logger);
+        object orig = p.callFunction("make_claiming_client", url, m2);
+        object copy = p.callFunction("copy_client", orig, url + "/v2");
+        hash<auto> h = hostLogger("host");
+        copy.setLogger(h.logger);
+        assertEq("ok", p.callFunction("req", orig), "the original's request");
+        assertEq((), managerMessages(h.appender.take()), "the original's manager does not log into the copy's logger");
+        string err = refusal(sub () {
+            copy.setUrlPathMask(string sub (string s) { return replace(s, "127.0.0.1", "CLAIMMASK"); });
+        });
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", err, "the mask of the copy is refused");
+        assertFalse(copy.hasUrlPathMask(), "the copy has no mask");
+        mh.appender.take();
+        assertEq("ok", p.callFunction("req", copy), "the copy's request");
+        list<string> msgs = managerMessages(mh.appender.take());
+        assertTrue(msgs.size() > 0, "the manager of the host keeps its logger");
+        assertEq((), (select msgs, $1 =~ /CLAIMMASK/), "and gets no mask");
+    }
+
+    #! returns the error code of the exception that the code raises, or "none"
+    private static string refusal(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "none";
+    }
+
+    #! a sandboxed Program that may reach the server
+    private Program getProgram(string kind, string name, *SandboxManager sm) {
+        if (!sm) {
+            sm = getSandboxManager(kind, name);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(ProgramCode, "q9655-" + name);
+        return p;
+    }
+
+    #! the SandboxManager of a sandboxed Program that may reach the server
+    private SandboxManager getSandboxManager(string kind, string name) {
+        SandboxManager sm();
+        if (kind == "trusted tenant") {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            sm.setUncontrolledApiPolicy(True);
+        } else {
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        }
+        if (kind != "sandbox") {
+            sm.setIsolationDomain("q9655-" + name);
+        }
+        return sm;
+    }
+}

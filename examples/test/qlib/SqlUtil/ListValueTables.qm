@@ -187,20 +187,25 @@ hash<string, hash<auto>> sub add_list_value_table(string name, ListValueDatasour
 /** the tables have the integer columns id (the primary key), a and b, the string column s and the date column d;
     "tags" is an integer[] column on PostgreSQL (the drivers "pgsql" and "jni") and an integer column elsewhere
 */
-public hash<string, hash<auto>> sub get_list_value_tables() {
+public hash<string, hash<auto>> sub get_list_value_tables(bool report_skips = False) {
     hash<string, hash<auto>> rv = {};
     code pgsql = AbstractTable sub (ListValueDatasource ds) { return new PgsqlTable(ds, "t"); };
-    code oracle = AbstractTable sub (ListValueDatasource ds) { return new OracleTable(ds, "t"); };
     rv += add_list_value_table("pgsql",
         new ListValueDatasource("pgsql", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql);
     rv += add_list_value_table("pgsql-jdbc",
         new ListValueDatasource("jni", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql);
 %ifndef NoOracle
+    # OracleTable needs the native oracle module even for the simulated JDBC datasource.
+    code oracle = AbstractTable sub (ListValueDatasource ds) { return new OracleTable(ds, "t"); };
     rv += add_list_value_table("oracle",
         new ListValueDatasource("oracle", DBI_CAP_HAS_ARRAY_BIND, {"object_name": ()}, 1900000000), oracle);
-%endif
     rv += add_list_value_table("oracle-jdbc",
         new ListValueDatasource("jdbc", 0, {"object_name": ()}, 1900000000), oracle);
+%else
+    if (report_skips) {
+        printf("Skipping oracle and oracle-jdbc fixtures (native oracle module unavailable)\n");
+    }
+%endif
     rv += add_list_value_table("mssql", new ListValueDatasource("freetds", 0, {"schema": "dbo"}),
         AbstractTable sub (ListValueDatasource ds) { return new MssqlTable(ds, "t"); });
     rv += add_list_value_table("mysql", new ListValueDatasource("mysql", 0, NOTHING, 80000),

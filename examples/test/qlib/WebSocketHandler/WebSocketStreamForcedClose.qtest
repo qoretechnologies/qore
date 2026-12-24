@@ -15,7 +15,8 @@
 # sent; in the test, a held stream whose connection the QUIC test clock idles out) is gone as well once the connection
 # has closed, although its data record stays until the session is deleted (qore#8066).  A broadcast that finds the
 # connection of one of its clients closed with the stream's send buffer full (QUIC-STREAM-CLOSED) drops that
-# connection and goes on to the others, with and without a limit on the outbound queue (qore#8432).
+# connection and goes on to the others, with and without a limit on the outbound queue (qore#8432).  Cleanup runs in
+# every pass here, for determinism (qore#9740).
 
 %modern
 
@@ -412,6 +413,15 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         on_exit {
             call_function("dbg_quic_release_stream_data");
         }
+        # cleanup runs in every pass here, for determinism (qore#9740)
+        call_function("dbg_quic_cleanup_every_pass", True);
+        on_exit call_function("dbg_quic_cleanup_every_pass", False);
+        # the end of the connection is held, so that the handler uses the stream until the checks are done
+        Queue release_end();
+        on_exit {
+            handler.clearHoldEnd();
+            release_end.push(True);
+        }
         wsc.connect();
         assertTrue(wsc.isHttp3(), "the connection uses HTTP/3");
         # the held data is staged before the handler signals it (qore#8511)
@@ -419,6 +429,7 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         wsc.send("hold-until-closed");
         hash<auto> st = handler.staged.get(HangGuard);
         Socket sock = st.sock;
+        handler.holdNextEnd(release_end);
         # the QUIC test clock passes the idle timeout: the connection closes, and with it the stream, which never
         # closed itself, as when the client closed the connection before it answered a reset
         call_function("dbg_quic_advance_clock", 3600000);
@@ -430,8 +441,12 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             fail(sprintf("the server's session is gone: %s: %s", ex.err, ex.desc));
         }
+        # the wait returns -1 for a session that is gone as well; the check follows a cleanup that ran since the close
+        assertTrue(call_function("dbg_quic_wait_session", st.session_id, "kept", HangGuard), "a cleanup has run");
+        assertTrue(hasSession(st.session_id), "the session exists while the end of the stream is held");
         assertEq(-1, h.wait, "the drain wait sees the connection closed");
         assertEq(-1, h.count, "the stream is gone when the connection has closed");
+        release_end.push(True);
         try {
             wsc.disconnect();
         } catch () {
@@ -439,6 +454,25 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         # the connection's end is waited for, so that it is not seen by the next case
         hash<StreamEndInfo> info = handler.ended.get(HangGuard);
         assertFalse(info.force_stopped, "the connection was not force-stopped");
+        checkSessionRemoved(st.session_id);
+    }
+
+    #! checks the end of the session (qore#9740)
+    /** The end of the stream wakes the I/O thread; the advances of the clock make sure that a pass follows it
+    */
+    private checkSessionRemoved(int session_id) {
+        assertTrue(call_function("dbg_quic_wait_session", session_id, "unused", HangGuard),
+            "no handler uses the session");
+        call_function("dbg_quic_advance_clock", 1);
+        call_function("dbg_quic_advance_clock", 1);
+        assertTrue(call_function("dbg_quic_wait_session", session_id, "gone", HangGuard), "the session has ended");
+    }
+
+    #! returns @ref True if the server has the session, @ref False if it was removed (qore#9740)
+    /** The handler's socket does not tell: a wait on it returns -1 for a session that is gone, as for a closed stream
+    */
+    private bool hasSession(int session_id) {
+        return !call_function("dbg_quic_wait_session", session_id, "gone", 0);
     }
 
     #! a broadcast that finds the connection of one client closed with its stream's send buffer full goes on
@@ -446,7 +480,9 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         data is held over the limit of the send buffer: the send of the broadcast to it raises QUIC-STREAM-CLOSED
         (qore#8432), which drops that connection; the broadcast raises nothing and reaches the second client.  With a
         limit on the outbound queue, the send is made with trySendData(), without one with sendDataWithTimeout().
-        Before the handler caught the error, it ended the broadcast (sendAll() raised it)
+        Before the handler caught the error, it ended the broadcast (sendAll() raised it).  A cleanup of the server's
+        sessions has run between the close and the broadcast, and the session is there for the handler's send, which is
+        told the cause of the close (qore#9740)
     */
     testBroadcastClosedConnection(bool limited) {
         handler.setMaxQueueSize(limited ? 100 : 0);
@@ -483,6 +519,9 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         assertEq(-1, sock.waitForQuicStreamDrain(st.session_id, st.stream_id, HangGuard),
             "the first client's connection has closed");
         assertTrue(exists handler.held.get(HangGuard), "the end of the first client's stream is held");
+        # cleanup runs in every pass from here on: the broadcast finds what a cleanup has left (qore#9740)
+        call_function("dbg_quic_cleanup_every_pass", True);
+        on_exit call_function("dbg_quic_cleanup_every_pass", False);
 
         # a healthy client, connected after the clock passed the idle timeout of the connections before
         Queue msgs();
@@ -506,12 +545,18 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         assertTrue(healthy.isHttp3(), "the second client uses HTTP/3");
         assertTrue(exists handler.registered.get(HangGuard), "the second client's connection is registered");
 
+        # a cleanup has run since the close
+        assertTrue(call_function("dbg_quic_wait_session", st.session_id, "kept", HangGuard), "a cleanup has run");
+        bool before = hasSession(st.session_id);
         try {
             handler.sendAll("broadcast");
         } catch (hash<ExceptionInfo> ex) {
             fail(sprintf("the broadcast raised %s: %s", ex.err, ex.desc));
         }
         assertEq("broadcast", msgs.get(HangGuard), "the healthy client got the broadcast");
+        # the end of the stream is still held: the session was there for the send in between
+        assertTrue(before, "the session exists before the broadcast");
+        assertTrue(hasSession(st.session_id), "the session exists after the broadcast");
         assertRegex("^WebSocket stream closed by the client or its connection; disconnecting: .*QUIC connection is "
             "closed", stream_closed_log.messages.get(HangGuard),
             "the handler dropped the first client for its closed connection");
@@ -519,6 +564,7 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         release_end.push(True);
         hash<StreamEndInfo> info = handler.ended.get(HangGuard);
         assertTrue(info.force_stopped, "the connection whose client's connection closed was dropped");
+        checkSessionRemoved(st.session_id);
 
         healthy.disconnect();
         # the end of the healthy connection is waited for, so that it is not seen by the next case

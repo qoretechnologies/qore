@@ -42,6 +42,7 @@
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/CallReferenceNode.h"
@@ -1707,11 +1708,19 @@ parse(code, filename);
     @since %Qore 0.8.7 the optional \a warning_mask, \a source, \a offset, and \a format_label arguments were added; %Qore 0.9 the \a format_label is obsolete / ignored;
     these changes were made to align the functionality of this function with the @ref Qore::Program::parse() "Program::parse()"
     and @ref Qore::Program::parsePending() "Program::parsePending()" methods
+
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+        process-wide registration accepted as a handle (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 *hash<auto> parse(string code, string label, *softint warning_mask, *string source, *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC,IN_MODULE;flags=NAMED_ARGS] {
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // code that a sandbox governs can call this function through a registered handle (qore#9790)
+    if (qore_program_check_governed_parse(pgm, xsink)) {
+        return QoreValue();
+    }
     if (warning_mask) {
         ExceptionSink wsink;
-        q_get_runtime_call_program(runtime_cfg)->parse(code, label, xsink, &wsink, warning_mask, source, offset);
+        pgm->parse(code, label, xsink, &wsink, warning_mask, source, offset);
         if (!wsink.isException())
             return QoreValue();
 
@@ -1719,7 +1728,7 @@ parse(code, filename);
         return e->makeExceptionObjectAndDelete(xsink);
     }
 
-    q_get_runtime_call_program(runtime_cfg)->parse(code, label, xsink, 0, 0, source, offset);
+    pgm->parse(code, label, xsink, 0, 0, source, offset);
     return QoreValue();
 }
 
@@ -4595,6 +4604,8 @@ load_module("mysql");
     @throw LOAD-MODULE-ERROR module cannot be loaded: API incompatibility, module defines symbols already defined in the target object, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
     @throw PARSE-STACK-LIMIT-EXCEEDED the module, or a module that it loads, cannot be parsed within the stack of the current thread; see @ref parse_nesting_limit
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+    process-wide registration accepted as a handle (since %Qore 3.0; see @ref sandbox_registered_objects)
 
     @see
     - get_module_hash()
@@ -4609,6 +4620,10 @@ nothing load_module(string name, int warning_mask = WARN_MODULES) [dom=MODULES;f
         return QoreValue();
     }
     QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // code that a sandbox governs can call this function through a registered handle (qore#9790)
+    if (qore_program_check_governed_change(pgm, "load a module in", xsink)) {
+        return QoreValue();
+    }
     QMM.runTimeLoadModule(*xsink, *xsink, name->c_str(), pgm, nullptr, QMLO_NONE, warning_mask);
 }
 
@@ -4628,6 +4643,8 @@ load_module("mysql");
     @throw LOAD-MODULE-ERROR module cannot be loaded: API incompatibility, module defines symbols already defined in the target object, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
     @throw PARSE-STACK-LIMIT-EXCEEDED the module, or a module that it loads, cannot be parsed within the stack of the current thread; see @ref parse_nesting_limit
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+    process-wide registration accepted as a handle (since %Qore 3.0; see @ref sandbox_registered_objects)
 
     @see
     - get_module_hash()
@@ -4641,9 +4658,13 @@ load_module("mysql");
     if (QoreModuleManager::checkModuleName(*name, xsink)) {
         return QoreValue();
     }
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // as load_module() (qore#9790)
+    if (qore_program_check_governed_change(pgm, "load a module in", xsink)) {
+        return QoreValue();
+    }
     ExceptionSink wsink;
-    QMM.runTimeLoadModule(*xsink, wsink, name->c_str(), q_get_runtime_call_program(runtime_cfg), nullptr, QMLO_NONE,
-        warning_mask);
+    QMM.runTimeLoadModule(*xsink, wsink, name->c_str(), pgm, nullptr, QMLO_NONE, warning_mask);
     if (!*xsink && wsink) {
         return qore_exception_sink_ops(wsink).catchException()->makeExceptionObjectAndDelete(xsink);
     }
@@ -4886,10 +4907,18 @@ load_user_module_with_program("MyModule", p);
     @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot take over a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
     @throw SANDBOX-ISOLATION-ERROR in a trusted build that sandboxed code called, the container is a %Program of another
     @ref sandbox_isolation_domains "isolation domain"; its object is not deleted then
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+    process-wide registration accepted as a handle; the container is not taken then (since %Qore 3.0; see
+    @ref sandbox_registered_objects)
 
     @since %Qore 0.8.12
  */
 nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] program) [dom=MODULES,EMBEDDED_LOGIC;flags=NAMED_ARGS] {
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // as load_module(), before the container is taken (qore#9790)
+    if (qore_program_check_governed_change(pgm, "load a module in", xsink)) {
+        return QoreValue();
+    }
     // the container is taken from its object, which is deleted, only if it is not another tenant's Program
     // (qore#6536)
     QoreProgram* container = qore_take_module_container(obj_program, *program, xsink);
@@ -4901,7 +4930,7 @@ nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] pr
     if (*xsink || QoreModuleManager::checkModuleName(*name, xsink)) {
         return QoreValue();
     }
-    QMM.runTimeLoadModule(*xsink, *xsink, name->c_str(), q_get_runtime_call_program(runtime_cfg), holder.release());
+    QMM.runTimeLoadModule(*xsink, *xsink, name->c_str(), pgm, holder.release());
 }
 
 //! Reloads an already-loaded %Qore module subject to code injection at run-time into %Qore; the module's code is not imported into the current Program object
@@ -5330,6 +5359,9 @@ set_return_value(1);
     process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL")
     @throw PROCESS-ACCESS-DENIED the Program is the one that the process runs, and a restricting sandbox governs the
     calling code, or the calling code acts for one
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+    process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
+    @ref sandbox_registered_objects)
 
     @since
     - %Qore 0.8.12
@@ -5350,6 +5382,10 @@ set_return_value(auto value) [flags=NAMED_ARGS] {
         if (qore_check_process_control("set_return_value", xsink)) {
             return QoreValue();
         }
+    }
+    // code that a sandbox governs can call this function through a registered handle (qore#9790)
+    if (value.hasNode() && qore_program_check_governed_store(nullptr, pgm, args, "set the return value of", xsink)) {
+        return QoreValue();
     }
     qore_program_private::setReturnValue(*pgm, value.refSelf(), xsink);
 }
@@ -5605,6 +5641,9 @@ set_local_var_value(0, "var", 1);
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
     sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
     %Qore 3.0)
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function for a frame of another
+    sandboxed %Program that a process-wide registration accepted as a handle (see
+    @ref sandbox_process_wide_registries; since %Qore 3.0)
 
     @since %Qore 0.8.13
 */
@@ -5703,6 +5742,10 @@ set_thread_var_value("counter", 1);
     %Qore 3.0)
 
     @since %Qore 3.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+        process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
 */
 nothing set_thread_var_value(string name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
     // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
@@ -5715,6 +5758,12 @@ nothing set_thread_var_value(string name, auto value) [dom=DEBUGGER;flags=NAMED_
     }
     QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
     if (!pgm->checkAllowDebugging(xsink)) {
+        return QoreValue();
+    }
+    // called through a Program that a registration accepted as a handle: checked as Program::setThreadVarValue()
+    // (qore#9790)
+    if (value.hasNode() && qore_program_check_governed_store(nullptr, pgm, args, "set a thread-local variable of",
+            xsink)) {
         return QoreValue();
     }
     qore_program_private::get(*pgm)->setThreadVarValue(name->c_str(), value.refSelf(), xsink);
@@ -5753,13 +5802,23 @@ set_global_var_value("a", 1);
     @see @ref Qore::Program::setGlobalVarValue()
 
     @since %Qore 0.8.13
+
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
+        process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing set_global_var_value(string name, auto value) [flags=NAMED_ARGS] {
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
     if (q_check_no_nul(name->c_str(), name->size(), "variable name", "variable names", "UNKNOWN-VARIABLE", xsink)) {
         return QoreValue();
     }
-   q_get_runtime_call_program(runtime_cfg)->setGlobalVarValue(name->c_str(), value.refSelf(), xsink);
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // called through a Program that a registration accepted as a handle: checked as Program::setGlobalVarValue()
+    // (qore#9790)
+    if (value.hasNode() && qore_program_check_governed_store(nullptr, pgm, args, "set a global variable of", xsink)) {
+        return QoreValue();
+    }
+    pgm->setGlobalVarValue(name->c_str(), value.refSelf(), xsink);
 }
 
 // process-wide registry getter (qore#8245)

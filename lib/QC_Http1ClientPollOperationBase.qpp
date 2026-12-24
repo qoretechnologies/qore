@@ -1477,21 +1477,50 @@ static void h1_release_send_data(std::deque<QoreStringNode*>& queue, QoreHashNod
     }
 }
 
+//! The queued body data and the trailers of a request that has ended
+/** They are taken with stream_lock held, in the same step that releases the request's stream: from then on, the queue
+    and the trailers are those of the next request, which another thread can submit at once (qore#9729).  They are
+    released after stream_lock, by release() or by the destructor.
+*/
+class H1EndedSendData {
+public:
+    DLLLOCAL explicit H1EndedSendData(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    DLLLOCAL ~H1EndedSendData() {
+        release();
+    }
+
+    H1EndedSendData(const H1EndedSendData&) = delete;
+    H1EndedSendData& operator=(const H1EndedSendData&) = delete;
+
+    //! Called once, with stream_lock held
+    DLLLOCAL void take(std::deque<QoreStringNode*>& send_body_queue, QoreHashNode*& send_trailers) {
+        assert(queue.empty() && !trailers);
+        queue.swap(send_body_queue);
+        std::swap(trailers, send_trailers);
+    }
+
+    //! Called without stream_lock
+    DLLLOCAL void release() {
+        QoreHashNode* old_trailers = trailers;
+        trailers = nullptr;
+        h1_release_send_data(queue, old_trailers, xsink);
+    }
+
+private:
+    std::deque<QoreStringNode*> queue;
+    QoreHashNode* trailers = nullptr;
+    ExceptionSink* xsink;
+};
+
 void Http1ClientPollOperationPriv::resetSendState(ExceptionSink* xsink) {
+    // the state of the I/O thread only: the request's stream has been released, so that the queue and the trailers can
+    // hold the data of the next request already, which this thread sends after this (qore#9729)
     releaseSendOp(xsink);
     send_state = SendState::INACTIVE;
     send_final_pending = false;
     send_buffered_body = false;
-    // taken under stream_lock and released after it
-    std::deque<QoreStringNode*> old_send_body_queue;
-    QoreHashNode* old_send_trailers;
-    {
-        AutoLocker al(stream_lock);
-        old_send_body_queue.swap(send_body_queue);
-        old_send_trailers = send_trailers;
-        send_trailers = nullptr;
-    }
-    h1_release_send_data(old_send_body_queue, old_send_trailers, xsink);
 }
 
 // --- Request sub-state handlers ---
@@ -2000,6 +2029,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
 }
 
 void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, ExceptionSink* xsink, int timeout_ms) {
+    bool queued = false;
     {
         AutoLocker al(stream_lock);
         // data that follows the end of the body is refused instead of being dropped; another end is ignored
@@ -2021,7 +2051,8 @@ void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, Exce
                     send_body_queue.push_back(nullptr);
                     send_body_ended = true;
                 }
-                return;
+                queued = true;
+                break;
             case SwitchedBody::DONE:
                 if (data) {
                     xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot send data: the request body was "
@@ -2035,6 +2066,15 @@ void Http1ClientPollOperationPriv::pushSendData(const QoreStringNode* data, Exce
             case SwitchedBody::CALLER:
                 break;
         }
+    }
+    if (queued) {
+#ifdef DEBUG
+        // tests wait here for the end of the request body (qore#9729)
+        if (!data) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1BodyEndQueued, *self);
+        }
+#endif
+        return;
     }
     // the rest of the request body after a 101 response is written in this thread (qore#7503)
     writeSwitchedBody(data, xsink, timeout_ms);
@@ -2882,11 +2922,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 // Deliver the header frame before end_stream so the channel
                 // consumer sees status_code; otherwise 204/304/HEAD/1xx
                 // streaming responses raise "no response received".
-                dispatchStreamingHeaders(xsink);
-                if (*xsink) {
-                    return nullptr;
-                }
-                return dispatchStreamingEnd(xsink);
+                return dispatchStreamingEnd(xsink, LastPart::HeaderNoBody);
             }
             return dispatchResponse(xsink);
         }
@@ -2945,11 +2981,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             if (streaming_active_io) {
                 // See 204/HEAD note above - channel consumer needs status_code
                 // before end_stream or it raises "no response received".
-                dispatchStreamingHeaders(xsink);
-                if (*xsink) {
-                    return nullptr;
-                }
-                return dispatchStreamingEnd(xsink);
+                return dispatchStreamingEnd(xsink, LastPart::HeaderEmptyBody);
             }
             return dispatchResponse(xsink);
         } else if (connection_close) {
@@ -3050,11 +3082,11 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyLength(ExceptionSink* 
                     "the response body", xsink);
                 return nullptr;
             }
-            dispatchStreamingData(data, xsink);
             streaming_body_remaining -= data->size();
             if (streaming_body_remaining <= 0) {
-                return dispatchStreamingEnd(xsink);
+                return dispatchStreamingEnd(xsink, LastPart::Body, data);
             }
+            dispatchStreamingData(data, xsink);
             releaseCurrentOp(xsink);
             if (startStreamingBodyRecv(streaming_body_remaining, xsink)) {
                 return nullptr;
@@ -3709,6 +3741,8 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
     // ref so we can dispatch outside the lock.
     int stream_id;
     AbstractAsyncAction* action = nullptr;
+    // what is left of the request's body is taken with its stream (qore#9729)
+    H1EndedSendData ended_send_data(xsink);
     {
         AutoLocker al(stream_lock);
         stream_id = active_sid;
@@ -3731,7 +3765,13 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
         active_sid = 0;
         active_method.clear();
         active_upgrade = false;
+        ended_send_data.take(send_body_queue, send_trailers);
     }
+    ended_send_data.release();
+#ifdef DEBUG
+    // another thread can submit the next request now (qore#9729)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1StreamReleased, *self);
+#endif
 
     // Convert binary body to string for text-based content types; a body that is not valid in its encoding
     // (qore#6554) is an error of the request, which completes it as any other error does, after the connection's
@@ -3828,6 +3868,26 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
     return armIdleDeadline(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
 }
 
+QoreHashNode* Http1ClientPollOperationPriv::makeStreamingHeaders(int stream_id, ExceptionSink* xsink) const {
+    ReferenceHolder<QoreHashNode> hdr_resp(new QoreHashNode(autoTypeInfo), xsink);
+    hdr_resp->setKeyValue("status_code", response_status_code, xsink);
+    if (response_status_message) {
+        hdr_resp->setKeyValue("status_message", response_status_message->stringRefSelf(), xsink);
+    }
+    if (response_http_version) {
+        hdr_resp->setKeyValue("http_version", response_http_version->stringRefSelf(), xsink);
+    }
+    if (response_headers) {
+        hdr_resp->setKeyValue("headers", response_headers->hashRefSelf(), xsink);
+    }
+    if (response_headers_raw) {
+        hdr_resp->setKeyValue("headers_raw", response_headers_raw->hashRefSelf(), xsink);
+    }
+    hdr_resp->setKeyValue("protocol", new QoreStringNode("h1"), xsink);
+    hdr_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
+    return hdr_resp.release();
+}
+
 bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink) {
     AbstractAsyncAction* action = nullptr;
     int stream_id;
@@ -3846,23 +3906,7 @@ bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink
 
     if (action) {
         flushStreamingRecvChunkStats(action->getEventSink());
-        ReferenceHolder<QoreHashNode> hdr_resp(new QoreHashNode(autoTypeInfo), xsink);
-        hdr_resp->setKeyValue("status_code", response_status_code, xsink);
-        if (response_status_message) {
-            hdr_resp->setKeyValue("status_message", response_status_message->stringRefSelf(), xsink);
-        }
-        if (response_http_version) {
-            hdr_resp->setKeyValue("http_version", response_http_version->stringRefSelf(), xsink);
-        }
-        if (response_headers) {
-            hdr_resp->setKeyValue("headers", response_headers->hashRefSelf(), xsink);
-        }
-        if (response_headers_raw) {
-            hdr_resp->setKeyValue("headers_raw", response_headers_raw->hashRefSelf(), xsink);
-        }
-        hdr_resp->setKeyValue("protocol", new QoreStringNode("h1"), xsink);
-        hdr_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
-        action->execute(hdr_resp.release(), xsink);
+        action->execute(makeStreamingHeaders(stream_id, xsink), xsink);
         const bool delivered = !*xsink;
         // a request that a cancel or a failure of the connection ended during the delivery did not receive the
         // response: a 101 response then hands nothing over (see handleRecvHeader())
@@ -3977,7 +4021,25 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     action->deref(xsink);
 }
 
-QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* xsink) {
+bool Http1ClientPollOperationPriv::dispatchLastPart(LastPart last, const BinaryNode* data, ExceptionSink* xsink) {
+    if (last == LastPart::Body) {
+        dispatchStreamingData(data, xsink);
+    } else {
+        dispatchStreamingHeaders(xsink);
+        if (*xsink) {
+            return false;
+        }
+    }
+#ifdef DEBUG
+    // the stream has the last part of its response, and is not released yet (qore#9677)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1LastPart, *self);
+#endif
+    return true;
+}
+
+QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* xsink, LastPart last,
+        const BinaryNode* data) {
+    assert((last == LastPart::Body) == (data != nullptr));
     empty_read_count = 0;
     // the response arrived: a send that failed before it is not reported
     send_failure_pending = false;
@@ -3992,6 +4054,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     if (send_buffered_body && send_state != SendState::DONE) {
         ASYNC_IO_TRACE("H1 dispatchStreamingEnd: response complete with the request body still going out "
             "- waiting for it fd=%d\n", sock_obj ? sock_obj->getPollableDescriptor() : -1);
+        // the caller gets the response now; the connection is in use until the request has been sent
+        if (last != LastPart::None && !dispatchLastPart(last, data, xsink)) {
+            return nullptr;
+        }
         releaseCurrentOp(xsink);
         deferred_streaming_end = true;
         req_state = ReqState::AWAIT_SEND;
@@ -4021,12 +4087,44 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     if (!close && connectionEndsWithResponse()) {
         close = true;
     }
+    // A connection that can carry another request is released before the last part of the response is delivered: with
+    // that part, the caller has the whole response and can send its next request at once, which must find the
+    // connection free (qore#9677).  Nothing of the response is read from the connection after that: what is delivered
+    // is made here, and the action is taken with the stream, so that neither the next request nor an error of the
+    // connection can reach it.  A connection that the response ends is not used again: the last part is delivered
+    // first, so that a thread that is still sending the request does not see the close before the response
+    ReferenceHolder<QoreHashNode> last_resp(xsink);
+    if (last != LastPart::None) {
+        if (close) {
+            if (!dispatchLastPart(last, data, xsink)) {
+                return nullptr;
+            }
+        } else {
+            {
+                ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+                flushStreamingRecvChunkStats(*sink);
+            }
+            if (last == LastPart::Body) {
+                last_resp = new QoreHashNode(autoTypeInfo);
+                last_resp->setKeyValue("body", data->refSelf(), xsink);
+            } else {
+                int sid;
+                {
+                    AutoLocker al(stream_lock);
+                    sid = active_sid;
+                }
+                last_resp = makeStreamingHeaders(sid, xsink);
+            }
+        }
+    }
     // see dispatchResponse(): the connection that this response ends accepts no further request before its stream
     // is released; the caller of the request can have stopped reading the response, and its next request must not
     // be given the connection in the time until it is marked closed below
     if (close) {
         drainConnectionPriv(xsink);
     }
+    // what is left of the request's body is taken with its stream (qore#9729)
+    H1EndedSendData ended_send_data(xsink);
     {
         AutoLocker al(stream_lock);
         stream_id = active_sid;
@@ -4049,10 +4147,16 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
         active_sid = 0;
         active_method.clear();
         active_upgrade = false;
+        ended_send_data.take(send_body_queue, send_trailers);
     }
     // the completed request's action that this one replaces is released first, as when it was released under the
     // lock
     old_completed_channel_action = nullptr;
+    ended_send_data.release();
+#ifdef DEBUG
+    // another thread can submit the next request now (qore#9729)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1StreamReleased, *self);
+#endif
     // Record request transfer warnings and usage stats BEFORE action->execute() wakes the caller
     if (action) {
         HttpClientEventSink* sink = action->getEventSink();
@@ -4077,6 +4181,13 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     }
 
     if (action) {
+        if (last_resp) {
+            action->execute(last_resp.release(), xsink);
+#ifdef DEBUG
+            // the stream has the last part of its response, and has been released (qore#9677)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1LastPart, *self);
+#endif
+        }
         ReferenceHolder<QoreHashNode> end_resp(new QoreHashNode(autoTypeInfo), xsink);
         end_resp->setKeyValue("end_stream", true, xsink);
         end_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
@@ -4326,6 +4437,11 @@ void Http1ClientPollOperationPriv::publishError(const char* err, const char* des
     }
 #endif
     h1_state.store(H1State::CLOSED, std::memory_order_release);
+#ifdef DEBUG
+    // tests hold the I/O thread here: the operation takes no request any more, and the connection is not marked as
+    // closed yet (qore#9677)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::OperationClosed, *self);
+#endif
     // Close the socket to release the fd and transition from CLOSE-WAIT to CLOSED.
     // Without this, dead sockets accumulate when the remote closes the connection
     // and degrade I/O controller performance.  The epoll cleanup handles EBADF
@@ -4834,6 +4950,9 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     int64_t cancel_recv_us = 0;
     // released after stream_lock, as releasing an action can run code that uses this operation again
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
+    H1EndedSendData ended_send_data(xsink);
+    // the connection of a request in flight; released after stream_lock, as its destructor takes other locks
+    ReferenceHolder<AbstractHttpPollConnectionPriv> draining_conn(xsink);
 
     {
         AutoLocker al(stream_lock);
@@ -4855,10 +4974,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             takeCancelledUsageLocked(cancel_send_bytes, cancel_send_us, cancel_recv_bytes, cancel_recv_us);
         }
         stream_action = nullptr;
-        --active_stream_count;
 
         if (req_state == ReqState::IDLE) {
             // Request hasn't started sending yet - safe to cancel
+            --active_stream_count;
             active_sid = 0;
             active_method.clear();
             active_upgrade = false;
@@ -4866,12 +4985,27 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
                 pending_request_data->deref(xsink);
                 pending_request_data = nullptr;
             }
+            // the body data that was given for the request must not be sent with the next one (qore#9729)
+            ended_send_data.take(send_body_queue, send_trailers);
         } else {
             // Request is in flight - must close connection to avoid
-            // corrupting protocol state
+            // corrupting protocol state.  The stream keeps its place until the
+            // operation is closed (notifyPendingStreams() releases it then):
+            // the connection takes no request of another thread in between,
+            // which the close would end with the error of this one (qore#9723)
             in_flight = true;
+            // The connection is draining from here on, so that HttpClientIo does not count it against its connection
+            // limit until it is closed.  This is done under stream_lock, as another thread can look for a connection,
+            // and the I/O thread can report the cancel (handed_off), as soon as that is released.  setDraining()
+            // takes the private lock of the connection's state, and no code that holds that one takes stream_lock
+            draining_conn = connection_link ? connection_link->getRef() : nullptr;
+            if (draining_conn) {
+                draining_conn->setDraining();
+            }
         }
     }
+    draining_conn = nullptr;
+    ended_send_data.release();
 
     if (action && !handed_off && (cancel_send_bytes > 0 || cancel_recv_bytes > 0)) {
         if (HttpClientEventSink* sink = action->getEventSink()) {
@@ -4894,6 +5028,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     // (send_failure_pending) belongs to the I/O thread, and the cancel is what the operation reports.
     if (in_flight) {
         printd(5, "Http1ClientPollOperationPriv::cancelStream() in-flight - closing connection\n");
+#ifdef DEBUG
+        // the request has been given up, and the connection is not closed yet (qore#9723)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1CancelInFlight, *self);
+#endif
         publishError("HTTP1-CANCELLED", "connection closed due to in-flight cancellation", nullptr, xsink);
     }
 

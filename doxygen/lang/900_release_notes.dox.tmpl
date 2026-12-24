@@ -302,6 +302,12 @@
     %Qore 2 sent both as given directly and through a \c CONNECT tunnel; see @ref http_client_migration_qore2_targets
     (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
 
+    @par A Persistent HTTPClient Fails Instead of Reconnecting
+    @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its connection: when it is
+    closed, requests raise \c PERSISTENCE-ERROR until @ref Qore::HTTPClient::connect() "connect()" is called or
+    persistence is ended; before, the flag was reset and the next request reconnected
+    (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
     @par HTTP Client Redirects to Another Origin Verify Its Server
     A redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer applies the original origin's
     verification opt-out or client certificate, so it fails if the other server cannot be verified, also under
@@ -706,8 +712,8 @@
 
     @par WebSocket Send Timeout and Minimum Transfer Rate
     The \c send_timeout of @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" bounds the time in which a client
-    takes no data, and a client that stays below the new \c send_min_rate (default: 1 KiB/s; 0 disables it) is
-    disconnected, allowing for the steps in which TCP shows a slow client's progress
+    takes no data; a client below the new \c send_min_rate (default: 1 KiB/s; 0 disables it), or that cannot take a
+    @ref WebSocketHandler::WebSocketHandler::sendAll() "broadcast" within the \c send_timeout, is disconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
 
     @par Library Code Does Not Use the Terminal for Code That Is Restricted From It
@@ -2496,6 +2502,11 @@
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
     pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).
 
+    @par Persistent HTTPClient Option
+    The @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_CONNECTION "HAVE_HTTPCLIENT_PERSISTENT_CONNECTION" option and parse define mark
+    that @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
     @par URL Schemes in Messages
     @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()" returns the scheme of a parsed URL for a message or a
     log only if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>).
@@ -3636,7 +3647,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
       - see @ref astparser_3_0 for all changes
 
-    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.2)
+    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.3)
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see @ref qore_3_0_0_compatibility)
       - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs
@@ -3749,7 +3760,7 @@
       - synchronous and polling pings of plain \c http:// and \c rest:// connections through a \c proxy without
         \c ping_method now send one \c HEAD probe to the proxy (failing on \c 407, \c 502-\c 504, or a proxy timeout;
         see @ref connectionprovider_3_19; <a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
-      - see @ref connectionprovider_3_19, @ref connectionprovider_3_18, @ref connectionprovider_3_17, @ref connectionprovider_3_16, @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
+      - see @ref connectionprovider_3_20, @ref connectionprovider_3_19, @ref connectionprovider_3_18, @ref connectionprovider_3_17, @ref connectionprovider_3_16, @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
         @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
@@ -3956,8 +3967,13 @@
       - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
         the read and write methods (see @ref filelocationhandler_option_defaults;
         <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
-      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2,
-        @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
+      - a write to a location that fails or is given up no longer looks complete to the receiver: output streams can be
+        cancelled, and a stream to a remote location that is destroyed without \c close() is cancelled (see
+        @ref filelocationhandler_cancel; <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+      - see @ref filelocationhandler_v3_10, @ref filelocationhandler_v3_9, @ref filelocationhandler_v3_7,
+        @ref filelocationhandler_v3_6, @ref filelocationhandler_v3_5, @ref filelocationhandler_v3_4,
+        @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
+        @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - @ref FilePoller::FilePoller::stop() "stop()" and @ref FilePoller::FilePoller::waitStop() "waitStop()"
@@ -3996,7 +4012,10 @@
       - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
         before \c SIZE) so servers that refuse \c SIZE in ASCII mode no longer misclassify regular files
         (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
-      - see @ref ftpclientdataprovider_v2_1 for all changes
+      - the \c get-file-location action does not leave a part of a file that looks complete at its target if the
+        transfer fails (see @ref ftpclientdataprovider_v2_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+      - see @ref ftpclientdataprovider_v2_1 for all other changes
 
     - @ref ftppollerintro "FtpPoller" module
       - @ref FtpPoller::FtpPoller::stop() "stop()" and @ref FtpPoller::FtpPoller::waitStop() "waitStop()"
@@ -4162,13 +4181,16 @@
         process-wide registration (see @ref httputil1_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - added @ref HttpServer::isServerAuthentication() "isServerAuthentication()" so an authenticator can verify that
         the server's own dispatch is authenticating a request with its original credentials
-      - see @ref httputil1_16, @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
+      - see @ref httputil1_17, @ref httputil1_16, @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
         httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
 
     - @ref loggerintro "Logger" module
+      - security fix: the masking of logged request targets, also by \c HttpServerUtil, finds the same sensitive
+        parameter names as the safe URLs of connections (see @ref logger_v1_8;
+        <a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
       - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" bounds nesting depth (8) and total
         element count (500), passes empty containers through unchanged, and caps omitted-key listing for large hashes
         (see @ref logger_v1_2; <a href="https://github.com/qoretechnologies/qore/issues/9316">issue 9316</a>)
@@ -4368,6 +4390,8 @@
         @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - a response that is larger than its limit does not end the persistence of a client
+        (@ref restclientv2_23; <a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
       - the origins that TLS credentials are bound to are read strictly in every URL parse mode, and a host that can
         hold credentials is masked in its errors
         (@ref restclientv2_22; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
@@ -4427,10 +4451,10 @@
       - the token signer of a client or a connection applies to the settings that it was set with, and code that uses
         the client cannot read its signatures; signed requests use no cookies (see @ref restclientv2_21;
         <a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
-      - see @ref restclientv2_22, @ref restclientv2_21, @ref restclientv2_20, @ref restclientv2_19, @ref restclientv2_18,
-        @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12,
-        @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and
-        @ref restclientv2_7 for all changes
+      - see @ref restclientv2_23, @ref restclientv2_22, @ref restclientv2_21, @ref restclientv2_20,
+        @ref restclientv2_19, @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14,
+        @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11, @ref restclientv2_10,
+        @ref restclientv2_9, @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref swaggerdataproviderintro "SwaggerDataProvider" module
       - the \c setRestClient() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose
@@ -4748,13 +4772,20 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
-      - see @ref websockethandler_v2_12, @ref websockethandler_v2_11, @ref websockethandler_v2_10,
-        @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - a server can tell a client why it closes the connection: variants of
+        @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()" and
+        @ref WebSocketHandler::WebSocketHandler::stopOne() "WebSocketHandler::stopOne()" take a close code and a
+        reason (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
+      - the \c max_queue_bytes option limits the bytes queued for a client on HTTP/1.1 that does not read fast enough
+        (see @ref WebSocketHandler::WebSocketHandler::setMaxQueueBytes() "setMaxQueueBytes()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
+      - see @ref websockethandler_v2_13, @ref websockethandler_v2_12, @ref websockethandler_v2_11,
+        @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>)
-      - see @ref wsu_v16 for all changes
+      - see @ref wsu_v17 and @ref wsu_v16 for all changes
 
     - @ref webutilintro "WebUtil" module
       - @ref WebUtil::FileHandler "FileHandler" sends caching headers, answers conditional and range requests, and
@@ -4955,7 +4986,9 @@
     - @ref jinarestclientintro "JinaRestClient": REST client for Jina AI
     - @ref jotformdataproviderintro "JotformDataProvider": data provider for JotForm forms and submissions
     - @ref jotformrestclientintro "JotformRestClient": REST client for the JotForm API
-    - @ref jsonfiledataproviderintro "JsonFileDataProvider": JSON file data provider
+    - @ref jsonfiledataproviderintro "JsonFileDataProvider": JSON file data provider; its writer writes the output
+      only with \c commit() or \c finishCreate(), and its destructor raises an exception for records that were neither
+      written nor given up with \c rollback(), except in a derived class (see @ref jsonfiledataproviderwriteexample)
     - @ref jsonldintro "JsonLd": JSON-LD 1.1 processing
     - @ref jsonpatchintro "JsonPatch": RFC 6902 JSON Patch and RFC 6901 JSON Pointer operations
     - @ref jsonrpcclientiointro "JsonRpcClientIo": JSON-RPC client with asynchronous I/O
@@ -5134,6 +5167,9 @@
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)
+    - an object in a cycle of references is destroyed also after a module replaced one of its members through the C++
+      API, when the member held an object before; such an object was never destroyed (see @ref garbage_collection)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9920">issue 9920</a>)
     - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
       host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
       @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly
@@ -5149,6 +5185,7 @@
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" no longer raises \c RUNTIME-TYPE-ERROR for a list
       whose first two values are a raw and a quoted string, as in <tt>a'b', 1</tt>, or with a key given twice
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
@@ -7737,6 +7774,10 @@
       response, and fails a request answered with a \c 101 response that it did not ask for (see
       @ref httpclient_interim_responses "HTTPClient interim responses";
       <a href="https://github.com/qoretechnologies/qore/issues/7483">issue 7483</a>)
+    - the HTTP/2 and HTTP/3 clients skip interim \c 1xx responses in the same way and return the final response; they
+      returned the status of the interim response, over HTTP/2 with the body of the final one, so that an error status
+      after a \c 100 or \c 103 was not seen (see @ref httpclient_interim_responses "HTTPClient interim responses";
+      <a href="https://github.com/qoretechnologies/qore/issues/9803">issue 9803</a>)
     - the HTTP/1.x client fails a request with \c SOCKET-HTTP-ERROR and closes the connection when the status line of
       the response is invalid, such as with data before it or a status code like \c 1000 or \c 999 (see
       @ref httpclient_status_line "HTTPClient response status line";

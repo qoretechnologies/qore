@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FtpClientDataProvider module definition
 
-/** FtpClientGetFileLocationDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** FtpClientGetFileLocationDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -78,11 +78,13 @@ public class FtpClientGetFileLocationDataProvider inherits AbstractDataProvider 
         FileLocationHandler::checkCallerLocation(req.location, False);
         string path = FtpClientDataProvider::getPath(ftp, req.path);
         OutputStreamWrapper stream = FileLocationHandler::getOutputStreamForLocation(req.location);
-        on_success {
-            stream.close();
-            stream.waitForIo();
+        # the target must not get a part of the file as a complete file (qore#9760)
+        on_error {
+            stream.cancel($1);
         }
         ftp.get(remote_path: path, output_stream: stream);
+        stream.close();
+        stream.waitForIo();
         return {
             "path": path,
         };

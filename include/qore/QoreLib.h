@@ -854,6 +854,10 @@ DLLEXPORT const char* tz_get_region_name(const AbstractQoreZoneInfo* tz);
 /** @since %Qore 3.0
 */
 #define QORE_OPT_SSL_PINNED_CERT         "ssl pinned certificate"
+//! option: HTTPClient::setPersistent() binds the client to its connection
+/** @since %Qore 3.0
+*/
+#define QORE_OPT_HTTPCLIENT_PERSISTENT_CONNECTION "httpclient persistent connection"
 //! option: per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource
 /** @since %Qore 3.0
 */

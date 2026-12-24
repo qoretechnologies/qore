@@ -227,6 +227,10 @@ public:
         connection eligible for another incremental request body after
         @ref pushSendData "pushSendData(nullptr, 0)" has closed the previous one.
 
+        If the body cannot be completed, this is called without @ref pushSendData "pushSendData(nullptr, 0)", which would
+        make the server take the data sent so far for the whole body, and the request is given up with
+        @ref cancelRequest() or HttpClientConnectionManagerBase::abandonRequest().
+
         @since %Qore 3.0
     */
     DLLEXPORT void finishStreamingSend();
@@ -498,9 +502,10 @@ public:
 
         @param stream_id the stream ID returned in the @c stream_id key of
             @ref submitRequest's result hash
-        @param xsink exception sink for errors raised by the cleanup itself;
-            callers pass a sink separate from the one carrying the exception
-            that ended the wait
+        @param xsink exception sink for an error that kept the exchange from
+            being stopped on the wire: the peer can go on sending the response,
+            and the caller closes the connection; callers pass a sink separate
+            from the one carrying the exception that ended the wait
 
         @return @c true if the request was still in flight and was
             cancelled; @c false if it had already completed (nothing was
@@ -526,9 +531,9 @@ public:
 protected:
     //! RAII cleanup for a claimed streaming-send slot.
     /** Used by protocol subclasses while constructing a streaming-send
-        request.  If setup fails after the stream has been submitted, the
-        guard sends an end-of-body sentinel with a private exception sink
-        before releasing the active flag.
+        request.  If setup fails, the guard releases the active flag.  It
+        does not end the body of a request that has been submitted: the
+        subclass gives such a request up.
 
         @since %Qore 3.0
     */
@@ -540,8 +545,7 @@ protected:
         StreamingSendSetupGuard(const StreamingSendSetupGuard&) = delete;
         StreamingSendSetupGuard& operator=(const StreamingSendSetupGuard&) = delete;
 
-        //! Marks that a protocol stream was submitted and needs END_STREAM
-        //! on setup failure.
+        //! Marks that a protocol stream was submitted
         DLLEXPORT void markSubmitted();
 
         //! Leaves the active streaming-send slot open for caller-driven

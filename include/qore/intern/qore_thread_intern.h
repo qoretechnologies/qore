@@ -1313,6 +1313,13 @@ DLLLOCAL int qore_check_background_direct_entry(const QoreProgram* code_pgm, boo
 DLLLOCAL int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm,
         bool callee_frame_pushed, ExceptionSink* xsink);
 
+//! returns true if the expression of the background operator that started the thread makes the call itself
+/** For a path that gives the result of a call without entering the Program of its code, before a frame of the call is
+    pushed: it leaves such a call to a path that makes the check above (qore#7087).  A call made by code that the
+    expression calls is not checked, so it is not left to another path.
+*/
+DLLLOCAL bool qore_background_expression_makes_call();
+
 //! Refuses a callable or object authored by code that may not control threads, called by the background expression
 /** As qore_check_background_direct_entry(), for a call reference or a method call on an object before its call: a
     reference that such code created to the code of another Program or to builtin code (qore#7087)
@@ -1982,6 +1989,78 @@ private:
     DLLLOCAL void pop();
 };
 
+DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
+
+//! Records who makes a call that enters a Program without user code of the Program (qore#9790)
+/** A builtin that runs in a sandboxed Program, such as set_global_var_value(), changes that Program, and the Program
+    that it runs in does not tell whose change it is: the Program's own code can call it, and so can other code through
+    the Program object (Program::callFunction() with its name, a call reference that the Program gave, an expression).
+    The code that enters the Program so is judged here, before the call switches to the Program; for the top-level code,
+    which has no frame of its own, the record says that the Program's own code runs.  See
+    qore_program_own_or_host_call().
+
+    The object is linked in the thread's data until it is destroyed; nothing is allocated.
+*/
+class QoreProgramEntryRecordHelper {
+public:
+    //! \a target: the Program entered, or nullptr to record nothing; \a own_code: true if its own code runs next
+    DLLLOCAL QoreProgramEntryRecordHelper(const QoreProgram* target, bool own_code = false) {
+        // a Program that is not sandboxed is no handle, and its code is not governed as such
+        if (target && qore_program_is_sandboxed(target)) {
+            init(target, own_code);
+        }
+    }
+
+    DLLLOCAL ~QoreProgramEntryRecordHelper() {
+        if (td) {
+            pop();
+        }
+    }
+
+    QoreProgramEntryRecordHelper(const QoreProgramEntryRecordHelper&) = delete;
+    QoreProgramEntryRecordHelper& operator=(const QoreProgramEntryRecordHelper&) = delete;
+
+private:
+    friend bool qore_program_own_or_host_call(const QoreProgram* p);
+    friend const QoreProgram* qore_program_change_caller(const QoreProgram* p);
+
+    ThreadData* td = nullptr;
+    const QoreProgramEntryRecordHelper* prev = nullptr;
+    //! the Program entered
+    const QoreProgram* pgm = nullptr;
+    //! the Program of the code that entered it, which is on the thread's stack while this object exists
+    const QoreProgram* caller = nullptr;
+    //! the innermost frame of the thread when the Program was entered
+    const QoreStackLocation* frame = nullptr;
+    //! true if the Program's own code, or code that no sandbox governs, made the call
+    bool allowed = false;
+
+    DLLLOCAL void init(const QoreProgram* target, bool own_code);
+    DLLLOCAL void pop();
+};
+
+//! Returns true if the code of \a p itself, or code that no sandbox governs, made the builtin call that runs (qore#9790)
+/** The call was made by the code of \a p if qore_get_builtin_call_site_program() says so; the run of builtin calls that
+    ends in a QoreProgramEntryRecordHelper of \a p has the caller that it recorded.  Called where no builtin frame is
+    the innermost one, it says whether the code of \a p runs.  False if the calling code is not known (fails closed): a
+    constant initializer in code that is parsed into the Program, for example
+*/
+DLLLOCAL bool qore_program_own_or_host_call(const QoreProgram* p);
+
+//! Returns true if code of a Program without a sandbox or restrictions, or of a library module, made the builtin call
+//! that runs, whoever called that code (qore#9790)
+/** The code that makes the call is judged, not the code that it acts for: host code that a sandboxed Program called makes
+    its own decision.  False for a call through a reference to the builtin that such a Program created and gave to
+    host code, and if the calling code is not known (fails closed; see qore_get_builtin_call_site_program())
+*/
+DLLLOCAL bool qore_unrestricted_code_makes_call();
+
+//! Returns the Program of the code that changes \a p now, to name it in an error, or nullptr if it is not known
+/** The Program that the running builtin records, or, if that is \a p itself, the one that entered \a p (see
+    QoreProgramEntryRecordHelper)
+*/
+DLLLOCAL const QoreProgram* qore_program_change_caller(const QoreProgram* p);
+
 class QoreLentProgramInfoHelper {
 public:
     DLLLOCAL QoreLentProgramInfoHelper(QoreProgram* target, ExceptionSink* xsink) {
@@ -2300,6 +2379,45 @@ DLLLOCAL int qore_push_fs_confinement(QoreSandboxManager* sm);
 
 //! Pops the innermost file-system confinement pushed with qore_push_fs_confinement()
 DLLLOCAL void qore_pop_fs_confinement();
+
+//! Keeps the file-system and network policy of the caller of a trusted build in the build (qore#9806)
+/** The policy is resolved when the helper is created, before the barrier of the build hides the caller, and applies
+    from establish() on, as a confinement does (see qore_push_fs_confinement()): it is combined with the policy of the
+    build's own code, and not applied under a barrier established in the build.  Objects that capture the policy when
+    they are created, such as a connect operation, keep it.
+*/
+class QoreBuildPolicyHelper {
+public:
+    //! Resolves the policy that applies to the calling code
+    /** @param kept another policy that applies in the build, or nullptr; the policy that a capability keeps (see
+        qore_get_kept_build_policy_ref()), which must exist as long as this object
+    */
+    DLLLOCAL explicit QoreBuildPolicyHelper(QoreSandboxManager* kept);
+    //! Ends the policy, if it was established
+    DLLLOCAL ~QoreBuildPolicyHelper();
+    QoreBuildPolicyHelper(const QoreBuildPolicyHelper&) = delete;
+    QoreBuildPolicyHelper& operator=(const QoreBuildPolicyHelper&) = delete;
+
+    //! Applies the policies, if there are any; called once the barrier of the build is recorded
+    /** @return 0 for OK, -1 if a policy could not be recorded
+    */
+    DLLLOCAL int establish();
+
+private:
+    //! the policy, referenced, or nullptr if none applies to the caller
+    QoreSandboxManager* policy;
+    //! the policy that the capability keeps, or nullptr
+    QoreSandboxManager* const kept;
+    //! the number of policies that were recorded
+    unsigned pushed = 0;
+};
+
+//! Returns the policy that a trusted build capability with the policy of its callers keeps from its creation
+/** @return the policy (referenced) if the code that creates the capability runs in a call with a policy of its own, such
+    as a trusted build with the policy of its caller, or nullptr: the policy of a Program applies in the build as long
+    as the Program has it
+*/
+DLLLOCAL QoreSandboxManager* qore_get_kept_build_policy_ref();
 
 //! Counts a piece of work that the module cleanup has handed over and that has not ended yet (qore#6928)
 /** See QoreModuleCleanupWorkFlag and qore_module_cleanup_drain_work()
@@ -4485,13 +4603,20 @@ DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
     so the registered-object check of that object cannot run for them: the change is refused to such code whatever
     the Program's registration.  Fails closed.
 
+    A sandboxed Program that a registration accepted as a handle is protected as well: such code, other than the
+    Program's own, makes no change with \a attach there (qore_program_check_governed_debug(), qore#9790).
+
     @param p the Program changed; nullptr for none (nothing is checked)
     @param what the change, phrased for a Program (ex: \c "assign a breakpoint to")
-    @param xsink raises \c SANDBOX-ACCESS-ERROR if the change is refused
+    @param xsink raises \c SANDBOX-ACCESS-ERROR or \c SANDBOX-REGISTRATION-ERROR if the change is refused
+    @param attach true for a change that attaches or changes a debugger, a breakpoint or a data breakpoint, or that
+    moves a thread of the Program; false for one that only removes something, ends or interrupts threads, or that has
+    a check of its own for a sandboxed Program
 
     @return 0 if the change is allowed, -1 if an exception was raised
 */
-DLLLOCAL int qore_program_control_check_change(const QoreProgram* p, const char* what, ExceptionSink* xsink);
+DLLLOCAL int qore_program_control_check_change(QoreProgram* p, const char* what, ExceptionSink* xsink,
+        bool attach = false);
 
 //! Returns a new context of the sandbox that governs the code of a Program, or nullptr if no manager governs it
 /** The context records the sandbox that governs the Program's code whoever calls it (its own manager combined with
@@ -7584,11 +7709,12 @@ public:
         @param xsink for an exception
         @param aot_code if not null, set to true if the frame runs AOT-compiled native code, or if it is not known
         whether it does (see qore_is_aot_code_location()), false if it runs in the AST or the IR interpreter
+        @param frame_pgm if not null, set to the Program of the frame if the data is returned
 
         @return the data, or nullptr if the frame cannot be accessed or does not exist
     */
     DLLLOCAL static ThreadLocalProgramData* getContextFrame(int& frame, ExceptionSink* xsink,
-            bool* aot_code = nullptr);
+            bool* aot_code = nullptr, QoreProgram** frame_pgm = nullptr);
 
     DLLLOCAL bool isFirstThreadLocalProgramData(const ThreadLocalProgramData* tlpd) const;
 

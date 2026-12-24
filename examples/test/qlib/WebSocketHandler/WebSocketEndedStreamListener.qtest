@@ -1,0 +1,530 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket streams that end on open HTTP/2 and HTTP/3 connections
+/*  WebSocketEndedStreamListener.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    Checks the registration of a stream's listener over the life of the stream.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketEndedStreamListenerTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 60s;
+
+#! WebSockets that end one after the other on a connection
+const Streams = 8;
+
+#! Answers requests for tunnels of a protocol that the server does not know with an error
+class RefusingHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(404, "no tunnel", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Counts the connection objects that exist; the objects of the WebSockets that stay open are not counted
+class LiveConnection inherits WebSocketConnection {
+    private {
+        LiveHandler live_handler;
+        string mode;
+        int messages = 0;
+    }
+
+    constructor(LiveHandler handler, string mode) : WebSocketConnection(handler) {
+        live_handler = handler;
+        self.mode = mode;
+        if (mode != "stay") {
+            handler.live.inc();
+            handler.created.push(mode);
+        }
+    }
+
+    destructor() {
+        if (mode != "stay") {
+            live_handler.live.dec();
+        }
+    }
+
+    registered() {
+        live_handler.inSetup(mode);
+    }
+
+    connectionClosed() {
+        if (mode == "stay") {
+            live_handler.stay_closed.push(True);
+        }
+    }
+
+    gotMessage(string msg) {
+        ++messages;
+        switch (msg) {
+            case "close": {
+                stop();
+                break;
+            }
+            case "throw": {
+                throw "TEST-ERROR", "error in the message handler";
+            }
+            default: {
+                send("ECHO:" + msg);
+            }
+        }
+    }
+
+    string getMode() {
+        return mode;
+    }
+
+    int getMessages() {
+        return messages;
+    }
+}
+
+class LiveHandler inherits WebSocketHandler {
+    public {
+        #! connection objects that exist
+        Counter live();
+        #! gets an entry for each connection object that is created
+        Queue created();
+        #! the setup of a connection of the mode "hold" waits here before its listener is registered
+        Queue in_setup();
+        Queue go();
+        #! gets the number of messages that a connection of the mode "hold" has when its listener is registered
+        Queue at_registration();
+        #! the connection of the mode "early-close" that is being set up
+        *LiveConnection closing;
+        #! the thread that sets up the connection of the mode "early-close"
+        int closing_tid = -1;
+        Queue early_closed();
+        #! gets an entry when the server has closed the WebSocket that stays open
+        Queue stay_closed();
+    }
+
+    # no heartbeat in the time of a test: a client that reads the raw frames would take the PING of an idle connection
+    # for its message, and as it answers none, the server would close the connection
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts + {"heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        LiveConnection rv(self, hdr.path.split("/").last());
+        if (rv.getMode() == "early-close") {
+            closing_tid = gettid();
+            closing = rv;
+        }
+        if (rv.getMode() == "refuse") {
+            throw "TEST-ERROR", "error before the listener is registered";
+        }
+        return rv;
+    }
+
+    logDebug(string fmt, ...) {
+        # logged when the stream can be closed, right before its listener is registered
+        if (gettid() == closing_tid && fmt =~ /registering stream listener/) {
+            closing_tid = -1;
+            LiveConnection c = remove closing;
+            c.forceStop();
+            early_closed.push(True);
+        }
+    }
+
+    inSetup(string mode) {
+        if (mode == "hold") {
+            in_setup.push(True);
+            go.get(HangGuard);
+        }
+    }
+
+    # runs after the listener was registered
+    private streamListenerRegistered(WebSocketConnection wsc) {
+        LiveConnection c = cast<LiveConnection>(wsc);
+        if (c.getMode() == "setup-error") {
+            throw "TEST-ERROR", "error after the listener was registered";
+        }
+        if (c.getMode() == "hold") {
+            at_registration.push(c.getMessages());
+        }
+    }
+}
+
+class WebSocketEndedStreamListenerTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        HttpServer server;
+        LiveHandler handler;
+        int port;
+        *HttpClientIo::HttpClientConnectionManager mgr;
+        *HttpClientIo::HttpClientStreamHandle stay;
+        #! streams that the client leaves open until the end of the test case
+        *list<HttpClientIo::HttpClientStreamHandle> streams;
+        string protocol;
+    }
+
+    constructor() : Test("WebSocketEndedStreamListenerTest", "1.0") {
+        foreach string p in ("h2", "h3") {
+            addTestCase(p + ": closing handshake started by the client", \endTest(), (p, \clientClose()));
+            addTestCase(p + ": closing handshake started by the server", \endTest(), (p, \serverClose()));
+            addTestCase(p + ": stream reset by the client", \endTest(), (p, \clientReset()));
+            addTestCase(p + ": exception in the message handler", \endTest(), (p, \messageError()));
+            addTestCase(p + ": exception after the listener was registered", \endTest(), (p, \setupError()));
+            addTestCase(p + ": stream reset before the listener is registered", \endTest(), (p, \lateListener()));
+            addTestCase(p + ": message received before the listener is registered", \endTest(), (p, \earlyMessage()));
+            addTestCase(p + ": stream closed by the server before the listener is registered", \endTest(),
+                (p, \earlyClose()));
+            addTestCase(p + ": protocol error of the client", \endTest(), (p, \protocolError()));
+            addTestCase(p + ": the connection closes", \connectionClosedTest(), (p,));
+            addTestCase(p + ": the connection closes before the listener is registered", \connectionClosedEarlyTest(),
+                (p,));
+            addTestCase(p + ": the server stops", \serverStopTest(), (p,));
+        }
+        addTestCase("the handler removes its listener", \handlerTest());
+        addTestCase("h2: setup that fails before the listener is registered", \failedSetupTest(), "refuse");
+        addTestCase("h2: tunnels of another protocol that are refused", \failedSetupTest(), "other");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("ws-ended-stream", m_options.verbose > 2
+            ? LoggerLevel::getLevelInfo()
+            : LoggerLevel::getLevelFatal());
+        logger.addAppender(new StdoutAppender());
+    }
+
+    private start(string protocol, *hash<auto> opts) {
+        self.protocol = protocol;
+        server = new HttpServer(cast<hash<HttpServerOptionInfo>>({"logger": logger} + opts));
+        handler = new LiveHandler({"logger": logger});
+        server.setDefaultHandler("ws", handler);
+        server.setHandler("other", "/other", NOTHING, new RefusingHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        # a WebSocket that stays open shows that the connection stays open
+        stay = open("stay");
+        # the server answers a message once the WebSocket is set up
+        checkOpen();
+    }
+
+    private stop() {
+        delete stay;
+        remove streams;
+        delete mgr;
+        server.stop();
+        delete server;
+        delete handler;
+    }
+
+    private HttpClientIo::HttpClientStreamHandle open(string mode) {
+        HttpClientIo::HttpClientStreamHandle s = mgr.acquireStream(sprintf("https://127.0.0.1:%d/%s", port, mode));
+        s.startStreaming("CONNECT", "/" + mode, {
+            ":protocol": mode == "other" ? "test-protocol" : "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        auto rh = s.readData(HangGuard);
+        # the handler fails at any time after it has answered the handshake
+        if (!(mode =~ /error|close|refuse/)) {
+            assertEq(mode == "other" ? 404 : 200, rh.status_code, "status of the handshake");
+        }
+        return s;
+    }
+
+    #! Reads the stream to its end
+    private readToEnd(HttpClientIo::HttpClientStreamHandle s) {
+        while (True) {
+            auto d = s.readData(HangGuard);
+            if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.err))) {
+                return;
+            }
+        }
+    }
+
+    private sendText(HttpClientIo::HttpClientStreamHandle s, string msg) {
+        s.sendData(ws_encode_message(msg, WSOP_Text, True));
+    }
+
+    private echo(HttpClientIo::HttpClientStreamHandle s) {
+        sendText(s, "ping");
+        readEcho(s);
+    }
+
+    private readEcho(HttpClientIo::HttpClientStreamHandle s) {
+        binary b = binary();
+        auto d;
+        while (!b.size()) {
+            d = s.readData(HangGuard);
+            if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.err))) {
+                break;
+            }
+            b = d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
+        }
+        assertTrue(b.size() > 0, sprintf("the WebSocket is open: %y", d));
+        assertEq("ECHO:ping", ws_parse_frame(b).msg);
+    }
+
+    #! The answer on the WebSocket that stays open: the server has read all that the client sent before on h2
+    private checkOpen() {
+        echo(stay);
+    }
+
+    private clientClose() {
+        HttpClientIo::HttpClientStreamHandle s = open("echo");
+        s.sendData(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
+        readToEnd(s);
+        s.cancel();
+    }
+
+    private serverClose() {
+        HttpClientIo::HttpClientStreamHandle s = open("echo");
+        sendText(s, "close");
+        s.readData(HangGuard);
+        s.sendData(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
+        readToEnd(s);
+        s.cancel();
+    }
+
+    private clientReset() {
+        HttpClientIo::HttpClientStreamHandle s = open("echo");
+        s.cancel();
+    }
+
+    private messageError() {
+        HttpClientIo::HttpClientStreamHandle s = open("echo");
+        sendText(s, "throw");
+        # the server ends the stream after the exception
+        readToEnd(s);
+        s.cancel();
+    }
+
+    private protocolError() {
+        HttpClientIo::HttpClientStreamHandle s = open("echo");
+        # a frame with a reserved opcode
+        s.sendData(<838000000000>);
+        readToEnd(s);
+        s.cancel();
+    }
+
+    private setupError() {
+        # the client leaves the stream open
+        streams += open("setup-error");
+    }
+
+    private earlyClose() {
+        streams += open("early-close");
+        assertTrue(handler.early_closed.get(HangGuard), "the stream is closed before its listener is registered");
+    }
+
+    #! The client resets the stream before the listener is registered
+    /** On HTTP/2, the answer on the other stream shows that the server has read the reset.  On HTTP/3 the order is not
+        forced: its streams are independent, and the server can read the reset before or after the registration
+    */
+    private lateListener() {
+        HttpClientIo::HttpClientStreamHandle s = open("hold");
+        assertTrue(handler.in_setup.get(HangGuard), "the setup is held before the listener is registered");
+        s.cancel();
+        checkOpen();
+        handler.go.push(True);
+        handler.at_registration.get(HangGuard);
+    }
+
+    #! The client sends a message before the listener is registered
+    /** The order is forced on HTTP/2 only, see @ref lateListener()
+    */
+    private earlyMessage() {
+        HttpClientIo::HttpClientStreamHandle s = open("hold");
+        assertTrue(handler.in_setup.get(HangGuard), "the setup is held before the listener is registered");
+        sendText(s, "ping");
+        checkOpen();
+        handler.go.push(True);
+        int messages = handler.at_registration.get(HangGuard);
+        if (protocol == "h2") {
+            assertEq(1, messages, "the registration delivers the message that the server has read before");
+        }
+        readEcho(s);
+        s.cancel();
+    }
+
+    endTest(string protocol, code<nothing()> end) {
+        start(protocol);
+        on_exit stop();
+        for (int i = 0; i < Streams; ++i) {
+            end();
+        }
+        # the handshake is answered before the connection object is created
+        for (int i = 0; i < Streams; ++i) {
+            handler.created.get(HangGuard);
+        }
+        checkReleased();
+        checkOpen();
+    }
+
+    private checkReleased() {
+        handler.live.waitForZero(HangGuard);
+        assertEq(0, handler.live.getCount(), "connection objects that are left");
+    }
+
+    #! Opens WebSockets that stay open
+    private list<HttpClientIo::HttpClientStreamHandle> openAll() {
+        list<HttpClientIo::HttpClientStreamHandle> l = map open("echo"), xrange(Streams);
+        map echo($1), l;
+        assertEq(Streams, handler.live.getCount(), "the open WebSockets have their objects");
+        return l;
+    }
+
+    connectionClosedTest(string protocol) {
+        start(protocol);
+        on_exit stop();
+        list<HttpClientIo::HttpClientStreamHandle> l = openAll();
+        delete stay;
+        delete l;
+        delete mgr;
+        checkReleased();
+    }
+
+    #! The connection closes while the setup of a stream is held before its listener is registered
+    /** The server tells the listeners of all streams of the connection of its end in one step, so it has recorded the
+        end of the held stream when the WebSocket that stays open is closed.
+    */
+    connectionClosedEarlyTest(string protocol) {
+        start(protocol);
+        on_exit stop();
+        HttpClientIo::HttpClientStreamHandle s = open("hold");
+        assertTrue(handler.in_setup.get(HangGuard), "the setup is held before the listener is registered");
+        delete stay;
+        delete s;
+        delete mgr;
+        assertTrue(handler.stay_closed.get(HangGuard), "the server has seen the end of the connection");
+        handler.go.push(True);
+        checkReleased();
+    }
+
+    #! The server stops while the client keeps its WebSockets open
+    serverStopTest(string protocol) {
+        start(protocol);
+        on_exit stop();
+        list<HttpClientIo::HttpClientStreamHandle> l = openAll();
+        server.stop();
+        checkReleased();
+        assertEq(Streams, l.size());
+    }
+
+    #! What the handler does with the listener, whatever the connection does afterwards
+    handlerTest() {
+        LiveHandler h({"logger": logger});
+        # the setup fails, or the stream closes before the listener is registered: removed when the handler returns
+        *object listener = startHandler(h, "setup-error", "TEST-ERROR");
+        assertNothing(listener, "the listener of a stream whose setup has failed");
+        # an error when the server takes over the end of the stream
+        listener = startHandler(h, "echo", "TEST-ERROR", NOTHING, NOTHING, True);
+        assertNothing(listener, "the listener of a stream whose end the server did not take over");
+        listener = startHandler(h, "early-close");
+        assertNothing(listener, "the listener of a stream that closed before it was registered");
+        # removed when the stream closes
+        int removed = 0;
+        listener = startHandler(h, "echo", NOTHING, sub () { ++removed; });
+        assertTrue(exists listener, "the listener of an open stream");
+        assertEq(0, removed);
+        listener.forceClose();
+        listener.forceClose();
+        assertEq(1, removed, "removals of the listener of a closed stream");
+        # an error of the removal does not keep the stream from ending
+        Queue ended();
+        listener = startHandler(h, "echo", NOTHING, sub () { throw "TEST-ERROR", "error of the removal"; }, ended);
+        listener.forceClose();
+        assertTrue(ended.get(HangGuard), "the server's end of the stream runs");
+        remove listener;
+        assertEq(0, h.live.getCount(), "connection objects that are left");
+    }
+
+    #! Starts the handler with a connection of the test and returns the listener that is registered afterwards
+    private *object startHandler(LiveHandler h, string mode, *string err, *code<nothing()> deregister, *Queue ended,
+            *bool accept_error) {
+        Socket listen();
+        listen.bind("127.0.0.1:0");
+        listen.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listen.getPort(), HangGuard);
+        *object listener;
+        hash<auto> cx = {
+            "id": 1,
+            "peer-info": {"hostname_desc": "test", "port": 1},
+            "header-info": {
+                "http2": True,
+                "is_websocket_connect": True,
+                "stream_id": 1,
+                "stream_data_queue": new Queue(),
+                "register_stream_listener": sub (object l) { listener = l; },
+                "deregister_stream_listener": deregister ?? sub () { remove listener; },
+                "ws_end": sub () { if (ended) { ended.push(True); } },
+                "ws_submit": sub (code<nothing()> end) { end(); },
+                "ws_accept_end": sub () { if (accept_error) { throw "TEST-ERROR", "error of the hand-over"; } },
+            },
+        };
+        hash<auto> hdr = {"method": "CONNECT", ":protocol": "websocket", "path": "/" + mode};
+        code start = sub () { h.startImpl("1", cx, hdr, listen.accept(HangGuard)); };
+        if (err) {
+            assertThrows(err, start);
+        } else {
+            start();
+        }
+        return remove listener;
+    }
+
+    #! The connection keeps no registration of a tunnel that was not set up
+    failedSetupTest(string mode) {
+        # with one thread for the handlers, a request is handled once the ones before it have been completed
+        start("h2", {"max_handler_threads": 1});
+        on_exit stop();
+        for (int i = 0; i < Streams; ++i) {
+            streams += open(mode);
+        }
+        HttpClientIo::HttpClientStreamHandle s = open("echo");
+        echo(s);
+        list<hash<string, int>> l = server.getHttpAsyncIo().getHttp2StreamRegistrationInfo();
+        # the WebSocket of start() and the last one
+        assertEq(({"listeners": 2},), l);
+    }
+}

@@ -30,7 +30,7 @@
 %requires HttpServerUtil >= 1.7
 %requires(reexport) DataProvider
 %requires HttpClientIo
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.3
 
 %requires json >= 1.12
 
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -472,6 +472,10 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_9 Connect Module Version 1.9
+    - a response whose HTTP/2 stream or connection has been closed ends like one whose stream the client reset, as on
+      HTTP/3 (<a href="https://github.com/qoretechnologies/qore/issues/9743">issue 9743</a>)
 
     @section connect_v1_8 Connect Module Version 1.8
     - @ref Connect::ConnectHandler "ConnectHandler" now returns HTTP 400 (\c invalid_argument) instead of HTTP 500

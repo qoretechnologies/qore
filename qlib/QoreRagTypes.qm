@@ -31,7 +31,7 @@
 %requires RestClientIo
 
 module QoreRagTypes {
-    version = "1.2.0";
+    version = "1.3.0";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreRagUtils and RAG provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -92,6 +92,10 @@ module QoreRagTypes {
       with FactoryMap lazy-load by config \c type / \c backend
 
     @section qoreragtypesrelnotes Release Notes
+
+    @subsection qoreragtypes_1_3 QoreRagTypes 1.3
+    - a rate limiter that trusted code shares does not end with the sandboxed code that it acted for first
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection qoreragtypes_1_2 QoreRagTypes 1.2
     - \c QoreRagUtils::RagProviderRegistry publishes each factory strictly
@@ -431,6 +435,13 @@ public class EmbedderRateLimiter {
 
         #! Program ID -> the limiters of a sandboxed Program: "limiters": key -> limiter, "last_used_us": last use
         static hash<string, hash<auto>> program_registry = {};
+
+        #! Creates a shared limiter as library code; created when the module is initialized (qore#9899)
+        /** Trusted code that acts for one tenant after the other shares a limiter, which must not belong to the tenant
+            that needs it first, as it would end with that tenant.  Nothing if the module was initialized by code that
+            cannot create it
+        */
+        static *code limiter_build = EmbedderRateLimiter::initLimiterBuild();
     }
 
     #! Creates a limiter
@@ -475,7 +486,9 @@ public class EmbedderRateLimiter {
         # a sandboxed caller shares limiters only with its own Program's code (issue #7686)
         if (!SandboxManager::isProcessWideRegistrationAllowed()) {
             *int pgm_id = SandboxManager::getCallerProgramId();
-            if (!exists pgm_id) {
+            # without the capability, the limiter of trusted code that acts for a tenant belongs to that tenant, and is
+            # not kept for the next one
+            if (!exists pgm_id || (!limiter_build && !SandboxManager::isCallingCodeSandboxed())) {
                 return EmbedderRateLimiter::newShared(requests_per_minute, tokens_per_minute);
             }
             return EmbedderRateLimiter::getProgramShared(pgm_id.toString(), key, requests_per_minute,
@@ -523,6 +536,23 @@ public class EmbedderRateLimiter {
 
     #! Returns a new limiter that is marked as shared, whose test seams sandboxed code cannot set
     private:internal static EmbedderRateLimiter newShared(*int requests_per_minute, *int tokens_per_minute) {
+        # the limiter that sandboxed code gets for itself is charged to it, and ends with it
+        return limiter_build && !SandboxManager::isCallingCodeSandboxed()
+            ? call_function(limiter_build, requests_per_minute, tokens_per_minute)
+            : EmbedderRateLimiter::buildShared(requests_per_minute, tokens_per_minute);
+    }
+
+    #! Creates the capability; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initLimiterBuild() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \EmbedderRateLimiter::buildShared());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: see getShared()
+        }
+    }
+
+    #! Creates a shared limiter; called through the capability if there is one
+    private:internal static EmbedderRateLimiter buildShared(*int requests_per_minute, *int tokens_per_minute) {
         EmbedderRateLimiter limiter(requests_per_minute, tokens_per_minute);
         limiter.shared = True;
         return limiter;

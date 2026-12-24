@@ -26,13 +26,13 @@
 
 %allow-weak-references
 
-%requires Logger >= 1.7
+%requires Logger >= 1.8
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.22
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.14
+%requires(reexport) HttpClientIo >= 1.16
 %requires(reexport) HttpClientStreamingIo
-%requires(reexport) RestSchemaValidator >= 2.10
+%requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.13";
+    version = "1.14";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,30 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_14 Version 1.14
+    - the code of another %Program of the same @ref Qore::SandboxManager "SandboxManager" (a sibling, a child or the
+      holder of a copy) sets the logger and the URL path mask of a client that sandboxed code created, also on the
+      connection manager that the client created for itself (see @ref RestClientIo::RestClientIo::setLogger()
+      "setLogger()" and @ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()"; requires
+      HttpClientIo 1.16; <a href="https://github.com/qoretechnologies/qore/issues/9655">issue 9655</a>)
+    - an exception that the client cannot mask is raised with its error code and a fixed description,
+      without its argument or chained exceptions (see
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a URL path mask that the client registers with its connection manager is removed also when the thread is
+      cancelled, such as after a failed change of the mask, which left it registered; requires HttpClientIo 1.16
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a client without a base path of its own uses the base path of its schema validator, and the validator its own
+      logger, also when the client is used in the view of another client of the same validator, and not those of the
+      other client (requires RestSchemaValidator 2.12;
+      <a href="https://github.com/qoretechnologies/qore/issues/9730">issue 9730</a>)
+    - added @ref RestClientIo::AbstractOwnedObjects "AbstractOwnedObjects", the base class of classes that make an
+      object for the first request and keep it, for the owner instead of the first caller
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - code that was lent a client with CA certificate locations (\c ssl_ca_file, \c ssl_ca_path) can open its
+      connections
+      (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
 
     @subsection restclientio_v1_13 Version 1.13
     - @ref RestClientIo::RestClientIo::setLogger() "RestClientIo::setLogger()" accepts the logger that trusted code
@@ -472,6 +496,130 @@ thread_local *hash<auto> rest_io_copy_mgr;
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
+#! Base class of classes that make an object for the first request and keep it, such as a REST client
+/** An object belongs to the code that makes it: if that code is sandboxed and is stopped by force, the object is
+    unusable from then on, for everybody.  An object that its owner lends to sandboxed code must therefore not make
+    what it keeps for the caller that needs it first (qore#9899).
+
+    A class that inherits this class makes what it keeps in @ref makeOwned() and calls @ref makeForOwner() where it is
+    needed: @ref makeOwned() then runs as code of the owner, the code that created the object, whoever makes the
+    request.
+    - The caller gains no rights by it: a client has the configuration of its owner, the network and filesystem policy
+      of the caller applies in @ref makeOwned(), and each connection of the client is made only if the code that sends
+      the request may connect to the server.  If @ref makeOwned() fails, the next request calls it again
+    - An object that is made in a trusted build
+      (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), as a shared
+      object is, belongs to trusted code as well
+    - If the owner is sandboxed itself (also in a trusted sandbox), or acts for sandboxed code when it creates the
+      object, @ref makeOwned() runs as code of the caller
+    - A copy that sandboxed code makes of the object is the object of that code
+    - Only a sandbox (@ref Qore::SandboxManager "SandboxManager") is a security boundary here: parse options alone, such
+      as \c PO_NO_FILESYSTEM, do not limit what is read in @ref makeOwned()
+
+    @par Example:
+    @code{.py}
+class MyService inherits RestClientIo::AbstractOwnedObjects {
+    private {
+        *RestClientIo::RestClientIo rest;
+        Mutex rest_mutex();
+        hash<auto> opts;
+    }
+
+    constructor(hash<auto> opts) {
+        self.opts = opts;
+    }
+
+    auto get(string path) {
+        {
+            AutoLock al(rest_mutex);
+            if (!rest) {
+                makeForOwner("rest");
+            }
+        }
+        return rest.restGet(path).body;
+    }
+
+    private nothing makeOwned(string what) {
+        rest = new RestClientIo::RestClientIo(opts);
+    }
+}
+    @endcode
+
+    @since RestClientIo 1.14
+*/
+public class AbstractOwnedObjects {
+    private:internal {
+        #! Runs makeOwned() of an object as library code, with the network and filesystem policy of the caller
+        /** Created when the module is initialized: a call that is created in such a call keeps the policy of its
+            caller.  Nothing if the module was initialized by code that cannot create it
+        */
+        static *code owner_call = AbstractOwnedObjects::initOwnerCall();
+
+        #! The code that created this object, or nothing if what this object makes belongs to its caller
+        /** Set only by this class; an object that is deserialized has none
+        */
+        transient *HttpClientIo::HttpClientOwnerIdentity owner = AbstractOwnedObjects::getOwner();
+    }
+
+    #! Creates the object; the calling code is its owner
+    constructor() {
+    }
+
+    #! The code that makes the copy is its owner
+    copy(AbstractOwnedObjects other) {
+        owner = AbstractOwnedObjects::getOwner();
+    }
+
+    #! Makes an object that this object keeps, as code of the owner of this object
+    /** The caller must hold the lock that protects the member
+
+        @param what the name of the object to make, for @ref makeOwned()
+
+        Exceptions of @ref makeOwned() are given to the caller
+    */
+    private nothing makeForOwner(string what) {
+        if (owner && owner_call) {
+            AbstractOwnedObjects::owner_call(self, what);
+        } else {
+            makeOwned(what);
+        }
+    }
+
+    #! Makes an object that this object keeps, and stores it in this object
+    /** Called by @ref makeForOwner()
+
+        @param what the name given to @ref makeForOwner()
+    */
+    private abstract nothing makeOwned(string what);
+
+    #! Returns the identity of the calling code, or nothing if it is sandboxed, serves sandboxed code or is not known
+    private:internal static *HttpClientIo::HttpClientOwnerIdentity getOwner() {
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        HttpClientIo::HttpClientOwnerIdentity rv();
+        return exists rv.getProgramId() ? rv : NOTHING;
+    }
+
+    #! Creates the call; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initOwnerCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \AbstractOwnedObjects::makeOwnedIntern(), True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs as library code, for the owner of the object
+    private:internal static nothing makeOwnedIntern(AbstractOwnedObjects obj, string what) {
+        HttpClientIo::HttpClientOwnerScope scope(obj.owner);
+        obj.makeOwned(what);
+    }
+}
+
     #! Shared lifetime owner for an internally created connection manager
     /** The manager can retain internal event resources that defer its own destructor, so a
         separate owner closes it deterministically when the last related
@@ -495,13 +643,21 @@ public namespace RestClientIo {
                 this one, but another identity, so the destructor of a copy, also of one that failed, closes nothing
             */
             *string holder_id;
+
+            #! The closure that registers a mask with the manager, taken when the owner was created (qore#9655)
+            *code<string(code<string(string)>)> mask_adder;
+
+            #! The closure that runs a logger change of the manager, taken when the owner was created (qore#9655)
+            *code<nothing(code<nothing()>)> logger_pass;
         }
 
         #! Creates the owner of a manager that the code that calls it created, with the proof that it was created with
         /** The closure that closes the manager is taken now, while the caller check of the manager is made for the
             code that created it (qore#9608): the last client of the manager can be released by the code of another
             %Program, such as the host that releases a client that a sandbox created, whose code would be refused by
-            @ref HttpClientIo::HttpClientConnectionManager::closeAll() "closeAll()"
+            @ref HttpClientIo::HttpClientConnectionManager::closeAll() "closeAll()"; so are the closures that register
+            masks with the manager and that run a change of its logger, for the code that may change such a client,
+            such as the code of another %Program of the same @ref Qore::SandboxManager "SandboxManager" (qore#9655)
 
             @param mgr the manager
             @param proof the proof that the manager was created with, if any
@@ -518,6 +674,36 @@ public namespace RestClientIo {
                     rethrow;
                 }
             }
+            # the closures that register the URL path masks of the clients of the manager and that run the changes of its
+            # logger, which only they hold, for whoever may change such a client, such as the code of another Program
+            # of the same SandboxManager (qore#9655); taken now, while the caller check of the manager is made for the
+            # code that created it
+            try {
+                mask_adder = mgr.getLogMaskAdder(proof);
+                logger_pass = mgr.getLoggerChangePass(proof);
+            } catch (hash<ExceptionInfo> ex) {
+                # code that does not own the manager that it created: its clients change the manager as before
+                if (ex.err != "PERMISSION-DENIED" && ex.err != "SANDBOX-OBJECT-ACCESS-ERROR") {
+                    rethrow;
+                }
+                remove mask_adder;
+            }
+        }
+
+        #! Returns the closure that registers a mask with the manager, if the owner holds it and owns @a m
+        /** @param m the connection manager of the client that asks: the closure is returned only for the manager that
+            this object owns
+        */
+        *code<string(code<string(string)>)> getLogMaskAdder(HttpClientIo::HttpClientConnectionManager m) {
+            return m == mgr ? mask_adder : NOTHING;
+        }
+
+        #! Returns the closure that runs a logger change of the manager, if the owner holds it and owns @a m
+        /** @param m the connection manager of the client that asks: the closure is returned only for the manager that
+            this object owns
+        */
+        *code<nothing(code<nothing()>)> getLoggerChangePass(HttpClientIo::HttpClientConnectionManager m) {
+            return m == mgr ? logger_pass : NOTHING;
         }
 
         #! Code that a sandbox restricts cannot copy an owner
@@ -1767,8 +1953,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             *code<string(string)> own_mgr_mask;
             *string own_mgr_mask_id;
             on_error {
-                *hash<ExceptionInfo> mex = mask_source ? RestClientIo::maskWithSourceIntern(mask_source, $1) : NOTHING;
-                if (mex) {
+                *hash<auto> mex = mask_source
+                    ? MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                        return RestClientIo::maskWithSourceIntern(mask_source, ex);
+                    })
+                    : NOTHING;
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -2126,7 +2316,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             } else {
                 # the manager is the creator's, also for restricted code that was lent the client or its connection
                 # (qore#7262)
-                creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url, {"proxy": opts.proxy});
+                creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url,
+                    opts{"proxy", "ssl_ca_file", "ssl_ca_path"});
                 # created directly by the client, which owns the manager: the owner of the client owns it too
                 hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = getConnectionManagerOptions(opts,
                     credentials);
@@ -2152,7 +2343,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             # the options and the tokens are the creator's: of the host for a client that the connection of the host
             # created for code that was lent it (qore#7861)
-            owner_pgm_id = creator_proof ? creator_proof.getOwnerProgramId() : SandboxManager::getCallerProgramId();
+            owner_pgm_id = creator_proof
+                ? creator_proof.getOwnerProgramId()
+                : HttpClientIo::HttpClientOwnerIdentity::getCurrentProgramId();
 
             # the mask of the client that the client is derived from, before the first request (qore#8810): with the
             # manager that the client created, it is registered when the manager is created (see below)
@@ -2234,8 +2427,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         RestPersistentSession startPersistentSession(*bool non_blocking) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -2519,8 +2714,10 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 *RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -2916,7 +3113,19 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         }
 
         #! Sets the logger for this client
-        /** @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+        /** The connection manager that the client created for itself gets the logger too, whoever may change the
+            client calls it (qore#9655).  A connection manager given to the constructor gets it only if the calling
+            code may give it the logger (see @ref Logger::LoggerWrapper::mayGiveLoggerTo()
+            "LoggerWrapper::mayGiveLoggerTo()"); otherwise it keeps its logger.
+
+            The %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another %Program of
+            the same manager that holds the client (a %Program next to the one that created it, or a child %Program),
+            or a copy of it, may set its logger, also on the connection manager that the client created for itself,
+            whose own caller check goes by the ID of the %Program that created it.  The code of a %Program that another
+            @ref Qore::SandboxManager "SandboxManager" governs is refused, also if that manager has the same isolation
+            domain.
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             logger of an object that its sandbox did not create (see
             @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
             @throw PERMISSION-DENIED code that a sandbox restricts tried to change the logger of a client whose
@@ -2936,8 +3145,19 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             # (qore#9623)
             HttpClientConnectionManager m = mgr;
             if (Logger::LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
-                # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask())
-                Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask()); the
+                # manager that the client created for itself gets the logger with the pass that the client took when it
+                # created it, for whoever may change the client (another Program of the same SandboxManager, for
+                # example), whose own caller check goes by the ID of the Program that created the manager: the pass
+                # skips that check only, for that manager only (qore#9655)
+                *code<nothing(code<nothing()>)> pass = mgr_owner ? mgr_owner.getLoggerChangePass(m) : NOTHING;
+                if (pass) {
+                    pass(sub () {
+                        Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                    });
+                } else {
+                    Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                }
             }
             setLoggerIntern(logger);
         }
@@ -3239,17 +3459,25 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
             return RestClientIo::runInValidatorView(v, base_path, \v.getBasePath());
         }
 
-        #! Runs code with the base path that this client gives a validator, if any (qore#6947)
+        #! Runs code with the view of this client of a validator: its base path or the validator's own, and the
+        #! validator's own logger (qore#6947, qore#9730)
         /** @param v the validator
             @param base_path the base path of the client for \a v, or @ref nothing "NOTHING" for none
             @param code the code to run
         */
         private static auto runInValidatorView(RestSchemaValidator::AbstractRestSchemaValidator v, *string base_path,
                 code code) {
-            if (!exists base_path) {
-                return code();
+            # the view gives both settings, so that the client gets neither from the view of another user of the same
+            # validator that the code runs in: its base path or the validator's own, and the validator's own logger,
+            # which the client does not replace (qore#9730)
+            hash<RestSchemaValidator::RestSchemaViewInfo> view();
+            if (exists base_path) {
+                view.base_path = base_path;
+            } else {
+                view.schema_base_path = True;
             }
-            return v.runInView(<RestSchemaValidator::RestSchemaViewInfo>{"base_path": base_path}, code);
+            view.schema_logger = True;
+            return v.runInView(view, code);
         }
 
         #! Sets the connection path prepended to all request paths
@@ -3551,8 +3779,10 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 *hash<RestClient::RestRequestContext> request_context) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -3686,8 +3916,10 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
                 *hash<auto> hdr, *data body, timeout event_timeout = 30s) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -3954,8 +4186,10 @@ hash<RestResponseInfo> response = future.get();
                 *code<code<nothing()>(code<nothing()>)> register_cancel) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4105,8 +4339,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *hash<RestClient::RestRequestContext> request_context, *int max_redirects) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4470,8 +4706,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *hash<RestClient::RestRequestContext> request_context) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4522,8 +4760,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *hash<auto> hdr, hash<auto> prepared, EventNotifier notifier) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4596,8 +4836,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *hash<auto> hdr, *data body, EventNotifier notifier, *HttpRedirectFollower rf) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4620,8 +4862,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 RestClientIoAsyncRequestOperation op) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4631,12 +4875,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
             # override throws directly without calling RestClientIo::buildResponse() (qore#9536)
             on_error {
-                hash<string, bool> extra = getSensitiveHeaderSet();
-                if (shdr.val()) {
-                    extra{shdr.lwr()} = True;
-                }
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, op.getRequestHeaders(), extra,
-                    getRedactedValueHeaderSet());
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    hash<string, bool> extra = getSensitiveHeaderSet();
+                    if (shdr.val()) {
+                        extra{shdr.lwr()} = True;
+                    }
+                    return RestClient::RestDiagnostics::redact(ex, op.getRequestHeaders(), extra,
+                        getRedactedValueHeaderSet());
+                });
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
@@ -4799,8 +5045,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *hash<RestClient::RestRequestContext> request_context) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -4889,8 +5137,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 reference<*auto> gss_context, hash<RestClient::RestRequestContext> request_context) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -5441,8 +5691,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         *EventNotifier startConnectionAsync() {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -5469,8 +5721,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 string method, string path, auto body, *hash<auto> hdr) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -5479,11 +5733,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
             # override throws directly without calling RestClientIo::buildResponse() (qore#9536)
             on_error {
-                hash<string, bool> extra = getSensitiveHeaderSet();
-                if (shdr.val()) {
-                    extra{shdr.lwr()} = True;
-                }
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, hdr, extra, getRedactedValueHeaderSet());
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    hash<string, bool> extra = getSensitiveHeaderSet();
+                    if (shdr.val()) {
+                        extra{shdr.lwr()} = True;
+                    }
+                    return RestClient::RestDiagnostics::redact(ex, hdr, extra, getRedactedValueHeaderSet());
+                });
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
@@ -5679,8 +5935,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 string method = "GET") {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -5975,13 +6233,39 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw PERMISSION-DENIED code that a sandbox restricts tried to set the mask of a client whose connection
             manager it does not own; the mask is not changed then
 
+            @note the mask is registered with the connection manager that the client created for itself when the
+            calling code may change the client and owns the manager (qore#9655): code that got the client from
+            another owner that keeps the manager (by a transfer to its sandbox, for example) is refused with
+            \c SANDBOX-OBJECT-ACCESS-ERROR, and the client is not changed; with a connection manager given to the
+            constructor, the caller checks of the manager apply
+
+            @note the %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another
+            %Program of the same manager that holds the client (a %Program next to the one that created it, or a child
+            %Program), or a copy of it, may set its mask, also on the connection manager that the client created for
+            itself, whose own caller check goes by the ID of the %Program that created it; the code of a %Program that
+            another @ref Qore::SandboxManager "SandboxManager" governs is refused, also if that manager has the same
+            isolation domain
+
             @since RestClientIo 1.0
         */
         setUrlPathMask(*code<string(string)> mask) {
             # the callback sees every diagnostic text of the client: only the owner sets it
             SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
-            # registered first: a manager that refuses the caller leaves the client as it was
-            *string id = mask ? mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask)) : NOTHING;
+            # registered first: a manager that refuses the caller leaves the client as it was; the manager that the
+            # client created for itself registers it for whoever may change the client, such as the code of another
+            # Program of the same SandboxManager, whose own caller check goes by the ID of the Program that created the
+            # manager, through the closure that the client took when it created the manager (qore#9655)
+            *string id;
+            if (mask) {
+                *code<string(code<string(string)>)> add_mask = mgr_owner ? mgr_owner.getLogMaskAdder(mgr) : NOTHING;
+                code<string(string)> text_mask = RestDiagnostics::getUrlPathTextMask(mask);
+                id = add_mask ? add_mask(text_mask) : mgr.addLogMask(text_mask);
+            }
+            # a registration that the client does not keep is removed (setUrlPathMaskIntern() can raise at its lock,
+            # a cancellation point; qore#9668)
+            on_error if (id) {
+                mgr.removeLogMask(id);
+            }
             setUrlPathMaskIntern(mask, id);
         }
 
@@ -6246,8 +6530,13 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Returns the URL path mask callback, if any; it is never given to code outside of this class
         private:internal *code<string(string)> getUrlPathMask() {
-            AutoReadLock al(config_lock);
-            return url_path_mask;
+            # read with the cancellation of the thread deferred (the wait for the lock is a cancellation point), as the
+            # exception handlers that mask an exception read it: a client without a mask then raises the exception
+            # as it is, also on a thread whose cancellation is requested (qore#9668)
+            return defer_thread_cancel(*code<string(string)> sub () {
+                AutoReadLock al(config_lock);
+                return url_path_mask;
+            });
         }
 
         #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
@@ -6278,16 +6567,24 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Returns the set of lower-case header names declared sensitive for this client
         private hash<string, bool> getSensitiveHeaderSet() {
-            AutoReadLock al(config_lock);
-            return sensitive_headers;
+            # read with the cancellation of the thread deferred (the wait for the lock is a cancellation point), as
+            # the exception handlers that redact a diagnostic read it, also on a thread whose cancellation is
+            # requested (qore#9668)
+            return defer_thread_cancel(hash<string, bool> sub () {
+                AutoReadLock al(config_lock);
+                return sensitive_headers;
+            });
         }
 
         #! Returns the set of lower-case header names declared with the \c redacted_value_headers option
         /** @since RestClientIo 1.3
         */
         private hash<string, bool> getRedactedValueHeaderSet() {
-            AutoReadLock al(config_lock);
-            return redacted_value_headers;
+            # read with the cancellation of the thread deferred, as getSensitiveHeaderSet() (qore#9668)
+            return defer_thread_cancel(hash<string, bool> sub () {
+                AutoReadLock al(config_lock);
+                return redacted_value_headers;
+            });
         }
 
         #! Returns the set of lower-case header names whose values the diagnostics of this client redact in the
@@ -6298,15 +6595,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.3
         */
         private hash<string, bool> getRequestHeaderSet() {
-            AutoReadLock al(config_lock);
-            hash<string, bool> rv = sensitive_headers;
-            if (redacted_headers) {
-                rv += redacted_headers;
-            }
-            if (redacted_value_headers) {
-                rv += redacted_value_headers;
-            }
-            return rv;
+            # read with the cancellation of the thread deferred, as getSensitiveHeaderSet() (qore#9668)
+            return defer_thread_cancel(hash<string, bool> sub () {
+                AutoReadLock al(config_lock);
+                hash<string, bool> rv = sensitive_headers;
+                if (redacted_headers) {
+                    rv += redacted_headers;
+                }
+                if (redacted_value_headers) {
+                    rv += redacted_value_headers;
+                }
+                return rv;
+            });
         }
 
         #! Internal: deserializes a raw HTTP response into a RestResponseInfo hash
@@ -6342,8 +6642,10 @@ rest.addSensitiveHeaders("Qorus-Token");
                 request_set{sig_hdr.lwr()} = True;
             }
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
-                    getRedactedValueHeaderSet());
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return RestClient::RestDiagnostics::redact(ex, request_headers, extra,
+                        getRedactedValueHeaderSet());
+                });
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -6512,8 +6814,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             # the response headers of an error, and any credential of the request echoed in it, are redacted
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
-                    getRedactedValueHeaderSet());
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return RestClient::RestDiagnostics::redact(ex, request_headers, extra,
+                        getRedactedValueHeaderSet());
+                });
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -7090,8 +7394,10 @@ rest.addSensitiveHeaders("Qorus-Token");
         hash<auto> getNewToken() {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -7321,8 +7627,10 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         private final constructorLogin() {
             on_error {
-                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-                if (mex) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return maskDiagnosticException(ex);
+                });
+                if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
@@ -7817,8 +8125,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             # the form of an OAuth2 token request are (qore#9564)
             list<auto> body_secrets = RestClient::RestDiagnostics::getSecretFieldValues(body);
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra,
-                    getRedactedValueHeaderSet(), body_secrets);
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return RestClient::RestDiagnostics::redact(ex, req_hdr, extra,
+                        getRedactedValueHeaderSet(), body_secrets);
+                });
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -8393,8 +8703,11 @@ obs.observersReady();
             } else if (exists not_stream_type) {
                 hash<string, bool> extra = getSensitiveHeaderSet();
                 on_error {
-                    hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
-                        getRedactedValueHeaderSet());
+                    *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1,
+                        auto sub (hash<ExceptionInfo> ex) {
+                            return RestClient::RestDiagnostics::redact(ex, request_headers, extra,
+                                getRedactedValueHeaderSet());
+                        });
                     set_masked_chain(safe.next);
                     rethrow safe.err, safe.desc, safe.arg;
                 }
@@ -8454,8 +8767,10 @@ obs.observersReady();
             # as for the response errors of restSseReader(), any credential of the request echoed in the error is
             # redacted
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
-                    getRedactedValueHeaderSet());
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return RestClient::RestDiagnostics::redact(ex, request_headers, extra,
+                        getRedactedValueHeaderSet());
+                });
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -8856,8 +9171,10 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
     *hash<SseMessageInfo> readEvent(*timeout timeout_ms) {
         # secret URL path segments are masked in every exception that leaves the reader (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return rcio.maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -9109,13 +9426,17 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 }
                 # secret URL path segments are masked in the error of the Promise and in the one raised to the
                 # caller that drives the operation (see RestClientIo::setUrlPathMask())
-                *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
-                reject(mex ?? ex, True);
+                # an exception that cannot be masked is given with a fixed description, and the Promise is rejected
+                # also then (see MaskingLoggerWrapper::maskHandledException(); qore#9668)
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                    return rcio.maskDiagnosticException(e);
+                });
+                reject(exists mex ? cast<hash<ExceptionInfo>>(mex) : ex, True);
                 state = SPS_COMPLETE;
                 if (caller_driven) {
                     # nothing is watching the Promise; the caller drives this operation and would otherwise loop
                     # on goalReached() forever with the failure invisible
-                    if (mex) {
+                    if (exists mex) {
                         # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                         set_masked_chain(mex.next);
                         rethrow mex.err, mex.desc, mex.arg;
@@ -9472,9 +9793,13 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     */
     private reject(hash<ExceptionInfo> ex, bool masked = False) {
         if (!masked) {
-            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
-            if (mex) {
-                ex = mex;
+            # an exception that cannot be masked is given with a fixed description (see
+            # MaskingLoggerWrapper::maskHandledException(); qore#9668)
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                return rcio.maskDiagnosticException(e);
+            });
+            if (exists mex) {
+                ex = cast<hash<ExceptionInfo>>(mex);
             }
         }
         AutoLock al(m);
@@ -9669,14 +9994,18 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             cancelPendingStream();
             # secret URL path segments are masked in the error given to the observers and in the one raised (see
             # RestClientIo::setUrlPathMask())
-            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
-            fail(mex ?? ex, True);
+            # an exception that cannot be masked is given with a fixed description, and the observers get it also then
+            # (see MaskingLoggerWrapper::maskHandledException(); qore#9668)
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                return rcio.maskDiagnosticException(e);
+            });
+            fail(exists mex ? cast<hash<ExceptionInfo>>(mex) : ex, True);
             # a startup cancelled while it started (its request then fails with HTTPCLIENT-CANCELLED) ends quietly,
             # as one cancelled later does
             if (cancelled) {
                 return;
             }
-            if (mex) {
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -10080,9 +10409,13 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     */
     private fail(hash<ExceptionInfo> ex, bool masked = False) {
         if (!masked) {
-            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
-            if (mex) {
-                ex = mex;
+            # an exception that cannot be masked is given with a fixed description (see
+            # MaskingLoggerWrapper::maskHandledException(); qore#9668)
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(ex, auto sub (hash<ExceptionInfo> e) {
+                return rcio.maskDiagnosticException(e);
+            });
+            if (exists mex) {
+                ex = cast<hash<ExceptionInfo>>(mex);
             }
         }
         AutoLock al(m);
@@ -10304,8 +10637,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     constructor(RestClient::AbstractRestConnection conn, hash<auto> ping_opts, *Logger::LoggerInterface logger) {
         # secret URL path segments are masked in every exception of the ping (see RestClientIo::setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
-            if (mex) {
+            *hash<auto> mex = rcio
+                ? MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return rcio.maskDiagnosticException(ex);
+                })
+                : NOTHING;
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -10420,8 +10757,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     *hash<SocketPollInfo> continuePoll() {
         # secret URL path segments are masked in every exception of the ping (see RestClientIo::setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
-            if (mex) {
+            *hash<auto> mex = rcio
+                ? MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return rcio.maskDiagnosticException(ex);
+                })
+                : NOTHING;
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -10613,11 +10954,21 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                                 "latin1");
                         }
                         on_error {
-                            conn.authFailure();
                             # the URL is given without its password
-                            rethrow $1.err, sprintf("%s: url: %y %s %y", $1.desc,
-                                rcio.maskDiagnosticUrl(conn.real_url), ping_method,
-                                rcio.maskDiagnosticPath(ping_path));
+                            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1,
+                                auto sub (hash<ExceptionInfo> ex) {
+                                    return ex + {"desc": sprintf("%s: url: %y %s %y", ex.desc,
+                                        rcio.maskDiagnosticUrl(conn.real_url), ping_method,
+                                        rcio.maskDiagnosticPath(ping_path))};
+                                });
+                            set_masked_chain(mex.next);
+                            # a failure of the connection's state does not stop the exception, which is raised masked
+                            try {
+                                conn.authFailure();
+                            } catch () {
+                                # the exception is raised below
+                            }
+                            rethrow mex.err, mex.desc, mex.arg;
                         }
                         schema_validator.parseResponse(ping_method, ping_path, status_code,
                             resp_body, resp.headers);

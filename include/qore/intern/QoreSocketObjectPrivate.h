@@ -195,10 +195,12 @@ public:
     /** The caller must wake the owning poll operation after registering the
         stream action that will receive the response.
 
+        See Http2Session::submitRequest() for \a streaming and \a whole_response.
+
         @since %Qore 3.0
     */
     DLLLOCAL int32_t submitHttp2RequestNoWake(const QoreHashNode* headers, const void* body,
-        size_t body_len, ExceptionSink* xsink, bool streaming = false);
+        size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response);
 
     //! Mark an HTTP/2 stream for incremental response body delivery
     /** Internal direct variant for callers that already serialized request submission on the
@@ -378,8 +380,9 @@ public:
     DLLLOCAL void releaseHttp2Stream(int32_t stream_id);
 
     //! Returns a description of the state of a stream of the HTTP/2 session of the socket (qore#7826)
-    /** See Http2Session::describeStream(); empty if the socket has no HTTP/2 session.  Not for an I/O thread that
-        holds the lock of the socket.
+    /** See Http2Session::describeStream(), followed by the state of the connection's transport (see
+        qore_socket_private::describeTransport()); empty if the socket has no HTTP/2 session.  Not for an I/O thread
+        that holds the lock of the socket.
     */
     DLLLOCAL std::string describeHttp2Stream(int32_t stream_id);
 

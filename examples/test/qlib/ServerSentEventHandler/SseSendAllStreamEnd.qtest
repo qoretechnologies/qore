@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# ServerSentEventHandler::sendAll() goes on after a client whose stream has ended, also when the end of its stream has
+# not been seen yet, as the stream then still looks open (qore#9743)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServerSentEventHandler
+
+%exec-class SseSendAllStreamEndTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! a connection whose sends fail with an error of the test
+class ErrorConnection inherits ServerSentEventConnection {
+    public {
+        *string error;
+    }
+
+    constructor(SseHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
+            : ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+        handler.registered.push(self);
+    }
+
+    send(hash<SseMessageInfo> msg) {
+        if (error) {
+            throw error, "the send failed";
+        }
+        ServerSentEventConnection::send(msg);
+    }
+}
+
+class SseHandler inherits ServerSentEventHandler {
+    public {
+        Queue registered();
+    }
+
+    ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        return new ErrorConnection(self, sock, cx, hdr, cid);
+    }
+}
+
+class SseSendAllStreamEndTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SseSendAllStreamEnd", "1.0") {
+        foreach string err in (("HTTP2-STREAM-CLOSED", "HTTP2-STREAM-RESET", "HTTP2-STREAM-REFUSED",
+                "QUIC-STREAM-CLOSED", "QUIC-STREAM-RESET")) {
+            addTestCase(err + " ends one client only", \testStreamEnd(), err);
+        }
+        addTestCase("another error of an open stream is raised", \testOtherError());
+        set_return_value(main());
+    }
+
+    #! opens an event stream
+    private Socket open(int port) {
+        Socket c();
+        c.connect("127.0.0.1:" + port, HangGuard);
+        c.send("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
+        assertEq(200, c.readHTTPHeader(HangGuard).status_code, "the event stream is opened");
+        return c;
+    }
+
+    #! reads until the given data has arrived
+    private string readData(Socket c, string text) {
+        string rv = "";
+        while (rv.find(text) < 0) {
+            rv += c.recv(0, HangGuard);
+        }
+        return rv;
+    }
+
+    private run(code<nothing(SseHandler, list<ErrorConnection>, list<Socket>)> test) {
+        SseHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("sse", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        list<ErrorConnection> conns = ();
+        list<Socket> clients = ();
+        for (int i = 0; i < 3; ++i) {
+            clients += open(port);
+            conns += handler.registered.get(HangGuard);
+        }
+        test(handler, conns, clients);
+        map $1.close(), clients;
+    }
+
+    testStreamEnd(string err) {
+        run(sub (SseHandler handler, list<ErrorConnection> conns, list<Socket> clients) {
+            conns[1].error = err;
+            handler.sendAll(<SseMessageInfo>{"data": "to-all"});
+            assertRegex("to-all", readData(clients[0], "to-all"));
+            assertRegex("to-all", readData(clients[2], "to-all"), "the client after it gets the message");
+            assertEq(2, handler.getConnectionIds().size(), "the client is no longer registered");
+        });
+    }
+
+    testOtherError() {
+        run(sub (SseHandler handler, list<ErrorConnection> conns, list<Socket> clients) {
+            conns[1].error = "OTHER-ERROR";
+            assertThrows("OTHER-ERROR", \handler.sendAll(), <SseMessageInfo>{"data": "to-all"});
+            assertEq(3, handler.getConnectionIds().size(), "the client is kept");
+        });
+    }
+}

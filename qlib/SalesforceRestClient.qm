@@ -40,9 +40,10 @@
 %requires(reexport) ConnectionProvider >= 3.19
 
 %requires json
+%requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.4";
+    version = "2.5";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -52,6 +53,28 @@ module SalesforceRestClient {
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
     domains = "PROCESS_CONTROL";
+}
+
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
 }
 
 /** @mainpage SalesforceRestClient Module
@@ -147,6 +170,12 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_5 SalesforceRestClient v2.5
+    - an exception that the client cannot mask is raised with its error code and a fixed description,
+      without its argument or chained exceptions; requires Logger 1.8 (see
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection salesforcerestclientv2_4 SalesforceRestClient v2.4
     - the origin and the path of the URL of an asynchronous request are those of the reading of
@@ -1861,11 +1890,17 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
             if ((resp."code" / 100) == 2) {
                 AbstractRestSchemaValidator validator = rc.getValidator();
                 # an error, also one decoding the body, gives the request and response URIs
-                on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, {
-                    "request-uri": resp.info."request-uri".val()
-                        ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
-                    "response-uri": resp.info."response-uri",
-                });
+                on_error {
+                    *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                        return ex + {"desc": sprintf("%s: info: %y", ex.desc, {
+                            "request-uri": resp.info."request-uri".val()
+                                ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
+                            "response-uri": resp.info."response-uri",
+                        })};
+                    });
+                    set_masked_chain(mex.next);
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
                 string body = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
                 hash<RestResponseClientInfo> info = rc.runInValidatorView(hash<RestResponseClientInfo> sub () {
                     return validator.parseResponse(method, path, resp."code", body,

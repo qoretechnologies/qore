@@ -1,0 +1,17 @@
+# Build the performance job's selection in one dependency graph. With separate goals, recursive Make
+# traverses common prerequisites such as qcc once per goal (qore#9909).
+if (DEFINED QORE_PERF_TARGETS)
+    if (NOT "qore" IN_LIST QORE_PERF_TARGETS)
+        message(FATAL_ERROR "The performance build must request qore")
+    endif()
+    add_custom_target(qore-perf)
+    foreach (_target IN LISTS QORE_PERF_TARGETS QORE_PERF_OPTIONAL_TARGETS)
+        if (TARGET "${_target}")
+            add_dependencies(qore-perf "${_target}")
+        elseif (_target IN_LIST QORE_PERF_TARGETS)
+            message(SEND_ERROR "Missing required performance target ${_target}")
+        else()
+            message(STATUS "Skipping optional performance target ${_target}")
+        endif()
+    endforeach()
+endif()

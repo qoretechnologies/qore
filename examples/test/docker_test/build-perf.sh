@@ -96,9 +96,9 @@ if ! command -v tree-sitter > /dev/null 2>&1; then
     cargo install tree-sitter-cli@0.26.5
 fi
 
-# build Qore with Release optimization: only qore and the modules that the performance tests require (their qmods
+# build Qore with Release optimization: only qore and the modules for early checks and performance tests (their qmods
 # and the binary modules), not the whole tree with the qmods of every user module (see perf-build-targets.py)
-echo && echo "-- building Qore (Release) for the performance tests --"
+echo && echo "-- building Qore (Release) for early checks and performance tests --"
 cd ${QORE_SRC_DIR}
 # the tests that test-perf runs: its job sets QORE_PERF_TESTS_ONLY=1 and clears QORE_EXCLUDE_PERF_TESTS, which the
 # other jobs (this one too) get from the global variables of .gitlab-ci.yml
@@ -110,6 +110,8 @@ fi
 # also build the modules needed by the early fail-fast whole-tree checks (qore#9395) and the i18n check
 EARLY_CHECK_QTESTS=$(sed 's/\r$//; s/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' \
     examples/test/docker_test/whole-tree-checks.txt | grep '\.qtest$' || true)
+PERF_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
+PERF_OPTIONAL_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py --optional ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
 mkdir -p build
 cd build
 # Remove intermediate object files on every exit (including failed builds) so artifacts:when:always stays
@@ -125,14 +127,13 @@ qore_qmod_cache_setup "${QORE_SRC_DIR}"
 # Compile against the native module directory of this CI image.
 QORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-$(qore --module-dir)}
 cmake .. -DCMAKE_BUILD_TYPE=Release \
+    "-DQORE_PERF_TARGETS=${PERF_TARGETS}" "-DQORE_PERF_OPTIONAL_TARGETS=${PERF_OPTIONAL_TARGETS}" \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \
     -DQORE_STACK_USAGE_REPORT=ON ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"}
-PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
-echo "-- targets: ${PERF_TARGETS} --"
 # the compiler output is kept in build.log for check-build-warnings: the only x86_64 release build with gcc (see
 # ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
-qore_ci_build_logged build.log make -j${MAKE_JOBS} ${PERF_TARGETS}
+qore_ci_build_logged build.log make -j${MAKE_JOBS} qore-perf
 # the frames of the per-call path of interpreted code against their budgets: each byte more is a byte more at each
 # level of a recursion (issue #5852); this is the release build with the compiler the budgets are calibrated for.  A
 # build of a compiler major version (an image with another GCC) or target without budgets is SKIPPED with 77, which the

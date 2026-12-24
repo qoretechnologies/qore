@@ -2189,6 +2189,74 @@ if [ "${QORE_TEST_PRESERVE_PROVIDER_ENV}" != "1" ]; then
     unset QORE_PROVIDER_INDEX_DIR
 fi
 
+# Remove ambient cloud/LLM provider credential variables for every test unless
+# QORE_TEST_LIVE_PROVIDERS explicitly enables that provider (qore#9108).
+# The variable list is shared with examples/test/LiveProviderTest.qm.
+live_provider_enabled() {
+    _lp_prov=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    _lp_opt=$(printf '%s' "${QORE_TEST_LIVE_PROVIDERS:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    [ -n "$_lp_opt" ] || return 1
+    if [ "$_lp_opt" = "1" ] || [ "$_lp_opt" = "all" ]; then
+        return 0
+    fi
+    _lp_old_ifs=$IFS
+    IFS=,
+    for _lp_id in $_lp_opt; do
+        _lp_id=$(printf '%s' "$_lp_id" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        if [ "$_lp_id" = "$_lp_prov" ]; then
+            IFS=$_lp_old_ifs
+            return 0
+        fi
+    done
+    IFS=$_lp_old_ifs
+    return 1
+}
+
+clear_ambient_provider_env() {
+    _lp_ambient_file="$QORE_SOURCE_DIR/examples/test/live-provider-ambient-vars.txt"
+    if [ ! -f "$_lp_ambient_file" ]; then
+        _lp_script_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+        if [ -n "$_lp_script_dir" ] && [ -f "$_lp_script_dir/examples/test/live-provider-ambient-vars.txt" ]; then
+            _lp_ambient_file="$_lp_script_dir/examples/test/live-provider-ambient-vars.txt"
+        fi
+    fi
+    if [ ! -f "$_lp_ambient_file" ]; then
+        echo "ERROR: ambient provider credential list not found: $_lp_ambient_file" >&2
+        exit 1
+    fi
+    while IFS= read -r _lp_line || [ -n "$_lp_line" ]; do
+        case "$_lp_line" in
+            ""|\#*) continue ;;
+        esac
+        set -- $_lp_line
+        _lp_action=$1
+        _lp_provider=$2
+        _lp_entry=$3
+        case "$_lp_action" in
+            \#*|"") continue ;;
+        esac
+        if live_provider_enabled "$_lp_provider"; then
+            continue
+        fi
+        case "$_lp_action" in
+            unset)
+                unset "$_lp_entry"
+                ;;
+            set)
+                _lp_var=${_lp_entry%%=*}
+                _lp_val=${_lp_entry#*=}
+                export "$_lp_var=$_lp_val"
+                ;;
+            *)
+                echo "ERROR: invalid entry in $_lp_ambient_file: $_lp_line" >&2
+                exit 1
+                ;;
+        esac
+    done < "$_lp_ambient_file"
+    unset _lp_ambient_file _lp_script_dir _lp_line _lp_action _lp_provider _lp_entry _lp_var _lp_val _lp_prov _lp_opt _lp_id _lp_old_ifs
+}
+clear_ambient_provider_env
+
 if [ $MEASURE_TIME -eq 1 ]; then
     # Test time commands.
     TIME_OK=0
