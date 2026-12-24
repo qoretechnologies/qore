@@ -164,6 +164,10 @@ printf("%Y\n", ans.body);
       across @ref AwsRestClient::AwsRestClient "AwsRestClient",
       @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo", and presigned URLs
       (<a href="https://github.com/qoretechnologies/qore/issues/9974">issue 9974</a>)
+    - sign presigned URLs using @ref AwsRestClient::AwsRestClientBase::getCanonicalUri()
+      "AwsRestClientBase::getCanonicalUri()" so S3 paths are not double-encoded in the signature and empty S3 paths
+      normalize to \c "/"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9985">issue 9985</a>)
 
     @subsection awsrestclientv1_11 AwsRestClient v1.11
     - requests and presigned URLs with a tilde in a query parameter are signed as AWS expects, and a query parameter
@@ -449,15 +453,7 @@ public class AwsRestClientBase {
 
         string canonical_query = AwsRestClientBase::getCanonicalQueryStringForPath(path, params, True);
 
-        string uri = uri_path;
-        if (!aws_s3) {
-            uri = normalize_dir_unix(uri, "/");
-        }
-        uri = encode_url(uri, False);
-        # every service other than S3 encodes the canonical URI twice
-        if (!aws_s3) {
-            uri = encode_url(uri, False);
-        }
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3);
 
         # the canonical request, with only "host" signed and the payload left unsigned
         string cstr = http_method + "\n"
@@ -603,7 +599,10 @@ public class AwsRestClientBase {
         @since AwsRestClient 1.4
     */
     static string getCanonicalUri(string path, bool s3, bool path_is_encoded = False) {
-        string uri = parse_uri_query(path).method ?? "/";
+        string uri = parse_uri_query(path).method;
+        if (!uri.val()) {
+            uri = "/";
+        }
         if (s3) {
             return uri;
         }
