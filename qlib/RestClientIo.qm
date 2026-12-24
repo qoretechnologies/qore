@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.14";
+    version = "1.15";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,11 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_15 Version 1.15
+    - the polling ping of a connection with a schema uses the \c swagger_base_path and \c swagger_lax_parsing options;
+      it ignored them and could report a working connection as down
+      (<a href="https://github.com/qoretechnologies/qore/issues/9708">issue 9708</a>)
 
     @subsection restclientio_v1_14 Version 1.14
     - the code of another %Program of the same @ref Qore::SandboxManager "SandboxManager" (a sibling, a child or the

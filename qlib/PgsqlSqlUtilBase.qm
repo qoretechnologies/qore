@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.26";
+    version = "1.27";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -327,6 +327,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_27 PgsqlSqlUtilBase v1.27
+    - a bulk update takes single values beside lists, as documented: a single value applies to every row
+      (<a href="https://github.com/qoretechnologies/qore/issues/9764">issue 9764</a>)
 
     @section pgsqlsqlutilbasev1_26 PgsqlSqlUtilBase v1.26
     - an operator other than equality raises \c WHERE-ERROR for a list given for an array column, which was not handled

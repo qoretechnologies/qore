@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.23";
+    version = "2.24";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -354,6 +354,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_24 RestClient v2.24
+    - the polling ping of a connection with a schema uses the \c swagger_base_path and \c swagger_lax_parsing options;
+      it ignored them and could report a working connection as down
+      (<a href="https://github.com/qoretechnologies/qore/issues/9708">issue 9708</a>)
 
     @section restclientv2_23 RestClient v2.23
     - a persistent client (see @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()") stays persistent
