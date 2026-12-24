@@ -36,6 +36,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QorePollStepRelease.h"
 
 #include <cassert>
 
@@ -53,7 +54,7 @@ WebSocketStreamFrameState::~WebSocketStreamFrameState() {
     // reassembler clean up their own state.
     if (msg_queue) {
         ExceptionSink xs;
-        msg_queue->deref(&xs);
+        qore_poll_step_release(msg_queue, &xs, false);
         xs.clear();
     }
 }

@@ -49,6 +49,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QorePollStepRelease.h"
 
 // Forward declarations for EventNotifier QPP type references
 extern QoreClass* QC_EVENTNOTIFIER;
@@ -106,6 +107,13 @@ void Http2PollOperationPriv::collectResponseSendResults() {
 }
 
 QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // another thread has the I/O thread make the step, and waits for it without a lock of the operation
+    if (!qore_on_async_io_thread()) {
+        return qore_socket_object_private(sock).continuePollOnIoThread(this,
+            [](const SocketPollOperationBase* op) -> bool {
+                return static_cast<const Http2PollOperationPriv*>(op)->isClosed();
+            }, "Http2PollOperationBase", xsink);
+    }
     // the references of the registrations that end in this step, released after op_lock; an exception of a destructor
     // that this runs is reported as unhandled, as it is no error of the connection
     ReleasedRegistrations released;
@@ -1118,16 +1126,16 @@ void Http2PollOperationPriv::releaseRegistration(StreamQueueInfo& info, Exceptio
     }
     // in frame-state mode the Queue reference is owned by the frame state, whose destructor releases it
     if (info.queue && !info.frame_state) {
-        info.queue->deref(xsink);
+        qore_poll_step_release(info.queue, xsink);
     }
     if (info.queue_obj) {
-        info.queue_obj->deref(xsink);
+        qore_poll_step_release(info.queue_obj, xsink);
     }
     if (info.notifier) {
-        info.notifier->deref(xsink);
+        qore_poll_step_release(info.notifier, xsink);
     }
     if (info.notifier_obj) {
-        info.notifier_obj->deref(xsink);
+        qore_poll_step_release(info.notifier_obj, xsink);
     }
 }
 
@@ -1576,7 +1584,21 @@ bool Http2PollOperationBase::goalReached() [flags=RET_VALUE_ONLY] {
 }
 
 //! Continues the poll operation
-/** @return socket poll info for the next poll cycle, or @ref nothing if polling is complete
+/** When a thread other than the I/O thread of the asynchronous I/O controller calls this method, the I/O thread
+    makes the step of the operation, and the call waits until it has been made.  The call also ends if the step is
+    canceled before that: the operation is aborted, its socket is closed, the I/O thread stops, or the calling
+    thread or its Program is canceled.
+
+    A connection that was open when the process called @ref fork() must be used by only one of the two processes, as
+    they share it.
+
+    @return socket poll info for the next poll cycle, or @ref nothing if polling is complete
+
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR the method was called by a poll operation that is implemented in %Qore and is
+    itself continued by the controller, on one of its worker threads; the operation is unchanged; call the method from
+    another thread, or submit the operation to the controller (@ref Qore::AsyncIoController::submit()), which makes its
+    steps
+    @throw SOCKET-CLOSED the socket was closed by another thread, or the I/O thread stopped, before the step was made
 */
 *hash<SocketPollInfo> Http2PollOperationBase::continuePoll() {
     return priv->continuePoll(xsink);
@@ -2049,9 +2071,8 @@ nothing Http2PollOperationBase::deregisterPersistentSessionQueue() {
 
     @note
     - Must be called before the handler starts reading; it can be called on any thread.
-    - If the operation is closed on another thread than the I/O controller's, also in a call of @ref continuePoll()
-      there, a Queue registered before gets the messages in the data that was received and then its end; the control
-      frames in that data are not answered.
+    - If the operation is closed on another thread than the I/O controller's, a Queue registered before gets the
+      messages in the data that was received and then its end; the control frames in that data are not answered.
 
     @since %Qore 3.0
 */

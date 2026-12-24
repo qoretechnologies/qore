@@ -37,6 +37,7 @@
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SendRateWindow.h"
 #include <qore/InputStream.h>
 #include <qore/QoreQueue.h>  // includes Queue class (AbstractPrivateData + QoreQueue)
@@ -380,17 +381,17 @@ struct EndedQuicReferences {
     //! a stream class of a binary module can hold any value
     InputStream* input_stream = nullptr;
 
-    //! releases the references now, which can run code
+    //! releases the references now, which can run code; in a step for a waiting thread, that thread releases them
     DLLLOCAL void release() {
         ExceptionSink xsink;
         // the frame state can hold the last reference to a Queue
         frame_state.reset();
         if (queue) {
-            queue->deref(&xsink);
+            qore_poll_step_release(queue, &xsink, false);
             queue = nullptr;
         }
         if (input_stream) {
-            input_stream->deref(&xsink);
+            qore_poll_step_release(input_stream, &xsink, false);
             input_stream = nullptr;
         }
         xsink.clear();
@@ -422,8 +423,11 @@ public:
     }
 
     //! releases the references when the scope of this thread ends, or now if it has none or there is no memory
+    /** In a step that the I/O thread makes for a waiting thread, that thread gets the references at once, and releases
+        them when it has the result: the outermost scope is the one of the I/O thread, which ends after the step
+    */
     DLLLOCAL static void release(EndedQuicReferences& e) {
-        if (current) {
+        if (current && !qore_poll_step_releases) {
             try {
                 current->ended.emplace_back();
                 std::swap(current->ended.back(), e);

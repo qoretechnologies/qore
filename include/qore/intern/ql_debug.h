@@ -925,6 +925,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! and is about to wait for completion (the closing thread, with no lock held; armed for the socket's
     //! AbstractPollableIoObjectBase; qore#9379)
     CancelSocketQueued,
+    //! AsyncIoControllerPriv::cancelSyncExec() pushed the Cancel of the operation of an interrupted exec() onto the I/O
+    //! thread's command queue and is about to wait for completion (the calling thread, with no lock held)
+    SyncExecCancelQueued,
     //! QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a Request/RequestStreaming submit and is
     //! about to return nullptr to the controller (the I/O thread, with no lock held; armed for the socket's
     //! AbstractPollableIoObjectBase; qore#9379)
@@ -1128,8 +1131,8 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
 
-//! true while dbg_http_hold_at() has armed SyncExecSubmitted, CancelSocketQueued, or QuicEnqueueCompleted and no
-//! thread has reached it yet
+//! true while dbg_http_hold_at() has armed SyncExecSubmitted, CancelSocketQueued, SyncExecCancelQueued, or
+//! QuicEnqueueCompleted and no thread has reached it yet
 /** Read before the hold points on synchronous AsyncIoController::exec() / cancelAndCloseOnThread() and QUIC enqueue
     paths so that normal socket calls take no lock while none of these points is armed (qore#9379)
 */

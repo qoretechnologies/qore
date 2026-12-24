@@ -61717,9 +61717,11 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_callback_before_call_hold_armed.store(any, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::SyncExecSubmitted
                 || point == QoreDbgHttpHoldPoint::CancelSocketQueued
+                || point == QoreDbgHttpHoldPoint::SyncExecCancelQueued
                 || point == QoreDbgHttpHoldPoint::QuicEnqueueCompleted) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)].reached
                 || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::SyncExecCancelQueued)].reached
                 || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted)].reached;
             qore_dbg_sync_exec_hold_armed.store(any, std::memory_order_relaxed);
         }
@@ -62000,6 +62002,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "cancel-socket-queued": AsyncIoControllerPriv::cancelAndCloseOnThread() pushed CancelAndCloseSocket onto the I/O
     thread's command queue and is about to wait for completion (armed for the socket's AbstractPollableIoObjectBase;
     qore#9379);
+    \c "sync-exec-cancel-queued": AsyncIoControllerPriv::cancelSyncExec() pushed the Cancel of the operation of an
+    interrupted exec() onto the I/O thread's command queue and is about to wait for completion (no target);
     \c "quic-enqueue-completed": QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a
     Request/RequestStreaming submit and is about to return nullptr to the controller (armed for the socket's
     AbstractPollableIoObjectBase; qore#9379)
@@ -62170,6 +62174,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted);
     } else if (!strcmp(name->c_str(), "cancel-socket-queued")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued);
+    } else if (!strcmp(name->c_str(), "sync-exec-cancel-queued")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::SyncExecCancelQueued);
     } else if (!strcmp(name->c_str(), "quic-enqueue-completed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted);
     } else if (!strcmp(name->c_str(), "h3-session-ended")) {
@@ -62352,6 +62358,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecCancelQueued)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted)) {
         qore_dbg_sync_exec_hold_armed.store(true, std::memory_order_relaxed);
     }
