@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestSocketDir.qm
+%requires ../../../RefusedQuicPort.qm
 %requires FsUtil
 
 %exec-class SocketConnectErrorTest
@@ -83,15 +84,15 @@ class SocketConnectErrorTest inherits QUnit::Test {
         assertFalse(client.isOpen(), "the socket is not open after the failed connect");
     }
 
-    #! A TCP socket that is bound and does not listen refuses the connect, which reports ECONNREFUSED
+    #! A TCP port that refuses the connect, which reports ECONNREFUSED
+    /** macOS does not answer a connect to a socket that is only bound (it times out), so the helper holds the port
+    */
     testTcpRefused() {
-        Socket bound();
-        bound.bindINET("127.0.0.1", 0);
-        int port = bound.getSocketInfo().port;
+        RefusedTcpPort refused();
         Socket client();
         try {
-            client.connect("127.0.0.1:" + port, ConnectTimeout);
-            fail("the connect to the TCP socket that does not listen succeeded");
+            client.connect("127.0.0.1:" + refused.port, ConnectTimeout);
+            fail("the connect to the TCP port that nobody listens on succeeded");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("SOCKET-CONNECT-ERROR", ex.err, "the error is SOCKET-CONNECT-ERROR");
             assertRegex(strerror(ECONNREFUSED), ex.desc, "the description has the connect's error");
