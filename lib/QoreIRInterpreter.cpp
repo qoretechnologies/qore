@@ -3455,6 +3455,16 @@ static inline void setValueSlot(IRValueSlots& values,
     values[id] = new_val;
 }
 
+//! Returns true if a local's initializer value stays in its slot when the local is deleted or its block ends
+/** An int, float or bool has no destructor, and the optimizations can have given the value of the initializer to a
+    read of another local (int x = v + 1; auto q = x; delete q; return x;), which then reads it from the same slot.
+    The slot keeps it until it gets another value or the frame ends (qore#9947).
+*/
+static bool qore_ir_init_value_kept(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    return t == NT_INT || t == NT_FLOAT || t == NT_BOOLEAN;
+}
+
 //! Executes the remove of a local that keeps its value in its slot (qore#7791)
 /** The value is moved out of the slot, which is left without a value, as the AST interpreter moves it out of the
     variable (qore_ir_remove_storage_value()), and becomes the instruction's result, or is released when the result is
@@ -3470,7 +3480,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_remove_slot_local(IRCallFrame& fra
     uint32_t sid = path_inst->lvalue_slot_id;
     if (sid < frame.local_init_slots.size() && frame.local_init_slots[sid] != UINT32_MAX) {
         uint32_t init_slot = frame.local_init_slots[sid];
-        if (init_slot < values.size()) {
+        if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
             removeCleanupEntry(frame.cleanup, init_slot);
             values[init_slot].discard(xsink);
             values[init_slot] = QoreValue();
@@ -4059,7 +4069,7 @@ static void qore_ir_release_block_locals(const std::vector<LocalVar*>& locals, c
             // the values that the frame keeps for the local: those of its declaration and of its loads
             if (slot < frame.local_init_slots.size() && frame.local_init_slots[slot] != UINT32_MAX) {
                 uint32_t init_slot = frame.local_init_slots[slot];
-                if (init_slot < frame.values.size()) {
+                if (init_slot < frame.values.size() && !qore_ir_init_value_kept(frame.values[init_slot])) {
                     frame.values[init_slot].discard(xsink);
                     frame.values[init_slot] = QoreValue();
                 }
@@ -4999,6 +5009,19 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     std::vector<uint32_t> guard_pos(counts.size(), 0);
     // the value has guards in more than one block, so they are not all before a call in its block
     std::vector<uint8_t> guard_blocks_differ(counts.size(), 0);
+    // the block of the last use of each value other than by a Phi (the only one of a value used once)
+    std::vector<const QoreIRBasicBlock*> use_block(counts.size(), nullptr);
+    // true for a value that is a native int or float: a node of an int out of the inline range or of a float has no
+    // destructor, so that the frame can keep it until its slot is written again or the frame ends with no observable
+    // change (qore#9947)
+    auto native_number = [&func](size_t id) -> bool {
+        if (id >= func.value_facts.size()) {
+            return false;
+        }
+        QoreIRValueRepresentation representation = func.value_facts[id].representation;
+        return representation == QoreIRValueRepresentation::NativeInt
+            || representation == QoreIRValueRepresentation::NativeFloat;
+    };
     // the releases of a functional operator's exception cleanup are not uses that keep a value from being taken over
     // by a Phi or moved into a list (see qore_ir_is_exception_only_release()): counted, they cost a fold or a map
     // over a list in a try block a reference and a release per element (qore#5830)
@@ -5029,6 +5052,9 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                         && block->instructions[inst_pos - 1]->opcode == QoreIROpcode::CopyCallArg
                         && block->instructions[inst_pos - 1]->result.id == operand.id) {
                     return;
+                }
+                if (inst->opcode != QoreIROpcode::Phi && operand.isValid() && operand.id < use_block.size()) {
+                    use_block[operand.id] = block.get();
                 }
                 countIRValueUse(counts, operand);
             });
@@ -5314,8 +5340,13 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     // use counts are then the uses of each definition at run time, so the call paths that take the slot of an
     // argument used only by the call (consumeLastUseCallArgSlots()), and the moves of a value used once, leave it
     // alone with no check of their own at run time
-    for (size_t i = 0; i < counts.size() && i < reused_call_args.size(); ++i) {
-        if (reused_call_args[i]) {
+    // so does a native number used once in another block than the one that defines it: that block can run again
+    // without the definition, as the body of a loop does for a value defined before the loop, and the use then takes
+    // nothing out of the value's slot, which keeps it until it is written again or the frame ends (qore#9947)
+    for (size_t i = 0; i < counts.size(); ++i) {
+        if ((i < reused_call_args.size() && reused_call_args[i])
+                || (counts[i] == 1 && use_block[i] && def_block[i] && use_block[i] != def_block[i]
+                    && native_number(i))) {
             ++counts[i];
         }
     }
@@ -21258,7 +21289,7 @@ load_local_done:
                             if (local_inst->slot_id < local_init_slots.size()
                                     && local_init_slots[local_inst->slot_id] != UINT32_MAX) {
                                 uint32_t init_slot = local_init_slots[local_inst->slot_id];
-                                if (init_slot < values.size()) {
+                                if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
                                     values[init_slot].discard(xsink);
                                     values[init_slot] = QoreValue();
                                 }
@@ -21312,9 +21343,12 @@ load_local_done:
                                 }
                                 // keep it alive for the future use below
                             } else if (init_slot < values.size()) {
-                                traceIRRef(inst, "uninst.init-slot", init_slot, values[init_slot], "discard");
-                                values[init_slot].discard(xsink);
-                                values[init_slot] = QoreValue();
+                                // a native number stays in its slot for a read in another block (qore#9947)
+                                if (!qore_ir_init_value_kept(values[init_slot])) {
+                                    traceIRRef(inst, "uninst.init-slot", init_slot, values[init_slot], "discard");
+                                    values[init_slot].discard(xsink);
+                                    values[init_slot] = QoreValue();
+                                }
                                 local_init_slots[var_slot_id] = UINT32_MAX;
                             }
                         }
@@ -24438,7 +24472,8 @@ load_local_done:
                             uint32_t init_slot = local_init_slots[sid];
                             // a value that a later instruction of the block reads is kept (see UninstantiateLocal)
                             if (!valueUsedLaterInCurrentBlock(init_slot)) {
-                                if (init_slot < values.size()) {
+                                // a native number stays in its slot for a read in another block (qore#9947)
+                                if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
                                     removeCleanupEntry(cleanup, init_slot);
                                     values[init_slot].discard(xsink);
                                     values[init_slot] = QoreValue();
@@ -25047,7 +25082,7 @@ load_local_done:
                     if (path_inst->lvalue_slot_id < local_init_slots.size()
                             && local_init_slots[path_inst->lvalue_slot_id] != UINT32_MAX) {
                         uint32_t init_slot = local_init_slots[path_inst->lvalue_slot_id];
-                        if (init_slot < values.size()) {
+                        if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
                             removeCleanupEntry(cleanup, init_slot);
                             values[init_slot].discard(xsink);
                             values[init_slot] = QoreValue();

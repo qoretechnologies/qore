@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class LoopStoredValueTest
+
+#! Regression test (qore#9947): a variable that a loop stores in another one keeps its value in every round
+/** The IR gives the value of an int, float or bool local directly to the uses of the local, so a value computed once
+    before a loop can have one use, the store in the loop, which runs in every round.  The IR interpreter took the
+    reference of the value's slot over at a value's only use; an int outside of the inline range (48 bits) and some
+    floats are nodes, so the first round took the value, and every later one stored no value (or raised an exception
+    if the target is declared int).  The value that a \c delete or \c remove of the target releases was taken as the
+    target's own as well, so that the source had no value afterwards, whatever its size.
+
+    Each generated case computes a value with one of several operations, stores it in a loop in one of several targets
+    (a variable, a member, an element, a list or hash literal, a closure-bound variable) and compares what the target
+    has in every round with the number computed here: once with the store as the only use of the source, which is the
+    fault, and once with the source read after the loop as well.  The further cases delete or remove the target, give
+    the source another value in each round of an outer loop, give the value to the variable of an inner loop, read the
+    value in the loop from a hash key or a list element of a container made before it, delete, remove or leave a copy
+    of a float or a bool, and note the destructor calls of objects that a loop creates and stores and that a fold over
+    a map or a select gives: they must run at the store, the delete or the end of the statement that releases them, as
+    in the AST interpreter.
+
+    No function that computes the value before a loop with an operation may call a function there: the value is then
+    not given directly to the store, and the case would not test anything.
+*/
+class LoopStoredValueTest inherits ExecModeOutputTest {
+    public {
+        #! the operations that compute the value: the declaration of \c x and the value for the argument \c v
+        const Sources = {
+            "add": ("int x = v + 1;", "v + 1"),
+            "mul": ("int x = v * 3;", "v * 3"),
+            "or": ("int x = v | 4096;", "v | 4096"),
+            "shift": ("int x = v << 1;", "v * 2"),
+            "constant": ("int x = 1766550000000001;", "1766550000000001"),
+            "copy": ("int s = v + 1; int x = s;", "v + 1"),
+            "member": ("hash<string, int> m = {\"a\": v + 1}; int x = m.a;", "v + 1"),
+            "call": ("int x = plus(v);", "v + 1"),
+            "branch": ("int x = 0; if (v) { x = v + 2; }", "v + 2"),
+            "float": ("float x = v * -1.5;", "v * -1.5"),
+            "bool": ("bool x = v > 1;", "v > 1"),
+        };
+
+        #! the stores: the declaration of the target before the loop, the store and the expression that reads it; the
+        #! last element is True if the target takes an int only
+        const Targets = {
+            "auto": ("auto q;", "q = x;", "q", False),
+            "int": ("int q;", "q = x;", "q", True),
+            "declared": ("", "int q = x;", "q", True),
+            "softint": ("softint q;", "q = x;", "q", True),
+            "any": ("any q;", "q = x;", "q", False),
+            "new": ("", "auto q = x;", "q", False),
+            "global": ("", "G = x;", "G", False),
+            "member": ("hash<auto> h;", "h.a = x;", "h.a", False),
+            "element": ("list<auto> l = (1, \"b\", 3.0);", "l[i] = x;", "l[i]", False),
+            "push": ("list<auto> l;", "push l, x;", "l.last()", False),
+            "list": ("", "list<auto> l = (x, i);", "l[0]", False),
+            "hash": ("", "hash<auto> h = {\"a\": x, \"b\": i};", "h.a", False),
+            "bound": ("auto q; code c = auto sub () { return q; };", "q = x;", "c()", False),
+            "nested": ("auto q;", "if (i != 1) { auto z = x; q = z; } else { q = x; }", "q", False),
+        };
+
+        #! the loops
+        const Loops = {
+            "for": "for (int i = 0; i < 3; ++i) { %s }",
+            "foreach": "foreach int i in (0, 1, 2) { %s }",
+            "while": "int i = -1; while (++i < 3) { %s }",
+        };
+
+        #! further functions: the body, in which \c e is the value expected for \c x
+        const Special = {
+            "delete": "int x = v + 1; auto q = x; delete q; return x === e;",
+            "delete-again": "int x = v + 1; auto q = x; delete q; q = x; bool ok = q === e; delete q; return ok && x === e;",
+            "delete-if": "int x = v + 1; auto q = x; if (v) { delete q; } return x === e && !exists q;",
+            "delete-loop": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = x; if (q === e) { ++n; } delete q; } return n == 3 && x === e;",
+            "two-targets": "int x = v + 1; auto q; auto r; int n = 0; for (int i = 0; i < 3; ++i) { q = r = x; if (q === e && r === e) { ++n; } delete r; if (q === e) { ++n; } } return n == 6 && x === e;",
+            "one-block": "int x = v + 1; auto q; int i = 0; do { q = x; } while (++i < 3); return q === e;",
+            "inner-loop-unread": "int x = v + 1; int t = 0; for (int i = 0; i < 3; ++i) { int y = x; for (int j = 0; j < 2; ++j) { y = y + 1; } t += y - v; } return t == 9;",
+            "round-value": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { for (int j = 0; j < 3; ++j) { q = x; } if (q === (i ? v + i + 1 : e)) { ++n; } x = v + i + 2; } return n == 3;",
+            "round-value-do": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { int j = 0; do { q = x; if (q) { ++n; } } while (++j < 3); x = v + i + 2; } return n == 9 && q === e + 2;",
+            "inner-store": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 2; ++i) { for (int j = 0; j < 2; ++j) { q = x; if (q === e) { ++n; } } } return n == 4;",
+            # a value read in the loop from a hash key or a list element that a container made before the loop holds
+            "key-auto": "hash<auto> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h.k; if (a === e) { ++n; } } return n == 3;",
+            "key-auto-read": "hash<auto> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h.k; if (a === e) { ++n; } } return n == 3 && h.k === e;",
+            "key-int": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h.k; if (a === e) { ++n; } } return n == 3;",
+            "key-int-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h.k; if (a === e) { ++n; } } return n == 3 && h.k === e;",
+            "key-typed": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { *int a = h.k; if (a === e) { ++n; } } return n == 3;",
+            "key-typed-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { *int a = h.k; if (a === e) { ++n; } } return n == 3 && h.k === e;",
+            "key-braces": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h{\"k\"}; if (a === e) { ++n; } } return n == 3;",
+            "key-braces-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h{\"k\"}; if (a === e) { ++n; } } return n == 3 && h.k === e;",
+            "key-while": "hash<string, int> h = {\"k\": v + 1}; int n = 0; int i = 0; while (i++ < 3) { auto a = h.k; if (a === e) { ++n; } } return n == 3;",
+            "key-while-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; int i = 0; while (i++ < 3) { auto a = h.k; if (a === e) { ++n; } } return n == 3 && h.k === e;",
+            "key-do": "hash<string, int> h = {\"k\": v + 1}; int n = 0; int i = 0; do { auto a = h.k; if (a === e) { ++n; } } while (++i < 3); return n == 3;",
+            "key-do-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; int i = 0; do { auto a = h.k; if (a === e) { ++n; } } while (++i < 3); return n == 3 && h.k === e;",
+            "key-foreach": "hash<string, int> h = {\"k\": v + 1}; int n = 0; foreach int i in ((1, 2, 3)) { auto a = h.k; if (a === e) { ++n; } } return n == 3;",
+            "key-foreach-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; foreach int i in ((1, 2, 3)) { auto a = h.k; if (a === e) { ++n; } } return n == 3 && h.k === e;",
+            "key-nested": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 2; ++i) { for (int j = 0; j < 2; ++j) { auto a = h.k; if (a === e) { ++n; } } } return n == 4;",
+            "key-nested-read": "hash<string, int> h = {\"k\": v + 1}; int n = 0; for (int i = 0; i < 2; ++i) { for (int j = 0; j < 2; ++j) { auto a = h.k; if (a === e) { ++n; } } } return n == 4 && h.k === e;",
+            "key-delete": "hash<string, int> h = {\"k\": v + 1}; for (int i = 0; i < 3; ++i) { auto a = h.k; delete a; } return h.k === e;",
+            "element-int": "list<int> l = (v + 1, 1); int n = 0; for (int i = 0; i < 3; ++i) { auto a = l[0]; if (a === e) { ++n; } } return n == 3;",
+            "element-int-read": "list<int> l = (v + 1, 1); int n = 0; for (int i = 0; i < 3; ++i) { auto a = l[0]; if (a === e) { ++n; } } return n == 3 && l[0] === e;",
+            # a float or a bool that a delete, a remove or the end of a block of another local leaves to its source
+            "delete-float": "float x = v * -1.5; auto q = x; delete q; return x === v * -1.5;",
+            "delete-bool": "bool x = v > 1; auto q = x; delete q; return x === (v > 1);",
+            # the value that a variable of the loop's block copies in every round
+            "copy-in-loop": "int s = v + 1; int q; for (int i = 0; i < 2; ++i) { auto a = s; q = a; } return q === e;",
+            # a remove of a declared variable that was given the value
+            "remove-int": "int x = v + 1; int q = x; remove q; return x === e;",
+            "remove-int-value": "int x = v + 1; int q = x; auto r = remove q; return r === e && x === e;",
+            "remove-bool-declared": "bool x = v > 1; bool q = x; remove q; return x === (v > 1);",
+            "remove-float-declared": "float x = v * 1.5; float q = x; remove q; return x === v * 1.5;",
+            # guards: rows that are right without the repair as well, which keep the forms that it must not
+            # change: a remove of an auto target, a target changed after the store, an inner loop, a source changed in
+            # the loop, a try block in the loop, the remove or the end of a block of a float or a bool, a float key
+            "remove": "int x = v + 1; auto q = x; auto r = remove q; return r === e && x === e;",
+            "remove-loop": "int x = v + 1; auto q; int n = 0; foreach int i in (1, 2, 3) { q = x; auto r = remove q; if (r === e) { ++n; } } return n == 3 && x === e;",
+            "changed": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = x; q += i; if (q === e + i) { ++n; } } return n == 3 && x === e;",
+            "changed-source": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { q = x; if (q === e + i) { ++n; } x = x + 1; } return n == 3 && x === e + 3;",
+            "inner-loop": "int x = v + 1; int n = 0; for (int i = 0; i < 3; ++i) { int y = x; for (int j = 0; j < 2; ++j) { y = y + 1; } auto q = y; if (q === e + 2) { ++n; } } return n == 3 && x === e;",
+            "inner-loop-call": "int x = plus(v); int n = 0; for (int i = 0; i < 3; ++i) { int y = x; for (int j = 0; j < 2; ++j) { y = y + 1; } auto q = y; if (q === e + 2) { ++n; } } return n == 3 && x === e;",
+            "handler": "int x = v + 1; auto q; int n = 0; for (int i = 0; i < 3; ++i) { try { if (i & 1) { throw \"E\"; } q = x; } catch () { q = x; } if (q === e) { ++n; } } return n == 3;",
+            "key-float": "hash<string, float> h = {\"k\": v * -1.5}; int n = 0; for (int i = 0; i < 3; ++i) { auto a = h.k; if (a === v * -1.5) { ++n; } } return n == 3 && h.k === v * -1.5;",
+            "remove-float": "float x = v * -1.5; auto q = x; auto r = remove q; return r === v * -1.5 && x === v * -1.5;",
+            "block-float": "float x = v * -1.5; if (v) { auto q = x; } return x === v * -1.5;",
+            "remove-bool": "bool x = v > 1; auto q = x; auto r = remove q; return r === (v > 1) && x === (v > 1);",
+            "block-bool": "bool x = v > 1; if (v) { auto q = x; } return x === (v > 1);",
+        };
+
+        #! the calls of the destructor: the numbers of the objects destroyed, with a letter for each step reached
+        const Objects = '
+string sub obj_store() {
+    T = "";
+    auto q;
+    for (int i = 0; i < 3; ++i) {
+        q = new O(i);
+        T += "s";
+    }
+    T += "l";
+    delete q;
+    return T + "d";
+}
+string sub obj_two() {
+    T = "";
+    for (int i = 0; i < 2; ++i) {
+        auto q;
+        auto r = q = new O(i);
+        T += "s";
+        remove q;
+        T += "d";
+        remove r;
+        T += "e";
+    }
+    return T;
+}
+string sub obj_outside() {
+    T = "";
+    auto x = new O(7);
+    auto q;
+    for (int i = 0; i < 2; ++i) {
+        q = x;
+        T += "s";
+        remove q;
+        T += "d";
+    }
+    remove x;
+    return T + "e";
+}
+string sub obj_list() {
+    T = "";
+    list<auto> l;
+    for (int i = 0; i < 2; ++i) {
+        push l, new O(i);
+        T += "p";
+    }
+    delete l;
+    return T + "d";
+}
+string sub obj_fold() {
+    # the value of a fold leaves the loop with the only reference of the statement to the object
+    T = "";
+    auto l = (new O(1), new O(2));
+    auto x = foldr $1, (map $1, l);
+    T += "f";
+    l = NOTHING;
+    T += "l";
+    x = NOTHING;
+    T += "x";
+    x = foldl $1, (select (new O(3), new O(4)), True);
+    T += "f";
+    remove x;
+    return T + "x";
+}
+sub given(auto o) { o = NOTHING; T += "g"; }
+string sub obj_fold_given() {
+    T = "";
+    given(foldr $1, (map $1, (new O(1), new O(2))));
+    given(foldl ($1 ?? $2), (map $1, (new O(3), new O(4))));
+    given((foldl $1, (map $1, (new O(5), new O(6)))) ?? 1);
+    return T;
+}
+string sub obj_copy(int n) {
+    # one list, changed in place: a second reference taken by the store would copy it in every round
+    list<auto> l;
+    for (int i = 0; i < n; ++i) {
+        l += i;
+    }
+    list<auto> k = l;
+    k += 1;
+    return sprintf("%d %d", l.size(), k.size());
+}
+';
+
+        #! the results of the functions in Objects
+        const ObjectResults = {
+            "obj_store()": "s0s1sl2d",
+            "obj_two()": "sd0esd1e",
+            "obj_outside()": "sdsd7e",
+            "obj_list()": "pp01d",
+            "obj_fold()": "f1l2x4f3x",
+            "obj_fold_given()": "12g43g65g",
+            "obj_copy(100)": "100 101",
+        };
+    }
+
+    constructor() : ExecModeOutputTest("LoopStoredValue", LoopStoredValueTest::getScript(),
+            LoopStoredValueTest::getExpected(), "gives every round of a loop the value stored", NOTHING, NOTHING,
+            ("-O0", "-O3")) {
+    }
+
+    #! the generated functions by name: the code of each
+    static private hash<string, string> getFunctions() {
+        hash<string, string> rv();
+        foreach hash<auto> s in (Sources.pairIterator()) {
+            foreach hash<auto> t in (Targets.pairIterator()) {
+                if (t.value[3] && (s.key == "float" || s.key == "bool")) {
+                    continue;
+                }
+                foreach hash<auto> l in (Loops.pairIterator()) {
+                    # each target with each source in one kind of loop, and in every kind for the first source
+                    if (s.key != "add" && l.key != "for") {
+                        continue;
+                    }
+                    # twice: the store is the only use of the source, which its value then has no other holder for, and
+                    # the source is read after the loop as well
+                    foreach hash<auto> r in ({"once": "", "read": " && x === e"}.pairIterator()) {
+                        string name = sprintf("%s_%s_%s_%s", s.key, t.key, l.key, r.key);
+                        rv{name} = sprintf("bool sub %s(int v, auto e) { %s %s int n = 0; %s return n == 3%s; }",
+                            name, s.value[0], t.value[0], sprintf(l.value, sprintf("%s if (%s === e) { ++n; }",
+                            t.value[1], t.value[2])), r.value);
+                    }
+                }
+            }
+        }
+        foreach hash<auto> s in (Special.pairIterator()) {
+            string name = "special_" + replace(s.key, "-", "_");
+            rv{name} = sprintf("bool sub %s(int v, auto e) { %s }", name, s.value);
+        }
+        return rv;
+    }
+
+    #! the value of the source of a generated function for \a v, as code
+    static private string getValue(string name) {
+        *string value = Sources{name.split("_")[0]}[1];
+        return value ?? "v + 1";
+    }
+
+    static string getScript() {
+        hash<string, string> functions = LoopStoredValueTest::getFunctions();
+        string rv = "#!/usr/bin/env qore\n%modern\n%no-child-restrictions\n%disable-warning unreferenced-variable\nour auto G;\nour string T = \"\";\n"
+            "class O { private { int n; } constructor(int n) { self.n = n; } destructor() { T += n; } }\n"
+            "int sub plus(int v) { return v + 1; }\n";
+        rv += foldl $1 + "\n" + $2, functions.iterator();
+        rv += "\n" + Objects;
+        rv += "sub check(string name, code c, int v, auto e) {\n"
+            "    try {\n"
+            "        printf(\"%s %d: %s\\n\", name, v, c(v, e) ? \"right\" : \"WRONG\");\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        printf(\"%s %d: %s\\n\", name, v, ex.err);\n"
+            "    }\n"
+            "}\n"
+            # a value outside of the inline range of the interpreter's values, and one in it
+            "foreach int v in (1766550000000000, 7) {\n";
+        rv += foldl $1 + $2, (map sprintf("    check(\"%s\", \\%s(), v, %s);\n", $1, $1,
+            LoopStoredValueTest::getValue($1)), keys functions);
+        rv += "}\n";
+        rv += foldl $1 + $2, (map sprintf("printf(\"%%s\\n\", %s);\n", $1), keys ObjectResults);
+        return rv;
+    }
+
+    static string getExpected() {
+        string rv;
+        foreach int v in (1766550000000000, 7) {
+            rv += foldl $1 + $2, (map sprintf("%s %d: right\n", $1, v), keys LoopStoredValueTest::getFunctions());
+        }
+        return rv + (foldl $1 + $2, (map $1 + "\n", ObjectResults.iterator()));
+    }
+}
