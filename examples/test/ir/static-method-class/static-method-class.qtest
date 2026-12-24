@@ -65,10 +65,9 @@ class StaticMethodClassTest inherits QUnit::Test {
 
     #! runs a command of the build and returns its output; a command that fails fails the test
     private string build(string cmd, string label) {
-        int rc;
-        string out = backquote(sprintf("%s %s 2>&1", env, cmd), \rc);
-        assertEq(0, rc, sprintf("%s: %s", label, out));
-        return out;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, cmd));
+        assertEq(0, r.rc, sprintf("%s: %s", label, r.out));
+        return r.out;
     }
 
     private checkExecutable(string exe, string label) {
