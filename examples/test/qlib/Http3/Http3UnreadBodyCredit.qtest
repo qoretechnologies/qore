@@ -321,7 +321,7 @@ class Http3UnreadBodyCreditTest inherits QUnit::Test {
         server.setHandler("ws", "/ws", NOTHING, new EchoHandler({"logger": logger}));
         server.setHandler("login", "/login", NOTHING, new BufferedHandler(new RefusingAuthenticator()));
         server.setDefaultHandler("buffered", new BufferedHandler());
-        url = addListener();
+        url = startListener();
         mgr = getManager();
         check_size = 2 * Window;
         stats0 = getStats();
@@ -336,7 +336,7 @@ class Http3UnreadBodyCreditTest inherits QUnit::Test {
         run(test, args);
     }
 
-    private string addListener(int max_body = 0) {
+    private string startListener(int max_body = 0) {
         int port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
@@ -419,7 +419,7 @@ class Http3UnreadBodyCreditTest inherits QUnit::Test {
     }
 
     private tooLargeTest() {
-        url = addListener(UploadSize / 4);
+        url = startListener(UploadSize / 4);
         check_size = UploadSize / 8;
         checkRefusals("/buffered", 413);
     }
