@@ -176,6 +176,9 @@ public class HttpClientChunkedRecvLoopTest inherits QUnit::Test {
 
         #! so many chunks that a stack frame for each of them does not fit in the stack
         const TinyCount = 200000;
+
+        #! a close-delimited body large enough to arrive in many reads (drives handleRecvBodyClose)
+        const CloseBodySize = 4 * 1024 * 1024;
     }
 
     constructor() : Test("HttpClientChunkedRecvLoopTest", "1.0", \ARGV) {
@@ -186,6 +189,8 @@ public class HttpClientChunkedRecvLoopTest inherits QUnit::Test {
         addTestCase("mid-stream cancel of a chunked body", \midStreamCancelTest());
         addTestCase("many tiny chunks over TLS", \tlsTest());
         addTestCase("a long buffered reply yields to another connection", \fairnessTest());
+        addTestCase("the connection is closed while many chunks wait", \connectionClosedDuringDrainTest());
+        addTestCase("a large close-delimited body is drained in bounded stack", \closeDelimitedBodyTest());
         set_return_value(main());
     }
 
@@ -297,6 +302,61 @@ public class HttpClientChunkedRecvLoopTest inherits QUnit::Test {
         assertEq(TinyCount, r2.size, "the second request receives its whole body");
     }
 
+    #! The peer closes the connection with the chunked body still outstanding, after very many buffered chunks
+    /** qore#9092 made the poll operation hold a weak, checked link to its connection instead of a raw
+        pointer.  The driver loop that drains the buffered chunks must never dereference the connection
+        after it is closed/destroyed: here the peer sends the header and very many buffered chunks and
+        then closes without the terminator, so the client drains the whole buffered run and then reads
+        the close while still awaiting the next chunk.  The receive must end with a clean error, never a
+        use-after-free of the connection, a crash, or a hang.
+    */
+    connectionClosedDuringDrainTest() {
+        HeldChunkPeer peer(TinyCount, True);
+        on_exit peer.stopAndCheck();
+
+        hash<auto> row;
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            try {
+                HTTPClient hc({"url": peer.getUrl(), "timeout": ClientTimeout});
+                on_exit hc.disconnect();
+                hc.get("/held");
+                row = {"err": "UNEXPECTED-SUCCESS"};
+            } catch (hash<ExceptionInfo> ex) {
+                row = {"err": ex.err};
+            }
+        }();
+        assertEq(0, c.waitForZero(ClientTimeout),
+            "the receive completes after the connection is closed mid-drain (no hang, no crash)");
+        # the body never terminated and the connection closed under it: a clean connection-closed /
+        # incomplete-chunked error, never a crash or use-after-free
+        assertTrue(row.err == "SOCKET-CLOSED" || row.err == "HTTP-CLIENT-RECEIVE-ERROR"
+            || row.err == "CHUNKED-TRANSFER-ENCODING-ERROR" || row.err == "SOCKET-NOT-OPEN",
+            sprintf("the drain ends with a clean connection-closed error (got %y)", row.err));
+    }
+
+    #! A close-delimited reply (no Content-Length, no chunks) whose body is drained to EOF
+    /** This drives the RECV_BODY_CLOSE sub-state (handleRecvBodyClose()), which advances through the driver
+        loop as the parts of a chunked response do, so that the use of the stack does not depend on the size
+        of the body.  The whole body must be received.
+
+        Note: one read operation of the Qore Socket peer takes many records, so this case also passes with a
+        library without the loop here; the chunked cases show the difference, with the same mechanism.
+    */
+    closeDelimitedBodyTest() {
+        ClosePeer peer(CloseBodySize);
+        on_exit peer.stopAndCheck();
+
+        HTTPClient hc({"url": peer.getUrl(), "timeout": ClientTimeout});
+        on_exit hc.disconnect();
+
+        hash<auto> info;
+        auto body = hc.get("/", NOTHING, \info);
+        assertEq(CloseBodySize, body.size(),
+            sprintf("the whole close-delimited body (%d bytes) is received", CloseBodySize));
+    }
+
     private runOne(string url, reference<hash<auto>> out, Counter c) {
         on_exit c.dec();
         try {
@@ -331,9 +391,12 @@ class HeldChunkPeer {
         Counter done(1);
         *hash<ExceptionInfo> peer_ex;
         binary prefix;
+        #! when set, the peer closes the connection right after sending the buffered chunks (no terminator)
+        bool close_after;
     }
 
-    constructor(int chunk_count) {
+    constructor(int chunk_count, bool close_after = False) {
+        self.close_after = close_after;
         string chunk = "1\r\nX\r\n";
         # header + chunks, but no "0\r\n\r\n" terminator: the body stays outstanding
         prefix = binary("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + repeat_string(chunk, chunk_count));
@@ -376,12 +439,88 @@ class HeldChunkPeer {
             }
             conn.readHTTPHeader(PeerTimeout);
             conn.send(prefix);
+            if (close_after) {
+                # close the connection with the chunked body still outstanding (no terminator sent); the
+                # on_exit handler closes conn, which sends the FIN the client sees as a mid-body close
+                return;
+            }
             # the client cancels; its close ends this blocking read with no sleep and no polling
             while (conn.recvBinary(-1, PeerTimeout)) {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the client cancels mid-stream and closes, so a broken pipe on the outstanding send, or a
             # reset/closed connection on the read, is the expected end of the exchange
+            if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-SEND-ERROR") {
+                peer_ex = ex;
+            }
+        }
+    }
+}
+
+#! A raw peer that serves one close-delimited reply (no Content-Length, no chunks) and closes
+/** The body is framed only by the connection close, so the client reads it to EOF through the
+    RECV_BODY_CLOSE sub-state.  The whole reply is sent in one write and the connection is then
+    closed, so the body is drained from the socket buffer with no sleep and no polling.
+*/
+class ClosePeer {
+    public {
+        const PeerTimeout = 60s;
+    }
+
+    private {
+        Socket listener();
+        int port;
+        Counter done(1);
+        *hash<ExceptionInfo> peer_ex;
+        binary reply;
+    }
+
+    constructor(int body_size) {
+        # no Content-Length and no Transfer-Encoding: the body ends when the connection closes
+        reply = binary("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + repeat_string("x", body_size));
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "SOCKET-BIND-ERROR", strerror();
+        }
+        if (listener.listen()) {
+            throw "SOCKET-LISTEN-ERROR", strerror();
+        }
+        port = listener.getSocketInfo().port;
+        background serve();
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    stopAndCheck() {
+        if (done.waitForZero(PeerTimeout)) {
+            throw "PEER-ERROR", "the close peer did not finish";
+        }
+        if (peer_ex) {
+            throw "PEER-ERROR", sprintf("the close peer failed: %s: %s", peer_ex.err, peer_ex.desc);
+        }
+    }
+
+    private serve() {
+        on_exit done.dec();
+        *Socket conn;
+        on_exit {
+            if (conn) {
+                conn.close();
+            }
+            listener.close();
+        }
+        try {
+            conn = listener.accept(PeerTimeout);
+            if (!conn) {
+                throw "PEER-ACCEPT", "no connection";
+            }
+            conn.readHTTPHeader(PeerTimeout);
+            conn.send(reply);
+            # the on_exit handler closes the connection, which frames the end of the body
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closes after receiving the body, so a reset/closed connection or a broken
+            # pipe on the tail of the send is the expected end of the exchange
             if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-SEND-ERROR") {
                 peer_ex = ex;
             }

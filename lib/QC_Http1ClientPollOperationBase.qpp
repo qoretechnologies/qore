@@ -953,11 +953,26 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchReqState(ExceptionSink* xsin
         // no poll-info is produced on this path
         assert(!rv);
         if (qore_check_cancel(xsink, "HTTP response body")) {
-            // the cancellation exception is on xsink; terminate like the other setError()/xsink paths
+            // The cancellation exception is on xsink; terminate like the other setError()/xsink paths.
+            // Clear the advance flag so it never escapes dispatchReqState(): when this loop runs nested
+            // inside handleFullDuplex() (handleSending() -> handleFullDuplex() -> dispatchReqState()) a set
+            // flag would be taken by the outer loop as a buffered advance - an assert(!rv) abort in a debug
+            // build, a lost POLLOUT and leaked poll info in a release build.
+            recv_dispatch_advance = false;
             return nullptr;
         }
         if (++buffered_advances >= HTTP1_RECV_DISPATCH_YIELD_ADVANCES) {
-            // fairness yield; re-dispatched promptly because the socket still has buffered/readable data
+            // Fairness yield after a bounded run of buffered advances.  Clear the advance flag first so it
+            // never escapes dispatchReqState() into a nested handleFullDuplex() caller.  The
+            // yield is usually re-dispatched at once because the socket still has buffered/readable data,
+            // but the last advance of the run can be the chunk-size -> chunk-data step that consumed the
+            // final buffered bytes into the new receive operation's constructor
+            // (SocketRecvPollState/SocketRecvSomePollState take the bytes in their ctor), leaving buflen 0,
+            // hasPendingData() false and nothing for epoll to report: wake the I/O thread so the controller
+            // comes back once more instead of waiting for the next data or the timeout, exactly
+            // as the RECV_BODY_CLOSE/streaming header handoff does.
+            recv_dispatch_advance = false;
+            wakeIoThread(xsink);
             return getSocketPollInfoHash(xsink, SOCK_POLLIN);
         }
     }
@@ -3666,7 +3681,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyClose(ExceptionSink* x
             if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
                 return nullptr;
             }
-            return handleRecvBodyClose(xsink);
+            // Advance through the driver loop instead of recursing: a close-delimited body has no
+            // Content-Length and no chunk framing, so this step is repeated once per read, and the use of the
+            // stack must not depend on the number of reads.  req_state
+            // is still RECV_BODY_CLOSE, so the loop re-enters this handler on the new read op.
+            recv_dispatch_advance = true;
+            return nullptr;
         }
 
         // Empty read means EOF on a close-delimited body.  Non-ready
