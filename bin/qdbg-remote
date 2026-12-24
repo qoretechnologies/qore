@@ -47,7 +47,7 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         url = opts.url;
         displayUrl = get_display_url(url);
         headers = opts.headers;
-        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers"));
+        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers", "token_file"));
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
@@ -160,6 +160,7 @@ class DebugWrapper {
             'url': 'u,url=s',
             'max_redirects': 'm,max-redir=i',
             'header': 'H,header=s@',
+            'token_file': 'k,token-file=s',
             'proxy': 'P,proxy=s',
             'timeout': 't,timeout=i',
             'connect_timeout': 'c,conn-timeout=i',
@@ -180,6 +181,9 @@ class DebugWrapper {
     }
 
     constructor() {
+        # the token of the debug server; child processes do not get it
+        *string env_token = ENV{DebugClientTokenVariable};
+        map unsetenv($1), DebugTokenVariables;
         hash<auto> opt;
         try {
             GetOpt g(opts);
@@ -200,7 +204,7 @@ class DebugWrapper {
             if (!exists opt.url) {
                 throw "GETOPT-ERROR", "the URL of the debug server is missing";
             }
-            opt.headers = parse_header_options(opt.header);
+            opt.headers = get_client_headers(parse_header_options(opt.header), opt.token_file, env_token);
             *string path_suffix;
             string orig_url = opt.url;
             # a connection is looked up only for an argument in the form of a connection name, optionally with a path:
@@ -378,7 +382,9 @@ class DebugWrapper {
             "  -h                           show this help\n"
             "  -v                           show more details of what the debugger does; repeat for more (-v -v)\n"
             "  -H, --header=<name>=<value>  add an HTTP header to the connection, such as\n"
-            "                               -H \"Authorization=Bearer <token>\" for a server that requires a token\n"
+            "                               -H \"X-Name=value\"\n"
+            "  -k, --token-file=<file>      the file with the token for a server that requires one; the environment\n"
+            "                               variable QDBG_CLIENT_TOKEN gives it too\n"
             "  -m, --max-redir=<number>     the maximum number of HTTP redirects; the default is 5\n"
             "  -P, --proxy=<url>            connect through an HTTP proxy\n"
             "  -t, --timeout=<ms>           how long reading from or writing to the connection may take, in\n"
@@ -419,7 +425,7 @@ class DebugWrapper {
             "\n"
             "Examples:\n"
             "  %s localhost:8001\n"
-            "  %s -H \"Authorization=Bearer s3cret\" myhost:8001\n"
+            "  %s -k token.txt myhost:8001\n"
             "  %s qorus/qjob-test_v1.0-1\n"
             "\n"
             ,

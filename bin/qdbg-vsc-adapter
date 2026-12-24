@@ -129,7 +129,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         url = opts.url;
         displayUrl = get_display_url(url);
         headers = opts.headers;
-        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers"));
+        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers", "token_file"));
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
@@ -239,6 +239,7 @@ class DebugWrapper {
             # for attach
             'url': 'a,attach=s',
             'header': 'H,header=s@',
+            'token_file': 'k,token-file=s',
             'max_redirects': 'm,max-redir=i',
             'proxy': 'P,proxy=s',
             'timeout': 't,timeout=i',
@@ -277,9 +278,16 @@ class DebugWrapper {
             logger.setLevel("DEBUG");
         }
         logger.info("Adapter options: %y", get_display_options(opt));
+        # the token of the debug server; programs that are debugged in this process and child processes do not get it
+        *string env_token = ENV{DebugClientTokenVariable};
+        map unsetenv($1), DebugTokenVariables;
         try {
-            opt.headers = parse_header_options(opt.header);
+            if (exists opt.token_file && !opt.url) {
+                throw "GETOPT-ERROR", "the token file (-k) needs the URL of a debug server (-a)";
+            }
+            *hash<auto> headers = parse_header_options(opt.header);
             if (opt.url) {
+                opt.headers = get_client_headers(headers, opt.token_file, env_token);
                 trim opt.url;
                 string orig_url = opt.url;
                 try {
@@ -404,7 +412,9 @@ class DebugWrapper {
             "  -a, --attach=<url>           the URL of the debug server, such as ws://localhost:8001/debug, or the\n"
             "                               name of a connection to it (QORE_CONNECTION_PROVIDERS)\n"
             "  -H, --header=<name>=<value>  add an HTTP header to the connection, such as\n"
-            "                               -H \"Authorization=Bearer <token>\" for a server that requires a token\n"
+            "                               -H \"X-Name=value\"\n"
+            "  -k, --token-file=<file>      the file with the token for a server that requires one; the environment\n"
+            "                               variable QDBG_CLIENT_TOKEN gives it too\n"
             "  -m, --max-redir=<number>     the maximum number of HTTP redirects; the default is 5\n"
             "  -P, --proxy=<url>            connect through an HTTP proxy\n"
             "  -t, --timeout=<ms>           how long reading from or writing to the connection may take, in\n"

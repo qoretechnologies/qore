@@ -118,6 +118,11 @@ Maximum number of HTTP redirects (default: 5).
 .BR \-H ", " \-\-header =\fIkey=value\fP
 Custom HTTP header for the connection (repeatable).
 .TP
+.BR \-k ", " \-\-token\-file =\fIfile\fP
+Send the token in \fIfile\fP to the debug server as a bearer token;
+the \fBQDBG_CLIENT_TOKEN\fP environment variable gives it too.
+Cannot be used together with an \fBAuthorization\fP header.
+.TP
 .BR \-P ", " \-\-proxy =\fIURL\fP
 HTTP proxy URL.
 .TP
@@ -177,6 +182,10 @@ Default: dynamic port.
 .TP
 .BR \-p ", " \-\-path =\fIpath\fP
 URL path for the debug HTTP handler.
+.TP
+.BR \-k ", " \-\-token\-file =\fIfile\fP
+Require the token in \fIfile\fP from the clients, sent as a bearer token;
+the \fBQDBG_SERVER_TOKEN\fP environment variable gives it too.
 .SH "QDBG-VSC-ADAPTER OPTIONS"
 .SS "Launch Options"
 .TP
@@ -198,6 +207,11 @@ Attach to a remote debug server.
 .TP
 .BR \-H ", " \-\-header =\fIkey=value\fP
 Custom HTTP header for the connection (repeatable).
+.TP
+.BR \-k ", " \-\-token\-file =\fIfile\fP
+Send the token in \fIfile\fP to the debug server as a bearer token;
+the \fBQDBG_CLIENT_TOKEN\fP environment variable gives it too.
+Cannot be used together with an \fBAuthorization\fP header.
 .TP
 .BR \-m ", " \-\-max\-redir =\fIN\fP
 Maximum number of HTTP redirects (default: 5).

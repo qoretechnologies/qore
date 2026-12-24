@@ -78,6 +78,9 @@ module DebugUtil {
       @ref DebugUtil::get_display_option_error() "get_display_option_error()", which give the short forms of the
       options of debugger clients, and @ref DebugUtil::parse_header_options() "parse_header_options()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
+    - added @ref DebugUtil::get_debug_token() "get_debug_token()", which gives the token of a debug server from a file
+      or an environment variable, and @ref DebugUtil::get_client_headers() "get_client_headers()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9973">issue 9973</a>)
     - added @ref DebugUtil::DebugOutputCapture "DebugOutputCapture", which captures the standard output and standard
       error of the process, so that the output of debugged programs can be sent to debugger clients, and the
       @ref DebugUtil::DebugEventCmd::Output "output" event
@@ -324,6 +327,16 @@ public namespace DebugUtil {
     #! The debug protocol version implemented
     public const QoreDebugProtocolVersion = "0.1";
 
+    #! the environment variable with the token of the debug server for \c qdbg-remote and \c qdbg-vsc-adapter
+    /** @since %DebugUtil 0.2
+    */
+    public const DebugClientTokenVariable = "QDBG_CLIENT_TOKEN";
+
+    #! the environment variables with the tokens of the debugger tools; debugged programs do not get them
+    /** @since %DebugUtil 0.2
+    */
+    public const DebugTokenVariables = (DebugClientTokenVariable, "QDBG_SERVER_TOKEN", "QDBG_MCP_TOKEN");
+
     #! Returns the short form of a URL for messages: without its user information and the values of its query
     /** @par Example:
         @code{.py}
@@ -421,6 +434,67 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         return rv;
     }
 
+    #! Returns the token of a debug server from a file or from the value of an environment variable
+    /** @param token_file the file with the token; white space before and after the token is ignored
+        @param env_value the value of the environment variable, which is used without a file
+        @param err the error code of the exceptions for a token that cannot be used
+
+        @return the token, or @ref nothing if there is neither a file nor a value
+
+        @throw err the file cannot be read, or the token is empty or has characters other than visible ASCII
+        characters, which a header cannot have; the message does not have the token
+
+        @since %DebugUtil 0.2
+    */
+    public *string sub get_debug_token(*string token_file, *string env_value, string err = "DEBUG-TOKEN-ERROR") {
+        if (!exists token_file && !exists env_value) {
+            return NOTHING;
+        }
+        string token = trim(exists token_file ? read_token_file(token_file, err) : env_value);
+        if (!token) {
+            throw err, "the token of the debug server is empty";
+        }
+        if (token !~ /^[\x21-\x7e]+$/) {
+            throw err, "the token of the debug server has characters that are not allowed: only visible ASCII "
+                "characters can be used";
+        }
+        return token;
+    }
+
+    #! Reads a token file
+    /** The functional domain is checked against the code that calls get_debug_token()
+    */
+    string sub read_token_file(string token_file, string err) [dom=FILESYSTEM] {
+        try {
+            # the bytes are not converted, so that a file of another kind is refused by the check of the characters
+            return ReadOnlyFile::readTextFile(token_file, "ISO-8859-1");
+        } catch (hash<ExceptionInfo> ex) {
+            throw err, sprintf("cannot read the token file %y: %s", token_file, ex.desc);
+        }
+    }
+
+    #! Returns the headers for a connection to a debug server with its token as a bearer token
+    /** @param headers the headers given by the user
+        @param token_file the file with the token given by the user
+        @param env_value the value of the environment variable with the token
+
+        @return the headers; an \c Authorization header in \a headers is used before \a env_value
+
+        @throw GETOPT-ERROR both \a token_file and an \c Authorization header are given
+        @throw DEBUG-TOKEN-ERROR see get_debug_token()
+
+        @since %DebugUtil 0.2
+    */
+    public *hash<auto> sub get_client_headers(*hash<auto> headers, *string token_file, *string env_value) {
+        if (headers && (select keys headers, $1.lwr() == "authorization")) {
+            if (exists token_file) {
+                throw "GETOPT-ERROR", "the token file (-k) and an Authorization header (-H) cannot be used together";
+            }
+            return headers;
+        }
+        *string token = get_debug_token(token_file, env_value);
+        return exists token ? headers + {"Authorization": "Bearer " + token} : headers;
+    }
 
     #! Debug protocol response/message type
     public enum DebugResponseType : string {

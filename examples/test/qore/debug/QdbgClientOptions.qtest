@@ -5,7 +5,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # the options with which qdbg-vsc-adapter and qdbg-remote connect to a debug server: their short form in the log and in
-# messages (qore#9973)
+# messages, and the token of the debug server from a file or the environment (qore#9973)
 
 %modern
 
@@ -44,6 +44,7 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         string bin_dir = normalize_dir(get_script_dir() + "/../../../../bin");
         string adapter = bin_dir + "/qdbg-vsc-adapter";
         string qdbg_remote = bin_dir + "/qdbg-remote";
+        string qdbg_server = bin_dir + "/qdbg-server";
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
 
         #! runs the debugger tools, and ends the ones that still run after a case or at the end of the test
@@ -51,6 +52,9 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
     }
 
     public {
+        #! the environment variable with the token of the clients
+        const TokenVar = "QDBG_CLIENT_TOKEN";
+
         #! made-up values; no real ones are ever used
         const Token = "Fake9973Token";
         const User = "fake9973user";
@@ -71,6 +75,13 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         addTestCase("short form: a proxy that cannot be reached", \failedProxyTest());
         addTestCase("short form: a connection that ends", \endedConnectionTest());
         addTestCase("short form: qdbg-remote with more details", \remoteVerboseTest());
+        addTestCase("token: from a file", \tokenFileTest());
+        addTestCase("token: from the environment", \tokenEnvTest());
+        addTestCase("token: a file or a variable that cannot be used", \badTokenTest());
+        addTestCase("token: with an Authorization header", \tokenAndHeaderTest());
+        addTestCase("token: a debug server that requires it", \serverTest());
+        addTestCase("token: not in the environment of a debugged program", \debuggedProgramTest());
+        addTestCase("usage", \usageTest());
         set_return_value(main());
     }
 
@@ -381,6 +392,202 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
             # the address of the server is shown
             assertRegex("connected.*127\\.0\\.0\\.1:[0-9]+", res.out, label);
             assertShort(res.out, label);
+        }
+    }
+
+    tokenFileTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        string path = tmp.path + "/token";
+        foreach string text in ((Token, Token + "\n", Token + "\r\n", "  " + Token + " \n\n")) {
+            writeFile(path, text);
+            foreach string tool in ((adapter, qdbg_remote)) {
+                foreach softlist<string> args in ((("-k", path), "--token-file=" + path)) {
+                    string label = sprintf("%s %d bytes %d", basename(tool), text.size(), $#);
+                    hash<auto> res = runClient(tmp.path, tool, "-vvv" + args);
+                    assertTrue(res.client, label);
+                    assertEq("Bearer " + Token, res.headers.authorization, label);
+                    assertShort(res.out, label);
+                }
+            }
+        }
+        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+    }
+
+    tokenEnvTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        string path = tmp.path + "/token";
+        writeFile(path, Token + "\n");
+        foreach string tool in ((adapter, qdbg_remote)) {
+            hash<auto> res = runClient(tmp.path, tool, "-vvv", {TokenVar: Token});
+            assertTrue(res.client, tool);
+            assertEq("Bearer " + Token, res.headers.authorization, tool);
+            assertShort(res.out, tool);
+            # the file is used before the variable
+            res = runClient(tmp.path, tool, ("-k", path), {TokenVar: "other"});
+            assertEq("Bearer " + Token, res.headers.authorization, tool);
+            # negative: no token, no header
+            res = runClient(tmp.path, tool);
+            assertTrue(res.client, tool);
+            assertNothing(res.headers.authorization, tool);
+        }
+        assertShort(readFile(tmp.path + "/.qoredebugadapter.log"), "log");
+    }
+
+    badTokenTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        string empty = tmp.path + "/empty";
+        writeFile(empty, "");
+        string blank = tmp.path + "/blank";
+        writeFile(blank, " \r\n\n");
+        string lines = tmp.path + "/lines";
+        writeFile(lines, Token + "\nX-Other: 1\n");
+        string bin = tmp.path + "/binary";
+        writeFile(bin, binary(Token) + <00ff0a41>);
+        string unreadable = tmp.path + "/unreadable";
+        writeFile(unreadable, Token, 0);
+        list<hash<auto>> cases = (
+            {"args": ("-k", tmp.path + "/missing"), "msg": "cannot read the token file \"[^\"]*/missing\""},
+            {"args": ("-k", tmp.path), "msg": "cannot read the token file"},
+            {"args": "--token-file=", "msg": "cannot read the token file"},
+            {"args": ("-k", empty), "msg": "the token of the debug server is empty"},
+            {"args": ("-k", blank), "msg": "the token of the debug server is empty"},
+            {"args": ("-k", lines), "msg": "characters that are not allowed"},
+            {"args": ("-k", bin), "msg": "characters that are not allowed"},
+            {"env": {TokenVar: ""}, "msg": "the token of the debug server is empty"},
+            {"env": {TokenVar: Token + "\r\nX-Other: 1"}, "msg": "characters that are not allowed"},
+        );
+        # root can read every file
+        if (geteuid()) {
+            push cases, {"args": ("-k", unreadable), "msg": "cannot read the token file \"[^\"]*/unreadable\""};
+        }
+        foreach string tool in ((adapter, qdbg_remote)) {
+            foreach hash<auto> c in (cases) {
+                string label = sprintf("%s %d", basename(tool), $# + 1);
+                hash<auto> res = runClient(tmp.path, tool, c.args, c.env);
+                assertFalse(res.client, label + ": no connection");
+                assertNeq(0, res.rc, label);
+                assertRegex(c.msg, res.out, label);
+                assertShort(res.out, label);
+            }
+        }
+        # negative: the token is for a debug server only
+        hash<auto> res = runTool(tmp.path, (qore_exe, adapter, "-k", empty));
+        assertNeq(0, res.rc);
+        assertRegex("-k.*needs.*-a", res.out);
+    }
+
+    tokenAndHeaderTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        string path = tmp.path + "/token";
+        writeFile(path, Token + "\n");
+        foreach string tool in ((adapter, qdbg_remote)) {
+            foreach string name in (("Authorization", "authorization", "AUTHORIZATION")) {
+                # two tokens on the command line: which one is meant is not known
+                hash<auto> res = runClient(tmp.path, tool, ("-k", path, "-H", name + "=Bearer " + Pass));
+                assertFalse(res.client, name);
+                assertNeq(0, res.rc, name);
+                assertRegex("-k.*-H", res.out, name);
+                assertShort(res.out, name);
+                # a header on the command line is used before the variable
+                res = runClient(tmp.path, tool, ("-H", name + "=Bearer " + Pass), {TokenVar: Token});
+                assertTrue(res.client, name);
+                assertEq("Bearer " + Pass, res.headers.authorization, name);
+            }
+            # another header
+            hash<auto> res = runClient(tmp.path, tool, ("-k", path, "-H", "X-Fake=1"));
+            assertEq("Bearer " + Token, res.headers.authorization);
+            assertEq("1", res.headers."x-fake");
+        }
+    }
+
+    #! starts qdbg-server with a program that writes text, and returns its port
+    private int startServer(string dir, string program, hash<string, string> env, *softlist<string> args) {
+        writeFile(dir + "/target.q", program);
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        DebugToolChild child = runner.start(qore_exe, (qdbg_server,) + (args ?? ()) + "target.q", dir, {
+            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+        } + env);
+        string out = "";
+        while (out !~ /listening on port [0-9]+\n/) {
+            *string text = child.p.readStdout(65536, 60s);
+            if (!exists text) {
+                throw "TEST-ERROR", sprintf("no port from the debug server: %y", out);
+            }
+            out += text;
+        }
+        return (out =~ x/listening on port ([0-9]+)/)[0].toInt();
+    }
+
+    serverTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        string path = tmp.path + "/token";
+        writeFile(path, Token + "\n");
+        # the server reads the same file
+        # the program runs until the test ends it, as the server ends with it
+        int port = startServer(tmp.path, "%modern\nCounter c(1);\nc.waitForZero();\n", {}, ("-k", path));
+        string url = sprintf("127.0.0.1:%d", port);
+        foreach string tool in ((adapter, qdbg_remote)) {
+            # a full URL, as the adapter takes a value without a scheme for the name of a connection
+            hash<auto> res = runTool(tmp.path, clientArgs(tool, "ws://" + url, ("-k", path)));
+            assertEq(0, res.rc, res.out);
+            assertRegex(tool == adapter ? "target.q" : "connected to debug server", res.out);
+            # negative: no token and another token
+            res = runTool(tmp.path, clientArgs(tool, "ws://" + url));
+            assertNeq(0, res.rc, res.out);
+            assertRegex("401", res.out);
+            res = runTool(tmp.path, clientArgs(tool, "ws://" + url), {TokenVar: "other"});
+            assertNeq(0, res.rc, res.out);
+            assertRegex("401", res.out);
+        }
+    }
+
+    debuggedProgramTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        # what the program sees of the variable, in its ENV, with getenv() and in a child process
+        string program = sprintf("%%modern\nprintf(\"seen: %%y %%y %%y\\n\", ENV{\"%s\"}, getenv(\"%s\"), "
+            "trim(backquote(\"printenv %s || echo none\")));\n", TokenVar, TokenVar, TokenVar);
+        writeFile(tmp.path + "/target.q", program);
+        list<string> requests = (
+            make_json({"seq": 1, "type": "request", "command": "initialize", "arguments": {"adapterID": "qore"}}),
+            make_json({"seq": 2, "type": "request", "command": "launch", "arguments": {
+                "program": tmp.path + "/target.q"}}),
+            make_json({"seq": 3, "type": "request", "command": "configurationDone"}),
+        );
+        # the input stays open until the program has ended
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        DebugToolChild child = runner.start(qore_exe, (adapter,), tmp.path, {
+            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+            "HOME": tmp.path,
+            TokenVar: Token,
+        });
+        map child.p.write(sprintf("Content-Length: %d\r\n\r\n%s", $1.size(), $1)), requests;
+        string out = "";
+        while (out !~ /"terminated"/) {
+            *string text = child.p.readStdout(65536, 60s);
+            if (!exists text) {
+                break;
+            }
+            out += text;
+        }
+        assertRegex("seen: null null ..?none", out);
+        assertShort(out, "output of the program");
+
+        # the program of a debug server does not get the token of the server
+        writeFile(tmp.path + "/in", "go\nquit\n");
+        int port = startServer(tmp.path, replace(program, TokenVar, "QDBG_SERVER_TOKEN"),
+            {"QDBG_SERVER_TOKEN": Token});
+        hash<auto> res = runTool(tmp.path, clientArgs(qdbg_remote, sprintf("ws://127.0.0.1:%d", port)),
+            {TokenVar: Token}, tmp.path + "/in");
+        assertRegex("seen: null null \"?none", res.out);
+        assertShort(res.out, "output of the program of the server");
+    }
+
+    usageTest() {
+        TmpDir tmp("qore-qdbg-opts-");
+        foreach string tool in ((adapter, qdbg_remote)) {
+            hash<auto> res = runTool(tmp.path, (qore_exe, tool, "-h"));
+            assertRegex("-k, --token-file=<file>", res.out);
+            assertRegex(TokenVar, res.out);
         }
     }
 }
