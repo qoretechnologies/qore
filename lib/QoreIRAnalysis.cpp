@@ -347,6 +347,17 @@ bool qore_ir_get_readonly_scalar_closure_captures(
     return true;
 }
 
+//! Returns true if a local has IR storage and is used only by the function's own instructions
+/** An optimization that removes, moves or reuses the stores and loads of a local must ask this, not
+    QoreIRFunction::ir_only_locals: an IR-only local can be used by the block exit handlers of the function too
+    (QoreIRFunction::handler_ir_locals), which read and assign it where it is stored, and the function's instructions
+    do not show that when a handler runs out of line (qore#9875)
+*/
+static bool qore_ir_is_own_ir_only_local(const QoreIRFunction& func, const LocalVar* local) {
+    const void* key = reinterpret_cast<const void*>(local);
+    return func.ir_only_locals.count(key) && !func.handler_ir_locals.count(key);
+}
+
 static bool qore_ir_local_write_may_invalidate_caller_caches(
         const QoreIRFunction& func, const LocalVar* local) {
     if (!local || !func.ir_only_locals.count(reinterpret_cast<const void*>(local))) {
@@ -4658,7 +4669,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         if (!local || local->closureUse() || local->isTopLevel()
                 || QoreTypeInfo::isReference(local->getTypeInfo())
                 || func.has_opaque_ast_local_access
-                || !func.ir_only_locals.count(local_key)
+                || !qore_ir_is_own_ir_only_local(func, local)
                 || func.ast_referenced_locals.count(local_key)
                 || func.lvalue_path_locals.count(local_key)
                 || local_path_operations.count(local)
@@ -4874,7 +4885,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         if (!local || local->closureUse()
                 || local->isTopLevel()
                 || QoreTypeInfo::isReference(local->getTypeInfo())
-                || (!func.ir_only_locals.count(local_key) && !container_only)) {
+                || (!qore_ir_is_own_ir_only_local(func, local) && !container_only)) {
             continue;
         }
         const QoreTypeInfo* element_type = nullptr;
@@ -8047,7 +8058,7 @@ static bool qore_ir_is_forwardable_scalar_load(const QoreIRFunction& func,
     }
     const auto& load = static_cast<const QoreIRLocalInstruction&>(inst);
     if (!load.local || load.is_closure || load.is_ref
-            || !func.ir_only_locals.count(reinterpret_cast<const void*>(load.local))) {
+            || !qore_ir_is_own_ir_only_local(func, load.local)) {
         return false;
     }
     const QoreIRValueFacts* facts = func.getValueFacts(inst.result);
@@ -9399,7 +9410,7 @@ static bool qore_ir_is_hoistable_load(const QoreIRFunction& func, const QoreIRIn
     }
     const auto& load = static_cast<const QoreIRLocalInstruction&>(inst);
     if (!load.local || load.is_closure || load.is_ref || mutated.count(load.local)
-            || !func.ir_only_locals.count(reinterpret_cast<const void*>(load.local))) {
+            || !qore_ir_is_own_ir_only_local(func, load.local)) {
         return false;
     }
     const QoreIRValueFacts* facts = func.getValueFacts(inst.result);
@@ -10613,9 +10624,7 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
                     local_cow_candidates.insert(local_inst->local);
                     // a local that a handler references can be given any value by the handler when it runs out of
                     // line, on an exception path that the dataflow does not see (#5951)
-                    if (func.ir_only_locals.count(
-                            reinterpret_cast<const void*>(local_inst->local))
-                            && !func.handler_ir_locals.count(reinterpret_cast<const void*>(local_inst->local))) {
+                    if (qore_ir_is_own_ir_only_local(func, local_inst->local)) {
                         candidate_locals.insert(local_inst->local);
                     }
                     if (inst->opcode == QoreIROpcode::StoreLocal
@@ -10956,10 +10965,8 @@ static size_t qore_ir_mark_in_place_string_appends(QoreIRFunction& func,
                 auto* local_inst = static_cast<QoreIRLocalInstruction*>(inst.get());
                 if (local_inst->local && !local_inst->is_ref && !local_inst->is_closure
                         && local_inst->local->getTypeInfo() == stringTypeInfo
-                        && func.ir_only_locals.count(
-                            reinterpret_cast<const void*>(local_inst->local))
                         // a handler that runs out of line can give a local that it references any value (#5951)
-                        && !func.handler_ir_locals.count(reinterpret_cast<const void*>(local_inst->local))) {
+                        && qore_ir_is_own_ir_only_local(func, local_inst->local)) {
                     candidate_locals.insert(local_inst->local);
                     if (inst->opcode == QoreIROpcode::LoadLocal && inst->result.isValid()) {
                         candidate_loads[local_inst->local].push_back(inst.get());
@@ -11431,7 +11438,7 @@ static QoreIRNativeLocalPromotionStats qore_ir_promote_native_local_loads(QoreIR
         }
         if (representation == QoreIRValueRepresentation::Unknown
                 || parameter_locals.count(local) || dedicated_accesses.count(local)
-                || unsafe.count(key) || !func.ir_only_locals.count(key)
+                || unsafe.count(key) || !qore_ir_is_own_ir_only_local(func, local)
                 || local->closureUse()) {
             continue;
         }
@@ -15484,8 +15491,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         }
         if (!local || local->closureUse()
                 || local_write_counts[local] != 1
-                || !func.ir_only_locals.count(
-                    reinterpret_cast<const void*>(local))) {
+                || !qore_ir_is_own_ir_only_local(func, local)) {
             continue;
         }
         const LocalOperation* store_operation = nullptr;
@@ -16698,8 +16704,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                         || local->closureUse()
                         || QoreTypeInfo::isReference(
                             local->getTypeInfo())
-                        || !func.ir_only_locals.count(
-                            reinterpret_cast<const void*>(local))) {
+                        || !qore_ir_is_own_ir_only_local(func, local)) {
                     continue;
                 }
                 auto local_ops = local_operations.find(local);
@@ -16879,8 +16884,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     || callee->getReturnTypeInfo() != local->getTypeInfo()
                     || local->closureUse()
                     || QoreTypeInfo::isReference(local->getTypeInfo())
-                    || !func.ir_only_locals.count(
-                        reinterpret_cast<const void*>(local))) {
+                    || !qore_ir_is_own_ir_only_local(func, local)) {
                 continue;
             }
 
@@ -17115,8 +17119,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                         || store->operands.front().id != phi->result.id
                         || local->closureUse()
                         || QoreTypeInfo::isReference(local->getTypeInfo())
-                        || !func.ir_only_locals.count(
-                            reinterpret_cast<const void*>(local))
+                        || !qore_ir_is_own_ir_only_local(func, local)
                         || local_write_counts[local] != 1
                         || store_position == instruction_positions.end()
                         || local_ops == local_operations.end()) {
@@ -20754,8 +20757,7 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
                         local->getTypeInfo(), NT_STRING) != QTI_IDENT
                     || local->closureUse()
                     || QoreTypeInfo::isReference(local->getTypeInfo())
-                    || !func.ir_only_locals.count(
-                        reinterpret_cast<const void*>(local))) {
+                    || !qore_ir_is_own_ir_only_local(func, local)) {
                 continue;
             }
             auto operations = local_operations.find(local);

@@ -2199,16 +2199,15 @@ live_provider_enabled() {
     if [ "$_lp_opt" = "1" ] || [ "$_lp_opt" = "all" ]; then
         return 0
     fi
-    _lp_old_ifs=$IFS
-    IFS=,
-    for _lp_id in $_lp_opt; do
+    _lp_rest="${_lp_opt},"
+    while [ -n "$_lp_rest" ]; do
+        _lp_id=${_lp_rest%%,*}
+        _lp_rest=${_lp_rest#*,}
         _lp_id=$(printf '%s' "$_lp_id" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         if [ "$_lp_id" = "$_lp_prov" ]; then
-            IFS=$_lp_old_ifs
             return 0
         fi
     done
-    IFS=$_lp_old_ifs
     return 1
 }
 
@@ -2253,7 +2252,7 @@ clear_ambient_provider_env() {
                 ;;
         esac
     done < "$_lp_ambient_file"
-    unset _lp_ambient_file _lp_script_dir _lp_line _lp_action _lp_provider _lp_entry _lp_var _lp_val _lp_prov _lp_opt _lp_id _lp_old_ifs
+    unset _lp_ambient_file _lp_script_dir _lp_line _lp_action _lp_provider _lp_entry _lp_var _lp_val _lp_prov _lp_opt _lp_id _lp_rest
 }
 clear_ambient_provider_env
 
@@ -2308,6 +2307,50 @@ else
             esac
             ;;
     esac
+fi
+
+# Prints a datasource string with its password replaced by "****", for logs that others can read (CI job logs)
+# The string is split as parseDatasource() splits it: an option string ("{...}") at the end is kept as is, the
+# driver name ends at the first ':', the user name at the first '/' and the password at the last '@'
+mask_connstr() {
+    _cs=$1
+    _opts=""
+    case "$_cs" in
+        *\{*\})
+            _opts="{${_cs##*\{}"
+            _cs=${_cs%\{*}
+            ;;
+    esac
+    printf '%s%s\n' "$(printf '%s\n' "$_cs" | sed -e 's|^\(\([^:/@%]*:\)\{0,1\}[^/]*\)/.*@|\1/****@|')" "$_opts"
+}
+
+print_settings() {
+    echo "Using qore: $QORE"
+    echo "Using libqore: $LIBQORE"
+    echo "QORE_INCLUDE_DIR=$QORE_INCLUDE_DIR"
+    echo "QORE_MODULE_DIR=$QORE_MODULE_DIR"
+    echo "LD_PRELOAD=$LD_PRELOAD"
+    echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+    echo "QORE_DB_CONNSTR: $(mask_connstr "${QORE_DB_CONNSTR}")"
+    echo "QORE_DB_CONNSTR_FREETDS: $(mask_connstr "${QORE_DB_CONNSTR_FREETDS}")"
+    echo "QORE_DB_CONNSTR_MYSQL: $(mask_connstr "${QORE_DB_CONNSTR_MYSQL}")"
+    echo "QORE_DB_CONNSTR_PGSQL: $(mask_connstr "${QORE_DB_CONNSTR_PGSQL}")"
+    echo "QORE_DB_CONNSTR_ORACLE: $(mask_connstr "${QORE_DB_CONNSTR_ORACLE}")"
+    # Mask credentials in REDIS_URL (replace user:pass@ with ***@)
+    echo "REDIS_URL: $(echo "${REDIS_URL}" | sed 's|://[^@]*@|://***@|')"
+
+    if [ $MEASURE_TIME -eq 1 ]; then
+        printf "TIME_CMD: %s\n" "$TIME_CMD"
+    fi
+    echo
+}
+
+# With no test to run, print the settings and stop before checking the build or setting up core dumps.
+# In particular, a slow git diff must not time out the nested run of run-tests-credentials.qtest (#7255).
+if [ $TEST_COUNT -eq 0 ]; then
+    print_settings
+    echo "ERROR: no tests found to run" >&2
+    exit 1
 fi
 
 # the build must match the tree, before anything runs: with the library path that the tests get (see above)
@@ -2702,46 +2745,7 @@ find_test_survivors() {
     fi
 }
 
-# Print info about used variables etc.
-echo "Using qore: $QORE"
-echo "Using libqore: $LIBQORE"
-echo "QORE_INCLUDE_DIR=$QORE_INCLUDE_DIR"
-echo "QORE_MODULE_DIR=$QORE_MODULE_DIR"
-echo "LD_PRELOAD=$LD_PRELOAD"
-echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-# Prints a datasource string with its password replaced by "****", for logs that others can read (CI job logs)
-# The string is split as parseDatasource() splits it: an option string ("{...}") at the end is kept as is, the
-# driver name ends at the first ':', the user name at the first '/' and the password at the last '@'
-mask_connstr() {
-    _cs=$1
-    _opts=""
-    case "$_cs" in
-        *\{*\})
-            _opts="{${_cs##*\{}"
-            _cs=${_cs%\{*}
-            ;;
-    esac
-    printf '%s%s\n' "$(printf '%s\n' "$_cs" | sed -e 's|^\(\([^:/@%]*:\)\{0,1\}[^/]*\)/.*@|\1/****@|')" "$_opts"
-}
-echo "QORE_DB_CONNSTR: $(mask_connstr "${QORE_DB_CONNSTR}")"
-echo "QORE_DB_CONNSTR_FREETDS: $(mask_connstr "${QORE_DB_CONNSTR_FREETDS}")"
-echo "QORE_DB_CONNSTR_MYSQL: $(mask_connstr "${QORE_DB_CONNSTR_MYSQL}")"
-echo "QORE_DB_CONNSTR_PGSQL: $(mask_connstr "${QORE_DB_CONNSTR_PGSQL}")"
-echo "QORE_DB_CONNSTR_ORACLE: $(mask_connstr "${QORE_DB_CONNSTR_ORACLE}")"
-# Mask credentials in REDIS_URL (replace user:pass@ with ***@)
-echo "REDIS_URL: $(echo "${REDIS_URL}" | sed 's|://[^@]*@|://***@|')"
-
-if [ $MEASURE_TIME -eq 1 ]; then
-    printf "TIME_CMD: %s\n" "$TIME_CMD"
-fi
-echo
-
-# a run without tests ends here, once it has printed its settings, which run-tests-credentials.qtest reads (-l ends
-# above, before the settings are known)
-if [ $TEST_COUNT -eq 0 ]; then
-    echo "ERROR: no tests found to run" >&2
-    exit 1
-fi
+print_settings
 
 PASSED_TEST_COUNT=0
 FAILED_TEST_COUNT=0

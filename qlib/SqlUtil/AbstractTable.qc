@@ -3849,6 +3849,15 @@ printf("%s;\n", sql);
         return AbstractDatabase::doCallback(opt, sql, AbstractDatabase::AC_Add, "foreign constraint", cname, getSqlName());
     }
 
+    # Use the same catalog lookup and name casing for a new foreign key target. Never pass the source
+    # table's cache or template to the new table.
+    private:internal AbstractTable newForeignConstraintTargetTable(string table) {
+        Table t(ds, table, {"datasource_of": self, "native_case": native_case}
+            + (opts.base_tables_only ? {"base_tables_only": True} : NOTHING)
+            + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
+        return t.getTable();
+    }
+
     private Columns getReferencedTableColumnsUnlocked(string table, *Tables cache, string err = "FOREIGN-CONSTRAINT-ERROR") {
         if (isForeignConstraintTarget(table, cache)) {
             getColumnsUnlocked();
@@ -3865,9 +3874,7 @@ printf("%s;\n", sql);
             # a target table of an object that the calling code created with a datasource that it gave is such an
             # object as well, for the same code
             # an object of this object's connection, which belongs to this object's owner from its creation (qore#8977)
-            Table t(ds, table, {"datasource_of": self}
-                + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
-            target = t.getTable();
+            target = newForeignConstraintTargetTable(table);
             if (!cache) {
                 # a new table object that no cache and no other table holds, so no code reaches it: its columns are
                 # held by this table alone, and the two tables share nothing (qore#8947)
@@ -17836,9 +17843,7 @@ on_exit printf("SQL> %s\n", sql);
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
                     # see getReferencedTableColumnsUnlocked()
-                    Table t(ds, fk.target.table, {"datasource_of": self}
-                        + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
-                    opt.table_cache.add(fk.target.table, t.getTable());
+                    opt.table_cache.add(fk.target.table, newForeignConstraintTargetTable(fk.target.table));
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
                     #    getName());
                 }

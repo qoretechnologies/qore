@@ -550,6 +550,103 @@ class FtpTarget inherits Target {
     }
 }
 
+#! An FTP server that records the commands, and can fail after it has received all data
+class RecordingFtpServer inherits FtpServer {
+    public {
+        #! the commands of all clients, in their order
+        Queue commands();
+        #! called with each command before it is executed, if set
+        *code hook;
+        #! the end of an upload: "" for the normal reply, "lost" if the connection ends instead of it, "error" for an
+        #! error reply
+        string upload_end = "";
+        #! the location of the directory that the files are stored in
+        string url;
+        #! the local path of that directory
+        string dir;
+    }
+
+    constructor() : FtpServer(0, 0, "127.0.0.1") {
+        setFs();
+        dir = getLocalDir() + DirSep + "dir";
+        makeDir();
+        url = sprintf("ftp://user:pass@127.0.0.1:%d/dir/", getPort());
+    }
+
+    #! Makes the directory of the files
+    makeDir() {
+        if (mkdir(dir, 0755)) {
+            throw "TEST-ERROR", sprintf("cannot create %y: %s", dir, strerror());
+        }
+    }
+
+    #! Ends the connection of a client when it sends the given command
+    loseAt(string command) {
+        hook = sub (string cmd) {
+            if (cmd == command) {
+                thread_exit;
+            }
+        };
+    }
+
+    #! Works normally again
+    recover() {
+        remove hook;
+        upload_end = "";
+        clearBroken();
+        clearRefused();
+        setRejectLogin(False);
+    }
+
+    #! Returns the commands since the last call that choose the place of a file, and forgets all commands
+    list<string> getPlace() {
+        list<string> rv = ();
+        while (!commands.empty()) {
+            string cmd = commands.get();
+            if (cmd =~ /^(CWD|STOR) /) {
+                rv += cmd;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the text of a file, or the error if it cannot be read
+    string read(string name) {
+        on_exit commands.clear();
+        try {
+            return FileLocationHandler::getTextFileFromLocation(url + name);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private string ftpGetCommand(Socket ns) {
+        string cmd = FtpServer::ftpGetCommand(ns);
+        if (cmd != "") {
+            commands.push(cmd);
+            # the test can remove the code meanwhile
+            *code call = hook;
+            if (call) {
+                call(cmd);
+            }
+        }
+        return cmd;
+    }
+
+    private ftpSend(Socket ns, int code, string msg) {
+        string text = vsprintf(msg, argv);
+        # the reply to a complete transfer
+        if (code == 226 && upload_end == "lost") {
+            thread_exit;
+        }
+        if (code == 226 && upload_end == "error") {
+            FtpServer::ftpSend(ns, 451, "Local error in processing.");
+            return;
+        }
+        FtpServer::ftpSend(ns, code, "%s", text);
+    }
+}
+
 class FileTarget inherits Target {
     private {
         TmpDir dir();
@@ -727,6 +824,13 @@ public class OutputStreamCancelTest inherits QUnit::Test {
         addTestCase("a failed SFTP transfer", \failedSftpTest());
         addTestCase("a failed FTP upload", \failedFtpTest());
         addTestCase("close() again after a failed FTP upload", \repeatedFtpTest());
+        addTestCase("an FTP upload that fails at each step, then close() again", \ftpStepTest());
+        addTestCase("an FTP upload whose new connection or directory fails, then close() again",
+            \ftpReconnectTest());
+        addTestCase("an FTP stream that is deleted while close() connects again", \ftpDeletedTest());
+        addTestCase("a thread that is cancelled in an FTP upload, then close() again", \ftpCancelledTest());
+        addTestCase("a write after a complete FTP upload", \ftpCompleteTest());
+        addTestCase("an FTP stream that is dropped after a failed upload", \ftpDroppedTest());
         addTestCase("a refused HTTP request", \refusedHttpTest());
         addTestCase("local files", \localFileTest());
         addTestCase("local devices", \deviceTest());
@@ -1137,6 +1241,170 @@ public class OutputStreamCancelTest inherits QUnit::Test {
             assertNeq("no error", OutputStreamCancelTest::getError(\os.close()));
             assertFalse(os.isCompleted());
         }
+    }
+
+    #! An upload can fail at each step: close() again, also that of a copy, stores all data in the right directory
+    ftpStepTest() {
+        RecordingFtpServer server();
+        on_exit server.shutdown();
+        string name;
+        hash<string, code> steps = {
+            "before the data connection": sub () { server.loseAt("TYPE I"); },
+            "at the data connection": sub () { server.loseAt("EPSV"); },
+            "the server refuses the file": sub () { server.setRefused("STOR", name); },
+            "during the transfer": sub () { server.setBroken("stor", 1ms); },
+            "after the data, the connection is lost": sub () { server.upload_end = "lost"; },
+            "after the data, an error reply": sub () { server.upload_end = "error"; },
+        };
+        int i = 0;
+        foreach hash<auto> step in (steps.pairIterator()) {
+            code fail = step.value;
+            foreach bool copy in (False, True) {
+                string label = step.key + (copy ? ", with a copy" : ", with the same object");
+                name = sprintf("s%d.txt", ++i);
+                OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(server.url + name);
+                OutputStreamWrapper other = copy ? os.copy() : os;
+                os.write(binary("first "));
+                fail();
+                assertNeq("no error", OutputStreamCancelTest::getError(\os.close()), label);
+                server.recover();
+                assertFalse(os.isCompleted(), label);
+                os.write(binary("second"));
+                server.commands.clear();
+                assertEq("no error", OutputStreamCancelTest::getError(\other.close()), label);
+                assertEq(("CWD /dir", "STOR " + name), server.getPlace(), label);
+                assertTrue(os.isCompleted(), label);
+                # the data are complete: nothing is sent any more
+                assertEq("no error", OutputStreamCancelTest::getError(\other.close()), label);
+                assertEq("no error", OutputStreamCancelTest::getError(\os.close()), label);
+                assertTrue(server.commands.empty(), label);
+                assertEq("first second", server.read(name), label);
+            }
+        }
+    }
+
+    #! If the new connection fails, or its change of the directory, the data are kept, and never stored elsewhere
+    ftpReconnectTest() {
+        RecordingFtpServer server();
+        on_exit server.shutdown();
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(server.url + "f.txt");
+        os.write(binary("first "));
+        server.setBroken("stor", 1ms);
+        assertNeq("no error", OutputStreamCancelTest::getError(\os.close()), "the upload");
+        server.recover();
+        # the server refuses the login
+        server.setRejectLogin();
+        assertNeq("no error", OutputStreamCancelTest::getError(\os.close()), "the login");
+        assertFalse(os.isCompleted(), "the login");
+        server.recover();
+        # the directory is gone
+        assertEq(0, rmdir(server.dir));
+        server.commands.clear();
+        foreach int n in (1, 2) {
+            string label = "the directory, call " + n;
+            assertEq("FTP-CWD-ERROR", OutputStreamCancelTest::getError(\os.close()), label);
+            assertEq(("CWD /dir",), server.getPlace(), label);
+            assertFalse(os.isCompleted(), label);
+        }
+        server.makeDir();
+        os.write(binary("second"));
+        assertEq("no error", OutputStreamCancelTest::getError(\os.close()));
+        assertEq(("CWD /dir", "STOR f.txt"), server.getPlace());
+        assertTrue(os.isCompleted());
+        assertEq("first second", server.read("f.txt"));
+    }
+
+    #! If another thread deletes the object while close() connects again, the upload is complete or a copy has the data
+    ftpDeletedTest() {
+        RecordingFtpServer server();
+        on_exit server.shutdown();
+        hash<string, string> files = {
+            "USER user": "login.txt",
+            "CWD /dir": "directory.txt",
+        };
+        foreach hash<auto> i in (files.pairIterator()) {
+            string at = i.key;
+            string name = i.value;
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(server.url + name);
+            OutputStreamWrapper other = os.copy();
+            os.write(binary("first"));
+            server.setBroken("stor", 1ms);
+            assertNeq("no error", OutputStreamCancelTest::getError(\os.close()), at);
+            server.recover();
+            server.commands.clear();
+            server.hook = sub (string cmd) {
+                if (cmd == at) {
+                    delete os;
+                }
+            };
+            string err = OutputStreamCancelTest::getError(\os.close());
+            server.recover();
+            if (err != "no error") {
+                assertFalse(other.isCompleted(), at);
+                server.commands.clear();
+                assertEq("no error", OutputStreamCancelTest::getError(\other.close()), at);
+            }
+            assertEq(("CWD /dir", "STOR " + name), server.getPlace(), at);
+            assertTrue(other.isCompleted(), at);
+            assertEq("first", server.read(name), at);
+        }
+    }
+
+    #! The data are kept while the request to cancel the thread is still pending
+    ftpCancelledTest() {
+        RecordingFtpServer server();
+        on_exit server.shutdown();
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(server.url + "f.txt");
+        os.write(binary("first "));
+        Queue go();
+        CancellationScope scope();
+        server.hook = sub (string cmd) {
+            if (cmd == "TYPE I") {
+                scope.cancel("test");
+                # there is no reply before the client has given up
+                go.get(Guard);
+            }
+        };
+        string err = OutputStreamCancelTest::getError(\os.close());
+        scope.release();
+        go.push(True);
+        server.recover();
+        assertEq("THREAD-CANCELLED", err);
+        assertFalse(os.isCompleted());
+        os.write(binary("second"));
+        server.commands.clear();
+        assertEq("no error", OutputStreamCancelTest::getError(\os.close()));
+        assertEq(("CWD /dir", "STOR f.txt"), server.getPlace());
+        assertTrue(os.isCompleted());
+        assertEq("first second", server.read("f.txt"));
+    }
+
+    #! Data that are written after the upload raise an error: they would be lost
+    ftpCompleteTest() {
+        RecordingFtpServer server();
+        on_exit server.shutdown();
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(server.url + "f.txt");
+        os.write(binary("first"));
+        os.close();
+        assertTrue(os.isCompleted());
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", sub () { os.write(binary("second")); });
+        assertEq("first", server.read("f.txt"));
+    }
+
+    #! The data of a failed upload are not stored when the stream is destroyed
+    ftpDroppedTest() {
+        RecordingFtpServer server();
+        on_exit server.shutdown();
+        {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(server.url + "f.txt");
+            os.write(binary("first"));
+            server.setRefused("STOR", "f.txt");
+            assertNeq("no error", OutputStreamCancelTest::getError(\os.close()));
+            server.recover();
+            server.commands.clear();
+        }
+        assertTrue(server.commands.empty());
+        assertEq("FTP-GET-ERROR", server.read("f.txt"));
     }
 
     refusedHttpTest() {

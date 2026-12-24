@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.26";
+    version = "1.27";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -327,6 +327,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_27 PgsqlSqlUtilBase v1.27
+    - a bulk update takes single values beside lists, as documented: a single value applies to every row
+      (<a href="https://github.com/qoretechnologies/qore/issues/9764">issue 9764</a>)
 
     @section pgsqlsqlutilbasev1_26 PgsqlSqlUtilBase v1.26
     - an operator other than equality raises \c WHERE-ERROR for a list given for an array column, which was not handled
@@ -8696,10 +8700,14 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)) {
                 return self.update(set_data, cond_data);
             }
-            int size = set_data.firstValue().size();
+            # A scalar can precede the column holding the arrays.
+            *int size;
             foreach auto vals in (set_data.values() + cond_data.values()) {
-                if (vals.typeCode() != NT_LIST || vals.size() != size) {
-                    throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+                if (vals.typeCode() == NT_LIST) {
+                    if (exists size && vals.size() != size) {
+                        throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+                    }
+                    size = vals.size();
                 }
             }
             # refuse a list for a row of any other column before the first row is updated
@@ -8707,19 +8715,42 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 (map {$1.key: $1.value}, cond_data.pairIterator(), !isArrayColumn(columns, $1.key)));
             int count = 0;
             for (int idx = 0; idx < size; ++idx) {
-                hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
-                hash<auto> cond = map {$1.key: $1.value[idx]}, cond_data.pairIterator();
+                hash<auto> row = map {$1.key: $1.value.typeCode() == NT_LIST ? $1.value[idx] : $1.value},
+                    set_data.pairIterator();
+                hash<auto> cond = map {$1.key: $1.value.typeCode() == NT_LIST ? $1.value[idx] : $1.value},
+                    cond_data.pairIterator();
                 count += self.update(row, cond);
             }
             return count;
         };
     }
 
+    # Every UPDATE placeholder is inside UNNEST, including a value shared by all rows. Construct the
+    # arrays in placeholder order, separately for SET and WHERE since a column can occur in both.
+    private:internal list<auto> bulkUpdateArgs(hash<auto> data, list<string> names, list<auto> rows) {
+        hash<auto> binds;
+        foreach string k in (names) {
+            auto value = data{k};
+            if (value.typeCode() != NT_LIST) {
+                binds{k} = map value, rows;
+            } else {
+                if (value.size() != rows.size()) {
+                    throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+                }
+                binds{k} = value;
+            }
+        }
+        return transformBulkBindArgs(binds);
+    }
+
     #! Returns a closure for performing bulk update operations using UNNEST
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
         all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
         so that the elements of each array stay together. For a bulk update, supply one array per row
-        for each array column. A list for a row of any other column is refused before any row is updated. If the
+        for each array column. For UNNEST, the first SET value determines whether the call is a batch, as in
+        @ref SqlUtil::AbstractTable::getBulkUpdateClosure(). In a batch, all lists must be the same length and
+        each scalar is used for every row.
+        A list for a row of any other column is refused before any row is updated. If the
         database or the driver rejects a later row, earlier updates remain in the transaction until you roll it back.
 
         @param example_set an example single-row hash of SET column values
@@ -8816,6 +8847,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         list<string> vector_cond_keys = map $1, cond_keys, isListVectorColumn(columns{$1});
 
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
+            checkBulkUpdateKeys("set", set_data, set_keys);
+            checkBulkUpdateKeys("condition", cond_data, cond_keys);
             # detect single-row input and convert to hash-of-lists
             if (set_data.firstValue().typeCode() != NT_LIST) {
                 set_data = map {$1.key: ($1.value,)}, set_data.pairIterator();
@@ -8829,11 +8862,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             foreach string k in (vector_cond_keys) {
                 map checkBulkUpdateLists({}, {k: $1}), cond_data{k}, $1.typeCode() == NT_LIST;
             }
-            # build bind args: set columns then cond columns
-            hash<auto> combined;
-            map (combined{$1} = set_data{$1}), set_keys;
-            map (combined{$1} = cond_data{$1}), cond_keys;
-            list<auto> args = transformBulkBindArgs(combined);
+            list<auto> rows = set_data.firstValue();
+            list<auto> args = bulkUpdateArgs(set_data, set_keys, rows) + bulkUpdateArgs(cond_data, cond_keys, rows);
             if (use_direct_exec) {
                 ds.vexec(sql, args);
             } else {

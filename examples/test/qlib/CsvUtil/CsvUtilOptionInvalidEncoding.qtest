@@ -84,7 +84,7 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
                 + " \\(type list\\) instead$");
             checkException("CSVFILEWRITER-ERROR", "writer timezone " + e, getError(sub () {
                 new CsvFileWriter("/dev/null", {"timezone": str});
-            }), "^invalid time zone " + Value + " given for option \"timezone\": TZINFO-ERROR$");
+            }), "^invalid time zone " + Value + " given for option \"timezone\": " + getTimeZoneError(str) + "$");
             checkException("CSVFILEWRITER-ERROR", "writer number_format " + e, getError(sub () {
                 new CsvFileWriter("/dev/null", {"number_format": str});
             }), "^invalid number format " + Value + " in option \"number_format\": it is not valid in its encoding; ");
@@ -122,11 +122,11 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
         }
         foreach string str in (invalidStrings()) {
             string e = str.encoding();
-            # the time zone of a field raises TZINFO-ERROR, whose message escapes the invalid bytes; the mask was
-            # parsed, which raised
-            checkException("TZINFO-ERROR", "field timezone " + e, getError(sub () {
+            # the time zone of a field raises the error of TimeZone, whose message escapes the invalid bytes; the mask
+            # was parsed, which raised
+            checkException(getTimeZoneError(str), "field timezone " + e, getError(sub () {
                 new CsvDataIterator("a,b", {"fields": {"a": {"type": "date", "timezone": str}}});
-            }), "^unknown time zone region ");
+            }), getTimeZoneErrorRegex(str));
             checkException("ABSTRACTCSVITERATOR-ERROR", "field mask " + e, getError(sub () {
                 new CsvDataIterator("a,b", {"fields": {"a": {"type": "int", "mask": str}}});
             }), "the \"mask\" attribute of field \"a\": the mask is not valid in its encoding$");
@@ -190,8 +190,9 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
             "b": "string"}}).className());
     }
 
-    #! the time zone of a field keeps the error of TimeZone: TZINFO-ERROR, and ILLEGAL-FILESYSTEM-ACCESS in code
-    #! restricted from the file system, which a sandbox relies on (a wrapper error would hide it)
+    #! the time zone of a field keeps the error of TimeZone: TZINFO-ERROR or ENCODING-CONVERSION-ERROR, and
+    #! ILLEGAL-FILESYSTEM-ACCESS in code restricted from the file system, which a sandbox relies on (a wrapper error
+    #! would hide it)
     fieldTimeZoneRestricted() {
         Program p(PO_NO_FILESYSTEM | PO_NEW_STYLE | PO_REQUIRE_TYPES);
         p.loadModule("CsvUtil");
@@ -221,9 +222,9 @@ hash<auto> sub writer(string tz) {
             assertEq("unknown time zone region \"Zz/Zz\"", h.desc, f + ": an unknown region in restricted code");
         }
         foreach string str in (invalidStrings()) {
-            checkException("TZINFO-ERROR", "writer field timezone " + str.encoding(), getError(sub () {
+            checkException(getTimeZoneError(str), "writer field timezone " + str.encoding(), getError(sub () {
                 new CsvStringWriter({"fields": {"a": {"type": "date", "timezone": str}}});
-            }), "^unknown time zone region ");
+            }), getTimeZoneErrorRegex(str));
         }
     }
 
@@ -365,6 +366,19 @@ hash<auto> sub writer(string tz) {
         }
     }
 
+
+    #! returns the error of TimeZone for a region that is not valid in its encoding
+    /** a region is converted to the default encoding, which fails for UTF-16LE with a lone surrogate; an invalid region
+        in the default encoding is unknown
+    */
+    private string getTimeZoneError(string str) {
+        return str.encoding() == get_default_encoding() ? "TZINFO-ERROR" : "ENCODING-CONVERSION-ERROR";
+    }
+
+    #! returns a regular expression for the message of the error of TimeZone
+    private string getTimeZoneErrorRegex(string str) {
+        return str.encoding() == get_default_encoding() ? "^unknown time zone region " : "UTF-16LE";
+    }
 
     #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
     private list<string> invalidStrings() {

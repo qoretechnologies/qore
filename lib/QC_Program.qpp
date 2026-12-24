@@ -3546,17 +3546,26 @@ pgm.setScriptPath("/users/test/test.q");
     @endcode
 
     @throw PROGRAM-ERROR the path contains a NUL character; see @ref path_nul_characters
+    @throw ENCODING-CONVERSION-ERROR the path cannot be converted to the @ref default_encoding "default encoding"
+
+    @note The path is converted to the @ref default_encoding "default encoding" if necessary
  */
 nothing Program::setScriptPath(*string path) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   // the script directory becomes part of paths (get_script_dir(), $dir$ in parse directives)
-   if (path && q_check_path(*path, "PROGRAM-ERROR", xsink)) {
-      return QoreValue();
-   }
-   p->setScriptPath(path ? path->c_str() : nullptr);
+    if (!path) {
+        p->setScriptPath(nullptr);
+        return QoreValue();
+    }
+    // the script directory becomes part of paths (get_script_dir(), $dir$ in parse directives), which are in the
+    // default encoding (qore#9661)
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "PROGRAM-ERROR", xsink)) {
+        return QoreValue();
+    }
+    p->setScriptPath(npath->c_str());
 }
 
 //! Returns the current script directory as a string or @ref nothing if not set
@@ -3702,6 +3711,7 @@ auto Program::getGlobalVariable(string variable_name, *reference<bool> found) [f
 pgm.setTimeZoneRegion("Europe/Prague");
     @endcode
 
+    @throw ENCODING-CONVERSION-ERROR the region cannot be converted to the @ref default_encoding "default encoding"
     @throw TZINFO-ERROR invalid file magic; error parsing zoneinfo file, etc
     @throw TZINFO-ERROR <tt>unknown time zone region</tt>: the region is not a canonical region name, its file is
     outside of the zoneinfo directory or it does not exist; see @ref sandbox_fs_tz_regions
@@ -3714,10 +3724,12 @@ nothing Program::setTimeZoneRegion(string region) [flags=NAMED_ARGS] {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-    if (QoreTimeZoneManager::checkRegion(*region, false, xsink)) {
+    // the region can be a path (qore#9661)
+    TempEncodingHelper nregion(region, QCS_DEFAULT, xsink);
+    if (*xsink || QoreTimeZoneManager::checkRegion(**nregion, false, xsink)) {
         return QoreValue();
     }
-    const AbstractQoreZoneInfo *zone = QTZM.findLoadRegionOrPath(region->c_str(), xsink);
+    const AbstractQoreZoneInfo *zone = QTZM.findLoadRegionOrPath(nregion->c_str(), xsink);
     if (!*xsink) {
         p->setTZ(zone);
     }

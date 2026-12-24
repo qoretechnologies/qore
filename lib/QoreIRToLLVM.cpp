@@ -3779,6 +3779,12 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
         // a deleted object: qore_object_private::isValidInline()
         builder->SetInsertPoint(not_cont_bb);
         llvm::Value* is_obj = builder->CreateICmpEQ(type, llvm::ConstantInt::get(i32_type, NT_OBJECT));
+        // a weak reference: qore_rt_is_weak_reference_type() (qore#9925)
+        static_assert(NT_WEAKREF_LIST == NT_WEAKREF_HASH + 1, "NT_WEAKREF_HASH and NT_WEAKREF_LIST are adjacent");
+        llvm::Value* not_weak = builder->CreateAnd(
+            builder->CreateICmpNE(type, llvm::ConstantInt::get(i32_type, NT_WEAKREF)),
+            builder->CreateICmpUGT(builder->CreateSub(type, llvm::ConstantInt::get(i32_type, NT_WEAKREF_HASH)),
+                llvm::ConstantInt::get(i32_type, 1)));
         builder->CreateCondBr(is_obj, obj_bb, done_bb);
         builder->SetInsertPoint(obj_bb);
         llvm::Value* obj_priv = builder->CreateLoad(ptr_type, builder->CreateGEP(i8, ptr,
@@ -3798,7 +3804,7 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
         phi->addIncoming(llvm::ConstantInt::getTrue(ctx), opaque_bb);
         phi->addIncoming(llvm::ConstantInt::getTrue(ctx), node_bb);
         phi->addIncoming(cont_live, cont_bb);
-        phi->addIncoming(llvm::ConstantInt::getTrue(ctx), not_cont_bb);
+        phi->addIncoming(not_weak, not_cont_bb);
         phi->addIncoming(obj_live, obj_bb);
         return phi;
     }, helper);
@@ -7132,8 +7138,8 @@ bool QoreIRToLLVM::releasesReloadStorageForHandlers(const void* key) const {
     // Only a local that a handler references can be assigned or removed by it: the others keep their reload storage,
     // and their caches are only invalidated after the handlers, as for any call that can change locals through the
     // runtime stack.  Only the storage of a local that the reload after the handlers reloads (with the reload
-    // exemption honored) is released: an exempt (IR-only) local, which can have reload storage in AOT code, is never
-    // referenced by a handler, and its cache keeps the reference that backs it.
+    // exemption honored) is released: an exempt (IR-only) local, which can have reload storage in AOT code, gives its
+    // reference to the variable that materializeHandlerIRLocals() makes for the handlers if one of them references it.
     if (handler_locals_known && !handler_locals.count(key)) {
         return false;
     }
@@ -7172,6 +7178,17 @@ void QoreIRToLLVM::finalizeHandlerSites(llvm::Module& module, llvm::Function* ll
     if (handler_sites.empty()) {
         return;
     }
+#ifdef DEBUG
+    // Each IR-only local that a handler of the function references has native storage now, from which
+    // materializeHandlerIRLocals() puts it on the runtime stack for the handlers.  Without it, the handler finds no
+    // variable and raises an LVALUE-ERROR before its first statement: a pass removed the local's stores and loads
+    // without asking for the uses in the handlers (qore#9875)
+    if (current_ir_func && ir_only_locals_set && handler_locals_known) {
+        for (const void* key : current_ir_func->handler_ir_locals) {
+            assert(!handler_locals.count(key) || !ir_only_locals_set->count(key) || local_allocas.count(key));
+        }
+    }
+#endif
     // The references that the native code holds to the locals that the handlers reference (their reload storage) are
     // released before the handlers run, so that the variable on the runtime stack holds the only reference that the
     // frame has, and a handler that assigns or removes a local releases the value it replaces right away (qore#5942).
@@ -7255,10 +7272,11 @@ void QoreIRToLLVM::publishLocalsForHandlers(llvm::Module& module) {
     if (!has_on_block_exit_handlers) {
         return;
     }
-    // Handlers run out of line read and assign the locals that they reference on the runtime local stack (a local
-    // that a handler references is never IR-only, see QoreIRFunction::computeIROnlyLocals()), and find them there by
-    // their LocalVar, innermost frame first.  The native code's own references to them are released before the
-    // handler call that the caller records with recordHandlerSite() (see finalizeHandlerSites()).
+    // Handlers run out of line read and assign the locals that they reference on the runtime local stack, and find them
+    // there by their LocalVar, innermost frame first; one that is IR-only is put there for the run
+    // (QoreIRFunction::handler_ir_locals, see materializeHandlerIRLocals()).  The native code's own references to them
+    // are released before the handler call that the caller records with recordHandlerSite() (see
+    // finalizeHandlerSites()).
     syncLocalsToRuntimeForHandlers(module);
     // the IR-only locals that the handlers reference are put on the runtime stack only for this run
     materializeHandlerIRLocals(module);
@@ -16449,9 +16467,71 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& cal
     return !fastEntryArgumentKnownNotNothing(value_id);
 }
 
+//! Returns true if a value can be a weak reference itself, not what the weak reference designates (qore#9925)
+/** The read of a variable, a member or an element gives the object, list or hash that a weak reference designates, but
+    the element that an iterator gives to an expression as $1 is the element of the list as it is, and a selection of it
+    or a cast that changes nothing gives it on.  A value whose type has no lists, hashes and objects is no weak
+    reference
+    @param definitions the instructions that define the values
+    @param visited the values looked at, as a Phi can use its own result
+*/
+static bool qore_ir_value_can_be_weak_reference(const QoreIRFunction* func,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions, uint32_t value_id,
+        std::unordered_set<uint32_t>& visited) {
+    if (!visited.insert(value_id).second) {
+        return false;
+    }
+    auto it = definitions.find(value_id);
+    if (it == definitions.end() || !it->second) {
+        return false;
+    }
+    const QoreIRInstruction* def = it->second;
+    bool can_be = false;
+    switch (def->opcode) {
+        case QoreIROpcode::IteratorNext:
+        case QoreIROpcode::IteratorNextSelectors:
+        case QoreIROpcode::LoadImplicitArg:
+            can_be = true;
+            break;
+        case QoreIROpcode::CastAny:
+        case QoreIROpcode::CastList:
+        case QoreIROpcode::CastHash:
+        case QoreIROpcode::CastObject:
+        case QoreIROpcode::CastComplexHash:
+            can_be = !def->operands.empty()
+                && qore_ir_value_can_be_weak_reference(func, definitions, def->operands[0].id, visited);
+            break;
+        case QoreIROpcode::Phi:
+            for (const QoreIRPhiIncoming& incoming : static_cast<const QoreIRPhiInstruction*>(def)->incoming) {
+                if (qore_ir_value_can_be_weak_reference(func, definitions, incoming.value.id, visited)) {
+                    can_be = true;
+                    break;
+                }
+            }
+            break;
+        default:
+            break;
+    }
+    if (!can_be) {
+        return false;
+    }
+    const QoreIRValueFacts* facts = func ? func->getValueFacts(QoreIRValue(value_id)) : nullptr;
+    const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
+    return !ti || !QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL;
+}
+
 // documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard(const BatchCalleeInfo& callee_info, unsigned index,
         uint32_t value_id) const {
+    // a weak reference is bound by the runtime path, which gives the parameter the object, list or hash (qore#9925)
+    if (getFastEntryParamKind(callee_info, index) == BatchCalleeParamKind::Boxed) {
+        std::unordered_set<uint32_t> visited;
+        if (qore_ir_value_can_be_weak_reference(current_ir_func, value_definitions, value_id, visited)) {
+            return true;
+        }
+    }
     const QoreIRValueFacts* facts = current_ir_func ? current_ir_func->getValueFacts(QoreIRValue(value_id)) : nullptr;
     const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
     const bool typed = ti && QoreTypeInfo::hasType(ti);
@@ -25238,6 +25318,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     || readsThroughReference(local)
                     || func.has_opaque_ast_local_access
                     || func.isAstVisibleLocal(local_key)
+                    // a block exit handler can assign the local out of line (qore#9875)
+                    || func.handler_ir_locals.count(local_key)
                     // a remove of the local writes it too, which the stores of the local do not show (qore#7791)
                     || func.remove_slot_locals.count(local_key)
                     || !assigned_non_nothing_locals.count(local_key)) {
@@ -25332,7 +25414,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     || readsThroughReference(local)
                     || readsTopLevelFromRuntime(local)
                     || stored_locals.count(local)
-                    || func.isAstVisibleLocal(key)) {
+                    || func.isAstVisibleLocal(key)
+                    // a block exit handler can assign the local out of line (qore#9875)
+                    || func.handler_ir_locals.count(key)) {
                 continue;
             }
             const QoreTypeInfo* value_type =
@@ -26058,6 +26142,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
                 auto create_uses = operand_remaining_uses.find(closure_id);
                 if (local->closureUse() || !func.ir_only_locals.count(local_key)
+                        // a block exit handler can assign the local another closure out of line (qore#9875)
+                        || func.handler_ir_locals.count(local_key)
                         || store->opcode != QoreIROpcode::StoreLocal
                         || create_uses == operand_remaining_uses.end()
                         || create_uses->second != 1

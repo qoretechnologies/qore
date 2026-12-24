@@ -743,6 +743,12 @@ string sub try_stat(string path) {
             sub () { p.setTempDir(toLatin1("rel-café")); }, "Program::setTempDir(relative)");
         assertConvertedError("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-café",
             sub () { p.setTempDir(toLatin1(base_dir + "/missing-tmp-café")); }, "Program::setTempDir(missing)");
+        # a path in the default encoding with an invalid byte is not converted: the byte is escaped in the message
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-raw-caf\\xe9",
+            sub () { p.setTempDir(rawPath("rel-raw-caf")); }, "Program::setTempDir(relative, invalid UTF-8)");
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-raw-caf\\xe9",
+            sub () { p.setTempDir(rawPath(base_dir + "/missing-raw-caf")); },
+            "Program::setTempDir(missing, invalid UTF-8)");
     }
 
     #! SandboxManager::callWithFilesystemRoot() converts an ISO-8859-1 root to the default encoding

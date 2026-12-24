@@ -113,6 +113,168 @@ static const LocalVar* getLocalVarFromVarRef(const VarRefNode* var) {
         ? reinterpret_cast<const LocalVar*>(var->ref.id) : nullptr;
 }
 
+//! How an instruction reaches a local that it names itself (see qore_ir_visit_instruction_locals())
+enum class QoreIRLocalAccess : uint8_t {
+    Slot,           //!< reads, updates (int operations) or releases the local where it is stored
+    Store,          //!< assigns the local where it is stored
+    ElementStore,   //!< assigns the variable of a foreach loop its element where the variable is stored
+    WeakStore,      //!< assigns the variable on the runtime stack: a weak (":=") or an opaque ("@=") assignment
+    //! assigns an element of the local's hash or list (h.k = v, h{k} = v, l[i] = v): the store can copy the container
+    //! or create it, and assigns it to the variable on the runtime stack then
+    ContainerStore,
+    Path,           //!< reaches the variable on the runtime stack as a step of an lvalue path
+};
+
+// a new instruction class must be added to the switch below: without its locals, a function or a handler with the
+// instruction can keep a local in IR storage that the instruction assigns on the runtime stack (qore#9848)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wswitch"
+//! Calls visit(const void* local, QoreIRLocalAccess access) for each local that an instruction names itself
+/** All scans that decide whether a local can be IR-only use this function, for the instructions of the function and for
+    those of its on_block_exit handlers.  The locals in the expressions that an instruction evaluates are not visited
+    (see getInstructionExpr()), nor are the instructions of closure-bound variables, which never have IR storage.
+*/
+template <typename F>
+static void qore_ir_visit_instruction_locals(const QoreIRInstruction& inst, F&& visit) {
+    auto visit_local = [&](const LocalVar* lv, QoreIRLocalAccess access) {
+        if (lv) {
+            visit(reinterpret_cast<const void*>(lv), access);
+        }
+    };
+    auto visit_container = [&](const LocalVar* lv, const VarRefNode* container) {
+        visit_local(lv ? lv : container ? reinterpret_cast<const LocalVar*>(container->ref.id) : nullptr,
+            QoreIRLocalAccess::ContainerStore);
+    };
+    switch (inst.inst_class) {
+        case QoreIRInstClass::Local: {
+            const auto& local_inst = static_cast<const QoreIRLocalInstruction&>(inst);
+            switch (inst.opcode) {
+                case QoreIROpcode::LoadLocal:
+                case QoreIROpcode::UninstantiateLocal:
+                    visit_local(local_inst.local, QoreIRLocalAccess::Slot);
+                    break;
+                case QoreIROpcode::StoreLocal:
+                    visit_local(local_inst.local, local_inst.mode == AssignmentMode::Normal ? QoreIRLocalAccess::Store
+                        : local_inst.mode == AssignmentMode::Element ? QoreIRLocalAccess::ElementStore
+                        : QoreIRLocalAccess::WeakStore);
+                    break;
+                // closure-bound variables
+                case QoreIROpcode::InstantiateLocal:
+                case QoreIROpcode::LoadClosure:
+                case QoreIROpcode::StoreClosure:
+                    break;
+                default:
+                    // an unknown access keeps the local on the runtime stack
+                    assert(false);
+                    visit_local(local_inst.local, QoreIRLocalAccess::WeakStore);
+                    break;
+            }
+            break;
+        }
+        case QoreIRInstClass::AddAssignLocalInt: {
+            const auto& fused = static_cast<const QoreIRAddAssignLocalIntInstruction&>(inst);
+            visit_local(fused.target, QoreIRLocalAccess::Slot);
+            visit_local(fused.source, QoreIRLocalAccess::Slot);
+            break;
+        }
+        case QoreIRInstClass::IncrementLocalInt:
+            visit_local(static_cast<const QoreIRIncrementLocalIntInstruction&>(inst).local, QoreIRLocalAccess::Slot);
+            break;
+        case QoreIRInstClass::BranchIfLtLocalInt: {
+            const auto& fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction&>(inst);
+            visit_local(fused.lhs, QoreIRLocalAccess::Slot);
+            visit_local(fused.rhs, QoreIRLocalAccess::Slot);
+            break;
+        }
+        // container_lv is set for code read from an AOT module, which has no container node
+        case QoreIRInstClass::HashKeyStore: {
+            const auto& store = static_cast<const QoreIRHashKeyStoreInstruction&>(inst);
+            visit_container(store.container_lv, store.container);
+            break;
+        }
+        case QoreIRInstClass::HashKeyStoreDynamic: {
+            const auto& store = static_cast<const QoreIRHashKeyStoreDynamicInstruction&>(inst);
+            visit_container(store.container_lv, store.container);
+            break;
+        }
+        case QoreIRInstClass::ListIndexStore: {
+            const auto& store = static_cast<const QoreIRListIndexStoreInstruction&>(inst);
+            visit_container(store.container_lv, store.container);
+            break;
+        }
+        case QoreIRInstClass::LValuePath:
+            for (const auto& step : static_cast<const QoreIRLValuePathInstruction&>(inst).path) {
+                if (step.kind == LVPathStepKind::LocalVar || step.kind == LVPathStepKind::ClosureVar) {
+                    visit_local(static_cast<const LocalVar*>(step.ref_ptr), QoreIRLocalAccess::Path);
+                }
+            }
+            break;
+        // the instructions that name no local that they read or write themselves
+        case QoreIRInstClass::Base:
+        case QoreIRInstClass::Plugin:
+        case QoreIRInstClass::DebugStatement:
+        case QoreIRInstClass::Const:
+        case QoreIRInstClass::Branch:
+        case QoreIRInstClass::BranchIf:
+        case QoreIRInstClass::SwitchInt:
+        case QoreIRInstClass::SwitchString:
+        case QoreIRInstClass::Phi:
+        case QoreIRInstClass::Guard:
+        case QoreIRInstClass::Return:
+        case QoreIRInstClass::Throw:
+        case QoreIRInstClass::Var:
+        case QoreIRInstClass::ImplicitArg:
+        case QoreIRInstClass::HashKeyAccess:
+        case QoreIRInstClass::ListIndexAccess:
+        case QoreIRInstClass::MapHashKey:
+        case QoreIRInstClass::MakeList:
+        case QoreIRInstClass::MakeHash:
+        case QoreIRInstClass::MakeHashConstKeys:
+        case QoreIRInstClass::SelfMember:
+        case QoreIRInstClass::StaticVar:
+        case QoreIRInstClass::NewObject:
+        case QoreIRInstClass::LoadConstant:
+        case QoreIRInstClass::CreateClosure:
+        case QoreIRInstClass::CreateCallRef:
+        case QoreIRInstClass::CreateMethodRef:
+        case QoreIRInstClass::CreateParseRef:
+        case QoreIRInstClass::NewHashDecl:
+        case QoreIRInstClass::NewComplexHash:
+        case QoreIRInstClass::NewComplexList:
+        case QoreIRInstClass::NewComplexBuffer:
+        case QoreIRInstClass::VrnConstruct:
+        case QoreIRInstClass::NewHashDeclFromHash:
+        case QoreIRInstClass::LValue:
+        case QoreIRInstClass::Expr:
+        case QoreIRInstClass::Background:
+        case QoreIRInstClass::StringConsumerCall:
+        case QoreIRInstClass::CallDirect:
+        case QoreIRInstClass::CallMethodDirect:
+        case QoreIRInstClass::InvokeMethodDirect:
+        case QoreIRInstClass::CallStaticDirect:
+        case QoreIRInstClass::DotEvalMethodDirect:
+        case QoreIRInstClass::InvokeDotEvalMethodDirect:
+        case QoreIRInstClass::IteratorCreate:
+        case QoreIRInstClass::IteratorNext:
+        case QoreIRInstClass::OnBlockExit:
+        case QoreIRInstClass::ScopeEnter:
+        case QoreIRInstClass::ScopeExit:
+        case QoreIRInstClass::Context:
+        case QoreIRInstClass::Backquote:
+        case QoreIRInstClass::ContextRef:
+        case QoreIRInstClass::Find:
+        case QoreIRInstClass::Summarize:
+        case QoreIRInstClass::Invoke:
+        case QoreIRInstClass::LandingPad:
+        case QoreIRInstClass::SwitchRegexMatch:
+        case QoreIRInstClass::SwitchCaseMatch:
+        case QoreIRInstClass::RefForeachInit:
+        case QoreIRInstClass::CallAOTHelper:
+            break;
+    }
+}
+#pragma GCC diagnostic pop
+
 static bool rejectReadOnlyLocalWrite(const LocalVar* lv, const char* op, std::string& error) {
     if (lv && lv->isReadOnly()) {
         error = std::string("readonly local '") + lv->getName() + "' used as write target by " + op;
@@ -3497,7 +3659,8 @@ static bool qore_ir_handler_locals_from_ir(const QoreIRFunction& handler) {
 //! Collects the locals of \a func and of its handlers, each handler function once (they can be shared, #6087)
 /** With \a ir_locals, the locals that \a func itself reaches through the IR instructions of locals (LoadLocal,
     StoreLocal, UninstantiateLocal and the fused local instructions) go there instead of to \a ast_locals; those of its
-    handlers always go to \a ast_locals (#5951)
+    handlers always go to \a ast_locals (#5951), and so do the locals that \a func reaches on the runtime stack, such as
+    the container of an element store and a step of an lvalue path (qore#9848)
 */
 static void collectLocalsFromIRFunction(const QoreIRFunction& func,
         std::unordered_set<const void*>& ast_locals,
@@ -3514,50 +3677,20 @@ static void collectLocalsFromIRFunction(const QoreIRFunction& func,
 
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
-            if (inst->opcode == QoreIROpcode::LoadLocal ||
-                    inst->opcode == QoreIROpcode::StoreLocal ||
-                    inst->opcode == QoreIROpcode::UninstantiateLocal) {
-                auto* linst = static_cast<const QoreIRLocalInstruction*>(inst.get());
-                if (linst->local) {
-                    local_insts.insert(reinterpret_cast<const void*>(linst->local));
+            qore_ir_visit_instruction_locals(*inst, [&](const void* key, QoreIRLocalAccess access) {
+                switch (access) {
+                    case QoreIRLocalAccess::Slot:
+                    case QoreIRLocalAccess::Store:
+                    case QoreIRLocalAccess::ElementStore:
+                        local_insts.insert(key);
+                        break;
+                    case QoreIRLocalAccess::WeakStore:
+                    case QoreIRLocalAccess::ContainerStore:
+                    case QoreIRLocalAccess::Path:
+                        ast_locals.insert(key);
+                        break;
                 }
-            } else if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
-                auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst.get());
-                if (fused->target) {
-                    local_insts.insert(reinterpret_cast<const void*>(fused->target));
-                }
-                if (fused->source) {
-                    local_insts.insert(reinterpret_cast<const void*>(fused->source));
-                }
-            } else if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
-                auto* fused = static_cast<const QoreIRIncrementLocalIntInstruction*>(inst.get());
-                if (fused->local) {
-                    local_insts.insert(reinterpret_cast<const void*>(fused->local));
-                }
-            } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
-                auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst.get());
-                if (fused->lhs) {
-                    local_insts.insert(reinterpret_cast<const void*>(fused->lhs));
-                }
-                if (fused->rhs) {
-                    local_insts.insert(reinterpret_cast<const void*>(fused->rhs));
-                }
-            }
-
-            if (inst->opcode == QoreIROpcode::LValuePathAssign
-                    || inst->opcode == QoreIROpcode::LValuePathCompound
-                    || inst->opcode == QoreIROpcode::LValuePathUnary
-                    || inst->opcode == QoreIROpcode::LValuePathBinaryMut
-                    || inst->opcode == QoreIROpcode::LValuePathTernary) {
-                auto* pi = static_cast<const QoreIRLValuePathInstruction*>(inst.get());
-                for (const auto& step : pi->path) {
-                    if ((step.kind == LVPathStepKind::LocalVar
-                            || step.kind == LVPathStepKind::ClosureVar)
-                            && step.ref_ptr) {
-                        ast_locals.insert(step.ref_ptr);
-                    }
-                }
-            }
+            });
 
             if (isLValueOp(inst->opcode)) {
                 auto* lvinst = static_cast<const QoreIRLValueInstruction*>(inst.get());
@@ -3871,11 +4004,16 @@ static int qore_ir_opcode_forwarded_operand(QoreIROpcode op) {
     }
 }
 
-// documented in QoreIR.h
-void QoreIRFunction::computeReferenceStoreLocals() {
-    reference_store_locals.clear();
-    reference_element_locals.clear();
-    non_reference_values.clear();
+//! Collects the locals that \a func assigns a value that can be a reference
+/** @param store_locals see QoreIRFunction::reference_store_locals
+    @param element_locals see QoreIRFunction::reference_element_locals; a local that is in the set already is taken for
+        one that a foreach loop can give a reference element
+    @param non_reference_values if not nullptr, see QoreIRFunction::non_reference_values
+*/
+static void qore_ir_collect_reference_stores(const QoreIRFunction& func,
+        std::unordered_set<const void*>& store_locals, std::unordered_set<const void*>& element_locals,
+        std::vector<uint8_t>* non_reference_values) {
+    const auto& blocks = func.blocks;
     // the instruction that defines each value
     std::unordered_map<uint32_t, const QoreIRInstruction*> defs;
     for (const auto& block : blocks) {
@@ -3909,7 +4047,7 @@ void QoreIRFunction::computeReferenceStoreLocals() {
     // a value whose facts show a representation or a type that cannot be a reference is none, whatever produced it
     // (ex: the int element of a list returned by a function of the same batch, which the facts give after projection)
     auto facts_exclude_reference = [&](uint32_t id) -> bool {
-        const QoreIRValueFacts* facts = getValueFacts(QoreIRValue(id));
+        const QoreIRValueFacts* facts = func.getValueFacts(QoreIRValue(id));
         if (!facts) {
             return false;
         }
@@ -3950,12 +4088,14 @@ void QoreIRFunction::computeReferenceStoreLocals() {
         }
     }
     // the values known never to be a reference, for the engines (see non_reference_values)
-    for (const auto& [id, def] : defs) {
-        if (!may_ref.count(id)) {
-            if (non_reference_values.size() <= id) {
-                non_reference_values.resize(static_cast<size_t>(id) + 1, 0);
+    if (non_reference_values) {
+        for (const auto& [id, def] : defs) {
+            if (!may_ref.count(id)) {
+                if (non_reference_values->size() <= id) {
+                    non_reference_values->resize(static_cast<size_t>(id) + 1, 0);
+                }
+                (*non_reference_values)[id] = 1;
             }
-            non_reference_values[id] = 1;
         }
     }
     // the variables of foreach loops that can be given a reference element (reference_element_locals), and the
@@ -3977,13 +4117,13 @@ void QoreIRFunction::computeReferenceStoreLocals() {
             bool may_be_ref = may_be_reference(inst->operands.front().id);
             if (linst->mode == AssignmentMode::Element) {
                 if (may_be_ref) {
-                    reference_element_locals.insert(key);
+                    element_locals.insert(key);
                 }
                 continue;
             }
             normal_store_locals.insert(key);
             if (may_be_ref) {
-                reference_store_locals.insert(key);
+                store_locals.insert(key);
             }
         }
     }
@@ -3991,8 +4131,45 @@ void QoreIRFunction::computeReferenceStoreLocals() {
     // element through its own mechanism (see QoreIRToLLVM::loadLocalCacheValue() and IRLocalSlotCache), but a store
     // to it in the loop (v = 5) assigns the referenced lvalue, as in the AST interpreter, so such a variable is one
     // that a store can give a reference
-    for (const void* key : reference_element_locals) {
+    for (const void* key : element_locals) {
         if (normal_store_locals.count(key)) {
+            store_locals.insert(key);
+        }
+    }
+}
+
+//! Adds the locals that the on_block_exit handlers of \a func, and theirs, assign a value that can be a reference
+static void qore_ir_collect_handler_reference_stores(const QoreIRFunction& func,
+        std::unordered_set<const void*>& store_locals, std::unordered_set<const void*>& element_locals,
+        std::unordered_set<const QoreIRFunction*>& visited) {
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst->opcode != QoreIROpcode::OnBlockExit) {
+                continue;
+            }
+            const QoreIRFunction* handler = static_cast<const QoreIROnBlockExitInstruction*>(inst.get())
+                ->handler_ir.get();
+            if (handler && visited.insert(handler).second) {
+                qore_ir_collect_reference_stores(*handler, store_locals, element_locals, nullptr);
+                qore_ir_collect_handler_reference_stores(*handler, store_locals, element_locals, visited);
+            }
+        }
+    }
+}
+
+// documented in QoreIR.h
+void QoreIRFunction::computeReferenceStoreLocals() {
+    reference_store_locals.clear();
+    reference_element_locals.clear();
+    non_reference_values.clear();
+    qore_ir_collect_reference_stores(*this, reference_store_locals, reference_element_locals, &non_reference_values);
+    // the handlers assign locals of the function as well (qore#9848)
+    std::unordered_set<const void*> element_locals = reference_element_locals;
+    std::unordered_set<const QoreIRFunction*> visited;
+    qore_ir_collect_handler_reference_stores(*this, reference_store_locals, element_locals, visited);
+    // the variable of the function that a foreach loop in a handler leaves with a reference element
+    for (const void* key : element_locals) {
+        if (!reference_element_locals.count(key)) {
             reference_store_locals.insert(key);
         }
     }
@@ -4188,139 +4365,72 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
 
     for (const auto& block : blocks) {
         for (const auto& inst : block->instructions) {
-            // Collect locals from LoadLocal/StoreLocal/UninstantiateLocal
-            if (inst->opcode == QoreIROpcode::LoadLocal ||
-                    inst->opcode == QoreIROpcode::StoreLocal ||
-                    inst->opcode == QoreIROpcode::UninstantiateLocal) {
-                auto* linst = static_cast<const QoreIRLocalInstruction*>(inst.get());
-                if (linst->local) {
-                    all_locals.insert(reinterpret_cast<const void*>(linst->local));
-                    if (inst->opcode == QoreIROpcode::StoreLocal) {
-                        stored_locals.insert(reinterpret_cast<const void*>(linst->local));
-                    }
-                    // A weak (":=") or opaque store assigns through LValueHelper, which
-                    // requires the variable on the runtime local stack; an element store keeps
-                    // the element in the variable's cache if the variable is IR-only
-                    if (inst->opcode == QoreIROpcode::StoreLocal) {
-                        if (linst->mode == AssignmentMode::Element) {
-                            element_store_locals.insert(reinterpret_cast<const void*>(linst->local));
-                        } else if (linst->mode != AssignmentMode::Normal) {
-                            weak_store_locals.insert(reinterpret_cast<const void*>(linst->local));
-                        }
-                    }
-                }
-            }
-            // Collect locals from fused local int instructions
-            if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
-                auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst.get());
-                if (fused->target) {
-                    all_locals.insert(reinterpret_cast<const void*>(fused->target));
-                }
-                if (fused->source) {
-                    all_locals.insert(reinterpret_cast<const void*>(fused->source));
-                }
-            } else if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
-                auto* fused = static_cast<const QoreIRIncrementLocalIntInstruction*>(inst.get());
-                if (fused->local) {
-                    all_locals.insert(reinterpret_cast<const void*>(fused->local));
-                }
-            } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
-                auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst.get());
-                if (fused->lhs) {
-                    all_locals.insert(reinterpret_cast<const void*>(fused->lhs));
-                }
-                if (fused->rhs) {
-                    all_locals.insert(reinterpret_cast<const void*>(fused->rhs));
-                }
-            }
-
-            // LValuePath operations: locals in path steps are accessed through the
-            // runtime variable stack (via navigatePath), not through LoadLocal/StoreLocal.
-            // They must NOT be classified as IR-only.
-            if (inst->opcode == QoreIROpcode::LValuePathAssign
-                    || inst->opcode == QoreIROpcode::LValuePathCompound
-                    || inst->opcode == QoreIROpcode::LValuePathUnary
-                    || inst->opcode == QoreIROpcode::LValuePathBinaryMut
-                    || inst->opcode == QoreIROpcode::LValuePathTernary) {
-                auto* pi = static_cast<const QoreIRLValuePathInstruction*>(inst.get());
-                for (const auto& step : pi->path) {
-                    if ((step.kind == LVPathStepKind::LocalVar
-                            || step.kind == LVPathStepKind::ClosureVar)
-                            && step.ref_ptr) {
+            // the locals that the instruction names itself
+            qore_ir_visit_instruction_locals(*inst, [&](const void* key, QoreIRLocalAccess access) {
+                switch (access) {
+                    case QoreIRLocalAccess::Slot:
+                        all_locals.insert(key);
+                        break;
+                    case QoreIRLocalAccess::Store:
+                        all_locals.insert(key);
+                        stored_locals.insert(key);
+                        break;
+                    // an element store keeps the element in the variable's cache if the variable is IR-only
+                    case QoreIRLocalAccess::ElementStore:
+                        all_locals.insert(key);
+                        stored_locals.insert(key);
+                        element_store_locals.insert(key);
+                        break;
+                    // A weak (":=") or opaque store assigns through LValueHelper, which requires the variable on the
+                    // runtime local stack
+                    case QoreIRLocalAccess::WeakStore:
+                        all_locals.insert(key);
+                        stored_locals.insert(key);
+                        weak_store_locals.insert(key);
+                        break;
+                    // HashKeyStore/HashKeyStoreDynamic/ListIndexStore can trigger a
+                    // copy-on-write in their helper, which calls qore_rt_assign_local
+                    // to install the COW'd container back into the runtime slot. The
+                    // LLVM codegen explicitly calls reloadLocalFromRuntime() after the
+                    // helper so subsequent LoadLocal(container) reads the updated
+                    // hash/list — but reloadLocalFromRuntime() early-exits for IR-only
+                    // locals (the alloca cache is assumed authoritative). Mark these
+                    // container locals AST-visible so COW updates propagate back to
+                    // the alloca.
+                    case QoreIRLocalAccess::ContainerStore:
+                        cow_container_locals.insert(key);
+                        break;
+                    // LValuePath operations: locals in path steps are accessed through the
+                    // runtime variable stack (via navigatePath), not through LoadLocal/StoreLocal.
+                    // They must NOT be classified as IR-only.
+                    case QoreIRLocalAccess::Path: {
+                        const auto* pi = static_cast<const QoreIRLValuePathInstruction*>(inst.get());
+                        const LocalVar* lv = reinterpret_cast<const LocalVar*>(key);
+                        const bool unary_root = inst->opcode == QoreIROpcode::LValuePathUnary && pi->path.size() == 1
+                            && pi->path.front().kind == LVPathStepKind::LocalVar && handler_body_local_keys.count(key);
                         // the unique step of a weak assignment from an untyped local (qore#5847) does not move the
                         // local to the runtime stack: the local keeps its IR storage if it has one, and the step
                         // changes the value in that storage (qore_ir_unique_container()), so that the lifetime of
                         // an object that the local holds does not depend on the weak assignment
-                        if (inst->opcode == QoreIROpcode::LValuePathUnary
-                                && static_cast<const QoreIRLValuePathInstruction*>(inst.get())->unary_op
-                                    == LVUnaryOp::EnsureUnique
-                                && pi->path.size() == 1 && step.kind == LVPathStepKind::LocalVar) {
-                            const LocalVar* lv = static_cast<const LocalVar*>(step.ref_ptr);
-                            const QoreTypeInfo* lti = lv->getTypeInfo();
-                            bool body_local = false;
-                            for (const LocalVar* body_lv : all_body_locals) {
-                                if (body_lv == lv) {
-                                    body_local = true;
-                                    break;
-                                }
-                            }
-                            if (body_local && !lv->closureUse() && !lv->isTopLevel()
-                                    && qore_weak_source_type_may_hold_container(lti)) {
-                                ensure_unique_roots.insert(step.ref_ptr);
-                                continue;
-                            }
+                        if (unary_root && pi->unary_op == LVUnaryOp::EnsureUnique && !lv->closureUse()
+                                && !lv->isTopLevel() && qore_weak_source_type_may_hold_container(lv->getTypeInfo())) {
+                            ensure_unique_roots.insert(key);
+                            break;
                         }
                         // the remove of a body local itself (qore#7791) does not move the local to the runtime stack
                         // either: the local keeps its IR storage if it has one, and the engines move the value out of
                         // that storage (see qore_ir_remove_root_keeps_storage())
-                        if (pi->path.size() == 1 && step.kind == LVPathStepKind::LocalVar
-                                && pi->unary_op == LVUnaryOp::Remove && inst->opcode == QoreIROpcode::LValuePathUnary
-                                && handler_body_local_keys.count(step.ref_ptr)
-                                && qore_ir_remove_root_keeps_storage(static_cast<const LocalVar*>(step.ref_ptr))) {
-                            remove_roots.insert(step.ref_ptr);
+                        if (unary_root && pi->unary_op == LVUnaryOp::Remove && qore_ir_remove_root_keeps_storage(lv)) {
+                            remove_roots.insert(key);
                             // the remove writes the local
-                            stored_locals.insert(step.ref_ptr);
-                            continue;
+                            stored_locals.insert(key);
+                            break;
                         }
-                        lvalue_path_locals.insert(step.ref_ptr);
+                        lvalue_path_locals.insert(key);
+                        break;
                     }
                 }
-            }
-
-            // HashKeyStore/HashKeyStoreDynamic/ListIndexStore can trigger a
-            // copy-on-write in their helper, which calls qore_rt_assign_local
-            // to install the COW'd container back into the runtime slot. The
-            // LLVM codegen explicitly calls reloadLocalFromRuntime() after the
-            // helper so subsequent LoadLocal(container) reads the updated
-            // hash/list — but reloadLocalFromRuntime() early-exits for IR-only
-            // locals (the alloca cache is assumed authoritative). Mark these
-            // container locals AST-visible so COW updates propagate back to
-            // the alloca.
-            if (inst->opcode == QoreIROpcode::HashKeyStore) {
-                auto* hks = static_cast<const QoreIRHashKeyStoreInstruction*>(inst.get());
-                if (hks->container_lv) {
-                    cow_container_locals.insert(
-                        reinterpret_cast<const void*>(hks->container_lv));
-                } else if (hks->container && hks->container->ref.id) {
-                    cow_container_locals.insert(hks->container->ref.id);
-                }
-            } else if (inst->opcode == QoreIROpcode::HashKeyStoreDynamic) {
-                auto* hksd = static_cast<const QoreIRHashKeyStoreDynamicInstruction*>(inst.get());
-                if (hksd->container_lv) {
-                    cow_container_locals.insert(
-                        reinterpret_cast<const void*>(hksd->container_lv));
-                } else if (hksd->container && hksd->container->ref.id) {
-                    cow_container_locals.insert(hksd->container->ref.id);
-                }
-            } else if (inst->opcode == QoreIROpcode::ListIndexStore) {
-                auto* lis = static_cast<const QoreIRListIndexStoreInstruction*>(inst.get());
-                if (lis->container_lv) {
-                    cow_container_locals.insert(
-                        reinterpret_cast<const void*>(lis->container_lv));
-                } else if (lis->container && lis->container->ref.id) {
-                    cow_container_locals.insert(lis->container->ref.id);
-                }
-            }
+            });
 
             // Lvalue operations: walk the lvalue AST expression for local references
             if (isLValueOp(inst->opcode)) {
@@ -4559,7 +4669,7 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             printd(5, "  local '%s' (%p): removed foreach variable (non-IR-only)\n", lv->getName(), key);
             continue;
         }
-        // Weak (":=") store targets are assigned through LValueHelper, which
+        // Weak (":=") and opaque ("@=") store targets are assigned through LValueHelper, which
         // resolves the variable on the runtime local stack; LocalVar::getLValue()
         // fails for a local that was never instantiated there.
         if (weak_store_locals.count(key)) {
@@ -4657,11 +4767,14 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     }
 
     // the handlers' locals that keep their value in IR storage: those that are on the runtime stack are found there by
-    // the handlers already (#5951)
+    // the handlers already (#5951), as by an AST expression: removing the function's own stores and paths of such a
+    // local does not end its use there (qore#9875)
     for (auto i = handler_ir_locals.begin(); i != handler_ir_locals.end();) {
         if (hasIRStorage(*i)) {
             ++i;
         } else {
+            ast_referenced_locals.insert(*i);
+            non_structured_ast_referenced_locals.insert(*i);
             i = handler_ir_locals.erase(i);
         }
     }

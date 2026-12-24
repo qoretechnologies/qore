@@ -2322,23 +2322,44 @@ void qore_relative_time::set(const char* str, ExceptionSink* xsink) {
         return;
     }
 
-#ifdef HAVE_STRTOLL
-    int64 date = strtoll(str, 0, 10);
-#else
-    int64 date = atoll(str);
-#endif
-    const char *p = strchr(str, '.');
+    const char* s = str;
+    while (qore_isspace(*s)) {
+        ++s;
+    }
+    const char* num_start = s;
+    bool neg = false;
+    if (*s == '-') {
+        neg = true;
+        ++s;
+    } else if (*s == '+') {
+        ++s;
+    }
 
-    int l = p ? p - str : strlen(str);
-    // for date-only strings, move the date up to the right position
-    if (l == 8)
+    char* end = nullptr;
+    int64 date = strtoll(num_start, &end, 10);
+
+    // for date-only strings (8 integer digits YYYYMMDD), move the date up to the right position
+    if (end > s && (end - s) == 8) {
         date *= 1000000;
+    }
 
-    int us = p ? atoi(p + 1) : 0;
-    if (us) {
-        l = strlen(p + 1);
-        assert(l < 7);
-        us *= (int)pow((double)10, 6 - l);
+    int us = 0;
+    const char* p = (*end == '.') ? end : (*s == '.' ? s : nullptr);
+    if (p) {
+        const char* f = p + 1;
+        int dlen = 0;
+        while (dlen < 6 && qore_isdigit(*f)) {
+            us = us * 10 + (*f - '0');
+            ++dlen;
+            ++f;
+        }
+        while (dlen < 6) {
+            us *= 10;
+            ++dlen;
+        }
+        if (neg) {
+            us = -us;
+        }
     }
 
     setLiteral(date, us);

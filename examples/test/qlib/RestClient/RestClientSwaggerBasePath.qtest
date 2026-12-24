@@ -19,6 +19,7 @@
 %requires RestSchemaDataProvider
 %requires json
 %requires SalesforceRestClient
+%requires FsUtil
 
 %exec-class RestClientSwaggerBasePathTest
 
@@ -189,6 +190,20 @@ class ApisPing inherits SalesforceRestPingPollOperation {
     }
 }
 
+#! A RestConnection subclass whose getAsync() omits schema options so RestClientIoPingPollOperation loads the schema
+class NoSchemaAsyncRestConnection inherits RestConnection {
+    constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : RestConnection(name, description, url, attributes, options) {
+    }
+
+    private RestClient::AbstractRestClient getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RestClientIo(getConnectionOptions(rtopts) - ("swagger", "openapi3", "validator") + {
+            "url": real_url,
+            "do_not_connect": !connect,
+        });
+    }
+}
+
 #! The swagger_base_path option applies to the validator that it was given for, and only to it (qore#6947)
 class RestClientSwaggerBasePathTest inherits QUnit::Test {
     private {
@@ -219,6 +234,9 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
         addTestCase("the Salesforce ping", \salesforcePingTest());
         addTestCase("the base path that a client uses with a validator", \basePathTest());
         addTestCase("data providers use the base path of the client", \dataProviderTest());
+        addTestCase("polling ping preserves swagger_base_path (qore#9708)", \pollingPingTest());
+        addTestCase("RestPingPollOperation enforces client ownership on validator install",
+            \pingPollOperationOwnershipTest());
         set_return_value(main());
     }
 
@@ -538,6 +556,191 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
         rc.setValidator(other);
         rc2.setValidatorOf(rc);
         assertEq("/other", rc2.getValidatorBasePath(rc2.getValidator()));
+    }
+
+    pollingPingTest() {
+        # Write temporary Swagger 2.0 and OpenAPI 3.0 schema files (base path "/api", endpoint "/x")
+        TmpDir tmp("qore-9708-");
+        string swagger_path = tmp.path + "/swagger.json";
+        string openapi3_path = tmp.path + "/openapi3.json";
+        {
+            File f();
+            f.open2(swagger_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json({
+                "swagger": "2.0",
+                "info": {"title": "t", "version": "1"},
+                "basePath": "/api",
+                "paths": {
+                    "/x": {
+                        "get": {
+                            "operationId": "x",
+                            "produces": ("application/json",),
+                            "responses": {"200": {"description": "ok", "schema": {"type": "string"}}},
+                        },
+                    },
+                },
+            }));
+        }
+        {
+            File f();
+            f.open2(openapi3_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json({
+                "openapi": "3.0.0",
+                "info": {"title": "t", "version": "1"},
+                "servers": ({"url": "/api"},),
+                "paths": {
+                    "/x": {
+                        "get": {
+                            "operationId": "x",
+                            "responses": {"200": {
+                                "description": "ok",
+                                "content": {"application/json": {"schema": {"type": "string"}}},
+                            }},
+                        },
+                    },
+                },
+            }));
+        }
+
+        string rest_url = regex_subst(url, "^http:", "rest:");
+        foreach hash<auto> schema_case in ((
+            {"opt": "swagger", "file": swagger_path},
+            {"opt": "openapi3", "file": openapi3_path},
+        )) {
+            foreach bool own_path in ((False, True)) {
+                string ping_path = own_path ? "/v9/x" : "/api/x";
+                string expected = own_path ? "GET v9/x" : "GET api/x";
+                hash<auto> conn_opts = {
+                    schema_case.opt: "file://" + schema_case.file,
+                    "ping_method": "GET",
+                    "ping_path": ping_path,
+                } + (own_path ? {"swagger_base_path": "/v9"} : NOTHING);
+                string desc = sprintf("%s own_path=%y", schema_case.opt, own_path);
+
+                # 1. Standard RestConnection: direct ping() and RestClientIo polling ping (startPollConnect())
+                RestConnection conn("test-" + schema_case.opt, "test", rest_url, {}, conn_opts);
+                hash<PingInfo> pr = conn.ping(True);
+                assertTrue(pr.ok, desc + " direct ping()");
+                assertEq((expected,), handler.take(), desc + " direct ping() path");
+
+                AbstractPollOperation io_poller = conn.startPollConnect();
+                assertEq("RestClientIoPingPollOperation", io_poller.className(), desc + " startPollConnect class");
+                drivePollOp(io_poller);
+                assertTrue(io_poller.goalReached(), desc + " RestClientIo polling ping goalReached");
+                assertEq((expected,), handler.take(), desc + " RestClientIo polling ping path");
+
+                # 2. RestPingPollOperation (sync RestClient polling ping fallback)
+                RestClient rc = conn.getPollImpl();
+                RestPingPollOperation sync_poller(conn, rc, conn_opts);
+                drivePollOp(sync_poller);
+                assertTrue(sync_poller.goalReached(), desc + " RestClient polling ping goalReached");
+                assertEq((expected,), handler.take(), desc + " RestClient polling ping path");
+
+                # 3. Custom RestConnection whose getAsync() omits the schema (exercises RestClientIoPingPollOperation fallback load)
+                NoSchemaAsyncRestConnection custom_conn("custom-" + schema_case.opt, "test", rest_url, {}, conn_opts);
+                AbstractPollOperation custom_poller = custom_conn.startPollConnect();
+                drivePollOp(custom_poller);
+                assertTrue(custom_poller.goalReached(), desc + " custom RestClientIo polling ping goalReached");
+                assertEq((expected,), handler.take(), desc + " custom RestClientIo polling ping path");
+
+                # 4. Negative check when swagger_base_path is set: the schema's original /api/x path must be rejected
+                if (own_path) {
+                    hash<auto> bad_opts = conn_opts + {"ping_path": "/api/x"};
+                    RestConnection bad_conn("bad-" + schema_case.opt, "test", rest_url, {}, bad_opts);
+                    assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                        AbstractPollOperation p = bad_conn.startPollConnect();
+                        drivePollOp(p);
+                    });
+                    assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                        RestClient brc = bad_conn.getPollImpl();
+                        RestPingPollOperation sp(bad_conn, brc, bad_opts);
+                        drivePollOp(sp);
+                    });
+                }
+            }
+        }
+
+        # 5. Async ping keeps an existing validator set on the client (without swagger/openapi3 option) and validates the response
+        AbstractRestSchemaValidator int_resp_v = getValidator("/api", {"type": "integer"});
+        RestConnection val_only_conn("val-only", "test", rest_url, {}, {
+            "validator": int_resp_v,
+            "swagger_base_path": "/v9",
+            "ping_method": "GET",
+            "ping_path": "/v9/x",
+        });
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            AbstractPollOperation vp = val_only_conn.startPollConnect();
+            drivePollOp(vp);
+        });
+        handler.take();
+    }
+
+    pingPollOperationOwnershipTest() {
+        TmpDir tmp("qore-9708-own-");
+        string sf = tmp.path + "/s.json";
+        {
+            File f();
+            f.open2(sf, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json({
+                "swagger": "2.0",
+                "info": {"title": "t", "version": "1"},
+                "basePath": "/tenant",
+                "paths": {
+                    "/x": {
+                        "get": {
+                            "operationId": "x",
+                            "produces": ("application/json",),
+                            "responses": {"200": {"description": "ok"}},
+                        },
+                    },
+                },
+            }));
+        }
+        string code = "%modern\n%requires RestClient\n%requires RestSchemaValidator\n"
+            "sub go(*object conn, object lent, string sf, *string bp) {\n"
+            "    hash<auto> o = {'swagger': 'file://' + sf, 'ping_path': '/tenant/x'}\n"
+            "        + (bp ? {'swagger_base_path': bp} : {});\n"
+            "    AbstractRestConnection c = conn ? cast<AbstractRestConnection>(conn)\n"
+            "        : new RestConnection('t', 't', 'rest://127.0.0.1:1', {}, {});\n"
+            "    RestPingPollOperation p(c, cast<RestClient::RestClient>(lent), o);\n"
+            "    for (int i = 0; i < 50; ++i) {\n"
+            "        *hash<SocketPollInfo> h = p.continuePoll();\n"
+            "        if (!h) { break; }\n"
+            "        Socket::poll((h,), 100ms);\n"
+            "    }\n"
+            "}\n";
+        foreach hash<auto> tc in ((
+            {"name": "lent connection", "use_conn": True, "bp": NOTHING},
+            {"name": "own connection", "use_conn": False, "bp": NOTHING},
+            {"name": "own connection + base path", "use_conn": False, "bp": "/planted"},
+        )) {
+            RestClient lent({"url": "http://127.0.0.1:1"}, True);
+            RestConnection conn("h", "h", "rest://127.0.0.1:1", {}, {});
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+            p.setSandboxManager(sm);
+            p.parse(code, "tenant-own");
+            AbstractRestSchemaValidator orig = lent.getValidator();
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \p.callFunction(),
+                ("go", tc.use_conn ? conn : NOTHING, lent, sf, tc.bp));
+            assertTrue(lent.getValidator() === orig, tc.name + ": host client validator unchanged");
+            assertEq("", lent.getValidatorBasePath(lent.getValidator()), tc.name + ": host client base path unchanged");
+        }
+    }
+
+    private drivePollOp(AbstractPollOperation poller) {
+        date deadline = now_us() + 10s;
+        while (!poller.goalReached()) {
+            *hash<SocketPollInfo> info = poller.continuePoll();
+            if (info) {
+                Socket::poll((info,), 100ms);
+            }
+            if (now_us() > deadline) {
+                throw "TIMEOUT", sprintf("poll operation %s did not reach goal (state=%y)",
+                    poller.className(), poller.getState());
+            }
+        }
     }
 
     dataProviderTest() {

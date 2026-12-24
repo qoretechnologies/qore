@@ -828,6 +828,9 @@ False@endverbatim
 
     When date types are converted from strings, any of the following formats can be used: \c "YYYYMMDDHHmmSS[.us][Z|+-HH[:MM[:SS]]]", \c "YYYY-MM-DD HH:mm:SS.us", \c "YYYY-MM-DDTHH:mm:SS", \c "YYYY-MM-DDTHH:mm:SS[.us][Z|+-HH[:MM[:SS]]]", and most reasonable combinations thereof. If the time zone component is missing, then the local time zone will be assumed (see @ref time_zones).
 
+    @anchor relative_date_string_conversion
+    When a string is converted to a @ref relative_dates "relative date" (for example as the right operand of \c += or \c -= on a date lvalue), an ISO 8601 duration starting with \c "P" or \c "p" is parsed as such; otherwise an optional leading sign and numeric \c YYYYMMDD (8 digits) or \c [YYYYMMDD]HHmmSS value is parsed with up to six fraction digits after a dot giving the microseconds (excess digits and trailing text are ignored, and a leading \c "-" applies to all components including the fraction).
+
     @anchor string_to_float_conversion
     When a string is converted to a @ref float "float", the longest prefix of the string that forms a valid
     floating-point number is converted as \c strtod() converts it in the classic locale, on every platform: leading

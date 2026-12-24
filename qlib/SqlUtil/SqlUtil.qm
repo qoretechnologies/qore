@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.25.0";
+    version = "3.26.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -771,6 +771,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_26_0 SqlUtil v3.26.0
+    - the target table of a foreign key is looked up with the \c native_case and \c base_tables_only options of the
+      table that has the key (<a href="https://github.com/qoretechnologies/qore/issues/9956">issue 9956</a>)
 
     @section sqlutilv3_25_0 SqlUtil v3.25.0
     - a list as a compared value was not handled as one value and is refused with \c WHERE-ERROR for each operator that

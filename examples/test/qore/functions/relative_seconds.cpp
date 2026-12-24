@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 static unsigned cases = 0;
 
@@ -108,11 +109,121 @@ static void secondsCases() {
     }
 }
 
+static void checkComponents(const DateTime& value, int y, int mo, int d, int h, int mi, int s, int us,
+        const char* input) {
+    auto fail_msg = [&](const char* what) {
+        return std::string(what) + " for input '" + input + "'";
+    };
+    require(value.isRelative(), fail_msg("expected a relative date").c_str());
+    require(value.getYear() == y, fail_msg("incorrect year").c_str());
+    require(value.getMonth() == mo, fail_msg("incorrect month").c_str());
+    require(value.getDay() == d, fail_msg("incorrect day").c_str());
+    require(value.getHour() == h, fail_msg("incorrect hour").c_str());
+    require(value.getMinute() == mi, fail_msg("incorrect minute").c_str());
+    require(value.getSecond() == s, fail_msg("incorrect second").c_str());
+    require(value.getMicrosecond() == us, fail_msg("incorrect microsecond").c_str());
+    ++cases;
+}
+
+static void relativeStringCases() {
+    struct StrCase {
+        const char* input;
+        int y, mo, d, h, mi, s, us;
+    };
+    const StrCase str_cases[] = {
+        // 1 to 6 fraction digits
+        {"1.5", 0, 0, 0, 0, 0, 1, 500000},
+        {"1.12", 0, 0, 0, 0, 0, 1, 120000},
+        {"1.123", 0, 0, 0, 0, 0, 1, 123000},
+        {"1.1234", 0, 0, 0, 0, 0, 1, 123400},
+        {"1.12345", 0, 0, 0, 0, 0, 1, 123450},
+        {"1.123456", 0, 0, 0, 0, 0, 1, 123456},
+        // 7, 12, and 30 fraction digits
+        {"1.1234567", 0, 0, 0, 0, 0, 1, 123456},
+        {"1.123456789012", 0, 0, 0, 0, 0, 1, 123456},
+        {"1.123456789012345678901234567890", 0, 0, 0, 0, 0, 1, 123456},
+        {"1.999999999999999999999999999999", 0, 0, 0, 0, 0, 1, 999999},
+        // leading zeros
+        {"1.05", 0, 0, 0, 0, 0, 1, 50000},
+        {"1.000001", 0, 0, 0, 0, 0, 1, 1},
+        {"1.0000019", 0, 0, 0, 0, 0, 1, 1},
+        {"1.0000001", 0, 0, 0, 0, 0, 1, 0},
+        {"1.000000000000000000000000000001", 0, 0, 0, 0, 0, 1, 0},
+        {"0.0000001", 0, 0, 0, 0, 0, 0, 0},
+        // text after digits and text before dot
+        {"100.5", 0, 0, 0, 0, 1, 0, 500000},
+        {"100.5,102.0", 0, 0, 0, 0, 1, 0, 500000},
+        {"1.5abc", 0, 0, 0, 0, 0, 1, 500000},
+        {"1.5,2", 0, 0, 0, 0, 0, 1, 500000},
+        {"1.1234567,trailing", 0, 0, 0, 0, 0, 1, 123456},
+        {"1.1234567.890", 0, 0, 0, 0, 0, 1, 123456},
+        {"100,102.5", 0, 0, 0, 0, 1, 0, 0},
+        {"100,102.0123456", 0, 0, 0, 0, 1, 0, 0},
+        // no digit after dot
+        {"1.", 0, 0, 0, 0, 0, 1, 0},
+        {"1.abc", 0, 0, 0, 0, 0, 1, 0},
+        {"1.-5", 0, 0, 0, 0, 0, 1, 0},
+        {"1..5", 0, 0, 0, 0, 0, 1, 0},
+        {".", 0, 0, 0, 0, 0, 0, 0},
+        {"-.", 0, 0, 0, 0, 0, 0, 0},
+        // leading dot, whitespace, plus, non-numeric
+        {".5", 0, 0, 0, 0, 0, 0, 500000},
+        {" .5", 0, 0, 0, 0, 0, 0, 500000},
+        {"+1.1234567", 0, 0, 0, 0, 0, 1, 123456},
+        {"abc.5", 0, 0, 0, 0, 0, 0, 0},
+        {"", 0, 0, 0, 0, 0, 0, 0},
+        // negative values
+        {"-1.5", 0, 0, 0, 0, 0, -1, -500000},
+        {"-1.123456", 0, 0, 0, 0, 0, -1, -123456},
+        {"-1.1234567", 0, 0, 0, 0, 0, -1, -123456},
+        {"-1.123456789012", 0, 0, 0, 0, 0, -1, -123456},
+        {"-1.123456789012345678901234567890", 0, 0, 0, 0, 0, -1, -123456},
+        {"-1.0000001", 0, 0, 0, 0, 0, -1, 0},
+        {"-0.5", 0, 0, 0, 0, 0, 0, -500000},
+        {"-0.1234567", 0, 0, 0, 0, 0, 0, -123456},
+        {"-0.0000001", 0, 0, 0, 0, 0, 0, 0},
+        {"-100.5", 0, 0, 0, 0, -1, 0, -500000},
+        {"-100.5,102.0", 0, 0, 0, 0, -1, 0, -500000},
+        {"-1.", 0, 0, 0, 0, 0, -1, 0},
+        {"-1.abc", 0, 0, 0, 0, 0, -1, 0},
+        {"-.5", 0, 0, 0, 0, 0, 0, -500000},
+        {" -1.1234567", 0, 0, 0, 0, 0, -1, -123456},
+        // 8-digit date-only and 14-digit YYYYMMDDHHmmSS strings
+        {"00010203", 1, 2, 3, 0, 0, 0, 0},
+        {"00010203.1234567", 1, 2, 3, 0, 0, 0, 123456},
+        {"00010203,foo", 1, 2, 3, 0, 0, 0, 0},
+        {"-00010203", -1, -2, -3, 0, 0, 0, 0},
+        {"-00010203.1234567", -1, -2, -3, 0, 0, 0, -123456},
+        {"+00010203", 1, 2, 3, 0, 0, 0, 0},
+        {" 00010203", 1, 2, 3, 0, 0, 0, 0},
+        {"00010203040506.1234567", 1, 2, 3, 4, 5, 6, 123456},
+        {"-00010203040506.1234567", -1, -2, -3, -4, -5, -6, -123456},
+        {"-1234567", 0, 0, -1, -23, -46, -7, 0},
+    };
+    for (const StrCase& tc : str_cases) {
+        // 1. DateTime::setRelativeDate(const char*)
+        DateTime dt;
+        dt.setRelativeDate(tc.input);
+        checkComponents(dt, tc.y, tc.mo, tc.d, tc.h, tc.mi, tc.s, tc.us, tc.input);
+
+        // 2. DateTime(const QoreValue) with QoreStringNode
+        SimpleRefHolder<QoreStringNode> str(new QoreStringNode(tc.input));
+        QoreValue val(*str);
+        DateTime dt_val(val);
+        checkComponents(dt_val, tc.y, tc.mo, tc.d, tc.h, tc.mi, tc.s, tc.us, tc.input);
+
+        // 3. DateTimeNode(const QoreValue) with QoreStringNode
+        SimpleRefHolder<DateTimeNode> dtn(new DateTimeNode(val));
+        checkComponents(**dtn, tc.y, tc.mo, tc.d, tc.h, tc.mi, tc.s, tc.us, tc.input);
+    }
+}
+
 int main() {
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     int status = 0;
     try {
         secondsCases();
+        relativeStringCases();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL after %u cases: %s\n", cases, error.what());
         status = 1;

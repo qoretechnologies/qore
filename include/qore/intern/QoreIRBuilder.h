@@ -487,8 +487,11 @@ public:
         depth \a from_depth - 1
         @param to_depth the number of open scopes that stay open on the jump's path
         @param loc optional source location for diagnostics
+        @param exception_target the handler of an exception that a destructor of a temp raises, or nullptr if it leaves
+        the function
      */
-    void createUnwindTemps(size_t from_depth, size_t to_depth, const QoreProgramLocation* loc = nullptr);
+    void createUnwindTemps(size_t from_depth, size_t to_depth, const QoreProgramLocation* loc = nullptr,
+            QoreIRBasicBlock* exception_target = nullptr);
     //! Return the number of temp scopes open at the current lowering position.
     size_t getTempScopeDepth() const;
     //! Set the statement temp scope that caught invoke exceptions must unwind.

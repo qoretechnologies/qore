@@ -1949,6 +1949,16 @@ static const LocalVar* qore_ir_get_returned_local(const QoreValue& expr) {
     return var->ref.id;
 }
 
+// documented in StatementBlock.h
+bool LVList::mayHoldObject() const {
+    for (const LocalVar* var : lv) {
+        if (qore_ir_type_may_hold_object(var->getTypeInfo())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // documented in QoreIRAnalysis.h
 bool qore_ir_type_may_hold_object(const QoreTypeInfo* ti, int depth) {
     if (!QoreTypeInfo::needsScan(ti)) {
@@ -2645,6 +2655,10 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
         for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
         }
+        // as for a for statement (qore#9860)
+        if (loop_lvars->mayHoldObject()) {
+            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
+        }
     }
 
     return true;
@@ -2759,6 +2773,10 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
         for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
         }
+        // as for a for statement (qore#9860)
+        if (loop_lvars->mayHoldObject()) {
+            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
+        }
     }
     pop_invariant_hoists();
 
@@ -2789,12 +2807,7 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     const LVList* for_lvars = for_stmt->getLVList();
     bool for_lvars_cleanup = false;
     if (for_lvars) {
-        for (unsigned i = 0; i < for_lvars->size(); ++i) {
-            if (qore_ir_type_may_hold_object(for_lvars->lv[i]->getTypeInfo())) {
-                for_lvars_cleanup = true;
-                break;
-            }
-        }
+        for_lvars_cleanup = for_lvars->mayHoldObject();
     }
     QoreIRBasicBlock* for_lvar_exception_cleanup_block = nullptr;
     QoreIRBasicBlock* for_saved_exception_target = nullptr;
@@ -2982,10 +2995,9 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
         }
     }
     if (for_lvars_cleanup) {
-        // a destructor's exception goes to the enclosing target (qore#6084)
-        if (QoreIRBasicBlock* target = getCurrentExceptionTarget()) {
-            builder.createCheckException(stmt->loc)->exception_target = target;
-        }
+        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler registered
+        // after the statement was reached (qore#9860)
+        builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
         if (for_lvar_exception_cleanup_block) {
             // an exception out of the loop releases the locals before it reaches the enclosing target
             QoreIRBasicBlock* after_block = builder.getBlock();
@@ -4837,8 +4849,10 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
         auto* cleanup = builder.createCatchCleanup(stmt->loc);
         if (try_outer_target) {
             builder.getFunction()->catch_cleanup_results[cleanup] = catch_inst->result.id;
-            builder.createCheckException(stmt->loc)->exception_target = try_outer_target;
         }
+        // without an enclosing try, an exception of a destructor leaves the function here: no handler registered after
+        // the statement was reached (qore#9860)
+        builder.createCheckException(stmt->loc)->exception_target = try_outer_target;
         builder.createBranch(merge_block);
     }
     if (catch_exit_block) {
@@ -5459,6 +5473,11 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
         // where an exception raised by a handler of this block lowered inline goes; see
         // BlockCleanupEntry::handler_exception_target
         cleanup_stack[scope_entry_index].handler_exception_target = getCurrentExceptionTarget();
+        // where an exception raised by a handler of this block goes that a ScopeExit runs: the scope is closed already;
+        // see BlockCleanupEntry::after_scope_exit_target
+        if (lvars || !saved_exception_target) {
+            cleanup_stack[scope_entry_index].after_scope_exit_target = lvar_exception_cleanup_continue_block;
+        }
     }
 
     // the lowering state that this block pushed, which a failure drops
@@ -5748,6 +5767,11 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
                             se_inst->exception_target = lvar_exception_cleanup_continue_block;
                         }
                     }
+                } else if (lvar_exception_cleanup_continue_block) {
+                    // no exception region encloses the block, but it has an exception path of its own, as the body of a
+                    // handler lowered inline: the path releases the locals of the block and leaves the function, which
+                    // runs the handlers of the blocks around it (qore#9860)
+                    se_inst->exception_target = lvar_exception_cleanup_continue_block;
                 }
             }
         }
@@ -6768,7 +6792,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
         if (unwind_temp_depth != SIZE_MAX) {
             size_t entry_temp_depth = std::max(entry.temp_scope_depth, unwind_temp_depth);
             if (entry_temp_depth < unwound_temp_depth) {
-                builder.createUnwindTemps(unwound_temp_depth, entry_temp_depth, unwind_loc);
+                builder.createUnwindTemps(unwound_temp_depth, entry_temp_depth, unwind_loc,
+                    getCurrentExceptionTarget());
                 unwound_temp_depth = entry_temp_depth;
             }
         }
@@ -6800,8 +6825,10 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                             /*inline_lowered=*/false);
                         // the ScopeExit closes the scope before it runs the handlers: an exception that one of them
                         // raises goes to the handler outside the scope, as at the end of the block (qore#6658), not
-                        // to the scope's own cleanup, which would close it again
-                        se_inst->exception_target = entry.outer_exception_target;
+                        // to the scope's own cleanup, which would close it again; the locals of the block are
+                        // released on the way (qore#9860)
+                        se_inst->exception_target = entry.after_scope_exit_target ? entry.after_scope_exit_target
+                            : entry.outer_exception_target;
                         // in the code of a debugger's request (a return request in a handler that is not the last of
                         // its exit), a request in the handlers that have not run is that of the block (qore#7008)
                         if (flags & CF_HANDLERS_OUT_OF_LINE) {
@@ -6852,7 +6879,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                         auto* se_inst = builder.createScopeExit(entry.scope_id, is_error, entry.loc,
                             /*inline_lowered=*/false);
                         // the handlers run after the scope is closed (see above, qore#6658)
-                        se_inst->exception_target = entry.outer_exception_target;
+                        se_inst->exception_target = entry.after_scope_exit_target ? entry.after_scope_exit_target
+                            : entry.outer_exception_target;
                         if (!setScopeExitFlowTargets(se_inst, i - 1, error)) {
                             return false;
                         }
@@ -7035,7 +7063,9 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                     if (entry.catch_result_id) {
                         builder.getFunction()->catch_cleanup_results[cleanup] = entry.catch_result_id;
                     }
-                    if (!is_error && entry.try_outer_target) {
+                    // without an enclosing try, an exception of a destructor leaves the function here, as at the end of
+                    // the catch block (qore#9860)
+                    if (!is_error) {
                         builder.createCheckException(entry.loc)->exception_target = entry.try_outer_target;
                     }
                 }
@@ -7089,7 +7119,7 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
         exception_stack_restore.cutTo(entry);
     }
     if (unwind_temp_depth != SIZE_MAX && unwind_temp_depth < unwound_temp_depth) {
-        builder.createUnwindTemps(unwound_temp_depth, unwind_temp_depth, unwind_loc);
+        builder.createUnwindTemps(unwound_temp_depth, unwind_temp_depth, unwind_loc, getCurrentExceptionTarget());
     }
     return true;
 }
@@ -7627,8 +7657,10 @@ bool QoreIRLowering::lowerHandlersAtExit(bool is_error, std::string& error, size
     // BlockCleanupEntry::handler_exception_target
     const bool set_exception_target = have_scope && scope->block_scope;
     QoreIRBasicBlock* handler_exception_target = set_exception_target ? scope->handler_exception_target : nullptr;
-    // the handler outside the scope, for the handlers that a ScopeExit runs after it has closed the scope (qore#6658)
-    QoreIRBasicBlock* scope_outer_target = have_scope ? scope->outer_exception_target : nullptr;
+    // the handler outside the scope, for the handlers that a ScopeExit runs after it has closed the scope (qore#6658);
+    // the locals of the block are released on the way (qore#9860)
+    QoreIRBasicBlock* scope_outer_target = !have_scope ? nullptr
+        : scope->after_scope_exit_target ? scope->after_scope_exit_target : scope->outer_exception_target;
 
     // the handler bodies lowered inline for an exit, counted from the outermost exit; see
     // QORE_IR_INLINE_HANDLER_BUDGET
@@ -22055,7 +22087,12 @@ static QoreIRValue qore_ir_borrow_path_flag(QoreIRBuilder& builder, const QoreIR
 */
 static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const QoreIRBasicBlock* body_block,
         size_t body_block_count, QoreIRValue predicate_result, const QoreValue& expr, QoreIRValue element,
-        bool may_hold_object, bool immediate, QoreIRValue& predicate_value, const QoreProgramLocation* loc) {
+        bool may_hold_object, bool immediate, QoreIRValue& predicate_value, const QoreProgramLocation* loc,
+        QoreIRBasicBlock* handler) {
+    // a destructor that a release runs can raise an exception, which goes to the handler of the loop (qore#9915)
+    auto release = [&builder, loc, handler](QoreIRValue v) {
+        builder.createReleaseOwnedTemp(v, loc)->exception_target = handler;
+    };
     std::vector<QoreIRValue> derived;
     std::vector<QoreIRValue> reads;
     QoreIRPredicateBorrow kind = qore_ir_expr_borrow_kind(expr);
@@ -22071,7 +22108,7 @@ static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const Qo
         if (!immediate) {
             predicate_value = predicate_result;
         } else if (may_hold_object && predicate_result.id != element.id) {
-            builder.createReleaseOwnedTemp(predicate_result, loc);
+            release(predicate_result);
         }
         return rv;
     }
@@ -22084,13 +22121,13 @@ static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const Qo
     assert(!mixed || std::none_of(derived.begin(), derived.end(),
         [&predicate_result](const QoreIRValue& v) { return v.id == predicate_result.id; }));
     if (mixed && immediate) {
-        builder.createReleaseOwnedTemp(predicate_result, loc);
+        release(predicate_result);
     }
     for (const QoreIRValue& v : derived) {
-        builder.createReleaseOwnedTemp(v, loc);
+        release(v);
     }
     for (const QoreIRValue& read : reads) {
-        builder.createReleaseOwnedTemp(read, loc);
+        release(read);
         func->elidable_predicate_reads.insert(read.id);
     }
     if (mixed && !immediate) {
@@ -22105,7 +22142,7 @@ static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const Qo
             QoreIRBasicBlock* next_block = builder.createBlock("predicate.borrowed.next." + suffix);
             builder.createBranchIf(flag, release_block, next_block, loc);
             builder.setBlock(release_block);
-            builder.createReleaseOwnedTemp(predicate_result, loc);
+            release(predicate_result);
             builder.createBranch(next_block, loc);
             builder.setBlock(next_block);
         }
@@ -25179,7 +25216,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
                 QoreIRValue unused;
                 return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
                     select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())),
-                    true, unused, select->loc);
+                    true, unused, select->loc, getCurrentExceptionTarget());
             };
             predicate_bool = loop_ctx.isValid()
                 ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, select->loc, nullptr, error,
@@ -25215,7 +25252,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             QoreIRValue unused;
             predicate_bool = qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
                 select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())),
-                true, unused, select->loc);
+                true, unused, select->loc, getCurrentExceptionTarget());
         }
 
         // the blocks that the predicate created (a ternary, a short-circuit operator) come before the blocks after
@@ -25438,7 +25475,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         QoreIRValue unused;
         return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
             select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())), true,
-            unused, select->loc);
+            unused, select->loc, getCurrentExceptionTarget());
     };
     QoreIRValue predicate_bool;
     if (predicate_needs_context) {
@@ -25657,8 +25694,13 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         QoreIRValue accum_val = accum_phi->result;
 
         // Check: index < size
-        QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
-            foldl->loc)->result;
+        auto* at_end_inst = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size, foldl->loc);
+        // the accumulator's Phi releases the value of the element before, whose destructor can raise an exception: it
+        // goes to the handler of the fold from here, the first instruction that checks for it (qore#9915)
+        if (qore_ir_type_may_hold_object(getExprTypeInfo(foldl->getLeft()))) {
+            withExceptionTarget(at_end_inst);
+        }
+        QoreIRValue at_end = at_end_inst->result;
         builder.createBranchIf(at_end, exit_block, body_block, foldl->loc);
 
         // Body block: load element, evaluate fold expression
@@ -25984,8 +26026,12 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         auto* accum_phi = builder.createPhi({}, foldr->loc);
         QoreIRValue accum_val = accum_phi->result;
 
-        QoreIRValue at_end = builder.createBinaryOp(
-            QoreIROpcode::LtInt, index_val, zero, foldr->loc)->result;
+        auto* at_end_inst = builder.createBinaryOp(QoreIROpcode::LtInt, index_val, zero, foldr->loc);
+        // see the header of a foldl over a list (qore#9915)
+        if (qore_ir_type_may_hold_object(getExprTypeInfo(foldr->getLeft()))) {
+            withExceptionTarget(at_end_inst);
+        }
+        QoreIRValue at_end = at_end_inst->result;
         builder.createBranchIf(at_end, exit_block, body_block, foldr->loc);
 
         builder.setBlock(body_block);
@@ -26401,7 +26447,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
                 ms->get(2), element_val,
                 qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), false, predicate_value,
-                ms->loc);
+                ms->loc, getCurrentExceptionTarget());
         };
         auto lower_map = [&]() -> QoreIRValue {
             // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
@@ -26738,7 +26784,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
             ms->get(2), element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), false, predicate_value,
-            ms->loc);
+            ms->loc, getCurrentExceptionTarget());
     };
     QoreIRValue appended_type_state;
     auto lower_map = [&]() -> QoreIRValue {
@@ -27450,7 +27496,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
                 hms->get(3), element_val,
                 qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), false, predicate_value,
-                hms->loc);
+                hms->loc, getCurrentExceptionTarget());
         };
         QoreIRValue inserted_type_state;
         // the key and the value of the last selected element, which an exception that leaves the loop releases (see
@@ -27713,7 +27759,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
             hms->get(3), element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), false, predicate_value,
-            hms->loc);
+            hms->loc, getCurrentExceptionTarget());
     };
     QoreIRValue inserted_type_state;
     // the key and the value of the last selected element, which an exception that leaves the loop releases (see
@@ -28207,7 +28253,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         QoreIRValue unused;
         return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred, element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), !kept_value, kept_value ? *kept_value : unused,
-            pred_loc);
+            pred_loc, getCurrentExceptionTarget());
     };
 
     // the fold expression runs with (accumulator, element) as the implicit argument list also at run time only when
@@ -29875,7 +29921,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         QoreIRValue unused;
         return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred, element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), !kept_value, kept_value ? *kept_value : unused,
-            pred_loc);
+            pred_loc, getCurrentExceptionTarget());
     };
 
     // the message is the AST interpreter's (QoreStreamingOperatorNode::getFunctionalIteratorImpl())
@@ -30557,7 +30603,8 @@ void QoreIRLowering::releasePredicateValue(QoreIRValue value, const QoreValue& e
     if (!value.isValid() || value.id == element.id || !qore_ir_type_may_hold_object(getExprTypeInfo(expr))) {
         return;
     }
-    builder.createReleaseOwnedTemp(value, loc);
+    // a destructor can raise an exception, which goes to the handler of the loop (qore#9915)
+    withExceptionTarget(builder.createReleaseOwnedTemp(value, loc));
 }
 
 // documented in QoreIRLowering.h

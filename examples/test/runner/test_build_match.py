@@ -1226,6 +1226,17 @@ class BuildMatchTest(BuildMatchFixture):
             exec %s "$@"
             """ % shutil.which("git"))
 
+    def test_empty_selection_prints_settings_without_comparing_the_build(self):
+        # The nested run of run-tests-credentials.qtest needs only the settings. A slow git diff
+        # must not turn its no-tests result into a build check timeout (qore#7255).
+        (self.tree / "examples/test/empty").mkdir()
+        self.fake_git_that_hangs_at_diff()
+        result = self.run_runner(QORE_TEST_DIRS="empty", QORE_TEST_BUILD_CHECK_WAIT="1")
+        self.assertEqual(1, result.returncode, result.output)
+        self.assertIn("QORE_DB_CONNSTR:", result.stdout)
+        self.assertIn("ERROR: no tests found to run", result.stderr)
+        self.assertNotIn("BUILD CHECK FAILED", result.output)
+
     def test_a_comparison_that_is_killed_is_an_infrastructure_error_not_a_mismatch(self):
         # qore#7615: the comparison that the time limit killed was reported as a mismatch of the build with the tree
         # (the same commit), with "Killed" as the reason

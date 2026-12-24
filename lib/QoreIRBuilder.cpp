@@ -1801,7 +1801,8 @@ QoreIRInstruction* QoreIRBuilder::createNestedPushTempMark(const QoreProgramLoca
     return mark;
 }
 
-void QoreIRBuilder::createUnwindTemps(size_t from_depth, size_t to_depth, const QoreProgramLocation* loc) {
+void QoreIRBuilder::createUnwindTemps(size_t from_depth, size_t to_depth, const QoreProgramLocation* loc,
+        QoreIRBasicBlock* exception_target) {
     assert(from_depth <= temp_scope_id_stack.size());
     assert(to_depth <= from_depth);
     if (from_depth > temp_scope_id_stack.size()) {
@@ -1810,6 +1811,7 @@ void QoreIRBuilder::createUnwindTemps(size_t from_depth, size_t to_depth, const 
     for (size_t depth = from_depth; depth > to_depth; --depth) {
         auto inst = append<QoreIRInstruction>(QoreIROpcode::UnwindTemps);
         inst->loc = loc;
+        inst->exception_target = exception_target;
         inst->temp_scope_id = temp_scope_id_stack[depth - 1];
         // the scope released just before this one on the same jump: every scope above from_depth was
         inst->unwind_inner_temp_scope_id = depth < temp_scope_id_stack.size() ? temp_scope_id_stack[depth] : 0;

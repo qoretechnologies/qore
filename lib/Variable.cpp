@@ -5073,6 +5073,10 @@ void LValueHelper::finishRegisteredWrite() {
         dropRegisteredWriteIntern();
         return;
     }
+#ifdef DEBUG
+    // a write whose element was removed was dropped above
+    assert(!rw.entries_removed);
+#endif
     // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops
     // no object or code that the member held; a change that the operation itself refused (an exception) keeps what it
     // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the whole graph of
@@ -6780,11 +6784,20 @@ void LValueHelper::rollbackVivification() {
         return;
     }
     rollbackVivificationTo(0);
+    // a write of a member of a registered object that was moved down its path is bound to an element that may have
+    // been removed with them, or released with a container that was: nothing is written to it (see
+    // finishRegisteredWrite())
+    if ((cold_flags & ColdRegisteredWrite) && registered_write->descended) [[unlikely]] {
+        registered_write->descend_pending = true;
+    }
     // the lvalue target was removed with the entries that led to it
     clearPtr();
 }
 
 void LValueHelper::rollbackVivificationTo(size_t mark) {
+#ifdef DEBUG
+    const bool removes = vivified.size() > mark;
+#endif
     while (vivified.size() > mark) {
         VivifiedEntry& entry = vivified.back();
         if (entry.hash) {
@@ -6812,6 +6825,11 @@ void LValueHelper::rollbackVivificationTo(size_t mark) {
         }
         vivified.pop_back();
     }
+#ifdef DEBUG
+    if (removes && (cold_flags & ColdRegisteredWrite) && registered_write->descended) {
+        registered_write->entries_removed = true;
+    }
+#endif
 }
 
 bool qore_apply_assignment_mode(QoreValue& val, AssignmentMode mode) {

@@ -60,6 +60,18 @@ public class AwsRestClientDataProviderBase inherits DataProvider::AbstractDataPr
     private bool hasGenericApiCallChildImpl() {
         return False;
     }
+
+    #! Makes an AWS REST request, forwarding query_args and per-call options and warning on deprecated options
+    private hash<auto> makeAwsRequest(string meth, auto body, hash<auto> req) {
+        string path = RestClientDataProviderBase::getRequestPath(req);
+        *list<string> deprecated_options;
+        *hash<auto> call_options = RestClientDataProviderBase::extractCallOptions(req, \deprecated_options);
+        if (deprecated_options) {
+            warn("AWS REST %s %s: ignoring deprecated connection-level call option(s) that have no effect on "
+                "individual requests: %y", meth, rest.maskDiagnosticPath(path), deprecated_options);
+        }
+        return RestClientDataProvider::makeRequest(rest, meth, body, path, req.hdr, call_options);
+    }
 }
 }
 

@@ -6073,7 +6073,7 @@ public:
     // aggregate paths after proving that every path operation is local.
     std::unordered_set<const void*> lvalue_path_locals;
 
-    // Locals kept AST-visible because a weak (":=") store assigns them through
+    // Locals kept AST-visible because a weak (":=") or an opaque ("@=") store assigns them through
     // LValueHelper, which resolves the variable on the runtime local stack.
     // LocalVar::getLValue() fails for a local that was never instantiated
     // there, so an IR-only weak store target would abort execution.
@@ -6096,7 +6096,8 @@ public:
     /** A reference reaches a local of no reference type not only from <tt>\var</tt> in the same function: it can
         be the element of a container (<tt>auto r = h.r</tt> where \c h.r holds a reference), the value a call
         returns, or the operand of a phi of such values; such a local then reads and writes the referenced lvalue,
-        and localMayHoldReference() is true for it.
+        and localMayHoldReference() is true for it.  The assignments in the on_block_exit handlers of the function
+        count as those of the function (qore#9848).
     */
     std::unordered_set<const void*> reference_store_locals;
 
@@ -6183,7 +6184,8 @@ public:
         IR interpreter's handler frame inherits the slots of the function and writes back those that it changes, and the
         native code publishes the local on the runtime stack only while handlers run out of line (on an exception, a
         thread_exit or a return from a handler) (#5951).  A local that a handler reaches through an AST expression, or
-        that a handler delegating a statement to the AST or without IR references, is in ast_referenced_locals instead.
+        that a handler delegating a statement to the AST or without IR references, is in ast_referenced_locals instead,
+        and so is one that a handler assigns on the runtime stack, such as the container of an element store (qore#9848).
         Computed by computeIROnlyLocals().
     */
     std::unordered_set<const void*> handler_ir_locals;

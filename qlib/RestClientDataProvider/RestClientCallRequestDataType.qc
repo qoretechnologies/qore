@@ -1,6 +1,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-/** RestCallRequestDataType.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** RestCallRequestDataType.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -28,6 +28,34 @@ public const RestClientCallRequestDataType = new RestClientCallRequestDataType()
 
 #! Data type for REST call requests
 public class RestClientCallRequestDataType inherits HashDataType {
+    public {
+        #! Per-call options accepted and applied to individual REST requests without mutating shared client state
+        const PerCallOptions = {
+            "allow_any_response": True,
+            "assume_encoding": True,
+            "content_encoding": True,
+            "data": True,
+            "encode_chars": True,
+            "error_passthru": True,
+            "max_redirects": True,
+            "max_response_body_size": True,
+            "pre_encoded_urls": True,
+            "redirect_passthru": True,
+            "send_encoding": True,
+            "sensitive_headers": True,
+            "timeout": True,
+        };
+
+        #! Previously-offered connection-level options that are no longer advertised in the schema but remain
+        #! accepted for backward compatibility with saved requests (ignored with a warning at call time)
+        const DeprecatedCallOptions = (
+            map {$1.key: True},
+                (RestConnection::ConnectionScheme.options - ("headers", "validator")).pairIterator(),
+                $1.key !~ /swagger/ && $1.key !~ /ssl/ && $1.key !~ /openapi3/
+                    && !PerCallOptions{$1.key}
+        );
+    }
+
     private {
         #! Field descriptions
         const Fields = {
@@ -55,17 +83,46 @@ public class RestClientCallRequestDataType inherits HashDataType {
             },
         } + (
             map {
-                $1.key: ($1.value{"display_name", "short_desc", "desc", "allowed_values", "default_value"} + {
+                $1.key: ($1.value{"display_name", "short_desc", "desc", "allowed_values"} + {
                     "type": AbstractDataProviderTypeMap{$1.value.type == "auto" ? $1.value.type : "*" + $1.value.type},
-                }),
+                } + ($1.key == "max_response_body_size" ? {
+                    "desc": $1.value.desc + "\n\nA value that is set for a call replaces the limit of the connection for "
+                        "this call, also if it is larger or `0` (no limit).",
+                } : NOTHING)),
             }, (RestConnection::ConnectionScheme.options - ("headers", "validator")).pairIterator(),
-                $1.key !~ /swagger/ && $1.key !~ /ssl/ && $1.key !~ /openapi3/
+                PerCallOptions{$1.key}
         );
     }
 
     #! Creates the object
     constructor() {
         addQoreFields(getConstructorFields());
+    }
+
+    #! Validates the input value, also accepting previously-offered connection-level options for compatibility
+    /** Deprecated connection-level options are no longer advertised in the schema; when present in a saved
+        request, their values are scrubbed to @ref nothing while preserving the option names so the provider can
+        log a single warning naming the ignored option(s) without ever exposing their values.
+    */
+    auto acceptsValue(auto input_value) {
+        if (input_value.typeCode() != NT_HASH) {
+            return HashDataType::acceptsValue(input_value);
+        }
+        *list<string> deprecated_keys;
+        hash<auto> cleaned = input_value;
+        foreach string key in (keys input_value) {
+            if (DeprecatedCallOptions{key}) {
+                push deprecated_keys, key;
+                remove cleaned{key};
+            }
+        }
+        auto rv = HashDataType::acceptsValue(cleaned);
+        if (deprecated_keys && rv.typeCode() == NT_HASH) {
+            foreach string key in (deprecated_keys) {
+                rv{key} = NOTHING;
+            }
+        }
+        return rv;
     }
 
     #! Returns fields to add

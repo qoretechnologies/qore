@@ -165,6 +165,14 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
             one((ints(()), strs(()), ints(()), ints(()))), "empty lists");
         check("pgsql", c, ExampleSet, ExampleCond, 1,
             one((ints((1,)), strs(("x",)), ints((1,)), ints((3,)))), "single values");
+        check("pgsql", c, {"a": (1, 2), "s": "x"}, {"id": (3, 4), "b": 5}, 2,
+            one((ints((1, 2)), strs(("x", "x")), ints((3, 4)), ints((5, 5)))), "shared set and condition");
+        check("pgsql", c, {"a": (), "s": "x"}, {"id": (), "b": 5}, 0,
+            one((ints(()), strs(()), ints(()), ints(()))), "shared values without rows");
+        assertThrows("UPDATE-ERROR", c, ({"a": (1, 2), "s": "x"}, {"id": (3,), "b": 5}));
+        assertEq((), tables.pgsql.ds.take(), "no update with unequal lengths");
+        assertThrows("UPDATE-ERROR", c, ({"a": (1, 2)}, {"id": (3, 4), "b": 5}));
+        assertEq((), tables.pgsql.ds.take(), "no update with a missing set key");
     }
 
     listForOneRow() {
@@ -276,6 +284,8 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
                     assertEq(((5, arrays((1, 2))), (6, arrays((3,)))), args(), label + ": condition");
                     assertEq(1, both({"a": 5, "tags": (1, 2)}, {"id": 1}), label + ": a single row");
                     assertEq(((5, arrays((1, 2)), 1),), args(), label + ": a single row");
+                    assertEq(2, both({"a": 5, "tags": ((1, 2), (3,))}, {"id": (1, 2)}), label + ": shared value");
+                    assertEq(((5, arrays((1, 2)), 1), (5, arrays((3,)), 2)), args(), label + ": shared value");
                     # the other columns take no list beside an array column; the first row is not updated either
                     assertThrows("UPDATE-ERROR", "column \"a\"", both, ({"a": (5, (1, 2)), "tags": ((1, 2), (3,))},
                         {"id": (1, 2)}));
@@ -322,6 +332,12 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         code rows = list<auto> sub () {
             return map ($1.id, $1.a, $1.s, $1.b), t.selectRows({"orderby": "id"});
         };
+        assertEq(2, c({"a": (4, 5), "s": "shared"}, {"id": (1, 2), "b": (3, 4)}), "shared set value");
+        assertEq(((1, 4, "shared", 3), (2, 5, "shared", 4), (3, 0, "-", 5)), rows(), "shared set value: rows");
+        # Updating the column used in the condition needs two separate binds for that name.
+        code change = t.getBulkUpdateClosure({"a": 0}, {"id": 0, "a": 0});
+        assertEq(2, change({"a": (6, 7)}, {"a": (4, 5), "id": (1, 2)}), "same column in set and condition");
+        assertEq(((1, 6, "shared", 3), (2, 7, "shared", 4), (3, 0, "-", 5)), rows(), "separate binds");
         assertEq(2, c({"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)}), "lists");
         assertEq(((1, 1, "x", 3), (2, 2, "y", 4), (3, 0, "-", 5)), rows(), "lists: rows");
         assertEq(1, c({"a": (7,), "s": ("z",)}, {"id": (3,), "b": (5,)}), "lists with one row");
@@ -365,6 +381,10 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         assertThrows("WHERE-ERROR", "column \"id\"", arrays, ({"a": (5, 6), "tags": ((7, 8), (9,))},
             {"id": (1, (2, 3))}));
         assertEq(((1, 0, (1,)), (2, 0, (2,))), array_rows(), "a list for a row of another column: rows");
+        assertEq(2, arrays({"a": 4, "tags": ((8, 9), (7,))}, {"id": (1, 2)}), "shared value with arrays");
+        assertEq(((1, 4, (8, 9)), (2, 4, (7,))), array_rows(), "shared value with arrays: rows");
+        assertThrows("UPDATE-ERROR", arrays, ({"a": 8, "tags": ((8,), (9,))}, {"id": (1,)}));
+        assertEq(((1, 4, (8, 9)), (2, 4, (7,))), array_rows(), "no partial update on unequal lengths");
         assertEq(2, arrays({"a": (5, 6), "tags": ((7, 8), (9,))}, {"id": (1, 2)}), "arrays");
         assertEq(((1, 5, (7, 8)), (2, 6, (9,))), array_rows(), "arrays: rows");
 %endif

@@ -2876,8 +2876,8 @@ unlink(testfile);
 
     If the host set a temporary directory for the %Program of the calling code with
     @ref Qore::Program::setTempDir() "Program::setTempDir()" (see @ref Qore::SandboxManager::callerTempDir()
-    "SandboxManager::callerTempDir()"), it is returned as it was set, for every caller in that %Program; if the
-    calling code cannot write to it, an exception is raised: no other directory is used then (see
+    "SandboxManager::callerTempDir()"), it is returned as it was set, in the default encoding, for every caller
+    in that %Program; if the calling code cannot write to it, an exception is raised: no other directory is used then (see
     @ref sandbox_temp_dir).
 
     Otherwise, environment variables are searched in the following order (the first with a value is used):

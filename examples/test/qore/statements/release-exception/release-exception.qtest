@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%include ReleaseExceptionTest.qc
+
+%exec-class ReleaseExceptionStatementsTest
+
+#! statements that release a value, in each kind of block (qore#9915)
+class ReleaseExceptionStatementsTest inherits ReleaseExceptionTest {
+    constructor() : ReleaseExceptionTest("release-exception.q", (
+            "assign_late: ~v !Dv, free",
+            "assign_all: ~v error exit !Dv, free",
+            "call_closure_block: ~v inner !Dv, free",
+            "call_ref_try: ~v error caught Dv end , free",
+    )) {
+    }
+}

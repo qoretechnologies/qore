@@ -58,6 +58,77 @@ If a handler cannot be lowered, the function cannot be compiled: there is no oth
 interpreter runs handlers only as part of IR it executes itself (the IR tier, and the debug IR of a compiled module
 under a debugger).
 
+## The locals that a handler uses
+
+A local of a function is in one of two places:
+
+- **on the runtime stack**, as a variable that every piece of code finds by its `LocalVar`; or
+- **in IR storage** ("IR-only", `QoreIRFunction::ir_only_locals` and the related sets of `hasIRStorage()`): a slot of
+  the IR interpreter's frame or a native variable. The stores and loads then cost no call, and the optimizer can
+  remove them.
+
+A handler is a function of its own. Since #5951 a local that a handler uses can be IR-only too, if the handler reaches
+it only through the instructions that read and assign a local where it is stored. It is then in `handler_ir_locals`:
+
+- the IR interpreter's handler frame inherits the slots of the function and writes back those that it changed;
+- native code puts the local on the runtime stack while handlers run out of line (`materializeHandlerIRLocals()`) and
+  takes it back afterwards (`retireHandlerIRLocals()`). A handler's native function loads its locals before its first
+  statement: if the variable is not there, `LVALUE-ERROR` is raised and no statement of the handler runs. The
+  exception is chained to the one that left the block.
+
+### Which locals can be IR-only: one visitor for both scans
+
+`computeIROnlyLocals()` (`lib/QoreIRVerifier.cpp`) scans the instructions of the function, and
+`collectLocalsFromIRFunction()` those of its handlers and of the handlers in them. Both use
+`qore_ir_visit_instruction_locals()`, which names each local of an instruction and how the instruction reaches it
+(`QoreIRLocalAccess`). An access that assigns or resolves the variable on the runtime stack keeps the local there, such
+as the container of an element store (which can copy or create the container and then assigns it) and a step of an
+lvalue path. When the scans had a list each, that of the handlers did not know the element stores: the interpreter
+assigned the changed container on the runtime stack, and the handler read its slot (#9848).
+
+A new instruction class must be added to the switch of the visitor, which has no default, so that the compiler reports
+a class that is missing. The author decides for each local of the instruction:
+
+- is it read, updated or assigned where it is stored? Then it is `Slot`, `Store` or `ElementStore`;
+- does the instruction, or a runtime function that it calls, assign or resolve the variable on the runtime stack, also
+  only sometimes? Then it is `WeakStore`, `ContainerStore` or `Path`.
+
+A debug build checks the first answer where the IR interpreter assigns a local on the runtime stack
+(`qore_ir_check_on_runtime_stack()`).
+
+### What the optimizer can do with an IR-only local
+
+The instructions of a function do not show what its handlers do when they run out of line. "IR-only" says where a
+local is stored, not that only the function uses it. So a pass that **removes, moves or reuses** the stores and loads
+of a local asks `qore_ir_is_own_ir_only_local()` (`lib/QoreIRAnalysis.cpp`): IR-only, and used by no handler. A pass
+that only asks where a local is stored asks `ir_only_locals`. The places that ask the first question (#9875):
+
+|!place|!what it removes, moves or reuses|!shown by
+|`qore_ir_scalar_replace_fixed_aggregates()`, constant locals|the variable of an index|a test
+|`qore_ir_scalar_replace_fixed_aggregates()`, candidates|a hash or list made from a literal|a test
+|`qore_ir_is_forwardable_scalar_load()`|a load that repeats an earlier one|by the rule: the value facts are empty at the entry of a catch block, where the function goes on after a handler
+|`qore_ir_is_hoistable_load()`|a load in a loop|by the rule: as above
+|`qore_ir_mark_local_list_pushes()`|the copy of a list before a push|a test
+|`qore_ir_mark_in_place_string_appends()`|the copy of a string before an append|a test
+|`qore_ir_promote_native_local_loads()`|the stores and loads of an int, float or bool local|a test
+|`qore_ir_fuse_aggregate_return_projections()`, stored closures|a closure in a local whose result is projected|a test, together with the stored closures of the lowering
+|the same, results of method and closure calls|a hash or list in a local|a test
+|the same, results of function calls|a hash or list in a local|a test
+|the same, results of a conditional|a hash or list in a local|by the rule: no failing program is known
+|`qore_ir_fuse_string_producer_consumers()`|a string in a local|by the rule: no failing program is known
+
+The same question is asked where a lowering has searches of its own: closures and function call references that a
+local is assigned once and locals that are never assigned (`lib/QoreIRToLLVM.cpp`), and objects that do not escape
+(`lib/QoreAOT.cpp`). They ask `handler_ir_locals` beside the set that they use; `isAstVisibleLocal()` does not include
+it.
+
+A local that a handler uses and that is on the runtime stack is in `ast_referenced_locals`: it stays there when the
+optimizer has removed the function's own element stores and lvalue paths of it.
+
+A debug build checks at the end of the lowering of a function that every IR-only local that its handlers reference has
+native storage (`finalizeHandlerSites()`), which a pass that removed the local's stores and loads without the question
+would leave it without.
+
 ## History
 
 AOT-compiled code used to run these handlers with the IR interpreter: each function record carried a statement slot
@@ -74,4 +145,7 @@ with statement slots from an older version is refused.
   mode and from a source-stripped compiled module, whose image must contain the native handler functions.
   A deferred handler also reuses a completed loop's variable name and type; it must finish without a chained
   exception and use its own variable.
+- `examples/test/ir/handler-local-changes`: changes of a handler to locals of its function (#9848).
+- `examples/test/ir/handler-literal-containers`, `handler-scalar-locals` and `handler-local-rows`: locals that the
+  optimizer keeps out of their storage, and what handlers give back (a lock, a counter, a saved value) (#9875).
 - The many `examples/test/ir` tests with handlers in compiled code.

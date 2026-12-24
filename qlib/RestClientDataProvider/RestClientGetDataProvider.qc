@@ -70,7 +70,7 @@ public class RestClientGetDataProvider inherits RestClientDataProviderBase {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return makeRequestWithDebug("GET", NOTHING, getRequestPath(req), req.hdr);
+        return makeRequestWithDebugForReq("GET", NOTHING, req);
     }
 
     #! Makes a request and returnscallwithoutbody

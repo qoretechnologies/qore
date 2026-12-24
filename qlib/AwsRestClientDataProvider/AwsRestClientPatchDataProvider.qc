@@ -70,7 +70,7 @@ public class AwsRestClientPatchDataProvider inherits AwsRestClientDataProviderBa
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return RestClientDataProvider::makeRequest(rest, "PATCH", req.body, req.path, req.hdr);
+        return makeAwsRequest("PATCH", req.body, req);
     }
 
     #! Returns the description of a successful request message, if any

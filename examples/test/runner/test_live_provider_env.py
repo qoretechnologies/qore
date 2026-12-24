@@ -57,10 +57,12 @@ def load_ambient_spec():
 class LiveProviderEnvTest(unittest.TestCase):
     """run_tests.sh strips ambient provider credentials for all tests unless QORE_TEST_LIVE_PROVIDERS enables them."""
 
-    def _run_probe(self, optin, unset_map, set_map):
+    def _run_probe(self, optin, unset_map, set_map, extra_files=None):
         """Runs a stand-in test under run_tests.sh with fake ambient credentials and returns boolean match status."""
         with tempfile.TemporaryDirectory(prefix="qore-live-env-") as td:
             tree = RunnerTree(td)
+            for fname in (extra_files or ()):
+                (tree.root / fname).write_text("")
             report = Path(td) / "report.json"
             all_unset = {p: list(vs) for p, vs in unset_map.items()}
             all_set = {p: dict(vs) for p, vs in set_map.items()}
@@ -171,6 +173,15 @@ class LiveProviderEnvTest(unittest.TestCase):
             for prov, statuses in rep["unset"].items():
                 for var, st in statuses.items():
                     self.assertEqual("absent", st, f"{prov}:{var} should be unset for garbage {optin!r}")
+
+    def test_glob_char_does_not_expand_filenames(self):
+        self.assertTrue(AMBIENT_FILE.is_file(), f"shared list file missing: {AMBIENT_FILE}")
+        unset_map, set_map = load_ambient_spec()
+        # Create a file literally named "aws" in cwd; an unquoted `for _lp_id in $_lp_opt`
+        # would glob "*" to "aws" and mistakenly enable AWS live credentials.
+        rep = self._run_probe("*", unset_map, set_map, extra_files=("aws",))
+        for var, st in rep["unset"]["aws"].items():
+            self.assertEqual("absent", st, f"aws:{var} must stay unset when cwd has file 'aws' and optin='*'")
 
 
 if __name__ == "__main__":

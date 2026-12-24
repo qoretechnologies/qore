@@ -3041,6 +3041,11 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "sub call_release_h1() {\n"
             "    Counter c(1);\n"
             "    call_function(\"dbg_release_http1_connection_on_close\", \"127.0.0.1\", 9, c);\n"
+            "}\n"
+            "sub call_socket_destroy() {\n"
+            "    Counter c1(1);\n"
+            "    Counter c2(1);\n"
+            "    call_function(\"dbg_qoresocket_call_and_destroy\", \"connect\", 9, c1, c2);\n"
             "}\n", "no-network-debug-hooks");
         try {
             p.callFunction("call_send_to", p);
@@ -3053,6 +3058,12 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             assertTrue(False, "dbg_release_http1_connection_on_close must fail under PO_NO_NETWORK");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("INVALID-FUNCTION-ACCESS", ex.err, "dbg_release_http1_connection_on_close exact error code");
+        }
+        try {
+            p.callFunction("call_socket_destroy");
+            assertTrue(False, "dbg_qoresocket_call_and_destroy must fail under PO_NO_NETWORK");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-FUNCTION-ACCESS", ex.err, "dbg_qoresocket_call_and_destroy exact error code");
         }
         # Direct call must also be rejected at parse time under PO_NO_NETWORK
         {
@@ -3073,6 +3084,16 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
                 assertTrue(False, "direct dbg_release_http1_connection_on_close parse must fail under PO_NO_NETWORK");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("PARSE-EXCEPTION", ex.err, "direct dbg_release_http1_connection_on_close exact parse error code");
+            }
+        }
+        {
+            Program p4(PO_NO_NETWORK);
+            try {
+                p4.parse("%modern\nsub f() { Counter c1(1); Counter c2(1); dbg_qoresocket_call_and_destroy(\"connect\", 9, c1, c2); }\n",
+                    "direct-socket-destroy");
+                assertTrue(False, "direct dbg_qoresocket_call_and_destroy parse must fail under PO_NO_NETWORK");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, "direct dbg_qoresocket_call_and_destroy exact parse error code");
             }
         }
     }

@@ -18206,6 +18206,9 @@ static size_t projectAOTNonescapingObjectScalars(
                     || local->closureUse()
                     || func.isAstVisibleLocal(
                         reinterpret_cast<const void*>(local))
+                    // a block exit handler can use the local where it is stored, or assign it, out of line (qore#9875)
+                    || func.handler_ir_locals.count(
+                        reinterpret_cast<const void*>(local))
                     || store->operands.size() != 1
                     || store->operands.front().id != object->result.id
                     || store_position == positions.end()) {

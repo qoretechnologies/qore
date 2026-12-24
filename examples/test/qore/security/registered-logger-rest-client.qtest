@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  registered-logger-rest-client.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# a logger whose appender holds a REST client, and a file location handler that uses one, can be registered (qore#9857)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires HttpClientIo
+%requires DataProvider
+%requires FileLocationHandler
+
+%exec-class RegisteredLoggerRestClientTest
+
+#! An appender that holds a REST client
+class RestAppender inherits LoggerAppenderWithLayout {
+    public {
+        RestClient rest;
+        int events = 0;
+    }
+
+    constructor(RestClient rest) : LoggerAppenderWithLayout("rest", new LoggerLayoutPattern("%m")) {
+        self.rest = rest;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            ++events;
+        }
+    }
+}
+
+class RegisteredLoggerRestClientTest inherits QUnit::Test {
+    private {
+        # nothing listens there: no client connects
+        const Options = {"url": "http://127.0.0.1:1"};
+    }
+
+    constructor() : Test("RegisteredLoggerRestClientTest", "1.0") {
+        addTestCase("the check", \checkTest());
+        addTestCase("a logger is registered again after another one", \againTest());
+        addTestCase("file location handler", \handlerTest());
+        set_return_value(main());
+    }
+
+    private static RestClient getClient(bool used = False) {
+        RestClient rest(Options, True);
+        if (used) {
+            try {
+                rest.get("x");
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has its connection manager now
+            }
+        }
+        return rest;
+    }
+
+    private static Logger getLogger(RestAppender appender) {
+        Logger logger("registered", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        return logger;
+    }
+
+    #! returns the reason of a refusal, or nothing
+    private static *string getRefusal(auto value) {
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("test", value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    checkTest() {
+        assertEq(NOTHING, getRefusal(new HttpClientIo::HttpClientConnectionManager()), "connection manager");
+        foreach bool used in (False, True) {
+            string label = used ? "used client" : "unused client";
+            RestClient rest = getClient(used);
+            assertEq(NOTHING, getRefusal(rest), label);
+            assertEq(NOTHING, getRefusal(getLogger(new RestAppender(rest))), "logger with an " + label);
+        }
+    }
+
+    againTest() {
+        *LoggerInterface old = DataProvider::getGlobalLogger();
+        on_exit DataProvider::setGlobalLogger(old);
+        list<RestAppender> appenders = map new RestAppender(getClient($1)), (False, True);
+        list<Logger> loggers = map getLogger($1), appenders;
+        foreach int i in (0, 1, 0, 1, 1) {
+            DataProvider::setGlobalLogger(loggers[i]);
+            assertEq(loggers[i].uniqueHash(), DataProvider::getGlobalLogger().uniqueHash(), "logger " + i);
+            loggers[i].info("message");
+        }
+        assertEq((2, 3), (appenders[0].events, appenders[1].events), "events");
+    }
+
+    handlerTest() {
+        # the name is registered once in a process
+        string scheme = "rest-" + getpid();
+        FileLocationHandler::registerHandler(scheme, FileLocationHandler::getRestHandlerForClient(getClient()));
+        # the client of the handler is used: nothing listens at its address
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", sub () {
+            FileLocationHandler::getTextFileFromLocation(scheme + "://x");
+        });
+    }
+}

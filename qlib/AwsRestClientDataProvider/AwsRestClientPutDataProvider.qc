@@ -70,7 +70,7 @@ public class AwsRestClientPutDataProvider inherits AwsRestClientDataProviderBase
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return RestClientDataProvider::makeRequest(rest, "PUT", req.body, req.path, req.hdr);
+        return makeAwsRequest("PUT", req.body, req);
     }
 
     #! Returns the description of a successful request message, if any

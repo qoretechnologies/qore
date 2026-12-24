@@ -352,6 +352,15 @@ QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, ExceptionSin
     return rv;
 }
 
+// documented in QoreLibIntern.h
+QoreValue qore_eval_call_arg(QoreValue val, ExceptionSink* xsink) {
+    qore_type_t t = val.getType();
+    if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+        return eval_resolve_weakref(val.refSelf(), true, xsink);
+    }
+    return val.eval(xsink);
+}
+
 QoreValue AbstractQoreNode::eval(bool& needs_deref, ExceptionSink* xsink) const {
     if (!needs_eval_flag) {
         needs_deref = false;

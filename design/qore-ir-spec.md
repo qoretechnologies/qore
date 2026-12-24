@@ -105,7 +105,10 @@ Slot identity is significant:
 - Before each deferred IR handler, the parent releases its duplicate caches of
   runtime locals. A handler's assignment must release the value it replaces
   immediately, including when a preceding handler wrote that value back into the
-  parent cache. IR-only locals are unreachable by handlers and keep their owners.
+  parent cache. An IR-only local that a handler uses (`handler_ir_locals`) is reached
+  in the slots of the parent, or is put on the runtime stack for the run; see "The
+  locals that a handler uses" in `native-block-exit-handlers.md`. Other IR-only locals
+  keep their owners.
 - Dirty parent slots are written back after IR handler execution.
 - Native/JIT/AOT handlers access the runtime locals after the parent publishes
   them and releases its own cached references; the parent reloads them afterward.

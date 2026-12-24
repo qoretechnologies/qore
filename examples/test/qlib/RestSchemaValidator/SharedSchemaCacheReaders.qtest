@@ -1,0 +1,423 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires Mime
+
+%exec-class SharedSchemaCacheReadersTest
+
+#! gives the key of a use of a field in the caches
+class UseKey inherits Swagger::SchemaObject {
+    static string get(string name, string desc) {
+        return AbstractRestSchemaObject::getFieldUseKey(name, desc, NOTHING);
+    }
+}
+
+#! getBuiltDataType() and getBuiltField() run no code of the schema object's class with the type build lock held
+/** A schema object can be of a class that the caller declares.  The methods of such a class are called before the lock of
+    the schema is taken, so that a caller never makes the other users of a shared schema wait.
+*/
+class SharedSchemaCacheReadersTest inherits QUnit::Test {
+    public {
+        #! the class of the caller: each method that it overrides records if the lock of the shared schema is held
+        /** \c %s: the module and the namespace of the schema classes, and the last arguments of their constructor
+        */
+        const CallerSource = "%%modern
+%%requires DataProvider
+%%requires RestSchemaValidator
+%%requires %s
+
+class Recorder {
+    public {
+        static object shared;
+        static hash<string, bool> called = {};
+    }
+
+    static add(string method) {
+        called{method} = called{method} || shared.isTypeBuildActive();
+    }
+}
+
+class CallerObject inherits %s::SchemaObject {
+    public {
+        # the schema that getTypeBuildSchema() gives instead of the object's own
+        *object claimed;
+    }
+
+    constructor(object schema) : %s::SchemaObject('CallerObject', {'type': 'object', 'properties': {
+        'x': {'type': 'string'}}}, schema%s) {
+    }
+
+    *AbstractDataField getCachedField(bool use, string cache_key, string key) {
+        Recorder::add('getCachedField');
+        return %s::SchemaObject::getCachedField(use, cache_key, key);
+    }
+
+    *AbstractDataProviderType getCachedDataType(bool required) {
+        Recorder::add('getCachedDataType');
+        return %s::SchemaObject::getCachedDataType(required);
+    }
+
+    *AbstractRestSchemaValidator getTypeBuildSchema() {
+        Recorder::add('getTypeBuildSchema');
+        return claimed ?? %s::SchemaObject::getTypeBuildSchema();
+    }
+
+    private bool getTypeRequired(bool required) {
+        Recorder::add('getTypeRequired');
+        return %s::SchemaObject::getTypeRequired(required);
+    }
+}
+
+auto sub make(object shared, object schema, *object claimed) {
+    Recorder::shared = shared;
+    CallerObject rv(schema);
+    rv.claimed = claimed;
+    return rv;
+}
+
+auto sub make_schema(hash<auto> doc) {
+    return new %sSchema('', doc);
+}
+
+# reads all caches through the shared schema
+hash<string, bool> sub read(object so) {
+    Recorder::called = {};
+    foreach bool b in ((True, False)) {
+        Recorder::shared.getBuiltDataType(so, b);
+        Recorder::shared.getBuiltField(so, b, 'x', b ? 'Y' : 'N');
+    }
+    return Recorder::called;
+}
+
+auto sub direct(object so, string method, *softlist<auto> args) {
+    return call_object_method_args(so, method, args);
+}
+";
+
+        #! the arguments of the constructor of the schema classes after the schema
+        const KeywordArgs = {
+            "Swagger": "",
+            "OpenApi3": ", NOTHING, NOTHING, NOTHING, NOTHING, {}",
+        };
+
+        #! a definition whose two variants are one type in OpenAPI 3
+        const Nullable = {"type": "object", "nullable": True, "properties": {"name": {"type": "string"}}};
+        const Thing = Nullable - "nullable";
+
+        const SwaggerDoc = {
+            "swagger": "2.0",
+            "info": {"title": "Things", "version": "1"},
+            "definitions": {"Thing": Thing, "Other": Nullable},
+            "paths": {},
+        };
+
+        const OpenApi3Doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "Things", "version": "1"},
+            "servers": ({"url": "https://things.example.com/v1"},),
+            "components": {"schemas": {"Thing": Thing, "Other": Nullable}},
+            "paths": {},
+        };
+
+        #! the time that a call that must end gets, also under valgrind
+        const EndTimeout = 60s;
+
+        #! the time in which a call that must wait does not end
+        const WaitTime = 500ms;
+    }
+
+    constructor() : QUnit::Test("SharedSchemaCacheReadersTest", "1.0") {
+        addTestCase("no code of the caller's class runs with the lock held", \callerClassTest());
+        addTestCase("the values from the caches", \valueTest());
+        addTestCase("the values staged in a publication batch", \stagedValueTest());
+        addTestCase("a schema object of another schema", \otherSchemaTest());
+        addTestCase("the methods for the schema only", \schemaOnlyTest());
+        set_return_value(main());
+    }
+
+    private static object makeSchema(string kind) {
+        return kind == "OpenApi3" ? new OpenApi3Schema("", OpenApi3Doc) : new SwaggerSchema("", SwaggerDoc);
+    }
+
+    private static object getObject(object schema, string name) {
+        return schema instanceof OpenApi3Schema
+            ? schema.getSchemaObjectAt("#/components/schemas/" + name)
+            : schema.definitions{name};
+    }
+
+    #! a Program with the caller's class; a sandboxed one cannot use thread classes
+    private static Program makeCaller(string kind, bool sandboxed) {
+        Program p(PO_NEW_STYLE | (sandboxed ? PO_NO_THREADS : 0));
+        p.parse(sprintf(CallerSource, kind, kind, kind, KeywordArgs{kind}, kind, kind, kind, kind, kind), "caller");
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    callerClassTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            foreach bool sandboxed in (True, False) {
+                Program p = makeCaller(kind, sandboxed);
+                object shared = makeSchema(kind);
+                assertTrue(SandboxManager::isSharedObject(shared), kind + ": the schema is shared");
+                # the caller has a schema of its own
+                object own = p.callFunction("make_schema", kind == "OpenApi3" ? OpenApi3Doc : SwaggerDoc);
+                hash<string, object> objects = {
+                    "an object of another schema": p.callFunction("make", shared, own),
+                    "an object of another schema that names this one": p.callFunction("make", shared, own, shared),
+                };
+                if (sandboxed) {
+                    # a shared schema takes no new object from sandboxed code
+                    assertThrows("SHARED-OBJECT-ERROR", \p.callFunction(), ("make", shared, shared), kind);
+                } else {
+                    objects += {
+                        "an object of the schema": p.callFunction("make", shared, shared),
+                        "an object of the schema that names another one": p.callFunction("make", shared, shared, own),
+                    };
+                }
+                foreach hash<auto> i in (objects.pairIterator()) {
+                    string desc = sprintf("%s: %s, %s", kind, i.key, sandboxed ? "sandboxed" : "trusted");
+                    hash<string, bool> called = p.callFunction("read", i.value);
+                    # the premise: the class is asked
+                    assertTrue(called.hasKey("getTypeBuildSchema"), desc + ": the class is called");
+                    assertEq((), keys (map {$1.key: True}, called.pairIterator(), $1.value),
+                        desc + ": the methods called with the lock held");
+                    # the host reads for an object of the caller's class
+                    shared.getBuiltDataType(i.value, True);
+                    shared.getBuiltField(i.value, False, "x", "Y");
+                    assertEq({}, (map {$1.key: True}, p.callFunction("read", i.value).pairIterator(), $1.value),
+                        desc + ": the methods called for the host with the lock held");
+                }
+                assertFalse(shared.isTypeBuildActive(), kind + ": the lock is free");
+            }
+        }
+    }
+
+    valueTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            object schema = makeSchema(kind);
+            foreach string name in ("Thing", "Other") {
+                object so = getObject(schema, name);
+                string desc = kind + " " + name;
+                foreach bool required in (True, False) {
+                    assertNothing(schema.getBuiltDataType(so, required), desc + ": no type before the build");
+                }
+                foreach bool required in (True, False) {
+                    AbstractDataProviderType t = so.getDataType(required);
+                    assertTrue(schema.getBuiltDataType(so, required) === t, desc + ": the type " + required);
+                    assertTrue(so.getCachedDataType(required) === t, desc + ": the type of the object " + required);
+                    # also in a type build of the calling thread
+                    assertTrue(schema.runTypeBuild(*AbstractDataProviderType sub () {
+                        return schema.getBuiltDataType(so, required);
+                    }) === t, desc + ": the type in a build " + required);
+                }
+            }
+            object so = getObject(schema, "Thing").properties.name;
+            foreach bool required in (True, False) {
+                string key = required ? "Y" : "N";
+                string desc = sprintf("%s: field, required %s", kind, key);
+                assertNothing(schema.getBuiltField(so, False, "own", key), desc + ": none before the build");
+                AbstractDataField f = schema.runTypeBuild(AbstractDataField sub () {
+                    AbstractDataField rv = so.getField("/own", "own", NOTHING, required);
+                    assertTrue(schema.getBuiltField(so, False, "own", key) === rv, desc + ": in the build");
+                    return rv;
+                });
+                assertTrue(schema.getBuiltField(so, False, "own", key) === f, desc);
+                assertTrue(so.getCachedField(False, "own", key) === f, desc + ": from the object");
+                # a use with a description of its own
+                f = schema.runTypeBuild(AbstractDataField sub () {
+                    return so.getField("/own", "own", "a description", required);
+                });
+                string use = UseKey::get("own", "a description");
+                assertTrue(schema.getBuiltField(so, True, use, key) === f, desc + ": the use");
+                assertNothing(schema.getBuiltField(so, False, use, key), desc + ": the use is not a field name");
+            }
+            assertNothing(schema.getBuiltField(so, False, "no-such-field", "Y"), kind + ": no such field");
+            assertNothing(schema.getBuiltField(so, True, "no-such-use", "Y"), kind + ": no such use");
+        }
+    }
+
+    #! the types and fields that an action built for a publication batch are given to the next action of the batch
+    stagedValueTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            object schema = makeSchema(kind);
+            # the types of a published schema are published with it: the catalog collects them for all actions
+            DataProvider::freezePublishedObjects(schema);
+            object thing = getObject(schema, "Thing");
+            object other = getObject(schema, "Other");
+            object so = thing.properties.name;
+            string use = UseKey::get("own", "a description");
+            # each value with the call that reads it
+            code read = hash<string, auto> sub () {
+                hash<string, auto> rv = {};
+                foreach bool b in (True, False) {
+                    string key = b ? "Y" : "N";
+                    rv{"Thing " + key} = schema.getBuiltDataType(thing, b);
+                    rv{"Other " + key} = schema.getBuiltDataType(other, b);
+                    rv{"field " + key} = schema.getBuiltField(so, False, "own", key);
+                    rv{"use " + key} = schema.getBuiltField(so, True, use, key);
+                }
+                rv."no field" = schema.getBuiltField(so, False, use, "Y");
+                rv."no use" = schema.getBuiltField(so, True, "own", "Y");
+                return rv;
+            };
+            hash<string, auto> built = {};
+            hash<string, auto> before = {};
+            hash<string, auto> staged = {};
+            hash<string, auto> outside = {};
+            code first = AbstractDataProviderType sub () {
+                return schema.runTypeBuild(AbstractDataProviderType sub () {
+                    before = read();
+                    foreach bool b in (True, False) {
+                        string key = b ? "Y" : "N";
+                        built{"Thing " + key} = thing.getDataType(b);
+                        built{"Other " + key} = other.getDataType(b);
+                        built{"field " + key} = so.getField("/own", "own", NOTHING, b);
+                        built{"use " + key} = so.getField("/own", "own", "a description", b);
+                    }
+                    return built."Thing Y";
+                });
+            };
+            code second = AbstractDataProviderType sub () {
+                # outside of a type build, the values that are not published yet are not given
+                outside = read();
+                return schema.runTypeBuild(AbstractDataProviderType sub () {
+                    staged = read();
+                    return staged."Thing Y" ?? new HashDataType();
+                });
+            };
+            string app = "StagedValues" + kind;
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app,
+                "display_name": app,
+                "short_desc": app,
+                "desc": app,
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "data",
+                "logo_mime_type": MimeTypeSvg,
+                "logo_file_name": "test.svg",
+            });
+            foreach hash<auto> i in ({"a-first": first, "b-second": second}.pairIterator()) {
+                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                    "app": app,
+                    "action": i.key,
+                    "path": "/" + i.key,
+                    "display_name": i.key,
+                    "short_desc": i.key,
+                    "desc": i.key,
+                    "action_code": DPAT_API,
+                    "get_output_type": i.value,
+                });
+            }
+            assertEq(("a-first", "b-second"), sort(map $1.action, DataProviderActionCatalog::getActions(app)), kind);
+            # the premise: the first action built the values
+            assertEq(8, built.size(), kind + ": values built");
+            assertEq({}, (map {$1.key: $1.value.className()}, before.pairIterator(), exists $1.value),
+                kind + ": the values before the build");
+            assertEq({}, (map {$1.key: $1.value.className()}, outside.pairIterator(), exists $1.value),
+                kind + ": the values outside of a build before the publication");
+            foreach hash<auto> i in (staged.pairIterator()) {
+                if (built.hasKey(i.key)) {
+                    assertTrue(exists i.value && i.value === built{i.key}, kind + ": " + i.key);
+                } else {
+                    assertNothing(i.value, kind + ": " + i.key);
+                }
+            }
+            # the publication wrote them into the caches
+            foreach hash<auto> i in (read().pairIterator()) {
+                assertTrue(i.value === built{i.key}, kind + ": published: " + i.key);
+            }
+        }
+    }
+
+    #! an object of another schema is read with the lock of its own schema, and not with the one of the schema asked
+    otherSchemaTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            object asked = makeSchema(kind);
+            object owner = makeSchema(kind);
+            object so = getObject(owner, "Thing");
+            AbstractDataProviderType t = so.getDataType(True);
+            foreach hash<auto> i in (({"building": asked, "waits": False}, {"building": owner, "waits": True})) {
+                foreach string what in ("type", "field") {
+                    string desc = sprintf("%s: a %s, a build of the %s schema", kind, what,
+                        i.waits ? "object's own" : "asked");
+                    Queue result();
+                    Counter reading(1);
+                    Counter threads(1);
+                    code reader = auto sub () {
+                        return what == "type" ? asked.getBuiltDataType(so, True) === t
+                            : !exists asked.getBuiltField(so, False, "no-such-field", "Y");
+                    };
+                    object building = i.building;
+                    building.runTypeBuild(sub () {
+                        background sub () {
+                            on_exit threads.dec();
+                            reading.dec();
+                            result.push(reader());
+                        }();
+                        reading.waitForZero();
+                        if (i.waits) {
+                            assertThrows("QUEUE-TIMEOUT", \result.get(), WaitTime, desc + ": waits");
+                        } else {
+                            assertTrue(result.get(EndTimeout), desc + ": does not wait");
+                        }
+                    });
+                    if (i.waits) {
+                        assertTrue(result.get(EndTimeout), desc + ": after the build");
+                    }
+                    threads.waitForZero();
+                }
+            }
+        }
+    }
+
+    #! the methods that read the caches without the lock are for the schema, and no class can override them
+    schemaOnlyTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            object schema = makeSchema(kind);
+            object so = getObject(schema, "Thing");
+            so.getDataType(True);
+            foreach bool sandboxed in (True, False) {
+                Program p = makeCaller(kind, sandboxed);
+                foreach object key in ((so, schema, new Mutex())) {
+                    assertThrows("SCHEMA-CACHE-ERROR", \p.callFunction(), ("direct", so, "readCachedDataType",
+                        (key, True)), kind);
+                    assertThrows("SCHEMA-CACHE-ERROR", \p.callFunction(), ("direct", so, "readCachedField",
+                        (key, False, "name", "Y")), kind);
+                }
+            }
+            foreach string expr in ("RestSchemaValidator::TypeCacheReadKey",
+                    "new RestSchemaValidator::TypeCacheReader()") {
+                Program p(PO_NEW_STYLE);
+                assertThrows("PARSE-EXCEPTION", \p.parse(), ("%requires RestSchemaValidator\nauto sub key() { return "
+                    + expr + "; }", "key"), expr);
+            }
+            foreach string method in ("bool getCachedTypeRequired(bool required) { return required; }",
+                    "*AbstractDataProviderType readCachedDataType(object key, bool required) { return NOTHING; }",
+                    "*AbstractDataField readCachedField(object key, bool use, string cache_key, string rkey) { "
+                        "return NOTHING; }") {
+                string source = sprintf("%%modern\n%%requires DataProvider\n%%requires %s\n"
+                    "class Override inherits %s::SchemaObject { constructor(object s) : %s::SchemaObject('o', {}, s%s) {} "
+                    "%s }", kind, kind, kind, KeywordArgs{kind}, method);
+                Program p(PO_NEW_STYLE);
+                assertThrows("PARSE-EXCEPTION", "final", \p.parse(), (source, "override"), method);
+                # the premise: the source is right with a method of another name
+                Program ok(PO_NEW_STYLE);
+                ok.parse(regex_subst(source, " (getCached|readCached)", " other"), "override");
+            }
+        }
+    }
+}

@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class HandlerScalarLocalsTest
+
+#! qore#9848: a block exit handler sees the int, float and bool locals of its function
+/** The IR optimizer replaces the reads of such a local by the values assigned to it and removes the assignments. It did
+    this also for a local that only a handler reads after that, when the handler runs on an exception, or at the exit of
+    a block that has an on_error handler too: the handler read no value, or an LVALUE-ERROR was raised in it.
+
+    handler-scalar-locals.q has such functions, and functions that differ from them in one point (a parameter, a local
+    that can be NOTHING or that a closure captures, a try statement, a nested block, a read after the registration of
+    the handler, another type), which were right before; its output must be that of the AST interpreter in every
+    execution mode, with the default thresholds (where code starts in one tier and goes on in another), on the IR tier,
+    with synchronous JIT compilation and as AOT executables.
+*/
+class HandlerScalarLocalsTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! lines of the output that do not depend on the AST interpreter being right
+        const FixedLines = (
+            "int_read handler 1",
+            "float_read handler 1.5",
+            "bool_read handler True",
+            "int_compare handler: equal",
+            "int_increment handler 2",
+            "bool_negate handler False",
+            "exit_with_error_handler handler 1",
+            "exit_and_error on_exit 6",
+            "assigned_later handler 6",
+            "assigned_in_loop handler 5",
+            "handler_in_try after 11",
+            "hot read: {1 2: 0}",
+            "hot change: {3: 0}",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string script = get_script_dir() + "/handler-scalar-locals.q";
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("int, float and bool locals in block exit handlers", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        expected = run("ast", DefaultEnv);
+
+        addTestCase("the AST interpreter", \astTest());
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), mode);
+        }
+        addTestCase("the IR tier", \irTierTest());
+        addTestCase("synchronous JIT compilation", \jitTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the output that the other cases compare with has the values of the locals
+    astTest() {
+        list<string> lines = expected.split("\n");
+        foreach string line in (FixedLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        assertFalse(expected =~ /not run/, "no code ran that must not run");
+        assertFalse(expected =~ /LVALUE-ERROR/, "no handler raised an exception");
+    }
+
+    modeTest(string mode) {
+        compare(run(mode, DefaultEnv), mode);
+    }
+
+    #! the functions run on the IR tier in every call
+    irTierTest() {
+        compare(ExecModeHarness::run_ir_tier(command("tiered")), ExecModeHarness::IRTierName);
+    }
+
+    #! the functions run as native code from their first call
+    jitTest() {
+        compare(ExecModeHarness::run(command("jit")), "jit (synchronous)");
+    }
+
+    #! the executables of qcc
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("handler-scalar-locals-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/handler-scalar-locals-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
+    }
+
+    private string run(string mode, string run_env) {
+        return ExecModeHarness::run_command(command(mode), NOTHING, run_env).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

@@ -64,6 +64,8 @@ public class FilePathEncodingTest inherits QUnit::Test {
         addTestCase("sandbox path checks run on converted bytes", \sandboxConvertedPathTest());
         addTestCase("Program::setTempDir converts non-UTF-8 paths before checks and storage",
             \programSetTempDirEncodingTest());
+        addTestCase("Program::setScriptPath converts non-UTF-8 paths", \programSetScriptPathEncodingTest());
+        addTestCase("time zone paths are converted", \timeZonePathEncodingTest());
         addTestCase("invalid encoding and post-conversion NUL checks", \negativeEncodingAndNulTest());
         set_return_value(main());
     }
@@ -590,6 +592,131 @@ string sub makeSubdir() {
             assertThrows("PROGRAM-TEMP-DIR-ERROR", "rel-café", \p.setTempDir(), toLatin1("rel-café"));
             assertThrows("PROGRAM-TEMP-DIR-ERROR", "missing-café", \p.setTempDir(),
                 toLatin1(td.path + "/missing-café"));
+        }
+    }
+
+    programSetScriptPathEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9661-script-");
+        string dir = td.path + "/café/";
+        mkdir_ex(dir, 0755);
+        string script = dir + "scrípt.q";
+        {
+            File f();
+            f.open2(dir + "ScriptPathEncModule.qm", O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("%modern
+module ScriptPathEncModule {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace ScriptPathEncModule {
+    public int sub included() {
+        return 9661;
+    }
+}
+");
+        }
+
+        string code = "
+%modern
+%append-module-path \"${SCRIPT_DIR}\"
+%requires ScriptPathEncModule
+hash<auto> sub get() {
+    return {
+        \"dir\": get_script_dir(),
+        \"path\": get_script_path(),
+        \"name\": get_script_name(),
+        \"included\": included(),
+    };
+}
+";
+        foreach string encoding in ("ISO-8859-1", "UTF-16LE", "UTF-8") {
+            Program p(PO_NEW_STYLE);
+            p.setScriptPath(convert_encoding(script, encoding));
+            assertEq((dir, script, "scrípt.q"), (p.getScriptDir(), p.getScriptPath(), p.getScriptName()), encoding);
+            assertEq("UTF-8", p.getScriptPath().encoding(), encoding);
+            # the directory of the script is used to find a file
+            p.parse(code, "script-path-enc");
+            assertEq({"dir": dir, "path": script, "name": "scrípt.q", "included": 9661}, p.callFunction("get"),
+                encoding);
+            # a name without a directory
+            p.setScriptPath(convert_encoding("scrípt.q", encoding));
+            assertEq(("./", "./scrípt.q", "scrípt.q"), (p.getScriptDir(), p.getScriptPath(), p.getScriptName()),
+                encoding);
+            # a refused path leaves the current one
+            assertThrows("PROGRAM-ERROR", \p.setScriptPath(), convert_encoding("a\0b", encoding));
+            assertThrows("ENCODING-CONVERSION-ERROR", \p.setScriptPath(), binary_to_string(<610000d8>, "UTF-16LE"));
+            assertEq("./scrípt.q", p.getScriptPath(), encoding);
+            p.setScriptPath();
+            assertEq((NOTHING, NOTHING, NOTHING), (p.getScriptDir(), p.getScriptPath(), p.getScriptName()), encoding);
+        }
+    }
+
+    timeZonePathEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        string source = "/usr/share/zoneinfo/Europe/Prague";
+        if (!is_file(source)) {
+            testSkip("requires the zoneinfo file " + source);
+        }
+        TmpDir td("qore-9661-tz-");
+        string zone = td.path + "/zóna";
+        {
+            File f();
+            f.open2(zone, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write(ReadOnlyFile::readBinaryFile(source));
+        }
+        string code = "
+%modern
+int sub offset() {
+    return TimeZone::get().date(2026-07-01T00:00:00Z).info().utc_secs_east;
+}
+sub set(string region) {
+    TimeZone::setRegion(region);
+}
+int sub fromPath(string region) {
+    TimeZone tz(region);
+    return tz.date(2026-07-01T00:00:00Z).info().utc_secs_east;
+}
+";
+        foreach string encoding in ("ISO-8859-1", "UTF-16LE", "UTF-8") {
+            string path = convert_encoding(zone, encoding);
+            Program p(PO_NEW_STYLE);
+            p.parse(code, "tz-path-enc");
+            p.setTimeZoneUTCOffset(0);
+            assertEq(0, p.callFunction("offset"), encoding);
+            p.setTimeZoneRegion(path);
+            assertEq(7200, p.callFunction("offset"), "Program::setTimeZoneRegion() " + encoding);
+            p.setTimeZoneUTCOffset(0);
+            p.callFunction("set", path);
+            assertEq(7200, p.callFunction("offset"), "TimeZone::setRegion() " + encoding);
+            assertEq(7200, p.callFunction("fromPath", path), "TimeZone::constructor() " + encoding);
+
+            # the name of a region is converted as well
+            string region = convert_encoding("Europe/Prague", encoding);
+            p.setTimeZoneUTCOffset(0);
+            p.setTimeZoneRegion(region);
+            assertEq(7200, p.callFunction("offset"), "region " + encoding);
+
+            # refused names, with the path of the error in the default encoding
+            string missing = convert_encoding(zone + "-chybí", encoding);
+            string nul = convert_encoding(zone + "\0x", encoding);
+            string bad = binary_to_string(<610000d8>, "UTF-16LE");
+            foreach code<nothing(string)> c in (
+                \p.setTimeZoneRegion(),
+                sub (string region) { p.callFunction("set", region); },
+                sub (string region) { p.callFunction("fromPath", region); },
+            ) {
+                assertThrows("FILE-OPEN2-ERROR", "zóna-chybí", c, missing, encoding);
+                assertThrows("TZINFO-ERROR", c, nul, encoding);
+                assertThrows("ENCODING-CONVERSION-ERROR", c, bad, encoding);
+            }
         }
     }
 
