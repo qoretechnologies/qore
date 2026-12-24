@@ -1045,7 +1045,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     */
     private:internal bool dropIfQueueBytesFull() {
         int limit = handler.getMaxQueueBytes();
-        if (!limit || !async_ws_poll_op || isClosing() || messages_refused || async_ws_poll_op.getSendQueueBytes() < limit) {
+        if (!limit || !async_ws_poll_op || isClosing() || messages_refused
+                || async_ws_poll_op.getSendQueueBytes() < limit) {
             return False;
         }
         dropSlowClient(limit, "bytes");

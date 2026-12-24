@@ -68,6 +68,10 @@ class QueueWsConnection inherits WebSocketConnection {
         int sent = 0;
         #! the number of sends that had returned when the connection was dropped
         *int dropped_at;
+        #! the queue of the connection on HTTP/1.1
+        *HttpServer::HttpWebSocketPollOperationHandle op;
+        #! the size of the frames that were queued when the connection was dropped
+        *int bytes_at_drop;
     }
 
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
@@ -84,6 +88,9 @@ class QueueWsConnection inherits WebSocketConnection {
     forceStop() {
         if (!exists dropped_at) {
             dropped_at = sent;
+            if (op) {
+                bytes_at_drop = op.getSendQueueBytes();
+            }
         }
         WebSocketConnection::forceStop();
     }
@@ -122,6 +129,7 @@ class QueueWsHandler inherits WebSocketHandler {
 
     private WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         QueueWsConnection rv(self);
+        rv.op = cx."header-info".ws_poll_op;
         connections.push(rv);
         return rv;
     }
@@ -198,6 +206,10 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
         addTestCase("a send after stop() raises at the limit too, and the messages sent before it arrive",
             \testClosing());
         addTestCase("max_queue_size: a send after stop() raises at the limit too", \testClosing(), True);
+        addTestCase("a send after refuseMessages() raises at the limit too, and the messages sent before it arrive",
+            \testClosing(), (False, True));
+        addTestCase("max_queue_size: a send after refuseMessages() raises at the limit too", \testClosing(),
+            (True, True));
         addTestCase("sendAll(): only the client that does not read is dropped", \testSendAll());
         addTestCase("one message larger than the limit is delivered", \testLargeMessage());
         addTestCase("a control frame in the queue counts with its own size", \testControlFrame());
@@ -259,6 +271,12 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
         *string err = conn.sendUntilError(send_one, MaxCount);
         assertEq("WEBSOCKET-CLOSING-ERROR", err, "a send after the one that dropped the client raises an exception");
         assertTrue(conn.sent > 10, "the client is not dropped before the limit is reached");
+        if (!count_limit) {
+            # a message is queued only while the queue is below the limit, so it never holds more than the limit and one
+            # message with the header of its frame
+            assertTrue(exists conn.bytes_at_drop, "the size of the queue is known");
+            assertLt(Limit + Size + 16, conn.bytes_at_drop, "the client is dropped at the limit, not later");
+        }
         # dropped_at sends had returned before the one that dropped the client, which returned as well
         assertEq(conn.sent - 1, conn.dropped_at, "the send that dropped the client returned without an error");
         assertTrue(conn.closed.get(HangGuard), "connectionClosed() is called");
@@ -274,9 +292,10 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
     }
 
     #! On a connection that is closing, the limit neither hides the error of a send nor discards the queued messages
-    /** This is also the state after a drop, until the transport is closed
+    /** This is also the state after a drop, until the transport is closed; with \a refuse, the connection refuses
+        messages before it is closed
     */
-    testClosing(bool count_limit = False) {
+    testClosing(bool count_limit = False, bool refuse = False) {
         QueueWsHandler h(0);
         HttpServer server = startServer(h);
         on_exit server.stop();
@@ -291,11 +310,19 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
         } else {
             h.setMaxQueueBytes(1);
         }
-        conn.stop();
+        if (refuse) {
+            conn.refuseMessages();
+        } else {
+            conn.stop();
+        }
         for (int i = 0; i < 3; ++i) {
             assertThrows("WEBSOCKET-CLOSING-ERROR", \conn.sendEncoded(), ws_encode_message("late"));
         }
-        assertNothing(conn.dropped_at, "the closing connection is not dropped");
+        assertThrows("WEBSOCKET-CLOSING-ERROR", \conn.send(), "late");
+        assertNothing(conn.dropped_at, "the connection is not dropped");
+        if (refuse) {
+            conn.stop();
+        }
         int ok = 0;
         while (ok < count && readMessage(client) == message(ok)) {
             ++ok;
