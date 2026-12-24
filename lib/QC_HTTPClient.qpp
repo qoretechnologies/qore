@@ -282,8 +282,9 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
     @anchor httpclient_bool_strings
-    The \c ssl_verify_cert option of the constructor, and the \c ssl key of an entry of its \c protocols option,
-    must be a boolean value: a \c bool; an \c int, where \c 0 is
+    The boolean options of the constructor (\c encoding_passthru, \c error_passthru, \c http_fields_at_top_level,
+    \c pre_encoded_urls, \c redirect_passthru and \c ssl_verify_cert), the values of its \c additional_methods option
+    and the \c ssl key of an entry of its \c protocols option must be boolean values: a \c bool; an \c int, where \c 0 is
     @ref False "False" and any other value @ref True "True"; or a string that is a boolean value: exactly \c "true",
     \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex: \c "enabled"), for
     @ref True "True"; exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by
@@ -765,8 +766,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     case-sensitive and therefore must all be in lower-case:
     - \c additional_methods: An optional hash defining additional HTTP methods to handle.  This allows the HTTPClient
       class to handle various HTTP extensions like e.g. WebDAV. The hash is defined with new method names as keys; the
-      values are @ref True "True" or @ref False "False" indicating if the method can accept a message body; for
-      example:
+      values are @ref True "True" or @ref False "False" indicating if the method can accept a message body (see
+      @ref httpclient_bool_strings for the values accepted); for example:
     @code{.py}
     # add two new HTTP methods for WebDAV; both require message bodies
     HTTPClient httpclient({"url": url, "additional_methods": {"PROPFIND": True, "MKCOL": True}});

@@ -310,7 +310,8 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
     static hash<HttpClientIoPollOptions> getOptions(string goal, *hash<auto> http_opts, *int max_connect_retries) {
         hash<HttpClientIoPollOptions> rv = <HttpClientIoPollOptions>{
             "goal": goal,
-            "redirect_passthru": http_opts.redirect_passthru.toBool(),
+            "redirect_passthru": exists http_opts.redirect_passthru
+                && HttpClientIo::http_client_bool_option("redirect_passthru", http_opts.redirect_passthru),
         };
         if (exists http_opts.max_redirects) {
             rv.max_redirects = http_opts.max_redirects;

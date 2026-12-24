@@ -2036,6 +2036,12 @@
     and a name that is not valid in its encoding is described without its bytes (see
     @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()") (issue #9006).
 
+    @par The Boolean Options of the HTTP and REST Clients Accept Only Booleans, Integers and Boolean Strings
+    The other boolean options of @ref Qore::HTTPClient "HTTPClient", \c RestClient and \c RestClientIo, such as
+    \c error_passthru, take the values that \c ssl_verify_cert takes: \c "false" and \c "no" are
+    @ref False "False", and another value raises an error, also an empty string, which was @ref False "False" for some
+    options; see @ref httpclient_bool_strings (issue #9045).
+
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one

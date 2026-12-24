@@ -281,6 +281,12 @@ resp = rc.restGet("/api/data");
     - compatibility: a token server without TLS on another host, also in a private network, can no longer be used, and
       no option allows it: OAuth2 token requests to it are refused with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see
       @ref restclient_token_encryption)
+    - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
+      "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
+      "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see
+      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); any other value raises
+      \c RESTCLIENTIO-OPTION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>;
+      requires RestClient 2.29)
 
     @subsection restclientio_v1_18 Version 1.18
     - a copy of a client made with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" or
@@ -1723,6 +1729,34 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 ),
             };
 
+            #! The boolean options that @ref restDoRequestWithOptions() takes for a single request
+            const list<string> CallBoolOptions = (
+                "allow_any_response",
+                "error_passthru",
+                "pre_encoded_urls",
+                "redirect_passthru",
+            );
+
+            #! The boolean options of the client other than the TLS options; see getBoolOptions()
+            const list<string> BoolOptions = (
+                "allow_any_response",
+                "allow_get_body",
+                "enable_cookies",
+                "enable_http3",
+                "encoding_passthru",
+                "error_passthru",
+                "negotiate_auth",
+                "negotiate_preemptive",
+                "no_charset",
+                "oauth2_auto_refresh",
+                "oauth2_redirect_passthrough_state",
+                "oauth2_token_auth_secret_only",
+                "oauth2_token_use_basic_auth",
+                "pre_encoded_urls",
+                "redirect_passthru",
+                "swagger_lax_parsing",
+            );
+
             #! Canonical set of option keys accepted by @ref RestClientIo::constructor()
             /** Other keys are ignored, so that a subclass or a connection can pass options of its own in the same
                 hash; this set includes the options of @ref RestClient::RestConnection "RestConnection", so that
@@ -1976,6 +2010,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     opts.accept_all_certs, "RESTCLIENTIO-OPTION-ERROR");
             }
 
+            # the other boolean options take the same values; they are all converted here, so that the code below only
+            # reads bool values (qore#9045)
+            opts += RestClientIo::getBoolOptions(opts);
+
             if (!opts.url) {
                 throw "RESTCLIENTIO-ERROR", "url option is required";
             }
@@ -2081,7 +2119,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (opts.encoding) {
                 setEncoding(opts.encoding);
             }
-            pre_encoded_urls = opts.pre_encoded_urls.toBool();
+            pre_encoded_urls = opts.pre_encoded_urls ?? False;
             if (opts.encode_chars) {
                 encode_chars = opts.encode_chars;
             }
@@ -2089,9 +2127,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 headers.cookie = opts.cookie;
             }
 
-            error_passthru = opts.error_passthru.toBool();
-            allow_any_response = opts.allow_any_response.toBool();
-            noCharset = opts.no_charset.toBool();
+            error_passthru = opts.error_passthru ?? False;
+            allow_any_response = opts.allow_any_response ?? False;
+            noCharset = opts.no_charset ?? False;
 
             # Content encoding
             if (opts.content_encoding) {
@@ -2161,13 +2199,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             oauth2_redirect_url = opts.oauth2_redirect_url;
             if (exists opts.oauth2_auto_refresh) {
-                oauth2_auto_refresh = opts.oauth2_auto_refresh.toBool();
+                oauth2_auto_refresh = opts.oauth2_auto_refresh;
             }
             if (exists opts.oauth2_token_use_basic_auth) {
-                oauth2_token_use_basic_auth = opts.oauth2_token_use_basic_auth.toBool();
+                oauth2_token_use_basic_auth = opts.oauth2_token_use_basic_auth;
             }
             if (exists opts.oauth2_token_auth_secret_only) {
-                oauth2_token_auth_secret_only = opts.oauth2_token_auth_secret_only.toBool();
+                oauth2_token_auth_secret_only = opts.oauth2_token_auth_secret_only;
             }
             if (opts.oauth2_refresh_token) {
                 refresh_token = opts.oauth2_refresh_token;
@@ -2179,7 +2217,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 oauth2_app = opts.oauth2_app;
             }
             if (exists opts.oauth2_redirect_passthrough_state) {
-                oauth2_redirect_passthrough_state = opts.oauth2_redirect_passthrough_state.toBool();
+                oauth2_redirect_passthrough_state = opts.oauth2_redirect_passthrough_state;
             }
             if (exists opts.oauth2_pkce) {
                 # Accept RestClient's backwards-compatible True/False/1/0 shorthand
@@ -4058,7 +4096,9 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             options.  Nested requests made from \c prepareRequest() or other hooks invoked inside
             \c restDoRequestIntern() automatically run without the outer call's options.
 
-            @throw RESTCLIENTIO-OPTION-ERROR if \c timeout <= 0 or \c max_response_body_size < 0
+            @throw RESTCLIENTIO-OPTION-ERROR if \c timeout <= 0 or \c max_response_body_size < 0, or if the value of a
+            boolean option is not a \c bool, an \c int or a boolean string (see
+            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
             @throw HTTPCLIENT-OPTION-ERROR if \c max_redirects < 0
 
             @since RestClientIo 1.15
@@ -4081,7 +4121,13 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
                     sprintf("max_response_body_size must be non-negative; got %y",
                         call_opts.max_response_body_size);
             }
-            pushActiveCallOptions(call_opts);
+            # the values take the rule of the client's boolean options (qore#9045)
+            # in a new hash, as the caller's can have a value type that takes no bool
+            hash<auto> opts = {};
+            opts += call_opts;
+            opts += map {$1: HttpClientIo::http_client_bool_option($1, call_opts{$1},
+                "RESTCLIENTIO-OPTION-ERROR")}, CallBoolOptions, exists call_opts{$1};
+            pushActiveCallOptions(opts);
             on_exit popActiveCallOptions();
             return restDoRequest(method, path, body, hdr);
         }
@@ -4597,7 +4643,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 req_opts.max_redirects = eff_max_redir;
             }
             if (exists call_opts.redirect_passthru) {
-                req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
+                req_opts.redirect_passthru = call_opts.redirect_passthru;
             }
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
@@ -4711,11 +4757,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 return;
             }
 
-            bool enabled = parse_boolean(opts.negotiate_auth);
-            if (!enabled) {
-                return;
-            }
-
             hash<auto> allowed_modes = map {$1.value: True},
                 ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues;
             string delegation_mode = opts.negotiate_delegation_mode ?? "none";
@@ -4757,7 +4798,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             negotiate_service_principal = opts.negotiate_service_principal;
             negotiate_keytab = opts.negotiate_keytab;
             negotiate_credential_cache = opts.negotiate_credential_cache;
-            negotiate_preemptive = opts.negotiate_preemptive ? parse_boolean(opts.negotiate_preemptive) : False;
+            negotiate_preemptive = opts.negotiate_preemptive ?? False;
             negotiate_delegation_mode = delegation_mode;
         }
 
@@ -6195,7 +6236,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 hash<RestClient::RestRequestTarget> target, string method) {
             *hash<auto> call_opts = getActiveCallOptions();
             bool req_pre_encoded = exists call_opts.pre_encoded_urls
-                ? call_opts.pre_encoded_urls.toBool()
+                ? call_opts.pre_encoded_urls
                 : pre_encoded_urls;
             *string req_encode_chars = exists call_opts.encode_chars
                 ? call_opts.encode_chars
@@ -6282,10 +6323,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     request_context.call_options = call_opts;
                 }
                 if (exists call_opts.error_passthru) {
-                    req_error_passthru = call_opts.error_passthru.toBool();
+                    req_error_passthru = call_opts.error_passthru;
                 }
                 if (exists call_opts.allow_any_response) {
-                    req_allow_any_response = call_opts.allow_any_response.toBool();
+                    req_allow_any_response = call_opts.allow_any_response;
                 }
                 if (exists call_opts.data) {
                     string ds_opt = call_opts.data;
@@ -7515,10 +7556,15 @@ rest.addSensitiveHeaders("Qorus-Token");
             @param new_opts a hash of OAuth2 options to set
 
             @throw OAUTH2-ERROR if the options are invalid
+            @throw RESTCLIENTIO-OPTION-ERROR a boolean option is not a boolean value (see
+            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); nothing is changed
             @throw SANDBOX-OBJECT-ACCESS-ERROR \a new_opts has the \c oauth2_client_assertion_provider option, and the
             caller is sandboxed and its sandbox did not create the client
         */
         setOAuth2Options(hash<auto> new_opts) {
+            # checked before anything is changed; in a new hash, as the caller's can be typed, as a literal with string
+            # values only is (qore#9045)
+            new_opts = {} + new_opts + RestClientIo::getBoolOptions(new_opts);
             if (new_opts.oauth2_client_assertion_provider) {
                 SandboxManager::checkObjectOwnedByCaller(self, "change the client assertion provider of");
             }
@@ -7574,13 +7620,13 @@ rest.addSensitiveHeaders("Qorus-Token");
                     oauth2_redirect_url = new_opts.oauth2_redirect_url;
                 }
                 if (exists new_opts.oauth2_auto_refresh) {
-                    oauth2_auto_refresh = new_opts.oauth2_auto_refresh.toBool();
+                    oauth2_auto_refresh = new_opts.oauth2_auto_refresh;
                 }
                 if (exists new_opts.oauth2_token_use_basic_auth) {
-                    oauth2_token_use_basic_auth = new_opts.oauth2_token_use_basic_auth.toBool();
+                    oauth2_token_use_basic_auth = new_opts.oauth2_token_use_basic_auth;
                 }
                 if (exists new_opts.oauth2_token_auth_secret_only) {
-                    oauth2_token_auth_secret_only = new_opts.oauth2_token_auth_secret_only.toBool();
+                    oauth2_token_auth_secret_only = new_opts.oauth2_token_auth_secret_only;
                 }
                 if (exists new_opts.oauth2_token_expiry_hint) {
                     oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
@@ -8705,6 +8751,21 @@ rest.addSensitiveHeaders("Qorus-Token");
                 : new HttpClientIo::HttpClientConnectionManager(mgr_opts);
         }
 
+        #! Returns the boolean options in the given options, other than the TLS options, as bool values
+        /** The values take the rule of the TLS options (qore#9045)
+
+            @param opts client options
+
+            @return the boolean options that \a opts gives; an option without a value is not returned
+
+            @throw RESTCLIENTIO-OPTION-ERROR an option is not a boolean value (see
+            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        */
+        private:internal static hash<auto> getBoolOptions(*hash<auto> opts) {
+            return map {$1: HttpClientIo::http_client_bool_option($1, opts{$1}, "RESTCLIENTIO-OPTION-ERROR")},
+                BoolOptions, exists opts{$1};
+        }
+
         #! Returns the options of a HttpClientConnectionManager from RestClientIo client options
         private:internal static hash<HttpClientIo::HttpClientConnectionManagerOptions> getConnectionManagerOptions(
                 hash<auto> opts, *hash<RestClient::RestConnectionTlsCredentials> credentials) {
@@ -8750,21 +8811,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (opts.assume_encoding) {
                 mgr_opts.assume_encoding = opts.assume_encoding;
             }
-            if (opts.redirect_passthru) {
-                mgr_opts.redirect_passthru = opts.redirect_passthru.toBool();
-            }
-            if (exists opts.enable_cookies && !opts.enable_cookies) {
-                mgr_opts.enable_cookies = False;
-            }
-            if (opts.allow_get_body) {
-                mgr_opts.allow_get_body = opts.allow_get_body.toBool();
-            }
-            if (opts.encoding_passthru) {
-                mgr_opts.encoding_passthru = opts.encoding_passthru.toBool();
-            }
-            if (exists opts.enable_http3 && !opts.enable_http3) {
-                mgr_opts.enable_http3 = False;
-            }
+            # an option that is not given keeps the default of the connection manager
+            mgr_opts += RestClientIo::getBoolOptions(opts{"redirect_passthru", "enable_cookies", "allow_get_body",
+                "encoding_passthru", "enable_http3"});
             hash<string, bool> mgr_sh = {};
             if (exists opts.sensitive_headers) {
                 foreach auto h in (opts.sensitive_headers) {

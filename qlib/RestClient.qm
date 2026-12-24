@@ -40,7 +40,7 @@
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.3
 %requires(reexport) ConnectionProvider >= 3.26
-%requires HttpClientIo >= 1.6
+%requires HttpClientIo >= 1.19
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires Swagger >= 2.18
@@ -384,6 +384,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       that the client has when the method is called (or omits \c logger if it was removed) instead of the logger given
       to the constructor
       (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
+    - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
+      \c oauth2_auto_refresh, \c oauth2_redirect_passthrough_state, \c oauth2_token_auth_secret_only,
+      \c oauth2_token_use_basic_auth and \c swagger_lax_parsing options take a \c bool, an \c int or a boolean
+      string, as \c ssl_verify_cert does (see @ref httpclient_bool_strings); any other value raises \c RESTCLIENT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>)
     - added @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()", which tells library
       code whether a copy of a client can be used for all code that uses the client
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
@@ -3834,7 +3839,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     return exists v && v !== "";
 }
 
-#! Returns the boolean value of a TLS verification option of a client
+#! Returns the boolean value of an option of a client, such as a TLS verification option
 /** The value must be a boolean value (qore#8875): a \c bool is returned as it is, an \c int is converted with
     @ref Qore::boolean() "boolean()" (\c 0 is @ref False "False", any other value @ref True "True"), and a string is
     converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string, including an empty or
@@ -3845,7 +3850,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     \c HttpClientIo::http_client_bool_option() and of a \c bool location option of the FileLocationHandler module
     (\c FileLocationHandler::checkOptions(), qore#8897)
 
-    @param opt the name of the option (\c ssl_verify_cert or \c accept_all_certs)
+    @param opt the name of the option
     @param v the value of the option
 
     @return the boolean value of the option
@@ -3853,7 +3858,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     @throw RESTCLIENT-ERROR \a v is not a boolean value; the exception names the option and, for a value of another
     type, the type, but not the value, as the value can be a credential
 */
-bool sub rest_tls_bool_option(string opt, auto v) {
+bool sub rest_bool_option(string opt, auto v) {
     switch (v.typeCode()) {
         case NT_BOOLEAN:
             return v;
@@ -3943,7 +3948,7 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     # as bool values (qore#8875)
     foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
         if (exists rv{opt}) {
-            rv{opt} = rest_tls_bool_option(opt, rv{opt});
+            rv{opt} = rest_bool_option(opt, rv{opt});
         }
     }
     # a trust option counts only with a value: a key without one, or with an empty string (ex: an empty form field),
@@ -4041,10 +4046,10 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     bool verify = exists opts.ssl_pinned_cert;
     if (exists opts.ssl_verify_cert) {
         # an opt-out or a setting that turns verification on: either way, another origin is verified
-        rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+        rest_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
         verify = True;
     }
-    if (exists opts.accept_all_certs && rest_tls_bool_option("accept_all_certs", opts.accept_all_certs)) {
+    if (exists opts.accept_all_certs && rest_bool_option("accept_all_certs", opts.accept_all_certs)) {
         verify = True;
     }
     if (exists opts.ssl_verify_mode) {
@@ -4079,8 +4084,8 @@ public bool sub rest_tls_options_bound_to_origin(*hash<auto> opts) {
         return True;
     }
     try {
-        if ((exists opts.ssl_verify_cert && !rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert))
-            || (exists opts.accept_all_certs && rest_tls_bool_option("accept_all_certs", opts.accept_all_certs))) {
+        if ((exists opts.ssl_verify_cert && !rest_bool_option("ssl_verify_cert", opts.ssl_verify_cert))
+            || (exists opts.accept_all_certs && rest_bool_option("accept_all_certs", opts.accept_all_certs))) {
             return True;
         }
     } catch (hash<ExceptionInfo> ex) {
@@ -4141,7 +4146,7 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
     # must still be boolean values (qore#8875)
     foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
         if (exists opts{opt}) {
-            rest_tls_bool_option(opt, opts{opt});
+            rest_bool_option(opt, opts{opt});
         }
     }
     # the servers of a pinned client are never accepted without a check, so another server is always verified, also
@@ -4215,7 +4220,7 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
     # ssl_verify_cert is read as a boolean value, as by rest_service_tls_options() (qore#8875), so that a value that
     # is not a boolean value is refused, also with a pin or a ssl_verify_mode
     if (exists opts.ssl_verify_cert) {
-        rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+        rest_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
     }
     if (exists opts.ssl_verify_cert || exists opts.ssl_pinned_cert || exists opts.ssl_verify_mode
             || exists opts.accept_all_certs) {
@@ -6057,6 +6062,19 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Default oauth2_redirect_url option value
         const string DefaultOAuth2RedirectUrl = "auto";
 
+        #! The boolean options of this class; the options of HTTPClient are checked there
+        const BoolOptions = (
+            "allow_any_response",
+            "negotiate_auth",
+            "negotiate_preemptive",
+            "no_charset",
+            "oauth2_auto_refresh",
+            "oauth2_redirect_passthrough_state",
+            "oauth2_token_auth_secret_only",
+            "oauth2_token_use_basic_auth",
+            "swagger_lax_parsing",
+        );
+
         #! Default option values
         /** declared \c hash<auto!> so that merging with caller options (\c "opts = DefaultOptions + opts")
             yields an auto-valued hash; this is required so that option keys like \c "headers" can be
@@ -6574,7 +6592,12 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @param do_not_connect if \c False (the default), then a connection will be immediately established to the
         remote server
 
-        @throw RESTCLIENT-ERROR invalid option passed to constructor or unsupported data serialization
+        The options described as true or false take a \c bool, an \c int or a boolean string; see
+        @ref httpclient_bool_strings.
+
+        @throw RESTCLIENT-ERROR invalid option passed to constructor, such as a boolean option with a value that is not
+        a boolean value, or unsupported data serialization
+        @throw HTTP-CLIENT-OPTION-ERROR an option of @ref Qore::HTTPClient "HTTPClient" is invalid
 
         @since
         - %RestClient 1.2 the \a send_encoding option was added
@@ -6685,6 +6708,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         update_options = remove opts.update_options;
         # apply default option values
         opts = DefaultOptions + opts;
+        # the boolean options of this class take the values that the TLS options take; they are all converted here, so
+        # that the code below only reads bool values (qore#9045)
+        opts += map {$1: rest_bool_option($1, opts{$1})}, BoolOptions, exists opts{$1};
         # an empty redirect URL takes the default, as with RestClientIo (qore#6906)
         if (!opts.oauth2_redirect_url.val()) {
             opts.oauth2_redirect_url = DefaultOAuth2RedirectUrl;
@@ -6752,7 +6778,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             refresh_token = opts.oauth2_refresh_token;
         }
         if (exists opts.oauth2_auto_refresh) {
-            oauth2_auto_refresh = parse_boolean(opts.oauth2_auto_refresh);
+            oauth2_auto_refresh = opts.oauth2_auto_refresh;
         }
         if (opts.oauth2_auth_args) {
             oauth2_auth_args = getHash(opts, "oauth2_auth_args", True);
@@ -6766,8 +6792,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (opts.oauth2_token_args) {
             oauth2_token_args = getHash(opts, "oauth2_token_args", True);
         }
-        if (opts.oauth2_token_auth_secret_only.val()) {
-            oauth2_token_auth_secret_only = parse_boolean(opts.oauth2_token_auth_secret_only);
+        if (opts.oauth2_token_auth_secret_only) {
+            oauth2_token_auth_secret_only = True;
         }
         if (opts.oauth2_token_expiry) {
             setTokenExpiry(opts.oauth2_token_expiry);
@@ -6775,8 +6801,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (opts.oauth2_token_expiry_hint) {
             oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint;
         }
-        if (opts.oauth2_token_use_basic_auth.val()) {
-            oauth2_token_use_basic_auth = parse_boolean(opts.oauth2_token_use_basic_auth);
+        if (opts.oauth2_token_use_basic_auth) {
+            oauth2_token_use_basic_auth = True;
         }
         if (opts.oauth2_scopes) {
             oauth2_scopes = opts.oauth2_scopes;
@@ -6822,7 +6848,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             }
         }
         if (opts.allow_any_response) {
-            allow_any_response = parse_boolean(opts.allow_any_response);
+            allow_any_response = True;
         }
 
         # setup headers before setupAuth()
@@ -9563,7 +9589,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @return the once-normalized wire target when an explicit target matching \a path is active on this client in
         the current thread, or @ref NOTHING otherwise
 
-        @since %RestClient 2.29
+        @since %RestClient 2.32
     */
     final private *string getActivePreEncodedTarget(string path) {
         if (!rest_client_pre_encoded_target_stack) {
@@ -9585,7 +9611,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param path the normalized target returned by @ref getActivePreEncodedTarget()
         @return @ref True if \c pre_encoded_urls is @ref False and \a path contains \c "%" or \c "~"
 
-        @since %RestClient 2.29
+        @since %RestClient 2.32
     */
     final private bool needsPreEncodedTargetSend(string path) {
         return rest_target_needs_pre_encoded_send(self, path);
@@ -10039,10 +10065,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return;
         }
 
-        negotiate_auth = parse_boolean(opts.negotiate_auth);
-        if (!negotiate_auth) {
-            return;
-        }
+        negotiate_auth = True;
 
         if (opts.negotiate_service_principal) {
             negotiate_service_principal = opts.negotiate_service_principal;
@@ -10054,7 +10077,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             negotiate_credential_cache = opts.negotiate_credential_cache;
         }
         if (opts.negotiate_preemptive) {
-            negotiate_preemptive = parse_boolean(opts.negotiate_preemptive);
+            negotiate_preemptive = True;
         }
         if (opts.negotiate_delegation_mode) {
             hash<auto> allowed_modes = map {$1.value: True},

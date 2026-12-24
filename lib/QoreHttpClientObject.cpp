@@ -6284,6 +6284,14 @@ static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& 
     return -1;
 }
 
+// sets a boolean HTTPClient option if it is given; any value that is not a boolean value raises an error, as for the
+// TLS options (qore#9045)
+static int qore_http_client_set_bool_option(const QoreHashNode* opts, const char* key, bool& var,
+        ExceptionSink* xsink) {
+    QoreValue n = opts->getKeyValue(key);
+    return n.isNothing() ? 0 : qore_http_client_get_bool_option(n, key, var, xsink);
+}
+
 int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xsink) {
     // process new protocols
     QoreValue n = opts->getKeyValue("protocols");
@@ -6539,7 +6547,16 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         }
         ConstHashIterator hi(n.get<const QoreHashNode>());
         while (hi.next()) {
-            http_priv->addHttpMethod(hi.getKey(), hi.get().getAsBool());
+            // no value means that the method takes no message body, as before
+            bool has_body = false;
+            if (!hi.get().isNothing()) {
+                std::string key = "additional_methods.";
+                key += hi.getKey();
+                if (qore_http_client_get_bool_option(hi.get(), key.c_str(), has_body, xsink)) {
+                    return -1;
+                }
+            }
+            http_priv->addHttpMethod(hi.getKey(), has_body);
         }
     }
 
@@ -6799,19 +6816,16 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         }
     }
 
-    n = opts->getKeyValue("error_passthru");
-    if (n.getAsBool()) {
-        http_priv->error_passthru = true;
+    if (qore_http_client_set_bool_option(opts, "error_passthru", http_priv->error_passthru, xsink)) {
+        return -1;
     }
 
-    n = opts->getKeyValue("redirect_passthru");
-    if (n.getAsBool()) {
-        http_priv->redirect_passthru = true;
+    if (qore_http_client_set_bool_option(opts, "redirect_passthru", http_priv->redirect_passthru, xsink)) {
+        return -1;
     }
 
-    n = opts->getKeyValue("encoding_passthru");
-    if (n.getAsBool()) {
-        http_priv->encoding_passthru = true;
+    if (qore_http_client_set_bool_option(opts, "encoding_passthru", http_priv->encoding_passthru, xsink)) {
+        return -1;
     }
 
     // the fields of a response are given under "headers" and "trailers", and also at the top level unless this
@@ -6820,7 +6834,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     if (!n.isNothing()) {
         // only the hash given to the caller changes: the client's own reading of a response uses the fields at the
         // top level, so the setting of the client's socket is not changed
-        http_priv->http_fields_at_top_level.store(n.getAsBool(), std::memory_order_relaxed);
+        bool at_top_level;
+        if (qore_http_client_get_bool_option(n, "http_fields_at_top_level", at_top_level, xsink)) {
+            return -1;
+        }
+        http_priv->http_fields_at_top_level.store(at_top_level, std::memory_order_relaxed);
     }
 
     n = opts->getKeyValue("max_response_body_size");
@@ -6834,9 +6852,8 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         http_priv->max_response_body_size = max_size;
     }
 
-    n = opts->getKeyValue("pre_encoded_urls");
-    if (n.getAsBool()) {
-        http_priv->pre_encoded_urls = true;
+    if (qore_http_client_set_bool_option(opts, "pre_encoded_urls", http_priv->pre_encoded_urls, xsink)) {
+        return -1;
     }
 
     // issue #4773: allow the set of automatically-percent-encoded characters to be expanded
