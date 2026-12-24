@@ -50,12 +50,15 @@ public class ClosingDebugServer {
         Socket listener();
         #! the port of the listener
         int port;
-        #! gets whether the client was a WebSocket client when the background thread ends
+        #! gets whether the client was a WebSocket client and the headers of its handshake when the background
+        #! thread ends
         Queue done();
         #! True once finish() has been called
         bool finished = False;
         #! whether a WebSocket client connected, once finish() has been called
         bool client = False;
+        #! the headers of the handshake of the client, with names in lower case, once finish() has been called
+        *hash<auto> headers;
     }
 
     #! Starts the server
@@ -95,8 +98,15 @@ public class ClosingDebugServer {
             wake.connect(sprintf("127.0.0.1:%d", port));
             wake.close();
         }
-        client = done.get();
+        hash<auto> result = done.get();
+        client = result.client;
+        headers = result.headers;
         return client;
+    }
+
+    #! Returns the headers of the handshake of the client, with names in lower case, once finish() has been called
+    public *hash<auto> getHeaders() {
+        return headers;
     }
 
     #! Accepts one connection; when it is a WebSocket handshake, completes it as a debug server and closes the
@@ -104,7 +114,8 @@ public class ClosingDebugServer {
     #! the first command; puts whether the client was a WebSocket client on the queue
     private static serve(Socket listener, bool welcome, bool answer, Queue done) {
         bool client = False;
-        on_exit done.push(client);
+        *hash<auto> headers;
+        on_exit done.push({"client": client, "headers": headers});
         # The debug adapter can run in another process. Ignore unrelated HTTP requests until
         # its WebSocket handshake or the empty wake connection from finish().
         Socket s;
@@ -122,6 +133,7 @@ public class ClosingDebugServer {
             try {
                 hash<auto> hdr = s.readHTTPHeader(left);
                 key = hdr."sec-websocket-key";
+                headers = hdr;
             } catch (hash<ExceptionInfo> ex) {
                 s.close();
                 return;

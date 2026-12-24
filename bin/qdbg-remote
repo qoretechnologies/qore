@@ -29,6 +29,8 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         string serverName;
         string url;
         *hash<auto> headers;
+        #! the URL for messages
+        string displayUrl;
         #! serializes the commands, as one response is waited for at a time; the commands of stopping all threads
         #! together are sent in background threads
         Mutex cmdLock();
@@ -43,16 +45,9 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         }
         opts.logger = logger;
         url = opts.url;
-        if (opts.header) {
-            foreach string h in (opts.header) {
-                *list<string> rv = (h =~ x/^([a-zA-Z0-9\-]+)=(.*)$/);
-                if (!rv) {
-                    throw "GETOPT-ERROR", sprintf("Wrong header specification %y", h);
-                }
-                headers{rv[0]} = rv[1];
-            }
-        }
-        wsc = new WebSocketClient(\wscEvent(), opts);
+        displayUrl = get_display_url(url);
+        headers = opts.headers;
+        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers"));
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
@@ -81,7 +76,7 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         if (!exists ret && sync.isClosed()) {
             # on_error above ends the wait for a stop
             throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without an answer to the command",
-                url);
+                displayUrl);
         }
         if (resumes) {
             if (!ret || ret.type == DebugResponseType::Error) {
@@ -100,16 +95,17 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         *string prot_ver = hh{QoreDebugWsProtocolHeader.lwr()};
         if (!prot_ver.val()) {
             throw "QORE-DEBUG", sprintf("Connected to %y, but no %y header received in response; check the URI path "
-                "and try again", url, QoreDebugWsProtocolHeader);
+                "and try again", displayUrl, QoreDebugWsProtocolHeader);
         }
         if (prot_ver != QoreDebugProtocolVersion) {
             throw "QORE-DEBUG", sprintf("Qore debug server at %y claims unsupported protocol version %y; expecting "
-                "%y", url, prot_ver, QoreDebugProtocolVersion);
+                "%y", displayUrl, prot_ver, QoreDebugProtocolVersion);
         }
         *auto resp = sync.waitForResponse(wscTimeout);
         if (!exists resp) {
             if (sync.isClosed()) {
-                throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without a welcome", url);
+                throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without a welcome",
+                    displayUrl);
             }
             throw "QORE-DEBUG", "No response from debug server";
         } else {
@@ -188,7 +184,11 @@ class DebugWrapper {
         try {
             GetOpt g(opts);
             list<auto> a = ARGV;
-            opt = g.parse2(\a);
+            try {
+                opt = g.parse2(\a);
+            } catch (hash<ExceptionInfo> ex) {
+                throw ex.err, get_display_option_error(ex.desc);
+            }
             # the help is shown without a URL
             if (opt.help) {
                 help();
@@ -200,6 +200,7 @@ class DebugWrapper {
             if (!exists opt.url) {
                 throw "GETOPT-ERROR", "the URL of the debug server is missing";
             }
+            opt.headers = parse_header_options(opt.header);
             *string path_suffix;
             string orig_url = opt.url;
             # a connection is looked up only for an argument in the form of a connection name, optionally with a path:
@@ -220,7 +221,8 @@ class DebugWrapper {
                 }
                 if (opt.url !~ /:\/\// && opt.url !~ /:/ && opt.url !~ /\//) {
                     throw "CONNECTION-ERROR", sprintf("URL %y is not a valid URL and no connection can be found with "
-                        "this name; connection providers searched (QORE_CONNECTION_PROVIDERS env var): %y", opt.url,
+                        "this name; connection providers searched (QORE_CONNECTION_PROVIDERS env var): %y",
+                        get_display_url(opt.url),
                         ENV.QORE_CONNECTION_PROVIDERS);
                 }
             }
@@ -239,19 +241,21 @@ class DebugWrapper {
                     opt.url =~ s/^http/ws/;
                 }
                 if (opt.verbose) {
-                    stderr.printf("Using connection %y url: %y\n", orig_url, opt.url);
+                    stderr.printf("Using connection %y url: %y\n", get_display_url(orig_url),
+                        get_display_url(opt.url));
                 }
             }
             switch (opt.url) {
             case /^wss?:\/\//:
                 break;
             case /^[a-zA-Z0-9_]+:\/\//:
-                throw "GETOPT-ERROR", sprintf("the URL %y must start with ws:// or wss://", opt.url);
+                throw "GETOPT-ERROR", sprintf("the URL %y must start with ws:// or wss://",
+                    get_display_url(opt.url));
             default:
                 opt.url = "ws://"+opt.url;
             }
         } catch (hash<ExceptionInfo> ex) {
-            stderr.printf("%s: %s\n", ex.err, ex.desc);
+            stderr.printf("%s: %s\n", ex.err, get_display_text(ex.desc));
             help(-1);
         }
 
@@ -273,7 +277,7 @@ class DebugWrapper {
         } else {
             logger.setLevel("WARN");
         }
-        logger.info("url: %s verbose: %s", opt.url, logger.getLevel().getStr());
+        logger.info("url: %s verbose: %s", get_display_url(opt.url), logger.getLevel().getStr());
         dcl = new DebugCommandLineRemote(opt + {"logger": logger});
         # SIGINT and SIGTERM end qdbg-remote; the programs of the debug server continue
         code sig_handler = sub (int sig) {
@@ -306,9 +310,10 @@ class DebugWrapper {
             dcl.connect();
             # unconditional connection message
             if (opt.json) {
-                stdout.print(make_json({"type": "connected", "url": opt.url, "server": dcl.serverName}) + "\n");
+                stdout.print(make_json({"type": "connected", "url": dcl.displayUrl, "server": dcl.serverName}) + "\n");
             } else {
-                stdout.printf("connected to debug server %y: %s; \"help\" for help\n", opt.url, dcl.serverName);
+                stdout.printf("connected to debug server %y: %s; \"help\" for help\n", dcl.displayUrl,
+                    dcl.serverName);
             }
             # the debugged programs, and the threads that are stopped, such as the thread of a program that the server
             # holds at its start
@@ -343,7 +348,7 @@ class DebugWrapper {
                 Counter forever(1);
                 forever.waitForZero();
             }
-            stderr.printf("%s: %s\n", e.err, e.desc);
+            stderr.printf("%s: %s\n", e.err, get_display_text(e.desc));
             exit(-1);
         }
         # remove signal handlers before exit so their closures release
