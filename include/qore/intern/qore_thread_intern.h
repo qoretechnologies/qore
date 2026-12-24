@@ -2642,6 +2642,16 @@ public:
     //! lent object's method lends nothing to them, so the work continued for a borrower is still the borrower's for
     //! the checks that do not lend (qore#6844)
     QoreParseOptions lent_to_restrictions;
+    //! The restricting parse options of the governed Programs of the SandboxManager::callGoverned() and
+    //! SandboxManager::callGovernedComposed() calls that the context is the context of or was captured in (qore#9727)
+    /** Set by the governed call from the options of its governed Program and carried by every capture made in its
+        scope (an object or call reference created in it, a thread or task that it starts, an asynchronous operation)
+        and by copies (copyGoverning()); a capture in a nested governed call takes those of the outer one too.  They do
+        not change what the host's code may do in the call (its own domains decide, as designed), and they are not
+        lent by a policy barrier or capability; they count only where library code evaluates input as code for the
+        governed Program (qore_caller_or_governed_restricts_domain())
+    */
+    QoreParseOptions governed_restrictions;
     //! The restrictions that a Program that the code that captured the context would create takes, recorded for
     //! @ref caller_restrictions by QoreSandboxCapture, whose QoreSandboxCaptureHelper applies them to the thread: they
     //! count for the creation of Programs in the work instead (not recorded for the other contexts; qore#7039)
@@ -2750,7 +2760,8 @@ public:
     DLLLOCAL bool isAttestTagOnly() const {
         return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask)
             && !manager && !policy_manager && !provenance_manager && !provenance_policy_manager
-            && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
+            && !origin_restrictions && !governed_restrictions && !restricted && !origin_sandboxed
+            && !capturer_sandboxed && program_ids.empty()
             && !program_creation.carries();
     }
 };
@@ -3356,6 +3367,17 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options_stack(ExceptionSink* xsink, 
     data (qore#7910)
 */
 DLLLOCAL QoreParseOptions qore_get_caller_restricted_domains();
+
+//! Returns true if the code that calls into library code is restricted from any of the given functional domains
+//! (qore_caller_restricts_domain()), or if the code runs in the scope of a governed call whose governed Program is
+//! restricted from one of them (qore#9727)
+/** The scope of a governed call (SandboxManager::callGoverned() or callGovernedComposed()) is the call itself, and the
+    work and objects captured in it (QoreSandboxContext::governed_restrictions): the current sandbox context of the
+    thread, the context that it inherited, and its provenance frames.  For library code that evaluates input as code
+    (\c DOM_EMBEDDED_LOGIC): the host's code in a governed call keeps its own domains, but the input that it evaluates
+    there is the governed Program's.  A policy barrier or capability in the scope lends nothing of it
+*/
+DLLLOCAL bool qore_caller_or_governed_restricts_domain(int64 domain);
 
 //! Returns true if the code running on the current thread is restricted from external information
 /** The runtime parse options of the thread have @ref PO_NO_EXTERNAL_INFO (the code of a Program with the restriction,

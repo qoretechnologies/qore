@@ -1608,9 +1608,10 @@ hash<auto> sub scan_exp_tree(string arg, *int max_depth) {
 hash<auto> sub eval_text(string arg, bool err = False) {
     # the expression is the caller's input: code restricted from embedded logic may not have it evaluated, whatever
     # the restrictions of the Program it would run in (qore#6954); EMBEDDED_LOGIC is never lent to a borrower, so a
-    # string that a lent object parses in a method for such code is refused as well; raised outside of the try block
-    # so that it is never taken for a failed evaluation
-    if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+    # string that a lent object parses in a method for such code is refused as well; in a governed call, the input is
+    # the governed Program's, whose restriction counts too (qore#9727); raised outside of the try block so that it is
+    # never taken for a failed evaluation
+    if (SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)) {
         throw "PERMISSION-DENIED", "%EVAL= cannot be used: the calling code is restricted from the EMBEDDED_LOGIC "
             "functional domain";
     }

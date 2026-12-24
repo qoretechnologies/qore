@@ -3347,6 +3347,12 @@
     @ref Qore::SandboxManager::isTerminalIoAllowed() "isTerminalIoAllowed()" whether it may use the terminal for it (see
     @ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>).
 
+    @par Asking Whether Input in a Governed Call Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCallerOrGovernedRestricted() "SandboxManager::isCallerOrGovernedRestricted()" also
+    counts the restrictions of the governed %Program of a governed call, for library code that evaluates input as code
+    (see @ref Qore::SandboxManager::callGoverned() "callGoverned()";
+    <a href="https://github.com/qoretechnologies/qore/issues/9727">issue 9727</a>).
+
     @par Asking Whether a Callback's Code Is Restricted From a Domain
     @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "SandboxManager::isCodeFromProgramRestrictedFrom()"
     tells library code whether a closure or call reference runs code of a Program that a restricting sandbox governs or
