@@ -346,8 +346,8 @@ if (laq.isFull()) {
     @section logger_v1_8 v1.8
     - added @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()"
       and @ref Logger::MaskingLoggerWrapper::maskHandledValue() "MaskingLoggerWrapper::maskHandledValue()", with which
-      code that masks an exception or a value that it handles fails closed when the masking fails, and the constant
-      @ref Logger::MaskFailedDesc "MaskFailedDesc"
+      code that masks an exception or a value that it handles fails closed when the masking fails, and the constants
+      @ref Logger::MaskFailedDesc "MaskFailedDesc" and @ref Logger::MaskFailedErr "MaskFailedErr"
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
     - added @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" to share a logger and
       its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also behind one or more
@@ -5242,6 +5242,14 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
 */
 public const MaskFailedDesc = "the description of the exception is withheld, as it could not be masked";
 
+#! The error code of an exception that could not be masked and whose own error code is not a string
+/** An error code can be a value of any type, such as a hash that a server returned, and can then hold text that must
+    be masked (see MaskingLoggerWrapper::maskHandledException())
+
+    @since Logger 1.8
+*/
+public const MaskFailedErr = "MASK-FAILED-ERROR";
+
 #! A logger wrapper that applies text masks to everything that it logs
 /** Each mask is a callback that receives a text and returns it with the parts that must not be logged replaced (for
     example secret URL path segments); the masks are applied in order.  The wrapper masks every logging method: the
@@ -5412,11 +5420,17 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         caller: calls \a masker with the exception and returns its result, whose \c next key has the exceptions to
         chain to the exception that the block rethrows.  If \a masker raises an exception, for any reason (also a
         cancellation of the thread, an interrupt of its %Program or a limit of its sandbox, raised by the masks, by a
-        logger or by a method that a subclass overrides), or returns a value that is not a hash with a string \c err
-        key, the result is \a ex with the description @ref MaskFailedDesc, no argument and no chained exceptions (its
-        error code and location are kept), so that the text of the exception never reaches the caller unmasked; the
-        exception of \a masker is discarded: a cancellation of the thread stays requested and is raised again at its
-        next cancellation point (qore#9668).
+        logger or by a method that a subclass overrides), or returns a value that is not a hash with an error code of
+        the type of the error code of \a ex in its \c err key, the result is \a ex with the description
+        @ref MaskFailedDesc, no argument and no chained exceptions, so that the text of the exception never reaches the
+        caller unmasked; its location is kept, and so is its error code if it is a string.  The exception of \a masker
+        is discarded: a cancellation of the thread stays requested and is raised again at its next cancellation point
+        (qore#9668).
+
+        An error code can be a value of any type, such as a hash or a list that a server returned as the error code: the
+        result then has the code that \a masker returned, and @ref MaskFailedErr if the masking failed, as the code can
+        hold text that must be masked.  \a masker masks such a code itself where it is needed.  An exception without an
+        error code gives @ref MaskFailedErr and @ref MaskFailedDesc.
 
         If the argument of the result is equal to that of \a ex (nothing was masked in it), the result has the
         argument of \a ex itself, so that code that recognizes an exception by its argument, such as
@@ -5463,8 +5477,9 @@ on_error {
         bool failed;
         try {
             rv = masker(ex);
-            # a value that is not a hash with an error code cannot be rethrown as the exception
-            if (exists rv && (rv.typeCode() != NT_HASH || rv.err.typeCode() != NT_STRING)) {
+            # a value that is not a hash with an error code of the type of the exception's cannot be rethrown as the
+            # exception; the code can be of any type, such as a hash that a server returned
+            if (exists rv && (rv.typeCode() != NT_HASH || !exists rv.err || rv.err.typeCode() != ex.err.typeCode())) {
                 failed = True;
             }
         } catch () {
@@ -5473,6 +5488,10 @@ on_error {
         if (failed) {
             hash<auto> safe = ex - ("arg", "next");
             safe.desc = MaskFailedDesc;
+            # a code of another type can hold text that was to be masked
+            if (ex.err.typeCode() != NT_STRING) {
+                safe.err = MaskFailedErr;
+            }
             return safe;
         }
         # an argument that the masking left as it was is the exception's own (compared as values, as a mask returns a
