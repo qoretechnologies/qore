@@ -2068,10 +2068,11 @@ ArrayList l();
       this code has no sandbox, every location, as the host's own catch blocks do; the sandbox of the submitter applies
       to it, and the locations of the host's code are then not given, see
       @ref sandboxing); the errors that the C++ code of the library
-      raises for the operation on the I/O thread of the controller are the submitter's own text, also if trusted code
-      created the operation and gave it to this code, while those of a C++
-      operation of the host whose steps run on a callback worker are raised there in the %Program of the operation's
-      object, and are scrubbed as the host's.  An exception keeps its origin when it is raised
+      raises for the operation on the I/O thread of the controller keep their text, also if trusted code created the
+      operation, or the object that it uses, and gave it to this code: a path that trusted code gave to such an object
+      (ex: that of the UNIX socket of a connection) is then in the text, as it is when this code calls the object's
+      methods itself.  Those of a C++ operation of the host whose steps run on a callback worker are raised there in
+      the %Program of the operation's object, and are scrubbed as the host's.  An exception keeps its origin when it is raised
       again: by \c Future::get() for an asynchronous call or a \c Promise that trusted code rejected, by the parallel
       functions (ex:
       @ref Qore::parallel_map() "parallel_map()"), by @ref Qore::Thread::Queue "Queue" methods for an error that trusted

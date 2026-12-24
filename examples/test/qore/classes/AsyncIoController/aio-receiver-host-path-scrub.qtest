@@ -326,6 +326,14 @@ object sub make_lib_op(string path, EventNotifier n) {
 }
 ";
 
+        #! the parse options of a Program for the code of a tenant (see hostedTenantTest())
+        const HostedOptions = PO_MODERN | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
+            | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+            | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS | PO_ALLOW_WEAK_REFERENCES
+            | PO_NO_INHERIT_PROGRAM_DATA
+            | (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+            | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC;
+
         #! the label of the restricted code
         const RestrictedLabel = "/aio-9181/src/aio-restricted.q";
     }
@@ -350,6 +358,7 @@ object sub make_lib_op(string path, EventNotifier n) {
         addTestCase("the onComplete() of a restricted operation", \restrictedOnCompleteTest());
         addTestCase("the result queue of a restricted submitter", \restrictedQueueTest());
         addTestCase("the result queue of a tenant submitter", \tenantQueueTest());
+        addTestCase("a tenant with all the restrictions of hosted code", \hostedTenantTest());
         addTestCase("receivers without restrictions", \unrestrictedTest());
         addTestCase("a library receiver acting for restricted code", \libraryReceiverTest());
         addTestCase("a synchronous exec() of a restricted submitter", \restrictedExecTest());
@@ -416,7 +425,8 @@ object sub make_lib_op(string path, EventNotifier n) {
 
     #! code restricted from external information submits a socket connection to a UNIX socket that does not exist:
     #! the C++ step on the async I/O thread raises the error, whose text, which names the socket's path, is the
-    #! submitter's own and is kept, while no location has a directory
+    #! library's and is kept, as in a direct call of the object that the code was lent, while no location has a
+    #! directory
     ioThreadStepTest() {
         TestSocketDir tmp();
         string path = tmp.path + "/aio-9181.sock";
@@ -431,7 +441,7 @@ object sub make_lib_op(string path, EventNotifier n) {
 
     #! code restricted from external information submits a socket connection of the host with onComplete() to a UNIX
     #! socket that does not exist: the error of the C++ step on the async I/O thread, kept for onComplete(), reaches it
-    #! with its text, which is the submitter's own, and no location with a directory
+    #! with its text, which is the library's, and no location with a directory
     ioThreadStepOnCompleteTest() {
         TestSocketDir tmp();
         string path = tmp.path + "/aio-9181-oc.sock";
@@ -720,6 +730,31 @@ object sub make_lib_op(string path, EventNotifier n) {
         assertEq("cannot open " + host_file, ex.desc, "tenant: the text is not scrubbed");
         assertEq(host_file, ex.arg, "tenant: the argument is not scrubbed");
         checkRedacted(ex, "tenant");
+    }
+
+    #! code of a tenant with the parse options and the sandbox that a host gives to code that it runs for others, made
+    #! in the order in which such a host makes them: it gets the exception of the host's operation as restricted code,
+    #! from its own result queue and from a synchronous exec()
+    hostedTenantTest() {
+        Program p(HostedOptions | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setRawDatasourcePolicy(False);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(True);
+        sm.blockPrivateNetworks();
+        sm.setIsolationDomain("tenant-9181-aio-hosted");
+        p.setSandboxManager(sm);
+        # the restrictions that would have refused the host's own steps above
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(RestrictedSource, RestrictedLabel);
+        foreach string func in (("submit_queue", "exec_op")) {
+            EventNotifier n();
+            HostQueueOp op(host_file, n);
+            *hash<auto> ex = p.callFunction(func, op, n, nextKey("hosted"));
+            checkRestricted(ex, "HOST-AIO-ERROR", "hosted tenant: " + func + "()");
+        }
     }
 
     #! receivers without restrictions get every location and the text as it was raised

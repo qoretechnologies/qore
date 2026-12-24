@@ -130,6 +130,7 @@ nothing sub subscribe(Program p, Queue q) {
         addTestCase("the sandbox root of the host", \hostSandboxRootTest());
         addTestCase("the sandbox root of the receiver", \ownSandboxRootTest());
         addTestCase("receivers that differ in their own paths", \twoReceiversTest());
+        addTestCase("one Program under two sandboxes", \replacedSandboxTest());
         set_return_value(main());
     }
 
@@ -189,6 +190,27 @@ nothing sub subscribe(Program p, Queue q) {
         h.callFunction("start", path);
         checkKept(finishedError(q1), path, "the receiver whose sandbox root it is");
         checkScrubbed(finishedError(q2), "data.txt", "the receiver with another sandbox root");
+    }
+
+    #! two subscriptions of the same Program, made before and after the host gave it another sandbox of the same
+    #! isolation domain, differ only in the file-system policy that governed them: the error is converted for each
+    #! one, not shared, in both orders
+    replacedSandboxTest() {
+        foreach bool own_first in (True, False) {
+            Program h = newHost();
+            Program p = newRestricted();
+            p.setSandboxManager(newSandbox(own_first ? own_root : host_root, "aio-own-paths-9181"));
+            Queue q1();
+            Queue q2();
+            p.callFunction("subscribe", h, q1);
+            p.setSandboxManager(newSandbox(own_first ? host_root : own_root, "aio-own-paths-9181"));
+            p.callFunction("subscribe", h, q2);
+            string path = own_root + "/own/data.txt";
+            h.callFunction("start", path);
+            string label = own_first ? "root of the path first" : "root of the path second";
+            checkKept(finishedError(own_first ? q1 : q2), path, label + ": the subscription under that root");
+            checkScrubbed(finishedError(own_first ? q2 : q1), "data.txt", label + ": the other subscription");
+        }
     }
 
     #! two receivers of the same thread event that differ only in their temporary directories each get the error as
@@ -310,13 +332,21 @@ nothing sub subscribe(Program p, Queue q) {
             p.setTempDir(dir);
         }
         p.parse(RestrictedSource, RestrictedLabel);
+        p.setSandboxManager(newSandbox(root));
+        return p;
+    }
+
+    #! returns a new sandbox, with the root \a root and the isolation domain \a domain if given
+    private SandboxManager newSandbox(*string root, *string domain) {
         SandboxManager rsm();
+        if (domain) {
+            rsm.setIsolationDomain(domain);
+        }
         if (root) {
             rsm.setUncontrolledApiPolicy(True);
             rsm.setFilesystemSandboxRoot(root);
         }
-        p.setSandboxManager(rsm);
-        return p;
+        return rsm;
     }
 
     #! creates the directory \a name in the test's directory and returns its path
