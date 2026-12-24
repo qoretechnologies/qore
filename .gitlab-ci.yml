@@ -827,17 +827,14 @@ test-ast-ubuntu-amd64:
 # The build-system tests (examples/test/cmake): the CMake macros and scripts, qpp, qcc and the documentation toolchain,
 # with real CMake, Doxygen and compilers, against the build job's build/; and the tests of the test runner
 # (examples/test/runner). Each job takes the build artifact of its image and has a 30-minute limit.
-# Four jobs across both images. Each image runs discovery with eight workers, and its CMake and
-# Callgrind suites together in a second job. AST and perf share a slot within this pipeline.
+# Both images run discovery with eight workers. Ubuntu's Callgrind checks fit beside runner discovery
+# in the earlier job, leaving the slower CMake suite its own slot. Alpine keeps its existing grouping.
 # pipeline-passed needs the entire matrix on both images.
-.cmake-test-suites:
+test-cmake-alpine-amd64:
   extends: .parallel-tests
   parallel:
     matrix:
       - QORE_CI_CMAKE_SUITE: [runner-parallel, cmake-allocations]
-
-test-cmake-alpine-amd64:
-  extends: .cmake-test-suites
   stage: test
   timeout: 30 minutes
   needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
@@ -856,7 +853,10 @@ test-cmake-alpine-amd64:
     - test/docker_test/test-cmake.sh
 
 test-cmake-ubuntu-amd64:
-  extends: .cmake-test-suites
+  extends: .parallel-tests
+  parallel:
+    matrix:
+      - QORE_CI_CMAKE_SUITE: [runner-allocations, cmake]
   stage: test
   timeout: 30 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]

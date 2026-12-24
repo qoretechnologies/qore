@@ -132,7 +132,8 @@ class CiTestJobsTest(unittest.TestCase):
         # 14 amd64 shards, TSan and one shared AST/perf slot leave four slots for the build-system matrix.
         for job in ("test-ast-ubuntu-amd64", "test-perf"):
             self.assertIn('  resource_group: "ast-perf-$CI_PIPELINE_IID"', blocks[job])
-        for job in ("test-ast-ubuntu-amd64", "test-tsan-ubuntu-amd64", ".cmake-test-suites"):
+        for job in ("test-ast-ubuntu-amd64", "test-tsan-ubuntu-amd64",
+                    "test-cmake-alpine-amd64", "test-cmake-ubuntu-amd64"):
             self.assertIn("  extends: .parallel-tests\n", blocks[job])
         template = blocks[".parallel-tests"]
         self.assertIn("  extends: .not-nightly\n", template)
