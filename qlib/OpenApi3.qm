@@ -2472,11 +2472,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private *AbstractDataProviderType checkBuiltType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required, reference<string> id, *bool strict) {
-        *Mutex build_lock = lockTypeCaches();
-        on_exit if (build_lock) {
-            build_lock.unlock();
-        }
-        return checkType(path, typestr, format, arrayItems, required, \id, strict);
+        string built_id;
+        *AbstractDataProviderType rv = readTypeCaches(*AbstractDataProviderType sub () {
+            return checkType(path, typestr, format, arrayItems, required, \built_id, strict);
+        });
+        id = built_id;
+        return rv;
     }
 
     #! Checks the type cache

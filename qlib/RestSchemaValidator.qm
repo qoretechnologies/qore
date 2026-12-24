@@ -4804,29 +4804,33 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.6
         */
         *AbstractDataField getBuiltField(AbstractRestSchemaObject so, bool use, string cache_key, string key) {
-            *Mutex build_lock = lockTypeCaches();
-            on_exit if (build_lock) {
-                build_lock.unlock();
-            }
-            return so.getCachedField(use, cache_key, key);
+            return readTypeCaches(*AbstractDataField sub () {
+                return so.getCachedField(use, cache_key, key);
+            });
         }
 
-        #! Locks the type build lock to read the caches of the schema outside of a type build of the calling thread
+        #! Reads the caches of the schema with the type build lock held
         /** The build of the tenant of an isolation domain writes its types into the caches only until it ends (see
             runTypeBuild()), so the code that reads the caches outside of a type build of its thread holds the lock
             while it reads them (qore#8966)
 
-            @return the lock, which the caller unlocks once it has read the caches, or @ref nothing if the calling
-            thread runs a type build of the schema, and holds the lock already
+            In a type build of the calling thread, which holds the lock already, the caches of the build are read;
+            otherwise it waits for a type build of another thread.  The lock is taken and released only here, so that
+            it is released however the read ends, whatever restrictions the caller of the schema has.
+
+            @param read reads the caches; it must not start a type build
+
+            @return the value that \a read returns
         */
-        private *Mutex lockTypeCaches() {
+        private auto readTypeCaches(code read) {
             if (type_build_lock.lockOwner()) {
-                return NOTHING;
+                return read();
             }
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
             build_lock.lock();
-            return build_lock;
+            on_exit build_lock.unlock();
+            return read();
         }
 
         #! Returns @ref True if the calling thread is building types of this schema

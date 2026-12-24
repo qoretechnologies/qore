@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%exec-class SharedSchemaRestrictedReadersTest
+
+#! Restricted code reads the types of a schema that trusted code shares with it
+/** The code of a sandboxed Program that cannot use thread classes gets the types, the response types and the fields of
+    a schema that trusted code owns, and the schema can be used by trusted code in another thread afterwards, also when
+    a call ends with an exception.
+*/
+class SharedSchemaRestrictedReadersTest inherits QUnit::Test {
+    public {
+        #! the code of the restricted Program
+        const ReaderSource = "%modern
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+string sub swagger_type(object s, string type) {
+    return s.getType('/own', type).getName();
+}
+
+string sub swagger_response(object s, object type) {
+    return s.getResponseDataType(type).getName();
+}
+
+# the response copy of a type that this Program owns
+string sub swagger_own_response(object s) {
+    return s.getResponseDataType(new HashDataType()).getName();
+}
+
+string sub openapi3_type(object s, string type) {
+    return s.getType('/own', type).getName();
+}
+
+string sub schema_field(object so) {
+    return so.getField('/own', 'name').getName();
+}
+";
+
+        #! a definition with a read-only property: the types of its document have response copies
+        const Thing = {"type": "object", "properties": {
+            "id": {"type": "string", "readOnly": True},
+            "name": {"type": "string"},
+        }};
+
+        const SwaggerDoc = {
+            "swagger": "2.0",
+            "info": {"title": "Things", "version": "1"},
+            "definitions": {"Thing": Thing},
+            "paths": {"/things": {"get": {"responses": {"200": {
+                "description": "a thing", "schema": {"$ref": "#/definitions/Thing"},
+            }}}}},
+        };
+
+        const OpenApi3Doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "Things", "version": "1"},
+            "servers": ({"url": "https://things.example.com/v1"},),
+            "components": {"schemas": {"Thing": Thing}},
+            "paths": {"/things": {"get": {"responses": {"200": {
+                "description": "a thing",
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Thing"}}},
+            }}}}},
+        };
+
+        #! the time that a call that must end gets, also under valgrind
+        const EndTimeout = 60s;
+
+        #! the calls of each reader thread in the concurrent case
+        const Repeat = 20;
+    }
+
+    constructor() : QUnit::Test("SharedSchemaRestrictedReadersTest", "1.0") {
+        addTestCase("a type of a Swagger schema", \swaggerTypeTest());
+        addTestCase("a response type of a Swagger schema", \swaggerResponseTest());
+        addTestCase("a response type of the reader's own type", \swaggerOwnResponseTest());
+        addTestCase("a type of an OpenAPI 3 schema", \openApi3TypeTest());
+        addTestCase("a field of a schema object", \schemaFieldTest());
+        addTestCase("a call that raises an exception", \exceptionTest());
+        addTestCase("readers in several threads", \concurrentTest());
+        set_return_value(main());
+    }
+
+    #! a sandboxed Program that cannot use thread classes
+    private static Program restricted(*string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_THREADS);
+        p.parse(ReaderSource, "reader");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! Makes the restricted call in a thread that then stays alive, and the trusted call in another thread
+    /** A lock that the restricted call left held would be released if its thread ended, so the thread ends only after
+        the trusted call
+
+        @return the results of the calls: \c reader and \c host, each a value or the error; \c host is @ref nothing if
+        the trusted call did not end
+    */
+    private static hash<auto> callBoth(code reader, code host) {
+        Queue reader_result();
+        Queue host_result();
+        Queue finish();
+        Counter threads(2);
+        background sub () {
+            on_exit threads.dec();
+            reader_result.push(SharedSchemaRestrictedReadersTest::resultOf(reader));
+            finish.get();
+        }();
+        hash<auto> rv = {"reader": reader_result.get()};
+        background sub () {
+            on_exit threads.dec();
+            host_result.push(SharedSchemaRestrictedReadersTest::resultOf(host));
+        }();
+        try {
+            rv.host = host_result.get(EndTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        finish.push(True);
+        threads.waitForZero();
+        return rv;
+    }
+
+    private static auto resultOf(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! checks a call of a restricted Program with and without an isolation domain, repeated in the same Program
+    private checkReader(string what, string expected, code reader, code host) {
+        foreach *string domain in ((NOTHING, "tenant-" + get_random_string(8))) {
+            string desc = what + (domain ? " with an isolation domain" : "");
+            Program p = restricted(domain);
+            for (int i = 1; i <= 2; ++i) {
+                hash<auto> r = callBoth(auto sub () { return reader(p); }, host);
+                assertEq(expected, r.reader, sprintf("%s: restricted call %d", desc, i));
+                assertEq(expected, r.host, sprintf("%s: trusted call in another thread after call %d", desc, i));
+            }
+        }
+    }
+
+    #! returns the name of a type
+    private static string typeName(AbstractDataProviderType t) {
+        return t.getName();
+    }
+
+    swaggerTypeTest() {
+        SwaggerSchema s("", SwaggerDoc);
+        assertTrue(SandboxManager::isSharedObject(s), "the schema is shared");
+        string expected = typeName(s.getType("/own", "integer"));
+        checkReader("a built type", expected, string sub (Program p) {
+            return p.callFunction("swagger_type", s, "integer");
+        }, string sub () {
+            return SharedSchemaRestrictedReadersTest::typeName(s.getType("/own", "integer"));
+        });
+    }
+
+    swaggerResponseTest() {
+        SwaggerSchema s("", SwaggerDoc);
+        AbstractDataProviderType t = s.definitions.Thing.getDataType();
+        assertTrue(SandboxManager::isSharedObject(t), "the type is shared");
+        string expected = typeName(s.getResponseDataType(t));
+        checkReader("a response type", expected, string sub (Program p) {
+            return p.callFunction("swagger_response", s, t);
+        }, string sub () {
+            return SharedSchemaRestrictedReadersTest::typeName(s.getResponseDataType(t));
+        });
+    }
+
+    swaggerOwnResponseTest() {
+        SwaggerSchema s("", SwaggerDoc);
+        AbstractDataProviderType t = s.definitions.Thing.getDataType();
+        string expected = typeName(s.getResponseDataType(new HashDataType()));
+        checkReader("a response type of an own type", expected, string sub (Program p) {
+            return p.callFunction("swagger_own_response", s);
+        }, string sub () {
+            s.getResponseDataType(t);
+            return SharedSchemaRestrictedReadersTest::typeName(s.getResponseDataType(new HashDataType()));
+        });
+    }
+
+    openApi3TypeTest() {
+        OpenApi3Schema s("", OpenApi3Doc);
+        assertTrue(SandboxManager::isSharedObject(s), "the schema is shared");
+        string expected = typeName(s.getType("/own", "integer"));
+        checkReader("a built type", expected, string sub (Program p) {
+            return p.callFunction("openapi3_type", s, "integer");
+        }, string sub () {
+            return SharedSchemaRestrictedReadersTest::typeName(s.getType("/own", "integer"));
+        });
+    }
+
+    schemaFieldTest() {
+        OpenApi3Schema s3("", OpenApi3Doc);
+        SwaggerSchema s2("", SwaggerDoc);
+        foreach object so in ((s3.getSchemaObjectAt("#/components/schemas/Thing"), s2.definitions.Thing)) {
+            # the field is built by trusted code
+            assertEq("name", so.getField("/own", "name").getName());
+            checkReader("a field of " + so.className(), "name", string sub (Program p) {
+                return p.callFunction("schema_field", so);
+            }, string sub () {
+                return so.getField("/own", "name").getName();
+            });
+        }
+    }
+
+    #! a build that raises an exception leaves the schema usable
+    exceptionTest() {
+        SwaggerSchema s2("", SwaggerDoc);
+        OpenApi3Schema s3("", OpenApi3Doc);
+        foreach hash<auto> i in (({"s": s2, "func": "swagger_type"}, {"s": s3, "func": "openapi3_type"})) {
+            Program p = restricted();
+            object s = i.s;
+            string expected = typeName(s.getType("/own", "integer"));
+            hash<auto> r = callBoth(string sub () {
+                return p.callFunction(i.func, s, "no-such-type");
+            }, string sub () {
+                return SharedSchemaRestrictedReadersTest::typeName(s.getType("/own", "integer"));
+            });
+            assertRegex("no-such-type", r.reader, i.func + ": the error of the build");
+            assertFalse(r.reader =~ /INVALID-FUNCTION-ACCESS/, i.func + ": the error is the build's own");
+            assertEq(expected, r.host, i.func + ": the trusted call after the error");
+            assertEq(expected, p.callFunction(i.func, s, "integer"), i.func + ": the restricted call after the error");
+        }
+    }
+
+    #! reads a type repeatedly in its own thread, which ends only after all readers are done; see callBoth()
+    private static readRepeatedly(*Program p, string func, object s, Counter start, Queue results, Counter finish,
+            Counter threads) {
+        on_exit threads.dec();
+        string name = !p ? "trusted" : (p.getSandboxManager().getIsolationDomain() ? "tenant" : "restricted");
+        start.waitForZero();
+        auto rv;
+        try {
+            for (int n = 0; n < Repeat; ++n) {
+                rv = p ? p.callFunction(func, s, "integer") : typeName(s.getType("/own", "integer"));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err + ": " + ex.desc;
+        }
+        hash<string, auto> h = {};
+        h{name} = rv;
+        results.push(h);
+        finish.waitForZero();
+    }
+
+    #! two restricted Programs and trusted code read one schema at the same time
+    concurrentTest() {
+        SwaggerSchema s2("", SwaggerDoc);
+        OpenApi3Schema s3("", OpenApi3Doc);
+        foreach hash<auto> i in (({"s": s2, "func": "swagger_type"}, {"s": s3, "func": "openapi3_type"})) {
+            object s = i.s;
+            string expected = typeName(s.getType("/own", "integer"));
+            Counter start(1);
+            Queue results();
+            Counter finish(1);
+            Counter threads(3);
+            # the last thread reads as trusted code
+            foreach *Program p in ((restricted(), restricted("tenant-" + get_random_string(8)), NOTHING)) {
+                background SharedSchemaRestrictedReadersTest::readRepeatedly(p, i.func, s, start, results, finish,
+                    threads);
+            }
+            start.dec();
+            hash<string, auto> r = {};
+            for (int n = 0; n < 3; ++n) {
+                try {
+                    r += results.get(EndTimeout);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("QUEUE-TIMEOUT", ex.err);
+                    break;
+                }
+            }
+            finish.dec();
+            threads.waitForZero();
+            assertEq({"tenant": expected, "restricted": expected, "trusted": expected}, r, i.func);
+        }
+    }
+}
