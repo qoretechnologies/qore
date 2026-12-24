@@ -3606,8 +3606,8 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           number queued disconnects the client; if this option is set, a client on HTTP/2 or HTTP/3 is disconnected
           when the send buffer of its stream is full (default: 0 = unlimited; since WebSocketHandler 2.8)
         - \c max_queue_bytes: the maximum size in bytes of the messages queued for a client on HTTP/1.1; a send that
-          finds this size queued disconnects the client, see @ref setMaxQueueBytes() (default: 0 = unlimited; since
-          WebSocketHandler 2.13)
+          finds this size queued disconnects the client; see @ref setMaxQueueBytes() for what is counted (default:
+          0 = unlimited; since WebSocketHandler 2.13)
         - \c close_timeout: a relative date/time value giving how long a close started by the server (with
           @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()", when the server or a
           listener stops, on an idle timeout, or on a protocol error) waits for the client's close frame once the
@@ -4962,8 +4962,11 @@ handler.setCloseTimeout(2s);
         \c WEBSOCKET-CLOSING-ERROR exception.
 
         The size is checked before a message is queued, so the queue can exceed the limit by one message.  The data
-        that the server took from the queue for the current write is not included: a client can use the memory of about
-        twice the limit and two messages.
+        that the server took from the queue for the current write is not included: the messages sent by the application
+        to a client can use the memory of about twice the limit and two messages.
+
+        Only the messages that the application sends check the limit; the answers of a connection in echo mode are not
+        counted.
 
         On HTTP/2 and HTTP/3 this limit does not apply: each stream has a send buffer with a fixed limit, and a send
         waits while the buffer is full, for at most the send timeout (see the \c send_timeout and \c max_queue_size
@@ -5279,14 +5282,9 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
         @since WebSocketHandler 2.13
     */
     stopOne(softstring id, int code, *string reason) {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
-
-        if (!exists ch{id}) {
-            throw "WEBSOCKET-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)", id,
-                keys ch);
-        }
-        ch{id}.stop(code, reason);
+        *WebSocketConnection wsc = getConnection(id);
+        on_exit releaseEndedConnection(\wsc);
+        wsc.stop(code, reason);
     }
 
     #! Called when a specific listener is stopped; signals all connections to wake up blocked threads

@@ -33,6 +33,8 @@
 
 #! a hang guard only, never a timing assertion
 const HangGuard = 60s;
+# shorter than the send timeout of the cases
+const EndGuard = 20s;
 
 #! the number of stalled clients
 const Stalled = 8;
@@ -201,6 +203,16 @@ class BroadcastConnection inherits WebSocketConnection {
         WebSocketConnection::sendEncoded(msg);
     }
 
+    stop() {
+        owner.stopping(cid);
+        WebSocketConnection::stop();
+    }
+
+    stop(int code, *string reason) {
+        owner.stopping(cid);
+        WebSocketConnection::stop(code, reason);
+    }
+
     send(data msg) {
         if (on_send) {
             on_send(binary(msg));
@@ -248,6 +260,10 @@ class BroadcastHandler inherits WebSocketHandler {
         Queue registered();
         #! gets each connection that has ended
         Queue ended();
+        #! gets the ID of each connection that is stopped with stop()
+        Queue stops();
+        #! if set, a stop() waits until a value is pushed here
+        *Queue hold_stop;
         #! the connections that have not ended
         Counter live();
         #! gets the ERROR messages
@@ -276,6 +292,14 @@ class BroadcastHandler inherits WebSocketHandler {
             Queue release = remove hold_end;
             held.push(True);
             release.get(HangGuard);
+        }
+    }
+
+    #! called at the start of each stop() of a connection
+    stopping(string cid) {
+        stops.push(cid);
+        if (hold_stop) {
+            hold_stop.get(HangGuard);
         }
     }
 
@@ -412,11 +436,21 @@ class WebSocketBroadcastTest inherits QUnit::Test {
             addTestCase(ver + ": a broadcast in a send to the same client", \testInSend(), ver);
             addTestCase(ver + ": frames queued before direct sends stay first", \testQueued(), ver);
             addTestCase(ver + ": a connection ends while a message to another one waits", \testEndInSendOne(), ver);
+            addTestCase(ver + ": connections are established and end while the stop of one waits", \testStopOne(),
+                (ver, False));
+            addTestCase(ver + ": connections are established and end while the stop of one with a code waits",
+                \testStopOne(), (ver, True));
             addTestCase(ver + ": a hook that broadcasts for a client dropped after its time", \testHookLateDrop(),
                 (ver, False));
             addTestCase(ver + ": a hook that broadcasts for a client dropped after another send",
                 \testHookLateDrop(), (ver, True));
             addTestCase(ver + ": an error for one client", \testError(), ver);
+        }
+        foreach string ver in (("h1", "h2", "h3")) {
+            foreach bool with_code in ((False, True)) {
+                addTestCase(sprintf("%s: connections are established and end while the stop of one%s is held", ver,
+                    with_code ? " with a code" : ""), \testStopOneHeld(), (ver, with_code));
+            }
         }
         foreach string what in (("broadcast", "waiting broadcast", "single message")) {
             addTestCase(sprintf("a %s releases a connection that has ended", what), \testRelease(), what);
@@ -465,6 +499,7 @@ class WebSocketBroadcastTest inherits QUnit::Test {
         handler.per_connection = False;
         handler.on_drop = NOTHING;
         handler.hold_end = NOTHING;
+        handler.hold_stop = NOTHING;
     }
 
     tearDown() {
@@ -474,6 +509,7 @@ class WebSocketBroadcastTest inherits QUnit::Test {
         assertEq((), queueList(handler.errors), "no unexpected error is logged");
         queueList(handler.registered);
         queueList(handler.ended);
+        queueList(handler.stops);
     }
 
     #! returns the values in a Queue
@@ -910,6 +946,61 @@ c.waitForZero();
         full.conn.script.release();
         assertEq(0, sent.waitForZero(HangGuard));
         assertEq("one", full.conn.script.taken.get(HangGuard));
+    }
+
+    #! other connections are established and end while the stop of one is held, on each protocol
+    testStopOneHeld(string ver, bool with_code) {
+        hash<auto> held = open(ver);
+        hash<auto> other = open(ver);
+        Queue hold();
+        handler.hold_stop = hold;
+        Counter threads(1);
+        background sub () {
+            on_exit threads.dec();
+            if (with_code) {
+                handler.stopOne(held.conn.cid, WSCC_PolicyViolation, "reason");
+            } else {
+                handler.stopOne(held.conn.cid);
+            }
+        }();
+        on_exit hold.push(True);
+        assertEq(held.conn.cid, handler.stops.get(HangGuard), "the connection is being stopped");
+        other.client.close();
+        assertEq(True, handler.ended.get(EndGuard) === other.conn, "a connection ends");
+        open(ver);
+        assertEq(2, handler.getConnectionIds().size(), "a connection is established");
+        hold.push(True);
+        assertEq(0, threads.waitForZero(HangGuard));
+        assertEq(True, handler.ended.get(HangGuard) === held.conn, "the stopped connection ends");
+    }
+
+    #! other connections are established and end while the stop of one waits for a message to its client
+    testStopOne(string ver, bool with_code) {
+        hash<auto> full = openFull(ver);
+        hash<auto> other = open(ver);
+        Counter threads(2);
+        background sub () {
+            on_exit threads.dec();
+            handler.sendOne(full.conn.cid, "one");
+        }();
+        assertTrue(full.conn.script.waiting.get(HangGuard), "the send waits");
+        background sub () {
+            on_exit threads.dec();
+            if (with_code) {
+                handler.stopOne(full.conn.cid, WSCC_PolicyViolation, "reason");
+            } else {
+                handler.stopOne(full.conn.cid);
+            }
+        }();
+        assertEq(full.conn.cid, handler.stops.get(HangGuard), "the connection is being stopped");
+        # a handler that held its lock during the stop would let these wait until the send timeout
+        other.client.close();
+        assertEq(True, handler.ended.get(EndGuard) === other.conn, "a connection ends");
+        open(ver);
+        assertEq(2, handler.getConnectionIds().size(), "a connection is established");
+        full.conn.script.release();
+        assertEq(0, threads.waitForZero(HangGuard));
+        assertEq("one", full.conn.script.taken.get(HangGuard), "the message is sent before the close");
     }
 
     #! a hook for a client that is dropped after its time makes a broadcast: it does not wait for this client again
