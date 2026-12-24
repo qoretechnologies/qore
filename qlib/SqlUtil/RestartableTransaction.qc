@@ -36,6 +36,10 @@ const PgsqlRestartTransactionCodes = {
     "08004": True,
     "08007": True,
     "08P01": True,
+    "53300": True,  # too_many_connections
+    "57P01": True,  # admin_shutdown
+    "57P02": True,  # crash_shutdown
+    "57P03": True,  # cannot_connect_now
 };
 
 #! PostgreSQL SQLSTATEs for transaction aborts that require a complete transaction restart
@@ -191,6 +195,10 @@ public bool sub is_commit_outcome_unknown(hash<ExceptionInfo> ex) {
     @return a language-independent diagnostic when the complete transaction
         may be restarted, otherwise @ref NOTHING
 
+    A PostgreSQL login can be retried after a connection limit (\c 53300), shutdown (\c 57P01, \c 57P02)
+    or startup (\c 57P03). A disabled database (\c 55000), a missing database, and authentication and access
+    failures require intervention. The driver must provide the server's SQLSTATE in \c alterr.
+
     @note An exception before \a ex in the chain is not seen here; call @ref is_commit_outcome_unknown() with the
         exception that was caught, as @ref RestartableTransaction does.
 
@@ -251,8 +259,8 @@ public *string sub get_restart_transaction_reason(string driver,
             if (ex.err == "DBI:PGSQL:CONNECTION-ERROR"
                     || (ex.err == "DBI:PGSQL:ERROR"
                         && (PgsqlRestartTransactionCodes{sqlstate}
-                            || ex.desc =~ /Connection refused/
-                            || ex.desc =~ /in a read-only transaction/))) {
+                            || (!sqlstate.val() && ex.desc =~ /Connection refused/)
+                            || ((!sqlstate.val() || sqlstate == "25006") && ex.desc =~ /in a read-only transaction/)))) {
                 return sprintf("recoverable PostgreSQL transaction error "
                     "(SQLSTATE %s): %s: %s",
                     sqlstate.val() ? sqlstate : "not available", ex.err, ex.desc);
