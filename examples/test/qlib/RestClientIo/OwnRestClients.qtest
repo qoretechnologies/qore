@@ -14,6 +14,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires QUnit
+# first, as it removes credentials from the environment that the client modules would find
+%requires ../../LiveProviderTest.qm
 %requires Util
 %requires FsUtil
 %requires HttpServer
