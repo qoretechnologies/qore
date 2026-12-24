@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestCertificates.qm
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+# the server of the race
+%requires AsyncRaceTestServer
+
+%exec-class HttpClientSubclassCleanupTest
+
+#! The bound of every wait: a hang guard only, never a timing assertion
+const GuardMs = 20000;
+
+#! The code of a Program that declares client classes of its own
+const SubclassCode = "
+%requires HttpClientIo
+
+const GuardMs = 20000;
+
+class OwnOperation inherits HttpClientRequestPollOperation {
+    constructor(HttpClientConnectionManager mgr, string url)
+            : HttpClientRequestPollOperation(mgr, url) {
+    }
+}
+
+class OwnManager inherits HttpClientConnectionManager {
+    public {
+        # the number of connections that are not submitted
+        int refuse = 0;
+    }
+
+    constructor(string protocol) : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+        'protocol': protocol,
+        'accept_all_certs': True,
+        'connect_timeout': GuardMs,
+        'request_timeout': GuardMs,
+        'max_request_retries': 0,
+    }) {
+    }
+
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        if (refuse) {
+            --refuse;
+            throw 'REFUSED', 'test';
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+}
+
+class OwnStream inherits Http2ClientStreamHandle {
+    constructor(Http2ClientConnection conn) : Http2ClientStreamHandle(conn, GuardMs) {
+    }
+}
+
+sub make_and_delete_manager() {
+    OwnManager mgr('h1');
+    delete mgr;
+}
+
+string sub get_error(code c) {
+    try {
+        c();
+        return 'no error';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the outcome of a request to a server that does not answer, which the calling thread drives and ends
+hash<auto> sub end_operation(string url, string how) {
+    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{'protocol': 'h1'});
+    on_exit mgr.closeAll();
+    OwnOperation op(mgr, url);
+    hash<auto!> rv = {'started': exists op.continuePoll()};
+    rv.end = get_error(sub () {
+        if (how == 'cancel') {
+            rv.canceled = op.cancel();
+        } else {
+            op.abort();
+        }
+    });
+    rv.state = op.getState();
+    # an operation that has ended does nothing any more
+    rv.ended = !exists op.continuePoll();
+    return rv;
+}
+
+# the status of a request whose connection is made by an asynchronous race of protocols
+auto sub race(string url) {
+    OwnManager mgr('auto');
+    on_exit mgr.closeAll();
+    try {
+        return mgr.requestAsync(url, 'GET', '/').get(GuardMs).status_code;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the outcomes of two requests, the connection of the first one is not submitted
+list<auto> sub refuse_connection(string url) {
+    OwnManager mgr('h1');
+    on_exit mgr.closeAll();
+    mgr.refuse = 1;
+    list<auto> rv = ();
+    for (int i = 0; i < 2; ++i) {
+        try {
+            rv += mgr.request(url, 'GET', '/').status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err;
+        }
+    }
+    return rv;
+}
+
+# sends a request body on an HTTP/2 stream and ends it
+hash<auto> sub send_body(string url) {
+    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+        'protocol': 'h2',
+        'accept_all_certs': True,
+    });
+    on_exit mgr.closeAll();
+    HttpClientStreamHandle first = mgr.acquireStream(url);
+    on_exit first.cancel();
+    OwnStream stream(cast<Http2ClientConnection>(first.getConnection()));
+    on_exit stream.cancel();
+    return {
+        'start': get_error(sub () {
+            stream.startStreaming('POST', '/', {'Content-Type': 'text/plain'}, True);
+        }),
+        'send': get_error(sub () { stream.sendData('test', True); }),
+    };
+}
+";
+
+#! Answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse({"Content-Type": "text/plain"}, 200, "ok");
+    }
+}
+
+#! The cleanups of the client classes run also for objects of classes that restricted code derives
+class HttpClientSubclassCleanupTest inherits QUnit::Test {
+    constructor() : Test("HttpClientSubclassCleanupTest", "1.0") {
+        addTestCase("a request operation is cancelled", \endOperation(), ("cancel",));
+        addTestCase("a request operation is aborted", \endOperation(), ("abort",));
+        addTestCase("an asynchronous race of protocols is watched", \race());
+        addTestCase("a connection that is not submitted leaves the pool", \refusedConnection());
+        addTestCase("a request body is sent on an HTTP/2 stream", \sendBody());
+        addTestCase("a teardown that ends early in the destructor is completed", \interruptedTeardown());
+
+        set_return_value(main());
+    }
+
+    private static Program getProgram() {
+        SandboxManager manager();
+        manager.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.setSandboxManager(manager);
+        p.parse(SubclassCode, "subclass");
+        return p;
+    }
+
+    endOperation(string how) {
+        # connections are made, and requests are never read
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        on_exit listener.close();
+        hash<auto!> expected = {"started": True, "end": "no error", "state": "aborted", "ended": True};
+        if (how == "cancel") {
+            expected.canceled = True;
+        }
+        assertEq(expected, getProgram().callFunction("end_operation",
+            sprintf("http://127.0.0.1:%d/", listener.getPort()), how));
+    }
+
+    race() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        assertEq(200, getProgram().callFunction("race", server.getUrl()));
+    }
+
+    refusedConnection() {
+        HttpServer server();
+        on_exit delete server;
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        assertEq(("REFUSED", 200), getProgram().callFunction("refuse_connection",
+            sprintf("http://127.0.0.1:%d", port)));
+    }
+
+    sendBody() {
+        HttpServer server();
+        on_exit delete server;
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        assertEq({"start": "no error", "send": "no error"},
+            getProgram().callFunction("send_body", sprintf("https://127.0.0.1:%d", port)));
+    }
+
+    #! The destructor runs the teardown again if an exception ends it, as an interruption of its wait does
+    interruptedTeardown() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the hook of the teardown");
+        }
+        Program p = getProgram();
+        list<string> points = ();
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook",
+            sub (string key, string point) {
+                if (key == "" && (point == "closing" || point == "closed")) {
+                    points += point;
+                    if (points.size() == 1) {
+                        throw "INTERRUPTED", "test";
+                    }
+                }
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook");
+        p.callFunction("make_and_delete_manager");
+        assertEq(("closing", "closing", "closed"), points);
+    }
+}

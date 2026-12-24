@@ -757,7 +757,7 @@ public class HttpClientStreamHandle {
         bool cancelled;
         *code<nothing()> cb;
         # nobody can take the response if the thread is stopped here (qore#9806)
-        on_error defer_thread_cancel(\abandonSubmittedRequest(), sid);
+        on_error defer_thread_cancel(sub () { abandonSubmittedRequest(sid); });
         {
             AutoLock al(lock);
             stream_id = sid;
@@ -831,7 +831,7 @@ public class HttpClientStreamHandle {
         submission that a cancellation ends (in its wait for the connection, qore#8883) must leave the stream usable
     */
     private endSubmission() {
-        defer_thread_cancel(\endSubmissionIntern());
+        defer_thread_cancel(sub () { endSubmissionIntern(); });
     }
 
     #! Ends a submission started on this stream, see endSubmission()
@@ -895,7 +895,7 @@ public class HttpClientStreamHandle {
         if (reservation_held) {
             # a stream that is stopped by an interrupt or a sandbox limit gets here with an exception, and the lock
             # would raise it again: the reservation would then be lost for every user of the connection (qore#9806)
-            defer_thread_cancel(\releaseReservationIntern());
+            defer_thread_cancel(sub () { releaseReservationIntern(); });
         }
     }
 

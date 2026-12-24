@@ -587,7 +587,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
             on_exit {
                 if (*hash<ExceptionInfo> reason = st.endClose(ok)) {
                     try {
-                        defer_thread_cancel(\callCancelImpl(), reason);
+                        defer_thread_cancel(sub () { callCancelImpl(reason); });
                     } catch (hash<ExceptionInfo> ex0) {
                         # this object was destroyed; the end of a pipe must not look like the end of the data
                         @debug("cannot cancel the output stream: %s\n", ex0.err);
@@ -618,7 +618,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         @since %FileLocationHandler 3.10
     */
     cancel(*hash<ExceptionInfo> ex) {
-        defer_thread_cancel(\cancelIntern(), ex ?? OutputStreamWrapper::getCancelError());
+        defer_thread_cancel(sub () { cancelIntern(ex ?? OutputStreamWrapper::getCancelError()); });
     }
 
     #! Ends the stream without completing its data; the same as @ref cancel()

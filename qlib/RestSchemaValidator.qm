@@ -4688,7 +4688,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         private:internal undoTypeBuildWrites(int mark) {
-            defer_thread_cancel(\undoTypeBuildWritesIntern(), mark);
+            defer_thread_cancel(sub () { undoTypeBuildWritesIntern(mark); });
         }
 
         # the body of undoTypeBuildWrites(), with the cancellation of the thread deferred

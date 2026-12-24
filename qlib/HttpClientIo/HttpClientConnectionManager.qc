@@ -1790,7 +1790,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             closeAllIntern();
         } catch () {
             try {
-                defer_thread_cancel(\closeAllIntern());
+                defer_thread_cancel(sub () { closeAllIntern(); });
             } catch () {
                 # Destructors must not propagate exceptions
             }
@@ -6075,7 +6075,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private:internal bool poolConnectionLocked(string key, HttpClientConnection conn) {
         on_error {
-            defer_thread_cancel(\takeFromPoolLocked(), key, conn);
+            defer_thread_cancel(sub () { takeFromPoolLocked(key, conn); });
         }
         if (needsOwnerCall()) {
             ownerStep("pool", (key, conn));
@@ -8668,7 +8668,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private heWatchAsyncRace(AsyncRace race) {
         try {
-            defer_thread_cancel(\ownerStep(), "watch-async-race", (race,));
+            defer_thread_cancel(sub () { ownerStep("watch-async-race", (race,)); });
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s",
                 http_client_msg_key(race.key), ex.err, log_get_masked_exception_desc(ex));

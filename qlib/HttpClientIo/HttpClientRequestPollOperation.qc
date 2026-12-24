@@ -661,12 +661,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         on_exit HttpClientRequestPollOperation::settle(s);
         Mutex m_pin = m;
         HttpClientRequestSettlementHolder s_pin = settlement;
-        *hash<auto> end = defer_thread_cancel(\endRequestIntern(), active_only, ex);
+        *hash<auto> end = defer_thread_cancel(*hash<auto> sub () { return endRequestIntern(active_only, ex); });
         if (!end) {
             return False;
         }
         on_error if (ex && !s) {
-            s = defer_thread_cancel(\rejectRequestIntern(), ex);
+            s = defer_thread_cancel(*hash<HttpClientRequestSettlement> sub () { return rejectRequestIntern(ex); });
         }
         if (end.stream) {
             # an error, such as the interrupt of the caller, does not keep the request from being canceled
