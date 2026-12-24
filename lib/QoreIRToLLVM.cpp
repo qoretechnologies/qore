@@ -7392,10 +7392,16 @@ void QoreIRToLLVM::retireHandlerIRLocals(llvm::Module& module) {
         // an owned value: the native storage takes the reference
         llvm::Value* val = emitLocalCacheLoad(key, *builder, module);
         if (native_int_locals.count(key)) {
-            builder->CreateStore(unboxInt(val), alloca);
+            // an int of more than 48 bits is a node: unboxInt() is for a value that is known to be stored in place
+            auto to_int = module.getOrInsertFunction("qore_rt_to_int",
+                    llvm::FunctionType::get(i64_type, {i64_type}, false));
+            builder->CreateStore(builder->CreateCall(to_int, {val}), alloca);
             builder->CreateCall(decref_nothrow, {val});
         } else if (native_float_locals.count(key)) {
-            builder->CreateStore(unboxFloat(val), alloca);
+            // as well as a float whose bits collide with the tags (a NaN with the sign bit)
+            auto to_float = module.getOrInsertFunction("qore_rt_to_float",
+                    llvm::FunctionType::get(double_type, {i64_type}, false));
+            builder->CreateStore(builder->CreateCall(to_float, {val}), alloca);
             builder->CreateCall(decref_nothrow, {val});
         } else if (native_bool_locals.count(key)) {
             builder->CreateStore(unboxBool(val), alloca);

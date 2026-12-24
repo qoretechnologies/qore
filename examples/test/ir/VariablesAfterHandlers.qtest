@@ -1,0 +1,612 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class VariablesAfterHandlersTest
+
+#! variables that a handler of a block (on_exit, on_error) uses and that the code uses again afterwards
+/** Native code keeps a number in a variable of its own and gives it to the handlers of a block.  The number must be the
+    same afterwards, whatever its size: the script runs a handler again, changes the variable or reads it, with several
+    types, blocks and loops, and says for each function only whether the result is right.
+*/
+class VariablesAfterHandlersTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+our int cnt = 1;
+auto sub id(auto x) { return x; }
+sub bad() { throw "BAD"; }
+# a float that is not a number, with the sign bit
+float sub not_a_number() { float a = 1e308; float b = a * 10.0; return b - b; }
+class Item { public { int n = 1766550000000001; } }
+our Item item();
+
+# a handler of a block uses a variable, which the code uses again afterwards
+auto sub one_block() {
+    auto q;
+    int x = 1766550000000001;
+    try {
+        on_error { q = x; }
+        throw "E";
+    } catch () { }
+    return q;
+}
+auto sub read_afterwards() {
+    auto q;
+    int x = 1766550000000001;
+    try {
+        on_error { q = x; }
+        throw "E";
+    } catch () { }
+    return x;
+}
+auto sub two_blocks() {
+    auto q;
+    int x = 1766550000000001;
+    try {
+        on_error { q = x; }
+        throw "E";
+    } catch () { }
+    try {
+        on_error { q = x; }
+        bad();
+    } catch () { }
+    return q;
+}
+auto sub rounds() {
+    auto q;
+    int x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            throw "E";
+        } catch () { }
+    }
+    return q;
+}
+auto sub rounds_on_exit() {
+    auto q;
+    int x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_exit { q = x; }
+            bad();
+        } catch (hash<ExceptionInfo> ex) { }
+    }
+    return q;
+}
+auto sub rounds_while() {
+    auto q;
+    int x = 1766550000000001;
+    int i = 0;
+    while (++i < 4) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () {
+            continue;
+        }
+    }
+    return q;
+}
+auto sub rounds_foreach() {
+    auto q;
+    int x = 1766550000000001;
+    foreach int i in ((1, 2, 3)) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub changed_afterwards() {
+    auto q;
+    int x = 1766550000000001;
+    try {
+        on_error { q = x; }
+        throw "E";
+    } catch () { }
+    x += 1;
+    return x;
+}
+auto sub incremented_afterwards() {
+    auto q;
+    int x = 1766550000000001;
+    try {
+        on_exit { q = x; }
+        throw "E";
+    } catch () { }
+    ++x;
+    return x;
+}
+auto sub changed_in_rounds() {
+    auto q;
+    int x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            throw "E";
+        } catch () { }
+        x += 1;
+    }
+    return x;
+}
+auto sub written_in_the_handler() {
+    int x = 1;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { x = 1766550000000001 + i; }
+            throw "E";
+        } catch () { }
+    }
+    return x;
+}
+auto sub two_handlers() {
+    auto q;
+    int x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        on_exit { q = x; }
+        on_error { q = x; }
+        cnt++;
+    }
+    return q;
+}
+auto sub exit_and_error() {
+    auto q;
+    int x = 1766550000000001;
+    {
+        on_exit { cnt++; }
+        on_error { q = x; }
+        cnt++;
+    }
+    return x;
+}
+auto sub exit_and_error_both() {
+    auto q;
+    int x = 1766550000000001;
+    {
+        on_exit { q = x; }
+        on_error { q = x; }
+        cnt++;
+    }
+    return (x, q);
+}
+auto sub exit_and_error_argument() {
+    auto q;
+    int x = item.n;
+    {
+        on_exit { cnt++; }
+        on_error { q = x; }
+        id(cnt);
+    }
+    return id(x);
+}
+auto sub exit_and_error_compared() {
+    auto q;
+    int x = 1766550000000001;
+    {
+        on_exit { cnt++; }
+        on_error { q = x; }
+        cnt++;
+    }
+    if (x == 1766550000000001) {
+        return True;
+    }
+    return False;
+}
+auto sub exit_and_error_read_before() {
+    auto q;
+    int x = 1766550000000001;
+    if (x > 5) {
+        cnt = 1;
+    }
+    {
+        on_exit { q = x; }
+        on_error { q = x; }
+        cnt++;
+    }
+    return x - 1;
+}
+auto sub exit_and_error_in_rounds() {
+    int sum = 0;
+    for (int i = 0; i < 3; ++i) {
+        int x = 1766550000000001;
+        on_exit { cnt++; }
+        on_error { id(x); }
+        cnt++;
+        sum += x;
+    }
+    return sum;
+}
+auto sub exit_and_error_function() {
+    int x = 1766550000000001;
+    on_exit { cnt++; }
+    on_error { id(x); }
+    cnt++;
+    return x;
+}
+auto sub exit_alone() {
+    auto q;
+    int x = 1766550000000001;
+    {
+        on_exit { q = x; }
+        cnt++;
+    }
+    return (x, q);
+}
+auto sub error_alone() {
+    auto q;
+    int x = 1766550000000001;
+    {
+        on_error { q = x; }
+        cnt++;
+    }
+    return (x, q);
+}
+auto sub nested_blocks() {
+    auto q;
+    int x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            {
+                on_error { q = x; }
+                {
+                    on_exit { cnt++; }
+                    bad();
+                }
+            }
+        } catch () { }
+    }
+    return q;
+}
+auto sub in_a_catch_block() {
+    auto q;
+    int x = 1766550000000001;
+    try {
+        bad();
+    } catch () {
+        for (int i = 0; i < 2; ++i) {
+            try {
+                on_error { q = x; }
+                bad();
+            } catch () { }
+        }
+    }
+    return q;
+}
+auto sub computed() {
+    auto q;
+    int x = 1766550000000001 - 1;
+    x += 1;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub from_a_member() {
+    auto q;
+    int x = item.n;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub small_number() {
+    auto q;
+    int x = 5;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    x += 1;
+    return (x, q);
+}
+auto sub at_the_limit() {
+    auto q;
+    int x = 140737488355327;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    x += 1;
+    return (x, q);
+}
+auto sub over_the_limit() {
+    auto q;
+    int x = 140737488355328;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    x -= 1;
+    return (x, q);
+}
+auto sub largest() {
+    auto q;
+    int x = 9223372036854775807;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub softint_variable() {
+    auto q;
+    softint x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub timeout_variable() {
+    auto q;
+    timeout x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub optional_int() {
+    auto q;
+    *int x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub untyped() {
+    auto q;
+    auto x = 1766550000000001;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub float_number() {
+    auto q;
+    float x = 1.5;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    x += 1.0;
+    return (x, q);
+}
+auto sub bool_value() {
+    auto q;
+    bool x = True;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return (x, q);
+}
+auto sub in_a_closure() {
+    code c = auto sub (int x) {
+        auto q;
+        for (int i = 0; i < 3; ++i) {
+            try {
+                on_error { q = x; }
+                bad();
+            } catch () { }
+        }
+        return q;
+    }
+    ;
+    return c(1766550000000001);
+}
+auto sub parameter(int x) {
+    auto q;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    return q;
+}
+auto sub parameter_changed(int x) {
+    auto q;
+    try {
+        on_error { q = x; }
+        bad();
+    } catch () { }
+    x += 1;
+    return x;
+}
+auto sub float_not_a_number() {
+    auto q;
+    float x = not_a_number();
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error { q = x; }
+            bad();
+        } catch () { }
+    }
+    x += 1.0;
+    return x != x && q != q && q.typeCode() == NT_FLOAT;
+}
+
+# only whether the result is right: the calls after the first ones run as native code, if the mode has it
+sub check(string name, code f, auto expected) {
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+        auto r = f();
+        if (r.typeCode() != expected.typeCode() || r != expected) ++wrong;
+    }
+    printf("%s: %s\n", name, wrong ? "wrong" : "right");
+}
+check("one_block", auto sub () { return one_block(); }, 1766550000000001);
+check("read_afterwards", auto sub () { return read_afterwards(); }, 1766550000000001);
+check("two_blocks", auto sub () { return two_blocks(); }, 1766550000000001);
+check("rounds", auto sub () { return rounds(); }, 1766550000000001);
+check("rounds_on_exit", auto sub () { return rounds_on_exit(); }, 1766550000000001);
+check("rounds_while", auto sub () { return rounds_while(); }, 1766550000000001);
+check("rounds_foreach", auto sub () { return rounds_foreach(); }, 1766550000000001);
+check("changed_afterwards", auto sub () { return changed_afterwards(); }, 1766550000000001 + 1);
+check("incremented_afterwards", auto sub () { return incremented_afterwards(); }, 1766550000000001 + 1);
+check("changed_in_rounds", auto sub () { return changed_in_rounds(); }, 1766550000000001 + 3);
+check("written_in_the_handler", auto sub () { return written_in_the_handler(); }, 1766550000000001 + 2);
+check("two_handlers", auto sub () { return two_handlers(); }, 1766550000000001);
+check("exit_and_error", auto sub () { return exit_and_error(); }, 1766550000000001);
+check("exit_and_error_both", auto sub () { return exit_and_error_both(); }, (1766550000000001, 1766550000000001));
+check("exit_and_error_argument", auto sub () { return exit_and_error_argument(); }, 1766550000000001);
+check("exit_and_error_compared", auto sub () { return exit_and_error_compared(); }, True);
+check("exit_and_error_read_before", auto sub () { return exit_and_error_read_before(); }, 1766550000000001 - 1);
+check("exit_and_error_in_rounds", auto sub () { return exit_and_error_in_rounds(); }, 1766550000000001 * 3);
+check("exit_and_error_function", auto sub () { return exit_and_error_function(); }, 1766550000000001);
+check("exit_alone", auto sub () { return exit_alone(); }, (1766550000000001, 1766550000000001));
+check("error_alone", auto sub () { return error_alone(); }, (1766550000000001, NOTHING));
+check("nested_blocks", auto sub () { return nested_blocks(); }, 1766550000000001);
+check("in_a_catch_block", auto sub () { return in_a_catch_block(); }, 1766550000000001);
+check("computed", auto sub () { return computed(); }, 1766550000000001);
+check("from_a_member", auto sub () { return from_a_member(); }, 1766550000000001);
+check("small_number", auto sub () { return small_number(); }, (6, 5));
+check("at_the_limit", auto sub () { return at_the_limit(); }, (140737488355328, 140737488355327));
+check("over_the_limit", auto sub () { return over_the_limit(); }, (140737488355327, 140737488355328));
+check("largest", auto sub () { return largest(); }, 9223372036854775807);
+check("softint_variable", auto sub () { return softint_variable(); }, 1766550000000001);
+check("timeout_variable", auto sub () { return timeout_variable(); }, 1766550000000001);
+check("optional_int", auto sub () { return optional_int(); }, 1766550000000001);
+check("untyped", auto sub () { return untyped(); }, 1766550000000001);
+check("float_number", auto sub () { return float_number(); }, (2.5, 1.5));
+check("bool_value", auto sub () { return bool_value(); }, (True, True));
+check("in_a_closure", auto sub () { return in_a_closure(); }, 1766550000000001);
+check("parameter", auto sub () { return parameter(1766550000000001); }, 1766550000000001);
+check("parameter_changed", auto sub () { return parameter_changed(1766550000000001); }, 1766550000000001 + 1);
+check("float_not_a_number", auto sub () { return float_not_a_number(); }, True);
+';
+
+        #! the output, in every mode
+        const Expected = 'one_block: right
+read_afterwards: right
+two_blocks: right
+rounds: right
+rounds_on_exit: right
+rounds_while: right
+rounds_foreach: right
+changed_afterwards: right
+incremented_afterwards: right
+changed_in_rounds: right
+written_in_the_handler: right
+two_handlers: right
+exit_and_error: right
+exit_and_error_both: right
+exit_and_error_argument: right
+exit_and_error_compared: right
+exit_and_error_read_before: right
+exit_and_error_in_rounds: right
+exit_and_error_function: right
+exit_alone: right
+error_alone: right
+nested_blocks: right
+in_a_catch_block: right
+computed: right
+from_a_member: right
+small_number: right
+at_the_limit: right
+over_the_limit: right
+largest: right
+softint_variable: right
+timeout_variable: right
+optional_int: right
+untyped: right
+float_number: right
+bool_value: right
+in_a_closure: right
+parameter: right
+parameter_changed: right
+float_not_a_number: right
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("variables-after-handlers-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("VariablesAfterHandlersTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/variables-after-handlers.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/variables-after-handlers-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
