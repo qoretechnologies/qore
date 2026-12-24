@@ -31,6 +31,13 @@ governed calls that the context is the context of or was captured in:
 What is created in the call keeps them, not what is copied there: `copy()` of an object created outside the call takes
 the provenance of its source, as it does for a sandbox.
 
+What the host's code creates in `SandboxManager::callDetached()` inside the call is outside the scope afterwards:
+`qore_capture_detached_provenance()` leaves the governing context out of what such a value records, and the governed
+restrictions with it.  This is by design: a detached call makes values for a process-wide registry that serves every
+later user, and a registry filled first in one tenant's governed call must not refuse the others.  The detached call
+itself still runs in the call's scope, and only a trusted (governed) manager lets the host's code call
+`callDetached()` there; a restricting manager refuses it.
+
 `qore_caller_or_governed_restricts_domain()` (`SandboxManager::isCallerOrGovernedRestricted()`) answers
 `qore_caller_restricts_domain()`, or the restrictions found by `qore_thread_governed_restrictions()`.  A policy barrier
 or a system-policy capability pushes program-context frames and does not replace the thread's sandbox context, so it
@@ -72,8 +79,9 @@ which are not given input of a governed Program).
 - `examples/test/qore/security/sandbox-call-governed-embedded-logic.qtest`: the reported cases, the unchanged cases
   (host code, the tenant itself, a host function imported by the tenant), an unrestricted governed Program, the
   queries, nested calls, a policy barrier and a capability in the call, a thread started in the call, objects and
-  closures created in the call and called later (also by an object that the tenant's sandbox owns), a module
-  initialized in the call, WebUtil templates and Schema script steps
+  closures created in the call and called later (also by an object that the tenant's sandbox owns), a detached call
+  in the call (its values outside the scope afterwards), a module initialized in the call, WebUtil templates and
+  Schema script steps
 - `examples/test/runner/test_embedded_logic_governed_checks.py`: no `isCallerRestricted()` check of `EMBEDDED_LOGIC` in
   the modules (also through `Util`'s `check_caller_domain_access()` and `check_creator_domain_access()`), the
   evaluators above use `isCallerOrGovernedRestricted()`, and every `EMBEDDED_LOGIC` declaration is reviewed; it reads

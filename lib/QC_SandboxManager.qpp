@@ -4464,6 +4464,10 @@ static nothing SandboxManager::checkUnrestrictedOrigin(auto value) {
       still the sandbox that governs the caller: the code of that sandbox keeps access to it, other tenants do not get
       it
     - a thread that @p call starts inherits the sandbox as from any other code
+    - in a governed call (callGoverned(), callGovernedComposed()) @p call itself is still in the call's scope
+      (isCallerOrGovernedRestricted() answers for the governed %Program while it runs), but the objects and call
+      references that it creates are not: they serve every later user of a process-wide registry, so what they do
+      after the call is checked as for the host's code (qore#9727)
 
     Refused to code that is restricted or acts for restricted code, and to code that a sandbox with an isolation domain
     governs (see setIsolationDomain()), whose domain would be lost with the provenance; it fails closed: it is refused
@@ -5549,7 +5553,9 @@ static bool SandboxManager::isCallerRestricted(softint domain) [flags=RET_VALUE_
     tasks that it starts, and its asynchronous operations, also when they run after the call has returned.  Objects
     created in the call count, not copies made there of objects created outside it, which keep their source's
     provenance.  The code of a module that is initialized in the call, and of a trusted build
-    (createTrustedBuildCall()), is outside the scope while it runs, as it is for isCallerRestricted().
+    (createTrustedBuildCall()), is outside the scope while it runs, as it is for isCallerRestricted(); the objects and
+    call references that callDetached() creates in the call are outside it afterwards (the detached call itself is
+    not).
 
     In a governed call the host's code keeps its own functional domains, so isCallerRestricted() answers for the host
     (the factory can create objects that the governed %Program could not create itself, such as a database provider).

@@ -97,6 +97,7 @@ object sub copy_object(object o) { return o.copy(); }", "process_tenant");
         addTestCase("background thread", \threadTest());
         addTestCase("objects and closures created in the call", \provenanceTest());
         addTestCase("module initialized in a governed call", \moduleInitTest());
+        addTestCase("detached call in a governed call", \detachedTest());
         addTestCase("WebUtil templates", \webUtilTest());
         addTestCase("Schema script steps", \schemaTest());
         set_return_value(main());
@@ -268,8 +269,6 @@ object sub copy_object(object o) { return o.copy(); }", "process_tenant");
         assertEq(EvalValue, q.get(), "background thread outside");
     }
 
-    #! an object or closure that the host's code creates in a governed call is the governed Program's: its code is
-    #! refused when the host calls it after the call returned
     #! the code of a module initialized in a governed call answers as when it was initialized before: the query stops
     #! at the barrier of a module initialization, as isCallerRestricted() does (qore#9727)
     /** The barrier is set for library code: a module that the module search finds in the process's module path, so the
@@ -335,6 +334,8 @@ printf(\"%%y\\n%%y\\n%%y\\n\", call_function(\"GovInitBefore::initRestricted\"),
         return "'" + replace(value, "'", "'\\''") + "'";
     }
 
+    #! an object or closure that the host's code creates in a governed call is the governed Program's: its code is
+    #! refused when the host calls it after the call returned
     provenanceTest() {
         HostParser obj = governed(auto sub () { return new HostParser(); });
         assertEq("PERMISSION-DENIED", tryCall(auto sub () { return obj.parse(EvalText); }), "object method later");
@@ -386,6 +387,52 @@ printf(\"%%y\\n%%y\\n%%y\\n\", call_function(\"GovInitBefore::initRestricted\"),
         HostParser copied_open = process_tenant.callFunction("copy_object", new HostParser());
         assertEq(EvalValue, copied_open.parse(EvalText),
             "copy that another Program makes of an object created outside a governed call");
+    }
+
+    #! what the host's code creates in SandboxManager::callDetached() inside a governed call is outside the call's scope
+    #! later, by design (qore#9727): a detached call makes values for a process-wide registry that serves every later
+    #! user; the detached call itself is still in the scope
+    /** Only a trusted (governed) manager, which allows uncontrolled APIs, lets the host's code call callDetached() in a
+        governed call; a restricting manager refuses it
+    */
+    detachedTest() {
+        foreach bool trusting in ((True, False)) {
+            SandboxManager dsm();
+            dsm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            dsm.setUncontrolledApiPolicy(trusting);
+            Program dtenant(PO_NO_EMBEDDED_LOGIC | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NEW_STYLE);
+            dtenant.setSandboxManager(dsm);
+            string kind = trusting ? "trusting" : "restricting";
+            if (trusting) {
+                # the detached call runs in the governed call's scope
+                assertEq("PERMISSION-DENIED", tryCall(auto sub () {
+                    return SandboxManager::callGoverned(auto sub () {
+                        return SandboxManager::callDetached(auto sub () { return parse_to_qore_value(EvalText); });
+                    }, dtenant);
+                }), kind + ": evaluation in the detached call");
+                # what it creates is not in the scope later
+                HostParser obj = SandboxManager::callGoverned(HostParser sub () {
+                    return SandboxManager::callDetached(HostParser sub () { return new HostParser(); });
+                }, dtenant);
+                assertEq(EvalValue, obj.parse(EvalText), kind + ": object created in the detached call, later");
+                code c = SandboxManager::callGoverned(code sub () {
+                    return SandboxManager::callDetached(code sub () {
+                        return auto sub () { return parse_to_qore_value(EvalText); };
+                    });
+                }, dtenant);
+                assertEq(EvalValue, c(), kind + ": closure created in the detached call, later");
+                # the same object created in the governed call without callDetached() is in the scope
+                HostParser gobj = SandboxManager::callGoverned(HostParser sub () { return new HostParser(); }, dtenant);
+                assertEq("PERMISSION-DENIED", tryCall(auto sub () { return gobj.parse(EvalText); }),
+                    kind + ": object created in the governed call, later");
+            } else {
+                assertEq("SANDBOX-CAPABILITY-ERROR", tryCall(auto sub () {
+                    return SandboxManager::callGoverned(auto sub () {
+                        return SandboxManager::callDetached(auto sub () { return new HostParser(); });
+                    }, dtenant);
+                }), kind + ": callDetached() in the governed call");
+            }
+        }
     }
 
     #! WebUtil compiles no template in a governed call of a tenant restricted from embedded logic
