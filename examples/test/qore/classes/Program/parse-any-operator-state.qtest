@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ParseAnyOperatorStateTest
+
+#! whether "any" is the type or the streaming operator depends on the source that is parsed only
+/** The scanner takes "any" in "any x;" for the operator where an expression must follow.  Each source is parsed in a
+    thread of its own, as the thread kept that state after a source that ends there.
+*/
+class ParseAnyOperatorStateTest inherits QUnit::Test {
+    private {
+        #! a right source that begins with a declaration
+        const Declaration = "%modern\nany x;\nint sub f() { x = 5; return x; }\n";
+        #! sources that end where an expression must follow, or in one
+        const OpenSources = (
+            "int a =",
+            "int a = # comment",
+            "int a = b",
+            "int a = \"x",
+            "our auto a :=",
+            "=",
+            "sub f() { return",
+            "sub f() { return x",
+        ) + (map "sub f(int a) { a " + $1, ("+=", "-=", "&=", "|=", "%=", "*=", "/=", "^=", ">>=", "<<="));
+        #! sources that end elsewhere, with and without an error
+        const OtherSources = (
+            "int a = 1;",
+            "int a = ;",
+            "int a = (",
+            "int a",
+            "sub f() { return; }",
+            "sub f() { return 1 }",
+        );
+    }
+
+    constructor() : QUnit::Test("ParseAnyOperatorStateTest", "1.0", \ARGV) {
+        # a test case ends with its first failure, so each source is a case of its own
+        map addTestCase("after an open source: " + $1, \declarationTest(), ($1, True)), OpenSources;
+        map addTestCase("after another source: " + $1, \declarationTest(), ($1,)), OtherSources;
+        addTestCase("a module in an assignment", \moduleTest(), ("ParseAnyAssign", "auto l =", "return l;"));
+        addTestCase("a module after return", \moduleTest(), ("ParseAnyReturn", "return", ""));
+        addTestCase("a module that ends in an assignment", \openModuleTest());
+        set_return_value(main());
+    }
+
+    #! parses a source; returns the exception code, or what f() returns, or "none" if there is no f()
+    private static auto parse(string source, bool call = False) {
+        try {
+            Program p(PO_NEW_STYLE);
+            p.parse(source, "source");
+            return call ? p.callFunction("f") : "none";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    declarationTest(string source, bool open = False) {
+        Queue q();
+        background (sub () {
+            string err = ParseAnyOperatorStateTest::parse(source);
+            q.push((err, ParseAnyOperatorStateTest::parse(Declaration, True)));
+        })();
+        list<auto> r = q.get(60s);
+        if (open) {
+            assertEq("PARSE-EXCEPTION", r[0]);
+        }
+        assertEq(5, r[1]);
+    }
+
+    private static string writeModule(TmpDir dir, string name, string code) {
+        string path = dir.path + "/" + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\nmodule %s { version = \"1.0\"; desc = \"test\"; author = \"test\"; "
+            "url = \"https://qore.org\"; }\n%s", name, code));
+        f.close();
+        return path;
+    }
+
+    #! "any" stays the operator in a source that loads a module between "=" or "return" and the operator
+    moduleTest(string name, string begin, string end) {
+        TmpDir dir("parse-any-operator-state-");
+        string path = writeModule(dir, name, "public int sub " + name + "_f() { any y; y = 7; return y; }\n");
+        string source = "%%modern\nbool sub f() { list<int> y = (0, 1); %s\n%sany y; %s }\n";
+        Queue q();
+        background (sub () {
+            q.push(ParseAnyOperatorStateTest::parse(sprintf(source, begin, "", end), True));
+            q.push(ParseAnyOperatorStateTest::parse(sprintf(source, begin, "%requires " + path + "\n", end), True));
+            q.push(ParseAnyOperatorStateTest::parse(sprintf("%%modern\n%%requires %s\nint sub f() { return %s_f(); }\n",
+                path, name), True));
+        })();
+        assertEq(True, q.get(60s), "without a module");
+        assertEq(True, q.get(60s), "with a module");
+        assertEq(7, q.get(60s), "the module");
+    }
+
+    #! "any" stays the type in a source that tries to load a module with an open assignment before it
+    openModuleTest() {
+        TmpDir dir("parse-any-operator-state-");
+        string path = writeModule(dir, "ParseAnyOpen", "public sub open() { int a =");
+        Queue q();
+        background (sub () {
+            q.push(ParseAnyOperatorStateTest::parse(sprintf("%%modern\n%%try-module %s\n%%define NO_MODULE\n%%endtry\n"
+                "any x;\n%%ifdef NO_MODULE\nint sub f() { x = 5; return x; }\n%%endif\n", path), True));
+        })();
+        assertEq(5, q.get(60s));
+    }
+}
