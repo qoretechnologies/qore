@@ -248,7 +248,8 @@ static void quic_ngtcp2_log_printf(void* /*user_data*/, const char* fmt, ...) {
 }
 
 static void quicRegisterSocketWaiter(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj) {
+        std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj,
+        std::atomic<bool>* has_waiters = nullptr) {
     assert(sock_obj);
     std::lock_guard<std::mutex> lock(waiters_mtx);
     auto [it, inserted] = waiters.emplace(sock_obj, 0);
@@ -256,11 +257,14 @@ static void quicRegisterSocketWaiter(std::mutex& waiters_mtx,
         sock_obj->ref();
     }
     ++it->second;
+    if (has_waiters) {
+        has_waiters->store(true, std::memory_order_seq_cst);
+    }
 }
 
 static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx,
         std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, std::atomic<bool>* has_waiters = nullptr) {
     if (!sock_obj) {
         return;
     }
@@ -276,6 +280,9 @@ static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx,
         if (!--it->second) {
             deref_obj = it->first;
             waiters.erase(it);
+            if (has_waiters && waiters.empty()) {
+                has_waiters->store(false, std::memory_order_seq_cst);
+            }
         }
     }
 
@@ -4982,16 +4989,22 @@ void QuicSession::wakeStreamDrainWaiters() {
 }
 
 void QuicSession::notifyStreamData() {
-    wakeStreamDataWaiters();
+    if (has_stream_data_waiters_.load(std::memory_order_seq_cst)) {
+        wakeStreamDataWaiters();
+    }
 }
 
 void QuicSession::registerStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
     (void)xsink;
-    quicRegisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj);
+    if (!sock_obj) {
+        return;
+    }
+    quicRegisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, &has_stream_data_waiters_);
 }
 
 void QuicSession::unregisterStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, xsink);
+    quicUnregisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, xsink,
+        &has_stream_data_waiters_);
 }
 
 void QuicSession::wakeStreamDataWaiters() {
@@ -5720,6 +5733,9 @@ void QuicSession::markStreamComplete(int64_t stream_id) {
 
         completed_streams_.push(stream_id);
         has_completed_streams_.store(true, std::memory_order_release);
+        if (!is_server_) {
+            notifyStreamData();
+        }
     }
 }
 
@@ -7377,6 +7393,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
                     sit->second->connect_tunnel_active = false;
                     session->completed_streams_.push(stream_id);
                     session->has_completed_streams_.store(true, std::memory_order_release);
+                    session->notifyStreamData();
                 }
             } else {
                 session->markStreamComplete(stream_id);
@@ -8395,6 +8412,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                 ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                       static_cast<uint64_t>(datalen));
             }
+            session->notifyStreamData();
             return 0;
         }
 
@@ -8435,6 +8453,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                 ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                       static_cast<uint64_t>(datalen));
             }
+            session->notifyStreamData();
             return 0;
         }
 
@@ -8516,6 +8535,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                               static_cast<uint64_t>(datalen));
         session->creditConnectionLocked(datalen, BodyCredit::Arrival);
+        if (!session->is_server_) {
+            session->notifyStreamData();
+        }
     } catch (...) {
         return NGHTTP3_ERR_CALLBACK_FAILURE;
     }
@@ -8554,6 +8576,7 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
                 session->completed_streams_.push(stream_id);
                 session->has_completed_streams_.store(true,
                     std::memory_order_release);
+                session->notifyStreamData();
             }
             // Push NOTHING sentinel to registered Queue (if any) and release reference
             {
@@ -8646,6 +8669,9 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     // raise QUIC-STREAM-RESET after streamCloseCallback() has erased the stream
     // from streams_.
     peer_reset_streams_[stream_id] = app_error_code;
+    if (!is_server_) {
+        notifyStreamData();
+    }
 #ifdef DEBUG
     // dbg_quic_wait_session() (qore#9740)
     qore_dbg_quic_notify_idle_waiters();

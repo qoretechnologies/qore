@@ -1,0 +1,357 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 QUIC stream data wake notification on client sockets (qore#9949)
+/*  Http3ClientReadWake.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3ClientReadWakeTest
+
+const Guard = 15s;
+const ReadTime = 1s;
+const Size = 1000;
+const Rounds = 10;
+
+class LateBodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+        Queue go();
+        Queue sent();
+        Queue finish();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        s.submitQuicResponseStreaming(session_id, stream_id, 200, {"content-type": "text/plain"});
+        entered.push(True);
+        go.get(Guard);
+        if (hdr.path == "tunnel-reset" || hdr.path == "/tunnel-reset") {
+            s.cancelQuicStream(session_id, stream_id);
+            # debug-builtin-guard: only tunnelResetWakeTest() requests this path, and it skips without library debugging
+            sent.push(call_function("dbg_quic_wait_idle", session_id, Guard));
+            finish.get(Guard);
+            return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+        }
+        if (hdr.path == "eof-only" || hdr.path == "/eof-only"
+                || hdr.path == "tunnel-eof" || hdr.path == "/tunnel-eof") {
+            s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+            # debug-builtin-guard: only eofWakeTest()/tunnelEofWakeTest() request these paths, and they skip without library debugging
+            sent.push(call_function("dbg_quic_wait_idle", session_id, Guard));
+            finish.get(Guard);
+            return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+        }
+        s.submitQuicStreamData(session_id, stream_id, strmul("r", Size));
+        # debug-builtin-guard: only dataWakeTest() requests this path, and it skips without library debugging
+        sent.push(call_function("dbg_quic_wait_idle", session_id, Guard));
+        finish.get(Guard);
+        s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+        return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+    }
+}
+
+class Http3ClientReadWakeTest inherits QUnit::Test {
+    constructor() : Test("Http3ClientReadWakeTest", "1.0") {
+        addTestCase("client readQuicStreamDataBlock() wakes when data arrives", \dataWakeTest());
+        addTestCase("client readQuicStreamDataBlock() wakes on END_STREAM without data", \eofWakeTest());
+        addTestCase("client CONNECT tunnel readQuicStreamDataBlock() wakes on END_STREAM", \tunnelEofWakeTest());
+        addTestCase("client CONNECT tunnel readQuicStreamDataBlock() wakes on peer reset", \tunnelResetWakeTest());
+        set_return_value(main());
+    }
+
+    private string addListener(HttpServer server) {
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    private dataWakeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        # no probe of the path MTU follows the data
+        setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
+        on_exit unsetenv("QORE_QUIC_TEST_DISABLE_PMTUD");
+        LateBodyHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("late", LoggerLevel::getLevelFatal())});
+        on_exit {
+            handler.go.push(True);
+            handler.finish.push(True);
+            server.stop();
+            delete server;
+        }
+        server.setDefaultHandler("late", handler);
+        int not_woken = 0;
+        for (int i = 0; i < Rounds; ++i) {
+            hash<auto> r = runDataRound(addListener(server), handler);
+            if (r.err == "QUIC-STREAM-TIMEOUT") {
+                ++not_woken;
+            }
+            assertEq("no error", r.err, sprintf("round %d: waiting read woken without timeout", i + 1));
+            assertEq(Size, r.size, sprintf("round %d: waiting read received all data", i + 1));
+        }
+        assertEq(0, not_woken, "no waiting client reads timed out with data buffered");
+    }
+
+    private hash<auto> runDataRound(string url, LateBodyHandler handler) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": Guard,
+            "connect_timeout": Guard,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/late");
+        hash<auto> req = s.submitAsync("GET", "/late");
+        handler.entered.get(Guard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Socket sock = conn.getSocket();
+        int session_id = conn.getSessionId();
+        int stream_id = req.stream_id;
+        Queue result();
+        call_function("dbg_async_io_pause_wait_registration", "readQuicStreamDataBlock:");
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        background sub () {
+            hash<auto> rv = {"size": 0, "err": "no error"};
+            try {
+                *binary b = sock.readQuicStreamDataBlock(session_id, stream_id, ReadTime);
+                rv.size = b ? b.size() : 0;
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            result.push(rv);
+        }();
+        # the I/O thread stops when the read has found no data and is to wait
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", Guard), "the read is to wait");
+        call_function("dbg_async_io_pause_wait_registration");
+        # nothing is on its way before the data
+        assertTrue(call_function("dbg_quic_wait_all_idle", Guard), "all connections are idle");
+        handler.go.push(True);
+        assertTrue(handler.sent.get(Guard), "the client has acknowledged the data");
+        hash<auto> rv = result.get(Guard);
+        handler.finish.push(True);
+        assertEq(200, req.future.get(Guard).status_code, "the response ends");
+        return rv;
+    }
+
+    private eofWakeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
+        on_exit unsetenv("QORE_QUIC_TEST_DISABLE_PMTUD");
+        LateBodyHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("late-eof", LoggerLevel::getLevelFatal())});
+        on_exit {
+            handler.go.push(True);
+            handler.finish.push(True);
+            server.stop();
+            delete server;
+        }
+        server.setDefaultHandler("late", handler);
+        int not_woken = 0;
+        int eof_count = 0;
+        int erased_count = 0;
+        for (int i = 0; i < Rounds; ++i) {
+            hash<auto> r = runEofRound(addListener(server), handler);
+            if (r.err == "QUIC-STREAM-TIMEOUT") {
+                ++not_woken;
+            } else if (r.err == "no error") {
+                ++eof_count;
+            } else if (r.err == "HTTP-BODY-INCOMPLETE") {
+                ++erased_count;
+            }
+            assertNeq("QUIC-STREAM-TIMEOUT", r.err, sprintf("round %d: waiting read woken on END_STREAM without timeout",
+                i + 1));
+            if (r.err == "no error") {
+                assertTrue(r.eof, sprintf("round %d: waiting read returned NOTHING on END_STREAM", i + 1));
+            } else {
+                # Http3ClientPollOperationBase may have already consumed and erased the completed stream
+                assertEq("HTTP-BODY-INCOMPLETE", r.err,
+                    sprintf("round %d: stream already completed and removed by client poll op", i + 1));
+            }
+        }
+        assertEq(0, not_woken, sprintf("no waiting client reads timed out on END_STREAM (eof=%d, erased=%d)",
+            eof_count, erased_count));
+        assertEq(Rounds, eof_count + erased_count, "every round observed EOF or stream completion");
+    }
+
+    private hash<auto> runEofRound(string url, LateBodyHandler handler) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": Guard,
+            "connect_timeout": Guard,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/eof-only");
+        # Keep the client request half open so the server's END_STREAM does not close the bidi stream
+        # and trigger a follow-up MAX_STREAMS packet; only the server's END_STREAM packet arrives.
+        s.startStreaming("POST", "/eof-only", NOTHING, True);
+        handler.entered.get(Guard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Socket sock = conn.getSocket();
+        int session_id = conn.getSessionId();
+        int stream_id = s.getStreamId();
+        Queue result();
+        call_function("dbg_async_io_pause_wait_registration", "readQuicStreamDataBlock:");
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        background sub () {
+            hash<auto> rv = {"eof": False, "err": "no error"};
+            try {
+                *binary b = sock.readQuicStreamDataBlock(session_id, stream_id, ReadTime);
+                rv.eof = !exists b;
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            result.push(rv);
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", Guard), "the read is to wait");
+        call_function("dbg_async_io_pause_wait_registration");
+        assertTrue(call_function("dbg_quic_wait_all_idle", Guard), "all connections are idle");
+        handler.go.push(True);
+        assertTrue(handler.sent.get(Guard), "the client has acknowledged END_STREAM");
+        hash<auto> rv = result.get(Guard);
+        handler.finish.push(True);
+        s.sendData(binary(), True);
+        return rv;
+    }
+
+    private tunnelEofWakeTest() {
+        runTunnelEndTest("/tunnel-eof", False);
+    }
+
+    private tunnelResetWakeTest() {
+        runTunnelEndTest("/tunnel-reset", True);
+    }
+
+    private runTunnelEndTest(string path, bool is_reset) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
+        on_exit unsetenv("QORE_QUIC_TEST_DISABLE_PMTUD");
+        LateBodyHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("late-tunnel", LoggerLevel::getLevelFatal())});
+        on_exit {
+            handler.go.push(True);
+            handler.finish.push(True);
+            server.stop();
+            delete server;
+        }
+        server.setDefaultHandler("late", handler);
+        int not_woken = 0;
+        int eof_count = 0;
+        int err_count = 0;
+        for (int i = 0; i < Rounds; ++i) {
+            hash<auto> r = runTunnelRound(addListener(server), handler, path);
+            if (r.err == "QUIC-STREAM-TIMEOUT") {
+                ++not_woken;
+            } else if (r.err == "no error") {
+                ++eof_count;
+            } else {
+                ++err_count;
+            }
+            assertNeq("QUIC-STREAM-TIMEOUT", r.err, sprintf("round %d (%s): waiting read woken without timeout",
+                i + 1, path));
+            if (r.err == "no error") {
+                assertTrue(r.eof, sprintf("round %d (%s): waiting read returned NOTHING", i + 1, path));
+            } else if (is_reset) {
+                assertTrue(r.err == "HTTP-BODY-INCOMPLETE" || r.err == "QUIC-STREAM-RESET" || r.err == "QUIC-ERROR",
+                    sprintf("round %d (%s): unexpected error %y", i + 1, path, r.err));
+            } else {
+                assertEq("HTTP-BODY-INCOMPLETE", r.err,
+                    sprintf("round %d (%s): tunnel already completed and removed by client poll op", i + 1, path));
+            }
+        }
+        assertEq(0, not_woken, sprintf("no waiting client tunnel reads timed out on %s (eof=%d, err=%d)",
+            path, eof_count, err_count));
+        assertEq(Rounds, eof_count + err_count, sprintf("every round observed tunnel end on %s", path));
+    }
+
+    private hash<auto> runTunnelRound(string url, LateBodyHandler handler, string path) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": Guard,
+            "connect_timeout": Guard,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle s = mgr.acquireStream(url + path);
+        s.startStreaming("CONNECT", path, {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        handler.entered.get(Guard);
+        auto rh = s.readData(Guard);
+        assertEq(200, rh.status_code, "tunnel accepted");
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Socket sock = conn.getSocket();
+        int session_id = conn.getSessionId();
+        int stream_id = s.getStreamId();
+        Queue result();
+        call_function("dbg_async_io_pause_wait_registration", "readQuicStreamDataBlock:");
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        background sub () {
+            hash<auto> rv = {"eof": False, "err": "no error"};
+            try {
+                *binary b = sock.readQuicStreamDataBlock(session_id, stream_id, ReadTime);
+                rv.eof = !exists b;
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            result.push(rv);
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", Guard), "the tunnel read is to wait");
+        call_function("dbg_async_io_pause_wait_registration");
+        assertTrue(call_function("dbg_quic_wait_all_idle", Guard), "all connections are idle");
+        handler.go.push(True);
+        assertTrue(handler.sent.get(Guard), "the client has acknowledged tunnel end");
+        hash<auto> rv = result.get(Guard);
+        handler.finish.push(True);
+        try {
+            s.sendData(binary(), True);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return rv;
+    }
+}
