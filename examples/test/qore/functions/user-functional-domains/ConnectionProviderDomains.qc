@@ -187,14 +187,10 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
             # the sandbox's file system policy, which does not allow the directory, applies to a lent connection
             case "f.lent.fs.get":
                 return prog == "s" ? "FILESYSTEM-ACCESS-DENIED" : "Dir";
-            # under a sandbox, which governs the DataProvider module code that checks the provider's options, a
-            # restriction of REFLECTION refuses the check of its boolean "lock" option first (Reflection::Type), as
-            # DataProvider does not declare the domain yet (qore#6954, the DataProvider part of step 2)
+            # the sandbox's file system policy applies; the check of the provider's options with their types is not
+            # refused for a restriction of REFLECTION (qore#9939)
             case "f.lent.fs.dp":
-                if (prog == "s") {
-                    return dom.REFLECTION ? "INVALID-FUNCTION-ACCESS" : "FILESYSTEM-ACCESS-DENIED";
-                }
-                return "FileDataProvider";
+                return prog == "s" ? "FILESYSTEM-ACCESS-DENIED" : "FileDataProvider";
             # the poller's data provider is created for the borrower without file system access (its poller is not
             # started here)
             case "f.lent.fs.dp.filepoller": return "FileDelayedPollerDataProvider";
