@@ -11138,8 +11138,8 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         }
         // Auto-vivify: create new list from NOTHING, set element, assign to variable
         // Use variable's declared type to derive proper element type
-        // (e.g. softlist<bool> → list<bool>, not list<auto>)
-        const QoreTypeInfo* varTI = var->getTypeInfo();
+        // (e.g. softlist<bool> → list<bool>, not list<auto>), with its type parameters resolved (qore#9861)
+        const QoreTypeInfo* varTI = qore_substitute_type_params_if_needed(var->getTypeInfo());
         // an untyped declaration takes an untyped list, as the AST interpreter vivifies it, so that the local's
         // assignment does not convert the list after the store (qore#7589)
         const QoreTypeInfo* elemTI = QoreTypeInfo::getReturnComplexListOrNothing(varTI);
@@ -11275,10 +11275,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
             return toBits(QoreValue());
         }
         // Auto-vivify: create new list from NOTHING, set element, assign to variable
-        // Use variable's declared type to derive proper element type
+        // Use variable's declared type to derive proper element type, with its type parameters resolved (qore#9861)
         assert(local_slot < (uint32_t)ctx->num_locals);
         LocalVar* var = ctx->locals[local_slot];
-        const QoreTypeInfo* varTI = var->getTypeInfo();
+        const QoreTypeInfo* varTI = qore_substitute_type_params_if_needed(var->getTypeInfo());
         // an untyped declaration takes an untyped list, as the AST interpreter vivifies it, so that the local's
         // assignment does not convert the list after the store (qore#7589)
         const QoreTypeInfo* elemTI = QoreTypeInfo::getReturnComplexListOrNothing(varTI);

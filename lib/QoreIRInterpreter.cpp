@@ -19187,11 +19187,10 @@ load_local_done:
                         }
                         // Derive the declared lvalue type AOT-safely: from the container
                         // VarRefNode on the fresh-parse path, else from the LocalVar
-                        // (resolving type parameters, as HashKeyStore auto-vivify does).
-                        const QoreTypeInfo* varTI = lis_inst->container
+                        // (resolving type parameters, as HashKeyStore auto-vivify does, qore#9861).
+                        const QoreTypeInfo* varTI = qore_substitute_type_params_if_needed(lis_inst->container
                             ? lis_inst->container->getTypeInfo()
-                            : (lv ? qore_substitute_type_params_if_needed(lv->getTypeInfoForLValue())
-                                  : nullptr);
+                            : (lv ? lv->getTypeInfoForLValue() : nullptr));
                         // an untyped declaration takes an untyped list, as the AST interpreter vivifies it, so that the
                         // local's assignment does not convert the list after the store (qore#7589)
                         const QoreTypeInfo* elemTI = QoreTypeInfo::getReturnComplexListOrNothing(varTI);

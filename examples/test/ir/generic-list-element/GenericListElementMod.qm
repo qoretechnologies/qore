@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# qore#9861: generic code of a module, which generic-list-element.qtest compiles for generic-list-element-module.q
+%modern
+
+module GenericListElementMod {
+    version = "1.0";
+    desc = "generic code for generic-list-element.qtest";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace GenericListElementMod {
+    public auto sub mod_func<T>(T a, auto w) {
+        list<T> l;
+        l[0] = a;
+        *list<T> m;
+        m[0] = w;
+        return (l, l.fullType(), m, m.fullType());
+    }
+
+    public class ModClass<T> {
+        public {
+        }
+
+        auto closure(T a) {
+            list<T> l;
+            l[0] = a;
+            code c = auto sub () { list<T> k; k[0] = a; return (k, k.fullType()); };
+            return (l.fullType(), c());
+        }
+
+        static auto stat(T a) {
+            list<T> l;
+            l[0] = a;
+            return (l, l.fullType());
+        }
+    }
+}
