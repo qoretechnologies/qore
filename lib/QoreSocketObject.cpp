@@ -4367,15 +4367,28 @@ static int qore_socket_object_exec_read_http_chunked_trailers(QoreSocketObject* 
         int timeout_ms, const char* owner_name, ExceptionSink* xsink, QoreHashNode* info = nullptr,
         bool* has_trailers = nullptr) {
     QoreString trailers(s->getEncoding());
+    // the timeout is the time for the whole section: a peer that sends its lines one by one gets no more
+    int64 end_us = timeout_ms >= 0 ? q_clock_getmicros_monotonic() + static_cast<int64>(timeout_ms) * 1000 : 0;
+    int line_timeout_ms = timeout_ms;
     unsigned cancel_check = 0;
     while (true) {
         if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "socket chunked trailer read")) {
             return -1;
         }
+        // a line that is there is taken also without time left for the first one (a timeout of 0)
+        if (timeout_ms >= 0 && !trailers.empty()) {
+            int64 left_us = end_us - q_clock_getmicros_monotonic();
+            if (left_us <= 0) {
+                xsink->raiseException("SOCKET-TIMEOUT", "timed out after %d ms reading the trailer section of a "
+                    "chunked body", timeout_ms);
+                return -1;
+            }
+            line_timeout_ms = static_cast<int>((left_us + 999) / 1000);
+        }
 
         // the lines of the trailer section count together against the limit
         SimpleRefHolder<QoreStringNode> line(
-            qore_socket_object_exec_recv_http_line(s, timeout_ms, owner_name, xsink, "chunked body trailer",
+            qore_socket_object_exec_recv_http_line(s, line_timeout_ms, owner_name, xsink, "chunked body trailer",
                 trailers.size()));
         if (*xsink) {
             return -1;

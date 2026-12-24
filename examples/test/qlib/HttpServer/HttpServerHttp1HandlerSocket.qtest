@@ -381,19 +381,31 @@ class StreamBodyRequest inherits AbstractStreamRequest {
         int parts;
         int bytes;
         *Queue grabbed;
+        #! True to read what is available
+        bool available;
     }
 
     constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
             hash<auto> hdr, auto body, *Queue grabbed) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
         ctor_size = body.size();
         self.grabbed = grabbed;
+        available = hdr.path == "stream-available";
     }
 
     private nothing recvImpl(hash<auto> v) {
         if (v.data) {
             if (grabbed && !parts) {
                 # the handler reads far more than the rest of the body through the socket of its request
-                grabbed.push(s.recvBinary(100 * 1024 * 1024, HangGuard).size());
+                if (available) {
+                    # what is there, until there is nothing more of the body
+                    binary data = binary();
+                    while (int size = s.recvAvailableBinary(\data, 100 * 1024 * 1024, HangGuard)) {
+                        grabbed.push(size);
+                    }
+                    grabbed.push(data.size());
+                } else {
+                    grabbed.push(s.recvBinary(100 * 1024 * 1024, HangGuard).size());
+                }
             }
             ++parts;
             bytes += v.data.size();
@@ -430,7 +442,8 @@ class StreamBodyHandler inherits AbstractHttpRequestHandler {
 
     private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
             hash<auto> hdr, *data body) {
-        return new StreamBodyRequest(listener, self, s, cx, hdr, body, hdr.path == "stream-grab" ? grabbed : NOTHING);
+        return new StreamBodyRequest(listener, self, s, cx, hdr, body, hdr.path =~ /^stream-(grab|available)/ ? grabbed
+            : NOTHING);
     }
 }
 
@@ -561,7 +574,7 @@ class EarlyAnswerHandler inherits StreamBodyHandler {
     }
 
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr, reference<hash> cx) {
-        readers.push(cx."header-info".body_reader);
+        readers.push(exists cx."header-info".body_reader);
         return <HttpResponseInfo>{"code": 401, "body": "refused"};
     }
 }
@@ -1279,6 +1292,7 @@ nothing sub run_code(code c) {
         addTestCase("a Content-Length body read before the dispatch to a stream handler", \streamBodyTest(),
             DefaultBodyStreamThreshold / 2);
         addTestCase("a stream handler reads no more than its body", \streamGrabTest());
+        addTestCase("a stream handler reads the available data of its body", \streamAvailableTest());
         addTestCase("sandboxed code cannot abort the connection", \sandboxedAbortTest());
         addTestCase("a handler of trusted code under a permissive sandbox gets the connection's socket",
             \permissiveHandlerTest());
@@ -1301,7 +1315,7 @@ nothing sub run_code(code c) {
         addTestCase("sandboxed code cannot read or answer the next request", \sandboxedStealTest());
         addTestCase("sandboxed code cannot forge a response", \sandboxedForgeTest());
         addTestCase("a REST stream with a timeout", \restTimeoutTest());
-        addTestCase("the socket ends when the request is answered early", \earlyAnswerTest());
+        addTestCase("a request that is answered early has no body reader", \earlyAnswerTest());
         addTestCase("an HTTP/1.1 event stream ends with its connection", \sseTest());
         addTestCase("the header of an event stream of a trusted handler with a socket view is sent once",
             \viewSseTest());
@@ -1557,6 +1571,29 @@ nothing sub run_code(code c) {
         c.send("GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n");
         # the first part was given by the server's reader; the handler read the rest of the body
         assertEq(size - BodyStreamPartSize, stream_handler.grabbed.get(HangGuard), "the rest of the body only");
+    }
+
+    #! a read of the available data through the socket of the request leaves the bytes that it did not take
+    streamAvailableTest() {
+        Socket c = connect();
+        on_exit c.close();
+        int size = DefaultBodyStreamThreshold * 2;
+        c.send(sprintf("POST /stream-available HTTP/1.1\r\nHost: localhost\r\n"
+            "Content-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n", size));
+        c.send(strmul("x", size - 1000).toBinary());
+        # the last bytes are sent when the handler has taken all the others
+        int got = BodyStreamPartSize;
+        while (got < size - 1000) {
+            got += stream_handler.grabbed.get(HangGuard);
+        }
+        assertEq(size - 1000, got);
+        c.send(strmul("x", 1000).toBinary());
+        c.send("GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        while (got < size) {
+            got += stream_handler.grabbed.get(HangGuard);
+        }
+        assertEq(size, got, "all the bytes of the body, and none of the next request");
+        assertEq(size - BodyStreamPartSize, stream_handler.grabbed.get(HangGuard), "the reads end with the body");
     }
 
     #! a sandboxed handler cannot abort the connection of its request, which then serves the next request
@@ -1928,7 +1965,7 @@ nothing sub run_code(code c) {
         assertEq({"probe": "HTTP-HANDLER-SOCKET-ERROR", "version": "1.1"}, rv.last(), "the handler's socket");
     }
 
-    #! the socket ends when the request is answered before its handler gets it
+    #! a request that is answered before its handler gets it has no reader for its body, which is not read
     earlyAnswerTest() {
         EarlyAnswerHandler early();
         server.setHandler("early", "^early", NOTHING, early);
@@ -1938,12 +1975,10 @@ nothing sub run_code(code c) {
         on_exit c.close();
         c.send(sprintf("POST /early HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\n"
             "Content-Length: %d\r\n\r\n", size));
-        c.send(strmul("x", size).toBinary());
+        # the response comes before the body is sent
         hash<auto> h = c.readHTTPHeader(HangGuard);
-        assertEq(401, h.status_code);
-        Http1BodyReader reader = early.readers.get(HangGuard);
-        # the request was answered: its reader's socket is ended
-        assertThrows("HTTP-HANDLER-SOCKET-ERROR", \reader.read(), 1s, "the reader of an answered request");
+        assertEq((401, "close"), (h.status_code, h.connection));
+        assertFalse(early.readers.get(HangGuard));
     }
 
     #! checks that the data of an event stream after its header is no second header: no status line or header field

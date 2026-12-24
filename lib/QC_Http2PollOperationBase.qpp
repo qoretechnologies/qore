@@ -554,6 +554,12 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
         if (request) {
             empty_read_count = 0;
             request_pending = true;
+            // the client gets credit for a body that still arrives only when the body is taken: reading goes on before
+            // the request is authenticated, and no more than the stream's window is kept until then
+            if (headers_only && !request->getKeyValue("headers_end_stream").getAsBool()) {
+                qore_socket_object_private(sock).setHttp2StreamCreditOnConsume(
+                    static_cast<int32_t>(request->getKeyValue("stream_id").getAsBigInt()));
+            }
             h2_state = H2ServerState::REQUEST_READY;
             return nullptr;
         }
@@ -1058,6 +1064,13 @@ void Http2PollOperationPriv::applyPendingRegistrations(ReleasedRegistrations& re
     }
 }
 
+//! The largest value that a bounded queue gets for the body of a request, in bytes
+/** The stream's credit is granted for data taken from the stream, so the values in the queue and the one that waits for
+    room are held in addition to the stream's window.  The data that a stream collected before its queue was registered
+    can be a whole window: as one value it would let the client send another window at once.
+*/
+static constexpr size_t H2_QUEUE_VALUE_SIZE = 64 * 1024;
+
 void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, ExceptionSink* xsink) {
     // Apply pending registrations from app threads
     applyPendingRegistrations(released, false);
@@ -1082,8 +1095,10 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
                 ++drain_count;
             }
         }
+        const size_t max_value = !info.frame_state && info.queue->getMax() > 0 ? H2_QUEUE_VALUE_SIZE : 0;
         while (!full) {
-            BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, 0, xsink);
+            BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, max_value,
+                xsink);
             if (*xsink) {
                 return;
             }

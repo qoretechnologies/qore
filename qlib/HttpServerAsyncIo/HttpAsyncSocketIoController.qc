@@ -7812,7 +7812,9 @@ public class HttpAsyncSocketIoController {
             case HttpConnectionState::ReadBody: {
                 if (!cinfo.stream_op) return;
                 op = cinfo.stream_op;
-                timeout = io_operation_timeout;
+                timeout = cinfo.pending_body
+                    ? milliseconds(cinfo.pending_body.getWait())
+                    : milliseconds(cinfo.pending_body_wait);
                 break;
             }
             case HttpConnectionState::LingeringClose: {
@@ -8304,11 +8306,15 @@ public class HttpAsyncSocketIoController {
             case HttpConnectionState::ReadBody: {
                 # Async H1 body read completed
                 AbstractPollOperation body_op = result.spop;
-                string state = body_op.getState();
-                if (state == "done") {
-                    # Body read complete — dispatch to handler with full request
-                    *binary body_data = body_op.getOutput();
-                    handleBodyComplete(uh, cinfo, body_data);
+                if (body_op.goalReached()) {
+                    *binary part = body_op.getOutput();
+                    if (part && !cinfo.pending_body && part.size() == cinfo.pending_body_size) {
+                        # the whole body, in the time of its first part: dispatch to handler with full request
+                        handleBodyComplete(uh, cinfo, part);
+                    } else {
+                        # a part of the body has arrived: read on
+                        readNextBodyPart(uh, cinfo, part);
+                    }
                 } else {
                     # Error reading body — close connection
                     handleConnectionClosed(uh, cinfo);
@@ -8506,6 +8512,15 @@ public class HttpAsyncSocketIoController {
             logIntern(LoggerLevel::WARN, "HTTP request header received on %s is too large: %s: %s; answering with 431 "
                 "(Request Header Fields Too Large)", uh, ex.err, log_get_masked_exception_desc(ex));
             if (sendBadRequest(uh, cinfo, ex.desc, 431, "Request Header Fields Too Large")) {
+                return;
+            }
+        }
+
+        # a request body that did not arrive in time (see RequestBodyBound) is answered with 408 (Request Timeout)
+        if (state == HttpConnectionState::ReadBody
+            && (ex.err == "SOCKET-POLL-TIMEOUT" || ex.err == "SOCKET-TIMEOUT")
+            && cinfo.sock.isOpen()) {
+            if (refuseSlowBody(uh, cinfo, ex)) {
                 return;
             }
         }
@@ -8731,13 +8746,20 @@ public class HttpAsyncSocketIoController {
             *int content_length = HttpServer::http_parse_content_length(http_get_field(output.hdr, "content-length"));
             bool has_expect = (http_get_list_field(output.hdr, "expect") =~ /100-continue/i);
             bool pre_read_body = (content_length > 0 && content_length <= HttpServer::DefaultBodyStreamThreshold);
+            if (pre_read_body) {
+                # a body over the limit is not read: the request is refused on its headers, also when the client waits
+                # for the answer before it sends the body
+                int max_body = dispatch_sock.getMaxChunkedBodySize();
+                pre_read_body = (!max_body || content_length <= max_body);
+            }
 
             if (pre_read_body && !has_expect) {
                 try {
                     softint cl = content_length;
-                    bool conn_close = (http_get_list_field(output.hdr, "connection") =~ /close/i);
-                    AbstractPollOperation body_op = dispatch_sock.startPollReadHttpBody(cl, False,
-                        conn_close);
+                    # the body is read as it arrives, and must arrive in time (see RequestBodyBound), so that a slow
+                    # client is not refused as long as it sends; most bodies arrive at once, and only another one needs
+                    # an HttpPendingBody
+                    AbstractPollOperation body_op = dispatch_sock.startPollRecvAvailableBinary(cl);
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
@@ -8752,6 +8774,11 @@ public class HttpAsyncSocketIoController {
                         upd.stream_op = body_op;
                         upd.pending_hdr = output.hdr;
                         upd.pending_header_info = output.info;
+                        # of the previous request on the connection
+                        remove upd.pending_body;
+                        upd.pending_body_size = cl;
+                        upd.pending_body_start = clock_get_monotonic_us() / 1000;
+                        upd.pending_body_wait = HttpPendingBody::getLimits(cinfo.listener).wait;
                         new_cinfo = (connections{dispatch_uh} @= (draining ? withDrainToken(dispatch_uh, upd) : upd));
                     }
                     submitConnectionOp(dispatch_uh, new_cinfo);
@@ -9371,6 +9398,62 @@ public class HttpAsyncSocketIoController {
                 dispatch_counter.dec();
             }
         }
+    }
+
+    #! Answers a request whose body did not arrive in time (see RequestBodyBound) with 408 (Request Timeout)
+    /** @return True if the response is sent, after which the connection is closed
+    */
+    private bool refuseSlowBody(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<ExceptionInfo> ex) {
+        logIntern(LoggerLevel::ERROR, "HTTP/1.1 request body read timeout on %s: %s: %s", uh, ex.err,
+            log_get_masked_exception_desc(ex));
+        return sendBadRequest(uh, cinfo, "Request Timeout: the request body did not arrive in time (listener options "
+            "\"request_body_min_rate\", \"request_body_min_rate_window\" and \"request_body_timeout\")", 408,
+            "Request Timeout");
+    }
+
+    #! Takes a part of a request body and reads the next one, or dispatches the request when the body is complete
+    private readNextBodyPart(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary data) {
+        *Priv::HttpPendingBody pending = cinfo.pending_body;
+        # no data: the client closed the connection before the end of the body
+        if (!data) {
+            handleConnectionClosed(uh, cinfo);
+            return;
+        }
+        if (!pending) {
+            pending = new Priv::HttpPendingBody(cinfo.pending_body_size, cinfo.listener, cinfo.pending_body_start);
+        }
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        AbstractPollOperation body_op;
+        try {
+            int rest = pending.add(data);
+            if (!rest) {
+                handleBodyComplete(uh, cinfo, pending.take());
+                return;
+            }
+            body_op = cinfo.sock.startPollRecvAvailableBinary(rest);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT" && refuseSlowBody(uh, cinfo, ex)) {
+                return;
+            }
+            logIntern(LoggerLevel::ERROR, "Error reading the body for %y: %s: %s", uh, ex.err,
+                log_get_masked_exception_desc(ex));
+            handleConnectionClosed(uh, cinfo);
+            return;
+        }
+        hash<HttpActiveConnectionInfo> new_cinfo;
+        {
+            AutoWriteLock al(m_pin);
+            # a connection that a stop of the controller or the close of its listener's connections took is gone
+            if (!connections{uh} || (have_removed_listeners && connectionRefusedUnlocked(uh, cinfo.sock))) {
+                return;
+            }
+            hash<HttpActiveConnectionInfo> upd = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
+            upd.stream_op = body_op;
+            upd.pending_body = pending;
+            new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, upd) : upd));
+        }
+        submitConnectionOp(uh, new_cinfo);
     }
 
     #! Handles completion of H1 async body reading
@@ -12173,6 +12256,72 @@ class HttpPoolStopWait {
     }
 }
 
+#! An HTTP/1.x request body that the I/O controller reads without a handler thread
+/** Only a body that is not complete with its first part has one.  The parts are appended in place, so that a body that
+    arrives in many small parts is not copied for each of them.  Only the I/O callbacks of the connection use it, one at
+    a time.
+*/
+class HttpPendingBody {
+    private:internal {
+        #! the part of the body that has arrived
+        binary body = binary();
+        #! the size of the whole body
+        int size;
+        #! the time in which the body must arrive
+        HttpServer::RequestBodyBound bound;
+    }
+
+    #! Creates the object
+    /** @param size the size of the whole body
+        @param listener the listener of the request
+        @param start the start of the read on the monotonic clock in milliseconds
+    */
+    constructor(int size, *HttpServer::HttpListenerInterface listener, int start) {
+        self.size = size;
+        bound = new HttpServer::RequestBodyBound(HttpPendingBody::getLimits(listener).limits,
+            get_duration_milliseconds(HttpServer::ReadTimeout), start);
+    }
+
+    #! Returns the limits for a body and the time to wait for its first part
+    static hash<auto> getLimits(*HttpServer::HttpListenerInterface listener) {
+        return listener
+            ? listener.getAsyncRequestBodyLimits()
+            : HttpServer::RequestBodyBound::getAsyncLimitInfo();
+    }
+
+    #! Returns the time to wait for the next part in milliseconds
+    int getWait() {
+        return bound.getWait();
+    }
+
+    #! Adds a part and returns the number of bytes that are missing
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body arrives too slowly
+        @throw SOCKET-RECV-ERROR the memory for the body could not be allocated
+    */
+    int add(binary part) {
+        int old = body.size();
+        if (old) {
+            body += part;
+        } else {
+            # the first part is taken as it is, without a copy
+            body = part;
+        }
+        if (body.size() != old + part.size()) {
+            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
+                old + part.size());
+        }
+        bound.add(part.size());
+        return size - body.size();
+    }
+
+    #! Returns the body, which this object then no longer holds
+    binary take() {
+        binary rv = body;
+        body = binary();
+        return rv;
+    }
+}
+
 #! A loan of the HTTP/1.1 dispatch and the handler-pool share of a thread (see
 #! HttpAsyncSocketIoController::lendDispatch(); qore#7011)
 class HttpDispatchLoan {
@@ -12687,6 +12836,18 @@ hashdecl HttpActiveConnectionInfo {
 
     #! Header parsing info (saved during ReadBody state for dispatch after body is read)
     *hash<auto> pending_header_info;
+
+    #! The size of the request body that is read in the ReadBody state
+    *int pending_body_size;
+
+    #! The start of its read on the monotonic clock in milliseconds
+    *int pending_body_start;
+
+    #! The time to wait for its first part in milliseconds
+    *int pending_body_wait;
+
+    #! The body, if it was not complete with its first part
+    *HttpPendingBody pending_body;
 
     #! The after_send callback of the HTTP/1.x response sent in the SendStreamResponse state, or whose send waits for
     #! its delay in the ResponseDelay state (qore#7989)

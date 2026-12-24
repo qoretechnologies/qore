@@ -72,6 +72,7 @@ Socket sub own_udp(hash<auto> ctx) {
                 "200, \"OK\", \"1.1\", {}, new StringInputStream(\"x\"), 10s"),
             "startPollRecvString": ("own_connected", "1"),
             "startPollRecvBinary": ("own_connected", "1"),
+            "startPollRecvAvailableBinary": ("own_connected", "1"),
             "startPollRecvData": ("own_connected", ""),
             "startPollRecvUntilBytesString": ("own_connected", "\"x\""),
             "startPollRecvUntilBytesBinary": ("own_connected", "\"x\""),

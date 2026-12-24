@@ -2958,40 +2958,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
             drainQueue(q);
             hc.clearStats();
 
-            *string b_resp;
-            *hash<ExceptionInfo> b_ex;
-            int b_end_us = 0;
-            b_done.inc();
-            background sub () {
-                on_exit b_done.dec();
-                try {
-                    b_resp = hc.post("/slow-post?id=b-" + prior_kind + "&delay_reg=1", payload,
-                        {"Content-Type": "application/octet-stream"});
-                } catch (hash<ExceptionInfo> ex) {
-                    b_ex = ex;
-                }
-                b_end_us = clock_get_monotonic_us();
-            }();
-
-            # Wait until Stream B is in handleRequest() BEFORE register_body_queue() -> h2op is paused
-            assertEq(0, gate_b.pre_reg.waitForZero(5s),
-                sprintf("prior %s: stream B must pause before register_body_queue()", prior_kind));
-            hash<auto> meta_a = gate_a.meta.get(5s);
-            hash<auto> meta_b = gate_b.meta.get(5s);
-            assertEq(meta_a.conn, meta_b.conn,
-                sprintf("prior %s: stream A and stream B must share one HTTP/2 connection (%y vs %y)",
-                    prior_kind, meta_a, meta_b));
-            assertNeq(meta_a.stream_id, meta_b.stream_id,
-                sprintf("prior %s: stream A and stream B must use distinct HTTP/2 stream IDs (%y vs %y)",
-                    prior_kind, meta_a, meta_b));
-
-            # Both streams report to the same queue. Exercise a slow A as well as a slow B:
-            # while B is waiting for registration, A cannot complete until we release its reply.
-            if (!hold_reply) {
-                assertNeq(0, a_done.waitForZero(300ms), "stream A must wait for the gated reply");
-            }
             # A resume calls continueReading() and synchronously submits the connection operation.
-            # Count submissions on this server's only connection while B owns the REQUEST_READY pause.
+            # Count submissions on this server's only connection from the start of B.
             Counter submissions(0);
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 HttpServerAsyncIo::HttpAsyncSocketIoController io = server.getHttpAsyncIo();
@@ -3007,19 +2975,56 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
                 }
             }
+            *string b_resp;
+            *hash<ExceptionInfo> b_ex;
+            int b_end_us = 0;
+            b_done.inc();
+            background sub () {
+                on_exit b_done.dec();
+                try {
+                    b_resp = hc.post("/slow-post?id=b-" + prior_kind + "&delay_reg=1", payload,
+                        {"Content-Type": "application/octet-stream"});
+                } catch (hash<ExceptionInfo> ex) {
+                    b_ex = ex;
+                }
+                b_end_us = clock_get_monotonic_us();
+            }();
+
+            # Wait until Stream B is in handleRequest() BEFORE register_body_queue(): the server has ended B's
+            # REQUEST_READY pause before it authenticated the request, so that other streams are served meanwhile
+            assertEq(0, gate_b.pre_reg.waitForZero(5s),
+                sprintf("prior %s: stream B must pause before register_body_queue()", prior_kind));
+            int resumed = submissions.getCount();
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, resumed, "the server must resume reading before the handler of stream B runs");
+            }
+            hash<auto> meta_a = gate_a.meta.get(5s);
+            hash<auto> meta_b = gate_b.meta.get(5s);
+            assertEq(meta_a.conn, meta_b.conn,
+                sprintf("prior %s: stream A and stream B must share one HTTP/2 connection (%y vs %y)",
+                    prior_kind, meta_a, meta_b));
+            assertNeq(meta_a.stream_id, meta_b.stream_id,
+                sprintf("prior %s: stream A and stream B must use distinct HTTP/2 stream IDs (%y vs %y)",
+                    prior_kind, meta_a, meta_b));
+
+            # Both streams report to the same queue. Exercise a slow A as well as a slow B:
+            # while B is waiting for registration, A cannot complete until we release its reply.
+            if (!hold_reply) {
+                assertNeq(0, a_done.waitForZero(300ms), "stream A must wait for the gated reply");
+            }
             # The request_hold destructor runs after A's safety-net resume and handleHttp2MultiplexedResult().
             gate_a.release_reply.push("done");
             assertEq(0, gate_a.result_handled.waitForZero(5s),
                 sprintf("prior %s: stream A must finish handleHttp2MultiplexedResult() before B registers",
                     prior_kind));
             if (Option::HAVE_LIBRARY_DEBUGGING) {
-                assertEq(0, submissions.getCount(), "stream A must not resume B before body queue registration");
+                assertEq(resumed, submissions.getCount(), "stream A must not resume B a second time");
             }
             gate_b.allow_reg.push("go");
             assertEq(0, gate_b.reached.waitForZero(5s),
                 sprintf("prior %s: stream B must reach body hold after register_body_queue()", prior_kind));
             if (Option::HAVE_LIBRARY_DEBUGGING) {
-                assertGe(1, submissions.getCount(), "stream B registration must resume reading");
+                assertEq(resumed, submissions.getCount(), "stream B registration must not resume a second time");
             }
             # Wait for the client to finish A, too. Its recv warning can arrive after B starts.
             # B cannot have finished sending yet, so any recv warning here belongs to A.

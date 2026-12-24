@@ -1261,6 +1261,7 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "s.startPollConnectSsl(target: \"example.com:443\"); "
             "s.startPollSend(data: text); s.startPollSend(data: bin); "
             "s.startPollRecvString(size: 1); s.startPollRecvBinary(size: 1); "
+            "s.startPollRecvAvailableBinary(max_size: 1); "
             "s.startPollReadHttpBody(content_length: 0, chunked: False, connection_close: False); "
             "s.startPollRecvUntilBytesString(pattern: \"\\r\\n\"); "
             "s.startPollRecvUntilBytesBinary(pattern: \"\\r\\n\"); "
