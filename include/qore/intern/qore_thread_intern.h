@@ -8655,6 +8655,16 @@ public:
         return rv;
     }
 
+    //! Hands the thread count that set() took over to the caller as takeThreadCount() does, but takes none
+    /** If set() entered a Program with module lifetime without its thread count, no count is taken: such a Program is
+        deleted only by the module cleanup, not by code (qore#9890)
+
+        @return the Program entered, with no Program if set() took no thread count
+    */
+    DLLLOCAL QoreReferenceProgramEntry takeCountedEntry() {
+        return thread_count_incremented ? takeThreadCount() : QoreReferenceProgramEntry();
+    }
+
     //! Returns true if set() raised an exception: the thread did not enter the Program, or its entry or thread
     //! initialization code failed
     //! Counts the thread in the Program that compiled the code that runs in the Program of this context (qore#7202)

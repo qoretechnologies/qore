@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PoolTaskReleaseTest
+
+class State {
+    public {
+        #! The Programs of the tasks; a destructor deletes the Program of its own code with drop_program()
+        static hash<string, Program> programs;
+        #! What the destructors did
+        static Queue events();
+    }
+}
+
+sub drop_program(string key) {
+    Program p = remove State::programs{key};
+    delete p;
+    State::events.push("dropped");
+}
+
+sub note(string text) {
+    State::events.push(text);
+}
+
+#! An object of the test's Program that a Program of a task holds: its destructor stores thread-local data
+class StoresLate {
+    destructor() {
+        save_thread_data("pool-task-late", True);
+        note("late");
+    }
+}
+
+#! What a finished thread pool task leaves is released while the worker is still in the task's Program (qore#9890)
+/** Each task leaves two objects of its Program behind, and the destructor of the one released first deletes the
+    Program; the destructor of the other one calls a function of the Program
+*/
+class PoolTaskReleaseTest inherits QUnit::Test {
+    private {
+        const TaskCode = "%modern
+class Left {
+    private { string name; *string key; }
+    constructor(string name, *string key) { self.name = name; self.key = key; }
+    destructor() {
+        if (key) {
+            note('first ' + name);
+            drop_program(key);
+        } else {
+            helper(name);
+        }
+    }
+}
+
+sub helper(string name) { note('second ' + name); }
+
+thread_local hash<auto> data;
+
+# a value that is released with the Program
+our auto held;
+
+code sub local(string key) {
+    return auto sub () { Left b('local'); Left a('local', key); return NOTHING; };
+}
+code sub result(string key) {
+    return auto sub () { return (new Left('result', key), new Left('result')); };
+}
+code sub closure(string key) {
+    Left a('closure', key);
+    Left b('closure');
+    return auto sub () { return (a, b).size() == 2 ? NOTHING : 1; };
+}
+code sub thread_data(string key) {
+    return auto sub () { data = {'a': new Left('thread_data', key), 'b': new Left('thread_data')}; return NOTHING; };
+}
+code sub thrown(string key) {
+    return auto sub () { throw 'TASK-ERROR', 'raised', (new Left('thrown', key), new Left('thrown')); };
+}
+# the last object is in the thread-local data, and the first one in the result
+code sub mixed(string key) {
+    return auto sub () { data = {'b': new Left('mixed')}; return new Left('mixed', key); };
+}
+";
+    }
+
+    constructor() : QUnit::Test("release of what a thread pool task leaves behind in its Program", "1.0", \ARGV) {
+        addTestCase("every destructor runs when the first one deletes the Program", \releaseTest());
+        addTestCase("the worker runs the next task after the deletion of a Program", \nextTaskTest());
+        addTestCase("the next task does not find what the deletion of a Program stored", \lateDataTest());
+        addTestCase("a deletion of the Program by another thread waits for the destructors", \otherThreadTest());
+        set_return_value(main());
+    }
+
+    #! Returns the closure that the given function of a new Program returns; only State::programs has the Program
+    private code getTask(string kind) {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("drop_program");
+        p.importFunction("note");
+        p.parse(TaskCode, "task code");
+        State::programs{kind} = p;
+        return p.callFunction(kind, kind);
+    }
+
+    private list<string> getEvents() {
+        list<string> rv;
+        while (!State::events.empty()) {
+            rv += State::events.get();
+        }
+        return rv;
+    }
+
+    #! Submits a task whose Program holds an object of this Program
+    private submitHolder(ThreadPool pool, string kind) {
+        code task = getTask(kind);
+        State::programs{kind}.setGlobalVarValue("held", new StoresLate());
+        pool.submit(task);
+    }
+
+    #! Submits the task without keeping a reference to it
+    private submit(ThreadPool pool, string kind, *code handler) {
+        if (handler) {
+            pool.setTaskErrorCallback(handler);
+        }
+        pool.submit(getTask(kind));
+    }
+
+    releaseTest() {
+        foreach string kind in ("local", "result", "closure", "thread_data", "mixed") {
+            ThreadPool pool(1);
+            submit(pool, kind);
+            pool.stopWait();
+            # the objects are released in an unspecified order in some cases: both destructors must run whole
+            assertEq(("dropped", "first " + kind, "second " + kind), sort(getEvents()), kind);
+            assertFalse(State::programs.hasKey(kind), kind + ": the Program was deleted");
+        }
+        {
+            # the objects are in the argument of the task's exception, which the pool's callback handles
+            ThreadPool pool(1);
+            string err;
+            submit(pool, "thrown", bool sub (code task, auto task_data, hash<ExceptionInfo> ex) {
+                err = ex.err;
+                return True;
+            });
+            pool.stopWait();
+            assertEq("TASK-ERROR", err);
+            assertEq(("dropped", "first thrown", "second thrown"), sort(getEvents()), "thrown");
+        }
+    }
+
+    nextTaskTest() {
+        ThreadPool pool(1, 1, 1);
+        list<string> expected;
+        foreach string kind in ("result", "closure", "thread_data") {
+            submit(pool, kind);
+            pool.submit(sub () { note("next"); });
+            expected += ("dropped", "first " + kind, "next", "second " + kind);
+        }
+        pool.stopWait();
+        assertEq(sort(expected), sort(getEvents()));
+    }
+
+    lateDataTest() {
+        # one worker runs all tasks
+        ThreadPool pool(1, 1, 1);
+        list<string> expected;
+        foreach string kind in ("result", "closure", "thread_data") {
+            submitHolder(pool, kind);
+            pool.submit(sub () {
+                note(exists get_thread_data("pool-task-late") ? "found" : "clean");
+                remove_thread_data("pool-task-late");
+            });
+            expected += ("clean", "dropped", "first " + kind, "late", "second " + kind);
+        }
+        pool.stopWait();
+        assertEq(sort(expected), sort(getEvents()));
+    }
+
+    otherThreadTest() {
+        # the destructor of the task's result is held while another thread deletes its Program
+        Program p(PO_NEW_STYLE);
+        Counter started(1);
+        Counter proceed(1);
+        p.importFunction("note");
+        p.parse("%modern
+class Held {
+    private { code started; code proceed; }
+    constructor(code started, code proceed) { self.started = started; self.proceed = proceed; }
+    destructor() { started(); proceed(); helper(); }
+}
+sub helper() { note('helper'); }
+code sub get(code started, code proceed) { return auto sub () { return new Held(started, proceed); }; }
+", "held code");
+        ThreadPool pool(1);
+        pool.submit(p.callFunction("get", sub () { started.dec(); }, sub () { proceed.waitForZero(); }));
+        started.waitForZero();
+        Counter deleted(1);
+        background sub (Program p0) {
+            on_exit deleted.dec();
+            note("delete");
+            delete p0;
+            note("deleted");
+        }(p);
+        # the deletion has been requested or is about to be; in both cases the destructor runs to its end
+        assertEq("delete", State::events.get());
+        proceed.dec();
+        pool.stopWait();
+        deleted.waitForZero();
+        list<string> l = getEvents();
+        assertEq(("deleted", "helper"), sort(l));
+    }
+}

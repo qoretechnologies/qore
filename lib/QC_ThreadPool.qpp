@@ -192,7 +192,10 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // unrelated task; a request made from here on is aimed at this task and ends with it (see "Thread Cleanup and
         // Worker Recycling" in design/cooperative-cancellation.md)
         end_thread_cancellation();
-        task->run(xsink).discard(xsink);
+        // the worker stays counted in the task's Program until all that the task left behind has been released: a
+        // destructor can delete the Program, whose deletion then waits for the other destructors (qore#9890)
+        QoreReferenceProgramEntry entry;
+        task->run(xsink, entry).discard(xsink);
         // Handle any exceptions from the task so they don't leak into the next task
         // on this thread.  Without this, a failed task leaves xsink dirty, and the
         // next ThreadTask::run() sees *xsink == true in the program-context check
@@ -221,6 +224,14 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // have access to thread-local state if needed, while preventing leakage
         // between unrelated tasks on the same worker thread.
         clear_all_program_thread_local_data();
+        if (entry.pgm) {
+            // a deletion of the Program that a destructor made is completed here
+            qore_program_private::decThreadCount(*entry.pgm, entry.tid, xsink);
+            xsink->handleExceptions();
+            // the deletion releases the values of the Program, whose destructors can be code of other Programs: the
+            // next task does not find what they stored in the thread
+            clear_late_thread_local_data();
+        }
         cleanup_delegate.reset();
         current = nullptr;
         lock();
