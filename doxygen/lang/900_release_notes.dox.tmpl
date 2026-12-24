@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
+    @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
+    \c allOf or <tt>additionalProperties: true</tt>; invalid values previously sent unchecked are refused with
+    \c SCHEMA-VALIDATION-ERROR (see @ref swagger_2_16;
+    <a href="https://github.com/qoretechnologies/qore/issues/9981">issue 9981</a>).
+
     @par REST Call Data Providers Restrict Schema to Per-Call Options and Validate Applied Values
     @ref RestClientDataProvider::RestClientCallRequestDataType "RestClientCallRequestDataType" now advertises only the
     13 per-call options and validates their values (e.g. \c timeout \c <= \c 0, \c max_redirects \c < \c 0), while

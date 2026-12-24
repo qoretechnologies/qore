@@ -24,6 +24,9 @@
 
 #! contains all public definitions in the SwaggerRequestDataProvider module
 public namespace SwaggerDataProvider {
+# Preserves raw string parameter values across AbstractDataProvider::doRequest() type coercion (qore#9982)
+thread_local *list<*hash<string, auto>> sw_raw_req_stack;
+
 #! The Swagger data provider class
 public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     public {
@@ -132,9 +135,43 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
+            push sw_raw_req_stack, extractRawParamStrings(req);
+            on_exit pop sw_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
         }
         return doRequestImpl(req, validateRequestOptions(request_options));
+    }
+
+    private static *hash<string, auto> extractRawParamStrings(auto req) {
+        if (req.typeCode() != NT_HASH) {
+            return;
+        }
+        *hash<string, auto> rv;
+        if (req.query.typeCode() == NT_HASH) {
+            foreach hash<auto> i in (req.query.pairIterator()) {
+                if (i.value.typeCode() == NT_STRING || (i.value.typeCode() == NT_LIST && i.value)) {
+                    rv.query{i.key} = i.value;
+                }
+            }
+        }
+        return rv;
+    }
+
+    private static auto preserveRawParamValue(auto v, auto raw_v) {
+        if (!exists raw_v) {
+            return v;
+        }
+        if (raw_v.typeCode() == NT_STRING) {
+            return raw_v;
+        }
+        if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
+            list<auto> rv = ();
+            for (int idx = 0; idx < v.size(); ++idx) {
+                push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
+            }
+            return rv;
+        }
+        return v;
     }
 
     # process-wide registry getter (qore#8245)
@@ -404,11 +441,20 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         AbstractRestClient rest = getRestClient();
         # make URI path with any query args
         string uri_path = getUriPath();
-        map uri_path = replace(uri_path, "{" + $1.key + "}", $1.value.toString()), options.path_vars.pairIterator();
+        *hash<string, auto> raw_req = sw_raw_req_stack ? sw_raw_req_stack.last() : NOTHING;
+        foreach hash<auto> i in (options.path_vars.pairIterator()) {
+            *string fmt = getParamFormat(op.parameters{i.key} ?? pio.parameters{i.key},
+                i.value.typeCode() == NT_LIST);
+            string pv = (fmt == "date" || fmt == "date-time")
+                ? formatPathDateValue(i.value, fmt)
+                : i.value.toString();
+            uri_path = replace(uri_path, "{" + i.key + "}", pv);
+        }
         if (req.query) {
             uri_path += "?" +
                 (foldl $1 + "&" + $2,
-                    (map sprintf("%s=%s", $1.key, getUriValue($1.value)), req.query.pairIterator()));
+                    (map sprintf("%s=%s", $1.key, getQueryParamValue($1.key, $1.value, raw_req.query{$1.key})),
+                        req.query.pairIterator()));
             remove req.query;
         }
 
@@ -474,17 +520,66 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         }
     }
 
+    #! Returns the declared format for a Swagger parameter (or its array items)
+    private *string getParamFormat(*AbstractSwaggerParameterObject param, bool array_item = False) {
+        if (!(param instanceof TypedParameter)) {
+            return;
+        }
+        TypedParameter tp = cast<TypedParameter>(param);
+        if (array_item && tp.items) {
+            return tp.items.format;
+        }
+        return tp.format;
+    }
+
+    #! Formats a path parameter value declared with format \c "date" or \c "date-time" as one escaped URI segment
+    /** A date given as a string is sent unchanged regardless of the process time zone and \c utc_dates.
+        For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
+        \c query_date_format never applies to path parameters.
+    */
+    private string formatPathDateValue(auto v, string fmt) {
+        if (v.typeCode() == NT_LIST) {
+            return (map formatPathDateValue($1, fmt), v).join(",");
+        }
+        if (v.typeCode() == NT_STRING) {
+            return encode_url(v, True);
+        }
+        if (v.typeCode() == NT_DATE) {
+            if (schema.getUtcDates()) {
+                TimeZone utc(0);
+                v = utc.date(v);
+            }
+            return encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
+        }
+        return encode_url(v.toString(), True);
+    }
+
+    private string getQueryParamValue(string name, auto value, auto raw_value) {
+        *string fmt = getParamFormat(op.parameters{name} ?? pio.parameters{name}, value.typeCode() == NT_LIST);
+        auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+        return getUriValue(ser_val, fmt);
+    }
+
     #! Returns the value for the given query argument
-    string getUriValue(auto v) {
+    /** @param v the value to format
+        @param format optional schema format (for example, \c "date" formats Qore dates as \c "YYYY-MM-DD" without a
+        time component, ignoring \c query_date_format). For a real date value the value's own zone decides the day;
+        with \c utc_dates it is converted to UTC first. A date given as a string is sent unchanged regardless of the
+        process time zone and \c utc_dates.
+    */
+    string getUriValue(auto v, *string format) {
         switch (v.typeCode()) {
             case NT_BOOLEAN:
                 return v ? "true" : "false";
             case NT_LIST:
-                return foldl $1 + "," + $2, (map getUriValue($1), v);
+                return foldl $1 + "," + $2, (map getUriValue($1, format), v);
             case NT_DATE: {
                 if (schema.getUtcDates()) {
                     TimeZone utc(0);
                     v = utc.date(v);
+                }
+                if (format == "date") {
+                    return v.format("YYYY-MM-DD");
                 }
                 if (exists (*string fmt = schema.getQueryDateFormat())) {
                     return v.format(fmt);
