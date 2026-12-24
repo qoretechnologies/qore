@@ -90,7 +90,7 @@ static void QoreReflectionClass_deserializer(QoreObject& self, const QoreHashNod
                 QoreStringValueHelper err(exerr);
                 QoreStringValueHelper edesc(exdesc);
                 QoreStringMaker desc("%s: %s", err->c_str(), edesc->c_str());
-                xsink->renamePrependLastException("DESERIALIZATION-ERROR", desc.c_str());
+                xsink->renamePrependLastException("DESERIALIZATION-ERROR", "%s", desc.c_str());
             } else {
                 self.setPrivate(CID_ABSTRACTCLASS, cls.release());
             }
