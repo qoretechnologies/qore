@@ -11,7 +11,7 @@
 
 %exec-class LiveProviderOptInTest
 
-#! A line of a test that reaches a credential of an external service without LiveProviderTest.qm
+#! A credential read or external connection use that needs live-provider opt-in
 hashdecl LiveProviderReadInfo {
     #! the file, relative to the repository root
     string file;
@@ -191,8 +191,137 @@ class LiveProviderOptInTest inherits QUnit::Test {
         addTestCase("a test that another file includes is also checked on its own", \includedScriptTest());
         addTestCase("only the directives that Qore honours count", \directiveTest());
         addTestCase("conditional directives and external include paths are strict", \strictIncludeEdgeTest());
-        addTestCase("no test reads a credential without LiveProviderTest.qm", \repositoryTest());
+        addTestCase("vendor connection calls need live opt-in", \connectionCallsTest());
+        addTestCase("provider reads and live connection calls use LiveProviderTest.qm", \repositoryTest());
         set_return_value(main());
+    }
+
+    connectionCallsTest() {
+        string make = "VendorRestConnection c({\"name\": \"probe\"});";
+        foreach string call in ("c.ping(True);", "c.connect();", "monitor.add(c);") {
+            assertEq(1, scanConnectionCalls("test.qtest", (make, call), False).size(), call);
+        }
+        string remote = "c = new VendorRestConnection({\"url\": \"vendor://api.example.invalid\"});";
+        assertEq(1, scanConnectionCalls("test.qtest", (remote, "c.ping();"), False).size());
+        assertEq(1, scanConnectionCalls("test.qtest", ("VendorRestConnection c({\"url\":"
+            " VendorRestConnection::DefaultConnectionUrl});", "c.connect();"), False).size());
+        assertEq(1, scanConnectionCalls("test.qtest", ("VendorRestConnection c();", "c.connect();"), False).size());
+        assertEq(1, scanConnectionCalls("test.qtest", ("VendorRestConnection c(\"n\", \"d\","
+            " VendorRestConnection::DefaultConnectionUrl);", "monitor.add(c);"), False).size());
+        assertEq(1, scanConnectionCalls("test.qtest", ("VendorRestConnection c({\"url\":"
+            " \"vendor://localhost.example.invalid\"});", "c.ping();"), False).size());
+        assertEq(1, scanConnectionCalls("test.qtest", ("c.ping();", remote), True).size());
+        assertEq((), scanConnectionCalls("test.qtest", (make,), False));
+        assertEq((), scanConnectionCalls("test.qtest", (make, "c.ping();"), True));
+        assertEq((), scanConnectionCalls("test.qtest", (make, remote, "    }", "    pingTest() {", "c.ping();"),
+            False));
+        assertEq((), scanConnectionCalls("test.qtest", (make, "/* c.connect(); */"), False));
+        assertEq((), scanConnectionCalls("test.qtest", (make, "    }", "    pingTest() {", "c.ping();"), False));
+        assertEq(1, scanConnectionCalls("test.qtest", ("VendorRestConnection c(\"n\", \"d\");", "c.ping();"),
+            False).size());
+        assertEq((), scanConnectionCalls("test.qtest", (make, "c.getConnectionOptions();", "other.ping();"), False));
+        assertEq((), scanConnectionCalls("test.qtest", (make, "# c.ping();"), False));
+        assertEq((), scanConnectionCalls("test.qtest", (make, "string s = \"c.ping();\";"), False));
+        assertEq((), scanConnectionCalls("test.qtest", ("if (!LiveProvider::enabled(\"vendor\")) { return; }",
+            remote, "c.ping();"), True));
+        foreach string host in ("127.0.0.1", "localhost", "[::1]") {
+            assertEq((), scanConnectionCalls("test.qtest", ("VendorRestConnection c({",
+                "    \"url\": \"vendor://" + host + ":\" + port,", "});", "c.ping();"), False));
+        }
+    }
+
+    #! Check direct vendor REST connection constructors and their use in the same test file.
+    /** Only literal endpoints and omitted URLs are decidable here. Named connections, options passed in a
+        variable and computed URLs are outside this check. The scope check follows the test suite's four-space
+        method indentation. As with scanAmbientClients(), a helper check is file-wide, not a proof of control flow.
+        Do not copy constructor arguments into diagnostics.
+    */
+    private list<hash<LiveProviderReadInfo>> scanConnectionCalls(string file, list<string> lines, *bool opted_in) {
+        list<hash<LiveProviderReadInfo>> rv = ();
+        string code = lines.join("\n");
+        if (code.find("RestConnection") < 0 || code !~ /\.\s*(?:ping|connect|add)\s*\(/) {
+            return rv;
+        }
+        # Mask strings for the call search, retaining the line numbers and the original arguments separately.
+        list<string> calls = ();
+        bool comment = False;
+        foreach string line in (lines) {
+            string stmt = line;
+            stmt =~ s/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`/""/g;
+            if (comment) {
+                int end = stmt.find("*/");
+                comment = end < 0;
+                stmt = comment ? "" : stmt.substr(end + 2);
+            }
+            stmt =~ s/#.*$//;
+            stmt =~ s/\/\*.*?\*\// /g;
+            if (stmt.find("/*") >= 0) {
+                comment = True;
+                stmt = stmt.substr(0, stmt.find("/*"));
+            }
+            calls += stmt;
+        }
+        # The permission check may be in the caller of the poll test or in the suite setup. A mere
+        # LiveProvider::get() returning NOTHING does not gate a hard-coded external fallback.
+        if (opted_in && exists (select calls, $1 =~ /\bLiveProvider::enabled\s*\(/)[0]) {
+            return rv;
+        }
+        foreach string line in (calls) {
+            int i = $#;
+            *list<*string> m = line =~ x/^\s*(?:\w+::)*([A-Za-z_]\w*RestConnection)\s+(\w+)\s*\(/;
+            bool local = exists m;
+            if (!m) {
+                m = line =~ x/^\s*(?:[\w:*]+\s+)?(\w+)\s*=\s*new\s+(?:\w+::)*([A-Za-z_]\w*RestConnection)\s*\(/;
+                if (!m) {
+                    continue;
+                }
+                m = (m[1], m[0]);
+            }
+            # A local declaration belongs to this method only. A member can be assigned in setup and used
+            # from an earlier method in the file, as with EmpathicBuildingRestConnection.
+            string name = m[1];
+            for (int k = i; !local && k >= 0 && calls[k] !~ /^ {0,4}\}/; --k) {
+                local = calls[k].regex("\\b\\w+RestConnection\\s+" + name + "\\s*[;(=]");
+            }
+            string use = "";
+            for (int k = local ? i : 0; k < calls.size(); ++k) {
+                if (local && k > i && calls[k] =~ /^ {0,4}\}/) {
+                    break;
+                }
+                use += calls[k] + "\n";
+            }
+            if (!use.regex("\\b" + name + "\\s*\\.\\s*(?:ping|connect)\\s*\\(")
+                    && !use.regex("(?i)\\b\\w*monitor\\s*\\.\\s*add\\s*\\(\\s*" + name + "\\b")) {
+                continue;
+            }
+            string args = lines[i].substr(lines[i].find("(") + 1);
+            int j = i;
+            while (args.find(";") < 0 && ++j < lines.size()) {
+                args += " " + lines[j];
+            }
+            args = trim(args.split(";")[0]);
+            *string host = (args =~ x/["'][\w+.-]+:\/\/(\[::1\]|[\w.-]+)/)[0];
+            if (host) {
+                if (host.lwr() =~ /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/) {
+                    continue;
+                }
+            } else {
+                # A default connection in a live-only case can be gated by the helper in setup. A literal
+                # external fallback, on the other hand, needs its own opt-in even if setup called get().
+                bool default_url = args =~ /\bDefaultConnectionUrl\b/;
+                if (opted_in || (!default_url && args =~ /["']url["']\s*:/)) {
+                    continue;
+                }
+                if (!default_url && args !~ /^(?:\)|\{|["'][^"']*["']\s*,\s*["'][^"']*["']\s*\))/) {
+                    continue;
+                }
+            }
+            rv += <LiveProviderReadInfo>{
+                "file": file, "line": i + 1, "what": "vendor connection used without live opt-in",
+                "text": m[0] + " " + name,
+            };
+        }
+        return rv;
     }
 
     scannerTest() {
@@ -1075,6 +1204,7 @@ class LiveProviderOptInTest inherits QUnit::Test {
         hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
         foreach string file in (sort(keys files)) {
             found += scanAmbientClients(file, files{file}, opted_in{file});
+            found += scanConnectionCalls(file, files{file}, opted_in{file});
         }
         assertEq((), map sprintf("%s:%d: %s: %s", $1.file, $1.line, $1.what, $1.text), found);
     }
