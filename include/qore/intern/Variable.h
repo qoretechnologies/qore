@@ -1862,8 +1862,14 @@ public:
         //! true once the transaction was moved down the path (qore#9408)
         bool descended = false;
         //! true from the move of the transaction down to the binding of the element that the step reaches; still set
-        //! once the lvalue ends if the step bound no element (nothing was written)
+        //! once the lvalue ends if the step bound no element (nothing was written); set again if the entries that the
+        //! lvalue created are removed, as the element may be gone with them (rollbackVivification())
         bool descend_pending = false;
+#ifdef DEBUG
+        //! true once entries that the lvalue created were removed while the write was bound to an element: the element
+        //! may be gone with them, so the write must not be made (asserted in finishRegisteredWrite())
+        bool entries_removed = false;
+#endif
         //! true once the transaction that was moved down was made a copy of the member again
         //! (undescendRegisteredWrite()): the entries created from \a viv_mark on are those of the copy
         bool undescended = false;

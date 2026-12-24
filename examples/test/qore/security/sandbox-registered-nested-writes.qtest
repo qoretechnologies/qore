@@ -158,6 +158,29 @@ int sub element_assignments(object o, auto v) {
     return copy_count() - c0;
 }
 
+# a new key of a hash that is itself created by the write
+sub new_hash_key(object o, string k, auto v) {
+    o.v{k}.c = v;
+}
+
+# a reference that the type of the element converts, in a hash that is itself created by the write: the store is made
+# again once the reference is bound
+sub new_hash_reference(object o, string k) {
+    auto s = '5';
+    hash<auto> x = {'r': \\s};
+    o.v{k}.c = x;
+}
+
+# a weak assignment to a new key of a hash that is itself created by the write
+sub new_hash_weak(object o, string k, auto v) {
+    o.v{k}.c := v;
+}
+
+# an element of a list that is itself created by the write
+sub new_list_elem(object o, string k, int i, auto v) {
+    o.v{k}[i] = v;
+}
+
 # runs a write and returns the exception raised, if any
 *hash<ExceptionInfo> sub try_write(code c) {
     try {
@@ -184,6 +207,8 @@ int sub element_assignments(object o, auto v) {
         addTestCase("containers that other values hold", \aliasingTest());
         addTestCase("repeated writes copy no container", \repeatedTest());
         addTestCase("a refused write removes the entries that it created", \refusedTest());
+        addTestCase("a value of a wrong type for an element of a container that the write created",
+            \refusedTypeTest());
         addTestCase("failed writes leave the member unchanged", \failedWritesTest());
         addTestCase("a write whose walk waits, while another thread reads the member", \waitReadTest());
         addTestCase("a write whose walk waits, while another thread changes another member", \waitOtherMemberTest());
@@ -211,7 +236,7 @@ int sub element_assignments(object o, auto v) {
         if (*Program p = writers{mode.name}) {
             return p;
         }
-        Program p(PO_NEW_STYLE);
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
         p.setExecMode(mode.mode);
         p.parse("%modern\n" + WriterSource, "writer-" + mode.name);
         return writers{mode.name} = p;
@@ -390,6 +415,49 @@ int sub element_assignments(object o, auto v) {
             assertEq(0, p.callFunction("repeated_same", h, vals), m.name);
             assertTrue(h.v.a.b == vals[199], m.name);
             assertTrue(h.v.l[0] == vals[199], m.name);
+        }
+    }
+
+    #! the containers that the write created are removed again and the member is as before
+    refusedTypeTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            hash<string, hash<string, int>> hv = {"a": {"b": 1}};
+            HostHolder h = registered("refused-type-" + m.name, remove hv, False);
+            hash<string, list<int>> lv = {"a": (1, 2)};
+            HostHolder l = registered("refused-list-type-" + m.name, remove lv, False);
+            for (int i = 0; i < 3; ++i) {
+                *hash<ExceptionInfo> ex = p.callFunction("try_write", sub () {
+                    p.callFunction("new_hash_key", h, "nk", "wrong");
+                });
+                assertEq("RUNTIME-TYPE-ERROR", ex.err, m.name);
+                assertEq({"a": {"b": 1}}, h.v, m.name);
+                # a new key of a hash that is there
+                ex = p.callFunction("try_write", sub () { p.callFunction("index_key", h, "nk", "wrong"); });
+                assertEq("RUNTIME-TYPE-ERROR", ex.err, m.name);
+                assertEq({"a": {"b": 1}}, h.v, m.name);
+                hash<auto> wv = {"x": 1};
+                ex = p.callFunction("try_write", sub () { p.callFunction("new_hash_weak", h, "nk", wv); });
+                assertEq("RUNTIME-TYPE-ERROR", ex.err, m.name);
+                assertEq({"a": {"b": 1}}, h.v, m.name);
+                ex = p.callFunction("try_write", sub () { p.callFunction("new_list_elem", l, "nk", 2, "wrong"); });
+                assertEq("RUNTIME-TYPE-ERROR", ex.err, m.name);
+                assertEq({"a": (1, 2)}, l.v, m.name);
+            }
+
+            # the entries are also removed when a store is made again
+            hash<string, hash<string, hash<string, reference<softint>>>> rv = {};
+            HostHolder rh = registered("retried-" + m.name, remove rv, False);
+            p.callFunction("new_hash_reference", rh, "nk");
+            assertEq(("nk",), keys rh.v, m.name);
+            assertEq(("c",), keys rh.v.nk, m.name);
+
+            # the same writes with a value of the right type
+            p.callFunction("new_hash_key", h, "nk", 2);
+            assertEq({"a": {"b": 1}, "nk": {"c": 2}}, h.v, m.name);
+            p.callFunction("new_list_elem", l, "nk", 0, 2);
+            assertEq({"a": (1, 2), "nk": (2,)}, l.v, m.name);
+            assertEq("hash<string, hash<string, int>>", h.v.fullType(), m.name);
         }
     }
 
