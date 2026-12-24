@@ -4783,7 +4783,9 @@ public:
                 // helper no longer holds it
                 QoreValue v = values[i];
                 values[i] = QoreValue();
-                params[i]->instantiate(v);
+                // a variable that has no value has none in the new thread either, whatever its type is: the storage of
+                // an int, float or bool variable would take NOTHING as 0 (issue #9669)
+                params[i]->instantiateIntern(v, !v.isNothing());
                 ++param_uninstantiator.bound;
             }
         } catch (const std::bad_alloc&) {
@@ -6230,6 +6232,22 @@ void thread_pop_frame_boundary() {
     td->tlpd->cvstack.popFrameBoundary();
 }
 
+const QoreClosureBase* thread_enter_call_frame() {
+    // if the boundaries cannot be pushed, the closure's variables stay in effect
+    thread_push_frame_boundary();
+    ThreadData* td = thread_data.get();
+    const QoreClosureBase* rv = td->closure_rt_env;
+    td->closure_rt_env = nullptr;
+    return rv;
+}
+
+void thread_leave_call_frame(const QoreClosureBase* closure_env) {
+    ThreadData* td = thread_data.get();
+    td->closure_rt_env = closure_env;
+    td->tlpd->lvstack.popFrameBoundary();
+    td->tlpd->cvstack.popFrameBoundary();
+}
+
 void qore_set_local_var_debug_type(QoreHashNode& v, const QoreTypeInfo* typeInfo, ExceptionSink* xsink) {
     if (!QoreTypeInfo::hasType(typeInfo)) {
         return;
@@ -6496,7 +6514,7 @@ namespace {
 */
 class ReleaseRoundsHelper {
 public:
-    DLLLOCAL ReleaseRoundsHelper(ThreadData* td) : td(td->release_rounds ? nullptr : td),
+    ReleaseRoundsHelper(ThreadData* td) : td(td->release_rounds ? nullptr : td),
             tld_save_refused(td->tld_save_refused) {
         if (this->td) {
             assert(!td->thread_resources_refused);
@@ -6504,7 +6522,7 @@ public:
         }
     }
 
-    DLLLOCAL ~ReleaseRoundsHelper() {
+    ~ReleaseRoundsHelper() {
         if (td) {
             td->release_rounds = 0;
             td->thread_resources_refused = false;
@@ -7817,6 +7835,120 @@ ThreadLocalProgramData* get_thread_local_program_data() {
    return td->tlpd;
 }
 
+#ifdef DEBUG
+namespace {
+//! the variable whose value dbg_closure_stack_release_hook() releases, once
+constinit thread_local ClosureVarValue* dbg_closure_stack_release_var = nullptr;
+
+//! releases the value of the variable, so that its object is deleted by the release of the entry
+void dbg_closure_stack_release_hook(const char*) {
+    if (ClosureVarValue* cvv = dbg_closure_stack_release_var) {
+        dbg_closure_stack_release_var = nullptr;
+        cvv->clearValue(nullptr);
+    }
+}
+
+//! the stacks of qore_dbg_closure_stack_release(), which are the thread's while the object exists
+struct DbgClosureStackReleaseStacks {
+    ThreadData* td;
+    ThreadLocalProgramData* old;
+    ThreadLocalProgramData* tlpd;
+    ExceptionSink* xsink;
+    //! the variables below the one released, each with a reference of its own
+    std::vector<ClosureVarValue*> vars;
+    //! the hook that was set before, once hook() was called
+    qore_dbg_closure_var_release_hook_t old_hook = nullptr;
+    bool hooked = false;
+
+    DbgClosureStackReleaseStacks(ThreadData* td, ExceptionSink* xsink) : td(td), old(td->tlpd),
+            tlpd(new ThreadLocalProgramData(old->pgm)), xsink(xsink) {
+        td->tlpd = tlpd;
+    }
+
+    DbgClosureStackReleaseStacks(const DbgClosureStackReleaseStacks&) = delete;
+    DbgClosureStackReleaseStacks& operator=(const DbgClosureStackReleaseStacks&) = delete;
+
+    //! also when a block of the stack could not be allocated
+    ~DbgClosureStackReleaseStacks() {
+        unhook();
+        dbg_closure_stack_release_var = nullptr;
+        tlpd->cvstack.del(xsink);
+        for (ClosureVarValue* cvv : vars) {
+            cvv->deref(xsink);
+        }
+        td->tlpd = old;
+        // the stacks are empty
+        delete tlpd;
+    }
+
+    void hook() {
+        old_hook = qore_dbg_closure_var_release_hook.exchange(dbg_closure_stack_release_hook);
+        hooked = true;
+    }
+
+    void unhook() {
+        if (hooked) {
+            qore_dbg_closure_var_release_hook.store(old_hook);
+            hooked = false;
+        }
+    }
+};
+}
+
+int64 qore_dbg_closure_stack_release(const ResolvedCallReferenceNode& maker, qore_dbg_closure_stack_release_t how,
+        int64 below, ExceptionSink* xsink) {
+    static const char* const name = "dbg_closure_stack_release";
+    // the object, whose only reference the variable takes
+    ValueHolder obj(maker.invoke(nullptr, xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    // the code that the release runs uses the stacks of this data, as it is the thread's data of the Program then
+    DbgClosureStackReleaseStacks stacks(thread_data.get(), xsink);
+    ThreadClosureVariableStack& stack = stacks.tlpd->cvstack;
+    std::vector<ClosureVarValue*>& vars = stacks.vars;
+
+    for (int64 i = 0; i < below; ++i) {
+        QoreValue v(i);
+        vars.push_back(stack.instantiateNew(new ClosureVarValue(name, autoTypeInfo, v, true), i + 1));
+        // a reference of the test's own, so that the value can be read whatever the stack holds
+        vars.back()->ref();
+    }
+    if (how == QDCSR_POP_FRAME_BOUNDARY) {
+        stack.pushFrameBoundary();
+    }
+    QoreValue v = obj.release();
+    dbg_closure_stack_release_var = stack.instantiateNew(new ClosureVarValue(name, autoTypeInfo, v, true), below + 1);
+    stacks.hook();
+
+    int64 rv = 0;
+    switch (how) {
+        case QDCSR_UNINSTANTIATE:
+            stack.uninstantiate(xsink);
+            break;
+        case QDCSR_POP_FRAME_BOUNDARY:
+            stack.popFrameBoundary();
+            break;
+        case QDCSR_DEL:
+            stack.del(xsink);
+            break;
+    }
+    stacks.unhook();
+
+    if (how == QDCSR_DEL) {
+        rv = stack.empty() ? below : 0;
+    } else if (static_cast<int64>(stack.getVarCount()) == below) {
+        for (int64 i = 0; i < below; ++i) {
+            ValueHolder val(vars[i]->eval(xsink), xsink);
+            if (stack.hasCvv(vars[i]) && val->getType() == NT_INT && val->getAsBigInt() == i) {
+                ++rv;
+            }
+        }
+    }
+    return *xsink ? -1 : rv;
+}
+#endif
+
 static void sync_runtime_config_program(const ThreadData* td);
 
 void thread_ensure_local_program_data() {
@@ -8978,6 +9110,13 @@ QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, Qor
     td->caller_class = old_class;
     old_caller_obj = td->caller_obj;
     td->caller_obj = old_obj;
+    // the captured variables of a closure that makes the call are not in effect in the body of the user code called: a
+    // constructor or copy method called again by a closure that it created has its own locals (qore#9887); the call
+    // of a closure puts its own captured variables into effect after this (UserClosureVariant::evalClosure())
+    old_closure_env = td->closure_rt_env;
+    if (user_code) {
+        td->closure_rt_env = nullptr;
+    }
     RuntimeConfig& rc = rc_get_tls_ref();
     old_rc_obj = rc.getObject();
     old_rc_class = rc.getClass();
@@ -9072,6 +9211,7 @@ CodeContextHelperBase::~CodeContextHelperBase() {
     td->current_class = old_class;
     td->caller_class = old_caller_class;
     td->caller_obj = old_caller_obj;
+    td->closure_rt_env = old_closure_env;
     if (do_rc_update) {
         RuntimeConfig& rc = rc_get_tls_ref();
         rc.setObject(old_rc_obj);
@@ -20124,6 +20264,30 @@ bool QoreCallerSandboxHelper::applyProvenance(QoreSandboxProvenanceHelper& helpe
 
 QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* object) {
     set(object);
+}
+
+bool qore_creator_refused_without_frame(const QoreSandboxProvenanceHelper& frame, const QoreClass& cls) {
+    // takes the frame off the thread's list while the creator is looked up, which runs no other code
+    struct FrameSuspension {
+        ThreadData* td;
+        const QoreSandboxProvenanceHelper* frame;
+
+        FrameSuspension(ThreadData* td, const QoreSandboxProvenanceHelper& f)
+                : td(td), frame(td && td->sandbox_provenance == &f ? &f : nullptr) {
+            if (frame) {
+                td->sandbox_provenance = frame->getPrevious();
+            }
+        }
+
+        ~FrameSuspension() {
+            if (frame) {
+                td->sandbox_provenance = frame;
+            }
+        }
+    };
+    // (a frame whose context was in effect already is not on the list: the creator is governed by it anyway)
+    FrameSuspension suspension(thread_data.get(), frame);
+    return qore_object_private::isCreatorRefusedByHostPublication(cls);
 }
 
 #ifdef DEBUG

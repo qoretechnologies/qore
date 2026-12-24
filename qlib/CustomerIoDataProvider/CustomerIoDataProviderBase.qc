@@ -191,12 +191,19 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         }
     }
 
-    #! Sets the logger for the data provider
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
-        if (track_rest) {
-            Logger::LoggerWrapper::setLoggerOf(track_rest, logger);
-        }
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, track_rest,));
     }
 
     #! Makes a GET request to the Customer.io App API
@@ -296,11 +303,10 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 "password": tracking_api_key,
                 "data": "json",
             } + rest.getTlsOptionsForUrl(base_url));
-            if (rest) {
-                *LoggerInterface logger = rest.getLogger();
-                if (logger) {
-                    Logger::LoggerWrapper::setLoggerOf(track_rest, logger);
-                }
+            # the logger of the provider, else that of the App API client (qore#9623)
+            *LoggerInterface l = getTrackLogger();
+            if (l) {
+                Logger::LoggerWrapper::setLoggerOf(track_rest, l, self);
             }
         }
         return track_rest;
@@ -371,11 +377,23 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             "password": tracking_api_key,
             "data": "json",
         } + rest.getTlsOptionsForUrl(base_url));
-        *LoggerInterface logger = rest.getLogger();
-        if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(v2, logger);
+        # the logger of the provider, else that of the App API client (qore#9623)
+        *LoggerInterface l = getTrackLogger();
+        if (l) {
+            Logger::LoggerWrapper::setLoggerOf(v2, l, self);
         }
         return v2;
+    }
+
+    #! Returns the logger for a client of the Track API: the logger of the provider, else that of the App API client
+    private *LoggerInterface getTrackLogger() {
+        # each member is read once
+        *LoggerInterface l = logger;
+        if (l) {
+            return l;
+        }
+        *CustomerIoRestClient::CustomerIoRestClientIo r = rest;
+        return r ? r.getLogger() : NOTHING;
     }
 
     #! Makes a POST request to the Customer.io Track API v2

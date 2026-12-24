@@ -44,7 +44,8 @@ print_usage () {
   echo "                           process group: with 'stty tostop', or if it changes the terminal's attributes,"
   echo "                           it is stopped by SIGTTOU."
   echo "  QORE_TEST_CGROUP         The cgroup directory whose cpu.stat and memory.events are printed then (default:"
-  echo "                           the test's cgroup v2 directory under /sys/fs/cgroup)."
+  echo "                           the test's cgroup v2 directory under /sys/fs/cgroup). When set, limit parallel"
+  echo "                           tests to four when less than 1536 MiB remains under memory.max."
   echo "  QORE_TEST_TMP_LEAKS      'report' (the default), 'fail' or 'off': each test gets a temporary directory of"
   echo "                           its own as TMPDIR, and what it leaves there is removed and reported as a warning,"
   echo "                           or fails the test ('fail', as in CI) unless the test is listed in"
@@ -4401,6 +4402,17 @@ EOF
         "$(printf '%s' "$PENDING_EXCLUSIVE" | grep -c .) exclusive)"
     echo
 
+    # CI runs up to eight workers. When less than one more worker's budget is free, drain back to
+    # the original four. Never wait for memory with no tests running to signal the completion FIFO.
+    memory_start_limit=""
+    if [ -n "$QORE_TEST_CGROUP" ] && [ -r "$QORE_TEST_CGROUP/memory.max" ] \
+            && [ -r "$QORE_TEST_CGROUP/memory.current" ]; then
+        read -r memory_max < "$QORE_TEST_CGROUP/memory.max" || memory_max=""
+        case "$memory_max" in
+            ""|*[!0-9]*) ;;
+            *) memory_start_limit=$((memory_max - 1536 * 1048576)) ;;
+        esac
+    fi
     RUNNING=0
     SERIAL_RUNNING=0
     EXCLUSIVE_RUNNING=0
@@ -4408,6 +4420,11 @@ EOF
     while :; do
         # start the tests that can start
         while [ $RUNNING -lt $TEST_JOBS ] && [ $EXCLUSIVE_RUNNING -eq 0 ]; do
+            if [ "$RUNNING" -ge 4 ] && [ -n "$memory_start_limit" ] \
+                    && read -r used < "$QORE_TEST_CGROUP/memory.current" \
+                    && [ "$used" -gt "$memory_start_limit" ] 2>/dev/null; then
+                break
+            fi
             next=""
             lane=""
             if [ -n "$PENDING_EXCLUSIVE" ]; then

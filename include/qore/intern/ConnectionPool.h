@@ -129,6 +129,11 @@ public:
     //! Clears the warning callback
     DLLLOCAL void clearWarningCallback(ExceptionSink* xsink);
 
+    //! Returns the objects of the pool, the warning callback and its argument for a registration check (qore#9868)
+    /** @return a list, or nullptr if the values cannot be read now
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
+
     //! Blocks until \a n threads are blocked in acquire(), or the timeout elapses.
     /** Used by tests and admin tools as a deterministic synchronization point: the
         background thread that is about to call acquire() races with whatever the
@@ -155,5 +160,8 @@ public:
     DLLLOCAL QoreConnectionPool(QoreObject& obj, int min, int max, int64 timeout,
         int64 idle_timeout);
 };
+
+//! Returns the values that a connection pool holds for a registration check; see ConnectionPool::getValuesForCheck()
+DLLLOCAL QoreListNode* qore_connection_pool_check_values(AbstractPrivateData* pd);
 
 #endif

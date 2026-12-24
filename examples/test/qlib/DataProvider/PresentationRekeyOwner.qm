@@ -27,7 +27,7 @@
 
 #! A provider presentation fixture whose action reaches one nested type through three options
 /** Catalogs that identified a nested type per option and path have three messages for each of its texts; with the
-    per-action identity they have one.  Used by the re-keying cases of Presentation.qtest.
+    per-action identity they have one.  Used by the re-keying cases of Presentation-1.qtest.
 */
 module PresentationRekeyOwner {
     version = "1.0";

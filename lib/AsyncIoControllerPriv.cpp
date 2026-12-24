@@ -902,7 +902,17 @@ void AsyncIoControllerPriv::postDeletedOpCancel(SocketPollOperationBase* op, int
     }
 }
 
-void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
+void AsyncIoControllerPriv::dispatchDeferredRelease(AsyncIoDeferredRelease* refs) {
+    std::unique_ptr<AsyncIoDeferredRelease> holder(refs);
+    ensureCallDispatcher();
+    call_dispatcher.load(std::memory_order_acquire)->dispatchReleaseAsync(holder.release());
+}
+
+//! Releases the given (last) reference of an operation or an action on a callback worker of the global controller
+/** See AsyncIoControllerPriv::releaseOpOnWorker()
+*/
+template <typename T>
+static void async_io_release_on_worker(T* op, T* AsyncIoDeferredRelease::* member) {
     // the global controller's workers release it; the controller is not created here (a new controller in a child
     // created with fork(), or one after the library's cleanup, or the creation of objects and threads in a scan of the
     // garbage collector).  The operation's own controller does not hold it any more: an attached operation is
@@ -911,11 +921,10 @@ void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
     if (ctrl) {
         ExceptionSink xsink;
         if (!ctrl->forked()) {
-            ctrl->ensureCallDispatcher();
             // the release runs in the Program of the operation's object; see AsyncIoDeferredRelease::getProgram()
             std::unique_ptr<AsyncIoDeferredRelease> refs(new AsyncIoDeferredRelease);
-            refs->spop_base = op;
-            ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchReleaseAsync(refs.release());
+            refs.get()->*member = op;
+            ctrl->dispatchDeferredRelease(refs.release());
             op = nullptr;
         }
         // the global controller is referenced by its object until the library's cleanup
@@ -929,6 +938,23 @@ void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
     // exception that the operation's cleanup raises is reported by the sink, as there is no caller to take it
     ExceptionSink xsink;
     op->deref(&xsink);
+}
+
+void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
+    async_io_release_on_worker(op, &AsyncIoDeferredRelease::spop_base);
+}
+
+void AsyncIoControllerPriv::releaseActionOnWorker(AbstractAsyncAction* action) {
+    async_io_release_on_worker(action, &AsyncIoDeferredRelease::action);
+}
+
+void qore_async_action_deref_off_thread(AbstractAsyncAction* action) {
+    if (!action->ROdereference()) {
+        return;
+    }
+    // the last reference, as in qore_socket_poll_op_deref_off_thread(): it is taken again here and handed over
+    action->ROreference();
+    AsyncIoControllerPriv::releaseActionOnWorker(action);
 }
 
 void qore_socket_poll_op_deref_off_thread(SocketPollOperationBase* op) {
@@ -1283,6 +1309,10 @@ void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
     if (spop_base) {
         spop_base->deref(xsink);
         spop_base = nullptr;
+    }
+    if (action) {
+        action->deref(xsink);
+        action = nullptr;
     }
     udata.discard(xsink);
     udata = QoreValue();
@@ -2215,6 +2245,10 @@ bool AsyncIoControllerPriv::dbgWaitCancelPointTaken(int point, int timeout_ms) {
         state.cond.wait(state.lock, static_cast<int>(remaining));
     }
     return true;
+}
+
+bool AsyncIoControllerPriv::dbgCancelPauseArmed(int point) {
+    return AsyncIoDebugCancelPause::get(point).requested.load(std::memory_order_acquire);
 }
 
 void AsyncIoControllerPriv::dbgTakeCancelPause(int point) {
@@ -6787,7 +6821,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         // thread (e.g., thread 0) being alive does not mean our target is.
         if (!target->running.load(std::memory_order_acquire)) {
             AutoLocker al(m);
-            if (target->exiting || !target->tid) {
+            if (!shutting_down && (target->exiting || !target->tid)) {
                 startIntern(xsink);
                 if (*xsink) {
                     return nullptr;
@@ -7300,6 +7334,10 @@ bool AsyncIoControllerPriv::cancelAndCloseOnThread(AbstractPollableIoObjectBase*
         if (!target->running.load(std::memory_order_acquire) || target->exiting || !target->tid) {
             startIntern(xsink);
             if (*xsink) {
+                if (shutting_down) {
+                    xsink->clear();
+                    return false;
+                }
                 rc = -1;
                 return true;
             }
@@ -7390,19 +7428,26 @@ int AsyncIoControllerPriv::closeSocketOnController(AbstractPollableIoObjectBase*
                 if (!target->running.load(std::memory_order_acquire) || target->exiting || !target->tid) {
                     startIntern(xsink);
                     if (*xsink) {
-                        return -1;
+                        if (shutting_down && !inside_continue_poll_batch) {
+                            xsink->clear();
+                            do_direct_close = true;
+                        } else {
+                            return -1;
+                        }
+                    } else {
+                        target = io_threads[target_idx].get();
                     }
-                    target = io_threads[target_idx].get();
                 }
-
-                Command cmd;
-                cmd.cmd = IoCommand::CloseSocket;
-                cmd.sock_hash = sock_hash;
-                sock->ref();
-                cmd.close_sock = sock;
-                target->cmdq.push(std::move(cmd));
-                ++submit_seq;
-                ++target->submit_seq;
+                if (!do_direct_close) {
+                    Command cmd;
+                    cmd.cmd = IoCommand::CloseSocket;
+                    cmd.sock_hash = sock_hash;
+                    sock->ref();
+                    cmd.close_sock = sock;
+                    target->cmdq.push(std::move(cmd));
+                    ++submit_seq;
+                    ++target->submit_seq;
+                }
             }
         }
         if (do_direct_close) {
@@ -7430,22 +7475,29 @@ int AsyncIoControllerPriv::closeSocketOnController(AbstractPollableIoObjectBase*
             if (!target->running.load(std::memory_order_acquire) || target->exiting || !target->tid) {
                 startIntern(xsink);
                 if (*xsink) {
-                    return -1;
+                    if (shutting_down) {
+                        xsink->clear();
+                        do_direct_close = true;
+                    } else {
+                        return -1;
+                    }
+                } else {
+                    target = io_threads[target_idx].get();
                 }
-                target = io_threads[target_idx].get();
             }
-
-            completion = new AsyncOpCompletion(1);
-            Command cmd;
-            cmd.cmd = IoCommand::CloseSocket;
-            cmd.sock_hash = sock_hash;
-            sock->ref();
-            cmd.close_sock = sock;
-            completion->ROreference();
-            cmd.completion = completion;
-            target->cmdq.push(std::move(cmd));
-            ++submit_seq;
-            ++target->submit_seq;
+            if (!do_direct_close) {
+                completion = new AsyncOpCompletion(1);
+                Command cmd;
+                cmd.cmd = IoCommand::CloseSocket;
+                cmd.sock_hash = sock_hash;
+                sock->ref();
+                cmd.close_sock = sock;
+                completion->ROreference();
+                cmd.completion = completion;
+                target->cmdq.push(std::move(cmd));
+                ++submit_seq;
+                ++target->submit_seq;
+            }
         }
     }
     if (do_direct_close) {
@@ -9906,18 +9958,19 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
 
         // Timers are spread over the I/O threads by ID; cancelTimer() finds the same thread (the thread count cannot
         // change while an I/O thread runs, and a stopped controller discards its timers)
-        IoThreadContext& target = getThreadForTimer(id);
-        if (target.exiting || !target.tid) {
+        IoThreadContext* target = &getThreadForTimer(id);
+        if (target->exiting || !target->tid) {
             startIntern(xsink);
             if (*xsink) {
                 return -1;
             }
+            target = &getThreadForTimer(id);
         }
 
         // Store user data under lock AFTER startIntern() — the exiting I/O thread's
-        // cleanup iterates timer_info_map and discards entries; inserting before
-        // startIntern() lets the exit cleanup destroy our callback while we wait for
-        // the old thread to finish, causing the timer to fire with no callback
+        // cleanup iterates timer_info_map and discards entries for its thread; inserting
+        // before startIntern() lets the exit cleanup destroy our callback while we wait
+        // for the old thread to finish, causing the timer to fire with no callback
         TimerInfo tinfo;
         tinfo.udata = udata.refSelf();
         if (cancel) {
@@ -9933,11 +9986,11 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
         tinfo.app_pgm_id = app_pgm_id;
         timer_info_map[id] = std::move(tinfo);
 
-        target.cmdq.push(std::move(cmd));
+        target->cmdq.push(std::move(cmd));
         ++submit_seq;
-        ++target.submit_seq;
+        ++target->submit_seq;
         // notify() does not block; notifying under m keeps the context alive until it returns
-        target.notifier->notify();
+        target->notifier->notify();
     }
 
     return id;
@@ -10188,6 +10241,13 @@ void AsyncIoControllerPriv::startIntern(ExceptionSink* xsink) {
         io_waiting = true;
         io_cond.wait(m);
         io_waiting = false;
+    }
+
+    // A concurrent stop() may have set shutting_down while we waited above; do not
+    // spawn new I/O threads during shutdown or stop()'s waitStop() will hang forever.
+    if (shutting_down) {
+        xsink->raiseException("ASYNC-IO-ERROR", "controller is shutting down");
+        return;
     }
 
     // Another thread may have already restarted all I/O threads while we were waiting
@@ -11609,66 +11669,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             // ready, so its step, which found the buffer still full, was re-queued in turn (qore#7721)
 
             // Check autostop (only if no deliveries pending — recheck after delivery)
-            // cache and cmdq are I/O-thread-only; timer_info_map/autostop_flag need lock.
-            // With multiple I/O threads, only autostop when ALL threads are idle —
-            // otherwise one idle thread would kill threads still serving connections.
-            // an operation whose cancellation waits for its step keeps the thread: the step's result arrives here
-            // (qore#6703)
-            if (t.cache.empty() && t.cmdq.empty() && deferred_deliveries.empty() && deferred_aborts.empty()
-                    && t.pending_aborts.empty() && getCacheSize() == 0) {
-                bool timer_empty;
-                bool do_autostop_check;
-                bool is_shutting_down;
-                {
-                    AutoLocker al(m);
-                    timer_empty = timer_info_map.empty();
-                    do_autostop_check = autostop_flag;
-                    is_shutting_down = shutting_down;
-                }
-                if (timer_empty && do_autostop_check) {
-                    if (is_shutting_down) {
-                        AutoLocker al(m);
-                        t.exiting = true;
-                        // Set running=false atomically with exiting so that
-                        // concurrent submit() calls see the exit and take the
-                        // lock path → startIntern() instead of pushing to the
-                        // dying thread's cmdq where the op would be dropped.
-                        t.running.store(false, std::memory_order_release);
-                        if (io_waiting) {
-                            io_cond.broadcast();
-                        }
-                        do_autostop = true;
-                    } else {
-                        int64 now_us = get_epoch_us();
-                        if (!t.autostop_idle_since) {
-                            t.autostop_idle_since = now_us;
-                        } else if (now_us - t.autostop_idle_since >= autostopGraceUs()) {
-                            AutoLocker al(m);
-                            t.exiting = true;
-                            t.running.store(false, std::memory_order_release);
-                            if (io_waiting) {
-                                io_cond.broadcast();
-                            }
-                            do_autostop = true;
-                        }
-                        if (!do_autostop) {
-                            int64 grace_deadline_us = t.autostop_idle_since + autostopGraceUs();
-                            if (poll_deadline_us == 0 || grace_deadline_us < poll_deadline_us) {
-                                poll_deadline_us = grace_deadline_us;
-                            }
-                        }
-                    }
-                }
-            } else {
-#ifdef DEBUG
-                // a test checks that the thread stays for a cancellation that waits for a step's result
-                if (t.cache.empty() && t.cmdq.empty() && deferred_deliveries.empty() && deferred_aborts.empty()
-                        && !t.pending_aborts.empty() && getCacheSize() == 0) {
-                    dbgNoteCancelPoint(DBG_CANCEL_AUTOSTOP_KEPT);
-                }
-#endif
-                t.autostop_idle_since = 0;
-            }
+            do_autostop = checkAutostop(t, !deferred_deliveries.empty() || !deferred_aborts.empty(),
+                poll_deadline_us);
         }
 
         // Deliver results outside lock — onComplete dispatched to worker threads
@@ -11685,49 +11687,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
         // Re-check autostop after deliveries (callbacks may have submitted new ops)
         if (!do_autostop && (!deferred_deliveries.empty() || !deferred_aborts.empty())) {
-            if (t.cache.empty() && t.cmdq.empty() && t.pending_aborts.empty() && getCacheSize() == 0) {
-                bool timer_empty;
-                bool do_check;
-                bool is_shutting_down;
-                {
-                    AutoLocker al(m);
-                    timer_empty = timer_info_map.empty();
-                    do_check = autostop_flag;
-                    is_shutting_down = shutting_down;
-                }
-                if (timer_empty && do_check) {
-                    if (is_shutting_down) {
-                        AutoLocker al(m);
-                        t.exiting = true;
-                        t.running.store(false, std::memory_order_release);
-                        if (io_waiting) {
-                            io_cond.broadcast();
-                        }
-                        do_autostop = true;
-                    } else {
-                        int64 now_us = get_epoch_us();
-                        if (!t.autostop_idle_since) {
-                            t.autostop_idle_since = now_us;
-                        } else if (now_us - t.autostop_idle_since >= autostopGraceUs()) {
-                            AutoLocker al(m);
-                            t.exiting = true;
-                            t.running.store(false, std::memory_order_release);
-                            if (io_waiting) {
-                                io_cond.broadcast();
-                            }
-                            do_autostop = true;
-                        }
-                        if (!do_autostop) {
-                            int64 grace_deadline_us = t.autostop_idle_since + autostopGraceUs();
-                            if (poll_deadline_us == 0 || grace_deadline_us < poll_deadline_us) {
-                                poll_deadline_us = grace_deadline_us;
-                            }
-                        }
-                    }
-                }
-            } else {
-                t.autostop_idle_since = 0;
-            }
+            do_autostop = checkAutostop(t, false, poll_deadline_us);
         }
 
         if (do_autostop) {
@@ -12165,11 +12125,17 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         t.sock_hash_to_ops.clear();
         t.socket_refcounts.clear();
 
-        // Clean up any remaining timers
-        if (!timer_info_map.empty()) {
+        // Clean up any remaining timers owned by this I/O thread only (qore#9851):
+        // timers are sharded across I/O threads by ID, so in multi-thread mode another
+        // live I/O thread may have accepted a new timer after this thread set exiting=true.
+        for (auto it = timer_info_map.begin(); it != timer_info_map.end(); ) {
+            if (getThreadForTimer(it->first).thread_idx != t.thread_idx) {
+                ++it;
+                continue;
+            }
             exit_abandoned = true;
-        }
-        for (auto& [id, tinfo] : timer_info_map) {
+            int64_t id = it->first;
+            TimerInfo& tinfo = it->second;
             t.loop->cancelTimer(id);
             AsyncIoDeferredRelease refs;
             refs.udata = tinfo.udata;
@@ -12189,8 +12155,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 exit_timer_refs.push_back(cancel_refs);
             }
             exit_timer_pos.push_back(std::move(tinfo.runtime_po));
+            it = timer_info_map.erase(it);
         }
-        timer_info_map.clear();
 
         // Deliver cancel results to all remaining cache entries so that
         // callers blocked on callback delivery are unblocked during shutdown.
@@ -12245,6 +12211,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             // reading shutting_down without re-locking is safe.
             const bool final_shutdown = shutting_down;
             for (auto& pending_cmd : pending_cmds) {
+                if (pending_cmd.cmd == IoCommand::CancelTimer) {
+                    // Remove the canceled timer from the reused event loop even if exit cleanup
+                    // no longer saw it in timer_info_map
+                    t.loop->cancelTimer(pending_cmd.timer_id);
+                    continue;
+                }
                 if (pending_cmd.cmd == IoCommand::SubmitOp) {
                     if (final_shutdown) {
                         abandoned_cmds.push_back(std::move(pending_cmd));
@@ -12482,6 +12454,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         cleanupAbandonedCommand(cmd, xsink);
     }
     for (size_t i = t.quit_batch_start; i < t.quit_batch.size(); ++i) {
+        if (t.quit_batch[i].cmd == IoCommand::CancelTimer) {
+            t.loop->cancelTimer(t.quit_batch[i].timer_id);
+        }
         cleanupAbandonedCommand(t.quit_batch[i], xsink);
     }
     t.quit_batch.clear();
@@ -12592,6 +12567,94 @@ int64 AsyncIoControllerPriv::armTimeoutHeap(IoThreadContext& t, PollInfo& pinfo)
         pinfo.heap_deadline_us = next;
     }
     return next;
+}
+
+bool AsyncIoControllerPriv::checkAutostop(IoThreadContext& t, bool has_pending_deliveries,
+        int64& poll_deadline_us) {
+    // Fast path without m: check I/O-thread-only state and lock-free signals first.
+    // With multiple I/O threads, only autostop when ALL threads' caches are empty.
+    // An operation whose cancellation waits for its step keeps the thread (qore#6703).
+    if (!t.cache.empty() || has_pending_deliveries || !t.pending_aborts.empty()
+            || !t.cmdq.empty() || getCacheSize() != 0) {
+#ifdef DEBUG
+        // a test checks that the thread stays for a cancellation that waits for a step's result
+        if (t.cache.empty() && t.cmdq.empty() && !has_pending_deliveries
+                && !t.pending_aborts.empty() && getCacheSize() == 0) {
+            dbgNoteCancelPoint(DBG_CANCEL_AUTOSTOP_KEPT);
+        }
+#endif
+        t.autostop_idle_since = 0;
+        return false;
+    }
+
+#ifdef DEBUG
+    // Test hook (qore#9851): when armed, pause right before the atomic autostop decision lock
+    // if this thread would otherwise exit now, so a test can deterministically add a timer,
+    // submit an operation, push a command, or call setAutostop(false) in that exact window.
+    if (dbgCancelPauseArmed(DBG_CANCEL_BEFORE_AUTOSTOP_DECISION)) {
+        bool would_exit = false;
+        {
+            AutoLocker al(m);
+            if (autostop_flag && timer_info_map.empty() && t.cmdq.empty()
+                    && t.preserved_submits.empty() && getCacheSize() == 0
+                    && (!t.dbg_hold_commands || shutting_down)) {
+                if (shutting_down) {
+                    would_exit = true;
+                } else if (t.autostop_idle_since && get_epoch_us() - t.autostop_idle_since >= autostopGraceUs()) {
+                    would_exit = true;
+                }
+            }
+        }
+        if (would_exit) {
+            dbgTakeCancelPause(DBG_CANCEL_BEFORE_AUTOSTOP_DECISION);
+        }
+    }
+#endif
+
+    // Single atomic lock section (qore#9851): re-check ALL shared state under m
+    // (every producer that adds a timer, pushes to cmdq, adds to preserved_submits,
+    // or toggles autostop_flag holds m) before committing exiting=true / running=false.
+    AutoLocker al(m);
+    if (!autostop_flag || !timer_info_map.empty() || !t.cmdq.empty()
+            || !t.preserved_submits.empty() || getCacheSize() != 0
+#ifdef DEBUG
+            || (t.dbg_hold_commands && !shutting_down)
+#endif
+            ) {
+        t.autostop_idle_since = 0;
+        return false;
+    }
+
+    if (shutting_down) {
+        t.exiting = true;
+        // Set running=false atomically with exiting so that concurrent submit(),
+        // addTimer(), wakeSocket(), etc. see the exit and take the lock/restart path
+        // instead of pushing to a dying thread.
+        t.running.store(false, std::memory_order_release);
+        if (io_waiting) {
+            io_cond.broadcast();
+        }
+        return true;
+    }
+
+    int64 now_us = get_epoch_us();
+    int64 grace_us = autostopGraceUs();
+    if (!t.autostop_idle_since) {
+        t.autostop_idle_since = now_us;
+    } else if (now_us - t.autostop_idle_since >= grace_us) {
+        t.exiting = true;
+        t.running.store(false, std::memory_order_release);
+        if (io_waiting) {
+            io_cond.broadcast();
+        }
+        return true;
+    }
+
+    int64 grace_deadline_us = t.autostop_idle_since + grace_us;
+    if (poll_deadline_us == 0 || grace_deadline_us < poll_deadline_us) {
+        poll_deadline_us = grace_deadline_us;
+    }
+    return false;
 }
 
 bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* xsink) {

@@ -800,19 +800,29 @@ static void set_cross_origin_tls_options(HttpClientConnectionManagerBase::Option
 }
 
 // returns the origin of a connection as an absolute URL prefix with no user information and no path
-static std::string get_origin_url(const con_info& c) {
+static std::string get_origin_url(const con_info& c, bool for_msg = false) {
     std::string rv = c.ssl ? "https://" : "http://";
     if (c.is_unix) {
         rv += "socket=";
         rv += c.unix_urlencoded_path;
         return rv;
     }
-    // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC 6874
-    // delimiter "%25", also for an IPv6 host in brackets (qore#8789)
-    q_url_append_host_value(rv, c.host.c_str(), c.host.size());
-    if (c.port && c.port != (c.ssl ? 443 : 80)) {
-        rv += ':';
-        rv += std::to_string(c.port);
+    int default_port = c.ssl ? 443 : 80;
+    if (for_msg && (qore_msg_host_masked(c.host) || c.msg_origin_hidden())) {
+        // a host that can hold credentials is masked in a message, as connection errors mask it (qore#8827), and so
+        // is the host of a URL whose text get_masked_url() hides more of than its password, as the host can be that
+        // text (ex: the host "PW" of "http://u/v@PW:80/p"; qore#9640)
+        rv += "<masked>";
+        if (c.port && c.port != default_port) {
+            rv += ':';
+            rv += std::to_string(c.port);
+        }
+    } else {
+        // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC
+        // 6874 delimiter "%25", also for an IPv6 host in brackets (qore#8789); the default port is left out, except
+        // after a host with a ':', such as one that the compatibility reading took from user information, which
+        // would be read back as a host and a port (ex: "http://u:1234/" for the host "u:1234"; qore#9640)
+        q_url_append_host_port(rv, c.host.c_str(), c.host.size(), c.port, default_port);
     }
     return rv;
 }
@@ -840,10 +850,20 @@ static std::string get_plain_proxy_request_target(const con_info& c, const char*
 }
 
 // returns the absolute URL of a request target on a connection, with no user information; the asterisk-form of an
-// OPTIONS request names the origin alone (RFC 9112 section 3.2.4)
-static std::string get_request_url(const con_info& c, const std::string& target, const char* method = nullptr) {
-    std::string rv = get_origin_url(c);
+// OPTIONS request names the origin alone (RFC 9112 section 3.2.4); for a message (\a for_msg), a host that can hold
+// credentials is masked (qore#8827), and so is the target after it, which the text of the user information can go on
+// into (ex: the path "/SECRET@host" of "http://u:x:8080/SECRET@host", whose host is "u:x"), and the target of a URL
+// whose text get_masked_url() hides more of than its password (ex: the path "/PW@host" of "http:///user:8080/PW@host",
+// whose host is "/user"; qore#9640)
+static std::string get_request_url(const con_info& c, const std::string& target, const char* method = nullptr,
+        bool for_msg = false) {
+    std::string rv = get_origin_url(c, for_msg);
     if (method && !strcmp(method, "OPTIONS") && target == "*") {
+        return rv;
+    }
+    if (for_msg && ((!c.is_unix && qore_msg_host_masked(c.host)) || c.msg_origin_hidden() || c.msg_target_masked
+            || con_info::target_hides_more(target))) {
+        rv += "/<masked>";
         return rv;
     }
     if (target.empty() || target[0] != '/') {
@@ -851,6 +871,12 @@ static std::string get_request_url(const con_info& c, const std::string& target,
     }
     rv += target;
     return rv;
+}
+
+// returns the absolute URL of a request target on a connection for a message: with the values of its query masked
+// (qore#9001), and with a host that can hold credentials masked (qore#8827)
+static std::string get_request_url_msg(const con_info& c, const std::string& target, const char* method = nullptr) {
+    return mask_url_query_values(get_request_url(c, target, method, true));
 }
 
 // returns the ASCII lower-case form of an HTTP header name (locale-independent per RFC 9110)
@@ -2342,6 +2368,20 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     //! Returns the proxy URL for the connection manager, or an empty string if none
     /** @param proxy the request's copy of the client's proxy URL (see ClientUrlSnapshot; qore#9509)
     */
+    //! Returns true if the proxy URL that getConnMgrProxyUrl() writes for the proxy host is read back with that host
+    /** The host is written in brackets if it is an IPv6 address, else as given; one written as given is read back
+        only if it has no '/', '?', '#', '@' and ':', each of which ends or splits the authority for the parser of
+        the connection manager (qore#8827)
+    */
+    DLLLOCAL static bool proxyHostReadBack(const std::string& host) {
+        std::string url_host;
+        q_url_append_host_value(url_host, host.c_str(), host.size());
+        if (!url_host.empty() && url_host[0] == '[') {
+            return true;
+        }
+        return url_host.find_first_of("/?#@:") == std::string::npos;
+    }
+
     DLLLOCAL static std::string getConnMgrProxyUrl(const con_info& proxy) {
         if (!proxy.has_url()) {
             return std::string();
@@ -2829,6 +2869,16 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         uint64_t settings_gen = snap.settings_gen;
         // the proxy settings of the manager come from the request's copy only, never from the client's current
         // settings, which another thread can change at any time (qore#9509)
+        // the proxy is the host and the port that the proxy URL was read with in the URL parse mode of the caller that
+        // set it, as parse_url() reads them; a host that no proxy URL can give (ex: "127.0.0.1:8080#", which the
+        // compatibility reading takes from "http://127.0.0.1:8080#:3128") is not written in one, as the parser of
+        // the connection manager would read another host or port from it (qore#8827)
+        if (proxy.has_url() && !proxy.is_unix && !proxyHostReadBack(proxy.host)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the host of the proxy URL cannot be used for a proxy: "
+                "it has a character that ends or splits the authority of a URL ('/', '?', '#', '@' or a ':' outside an "
+                "IPv6 address)");
+            return nullptr;
+        }
         std::string proxy_url = getConnMgrProxyUrl(proxy);
 #ifdef DEBUG
         if (!client_locked) {
@@ -3885,7 +3935,13 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     DLLLOCAL int setRedirectOriginUnlocked(const char* str, con_info& connection, ExceptionSink* xsink,
             const prot_map_t* pm, int def_port) {
         assert(pm);
-        QoreURL url(str);
+        // the protocol map and the default port are the request's snapshot of the client's settings (qore#9664),
+        // and the origin, built from the authority of a redirect location that was resolved with RFC 3986, is
+        // read strictly in every URL parse mode: the compatibility reading would take text in brackets that is
+        // not an IPv6 address for the host, and a password in it would then be given in the errors of the
+        // connection (qore#8827); the strict reading decides the host and the protocol, the snapshot the port
+        // and TLS setting of that protocol
+        QoreURL url(str, QURL_MODE_STRICT);
         if (!url.isValid() || !url.getHost()) {
             // the origin is not given: it is built from the authority of a reference without its user information,
             // so the text of a password that the parser does not read as one (ex: after a raw '#') can be in its
@@ -3900,6 +3956,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (connection.set_url(url, port_set, xsink)) {
             return -1;
         }
+        connection.set_host_masked(str);
 
         const prot_map_t& active_pm = *pm;
         const QoreString* tmp = url.getProtocol();
@@ -3924,7 +3981,6 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 connection.port = def_port;
             }
         }
-
         return 0;
     }
 
@@ -3937,8 +3993,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         const char* ref_str;
         //! the length of the reference in bytes
         size_t ref_len;
-        //! the URL of the request that received a redirect response, or nullptr for the URL of a request
-        const std::string* request_url;
+        //! the connection of the request that received a redirect response, or nullptr for the URL of a request
+        const con_info* request_conn;
+        //! the target of the request that received a redirect response, if \a request_conn is set
+        const std::string* request_target;
         //! the status code of the redirect response
         int code;
 
@@ -3946,12 +4004,13 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         //! parser refuses (qore#8959), and with the values of the query of the reference and of the request URL
         //! masked (qore#9001)
         DLLLOCAL std::string get() const {
-            std::string rv = request_url ? "redirect location '" : "request URL '";
+            std::string rv = request_conn ? "redirect location '" : "request URL '";
             rv += mask_url_query_values(q_url_message_text(std::string(ref_str, ref_len)));
             rv += '\'';
-            if (request_url) {
+            if (request_conn) {
+                // the URL of the request for a message is made only for an error (qore#9640)
                 rv += " from '";
-                rv += mask_url_query_values(*request_url);
+                rv += get_request_url_msg(*request_conn, *request_target);
                 rv += "' (code ";
                 rv += std::to_string(code);
                 rv += ')';
@@ -4065,6 +4124,22 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
         if (checkCredentialOrigin(conn, resolved.scheme.c_str(), xsink)) {
             return -1;
+        }
+        // only flags are kept for the messages of the request, not the text; a text is parsed only if it has an '@'
+        // (qore#9640)
+        std::string ref_text(ref_str, ref_len);
+        if (ref.has_scheme || ref.has_authority) {
+            conn.msg_origin_masked = con_info::ref_hides_more(ref_text);
+            conn.msg_target_masked = false;
+        } else if (!ref.path.empty() && ref.path[0] == '/') {
+            // nothing of the earlier target is left
+            conn.msg_target_masked = con_info::target_hides_more(ref_text);
+        } else {
+            // the earlier target can go on in the new one: a target that was masked stays masked
+            std::string merged = ref.path.empty() ? base.path : base.path.substr(0, base.path.rfind('/') + 1);
+            merged += ref_text;
+            conn.msg_target_masked = conn.msg_target_masked || con_info::target_hides_more(base_target)
+                || con_info::target_hides_more(merged);
         }
         // octets that cannot appear in a request target are percent-encoded; everything else is sent as received
         target.clear();
@@ -4204,7 +4279,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             : base.path;
         // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
         // the message always did, while the reference is resolved with its whole size
-        HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
+        HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, nullptr, 0};
         return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
             str->size(), base, base_path, rv.conn, rv.target, pm, def_port);
     }
@@ -4239,8 +4314,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
 
         std::string request_url = get_request_url(conn, target);
 
-        // the location is given with any password masked, as it is in every error of the redirect (qore#8912)
-        HttpRefName what{loc->c_str(), loc->size(), &request_url, code};
+        // the location is given with any password masked, as it is in every error of the redirect (qore#8912); the
+        // request URL for a message, with a host that can hold credentials masked (qore#8827), is made only for an
+        // error (qore#9640)
+        HttpRefName what{loc->c_str(), loc->size(), &conn, &target, code};
         if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what, loc->c_str(),
                 loc->size(), conn, target, next.conn, next.target, pm, def_port)) {
             return -1;
@@ -4263,7 +4340,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (!next.drop_body && !body_replayable) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request body was streamed and cannot be sent again", code,
-                mask_url_query_values(request_url).c_str(), mask_url_query_values(target_url).c_str(), method);
+                get_request_url_msg(conn, target).c_str(),
+                get_request_url_msg(next.conn, next.target).c_str(), method);
             return -1;
         }
         // a request body that the caller sent to another origin than the client's is not sent to the client's
@@ -4272,8 +4350,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (!next.drop_body && chain.isReturnToClientOrigin(next.conn)) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request was sent to another origin than the client's, and its body is not sent to the "
-                "client's origin", code, mask_url_query_values(request_url).c_str(),
-                mask_url_query_values(target_url).c_str(), method);
+                "client's origin", code, get_request_url_msg(conn, target).c_str(),
+                get_request_url_msg(next.conn, next.target).c_str(), method);
             return -1;
         }
 
@@ -4333,16 +4411,23 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
+        next.set_host_masked(str);
 
         const QoreString* tmp = url.getProtocol();
         if (tmp) {
             prot_map_t::const_iterator i = prot_map->find(tmp->c_str());
             if (i == prot_map->end()) {
-                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
-                // cannot hold the user information (qore#8912, qore#8959)
-                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
-                xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
-                    tmp->c_str());
+                // the protocol is looked up in the client's copy-on-write protocol map (qore#9664); the strict
+                // reading refuses a URL whose text before "://" is not a scheme (qore#8959), but the compatibility
+                // reading takes that text for the protocol, which can then hold the user information, so it is given
+                // only if it is a scheme (qore#8912, qore#8827)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
+                        tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "the protocol of the URL is not a "
+                        "valid scheme");
+                }
                 return -1;
             }
 
@@ -4373,7 +4458,22 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                     "TLS client credentials require an unambiguous HTTP or HTTPS origin");
                 return -1;
             }
+            // the origin that the credentials are bound to is read strictly in every URL parse mode, as their other
+            // origins are (qore_httpclient_set_owned_credentials()); a URL with user information after a raw '#'
+            // ("https://a.example#:p@b.example") is refused by the parser in every mode, and a URL that the
+            // strict reading refuses (one that only the compatibility reading accepts) or that the mode in effect
+            // reads with another host or port is refused here; the URL is not given, as it can hold credentials
+            // (qore#8827, qore#9640)
+            QoreURL strict_url(str, QURL_MODE_STRICT);
+            if (!strict_url.isValid() || !strict_url.getHost() || !url.getHost()
+                    || *strict_url.getHost() != *url.getHost() || strict_url.getPort() != url.getPort()) {
+                xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host: "
+                    "the URL parse mode in effect reads another origin than the strict URL reading");
+                return -1;
+            }
         }
+        // the URL for messages is made from the text of the URL once all of its parts are set (qore#9640)
+        next.set_masked_text(str, url.getPassword());
         // the copies of the requests in progress are older than the client's settings from now on; a URL that is
         // refused changes nothing (qore#9509)
         settings_gen.fetch_add(1, std::memory_order_acq_rel);
@@ -4408,15 +4508,21 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL has no host");
             return -1;
         }
+        next.set_host_masked(pstr);
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
             if (qore_ascii_strcasecmp(tmp->c_str(), "http") && qore_ascii_strcasecmp(tmp->c_str(), "https")) {
-                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
-                // cannot hold the user information (qore#8912, qore#8959)
-                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
-                xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
-                    "proxies, only 'http' and 'https'", tmp->c_str());
+                // the protocol is given only if it is a scheme: the strict reading refuses a URL whose text before
+                // "://" is not a scheme, but in the compatibility reading the protocol can hold the user information
+                // (qore#8912, qore#8827, qore#8959)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
+                        "proxies, only 'http' and 'https'", tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "the protocol of the proxy URL is not "
+                        "a valid scheme; only 'http' and 'https' are supported for proxies");
+                }
                 return -1;
             }
 
@@ -4437,6 +4543,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             }
         }
 
+        // the URL for messages is made from the text of the URL once all of its parts are set (qore#9640)
+        next.set_masked_text(pstr, url.getPassword());
         // the copies of the requests in progress are older than the client's settings from now on; a URL that is
         // refused changes nothing (qore#9509)
         settings_gen.fetch_add(1, std::memory_order_acq_rel);
@@ -5577,7 +5685,10 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
                 "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
             return;
         }
-        QoreURL url(value.c_str());
+        // the origin is read strictly in every URL parse mode, as a redirect origin is (setRedirectOriginUnlocked()),
+        // so that only a URL that the strict reading accepts is an origin; a URL with user information after a raw
+        // '#' ("https://a.example#@b.example") is refused by the parser in every mode (qore#8827, qore#9640)
+        QoreURL url(value.c_str(), QURL_MODE_STRICT);
         const QoreString* scheme = url.getProtocol();
         if (!url.isValid() || !url.getHost() || !scheme
                 || (qore_ascii_strcasecmp(scheme->c_str(), "https") && qore_ascii_strcasecmp(scheme->c_str(), "http"))) {
@@ -9913,6 +10024,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.connect_timeout_ms = client_snapshot.connect_timeout_ms;
     opts.request_timeout_ms = client_snapshot.timeout;
     opts.idle_timeout_ms = 60000;
+    opts.max_response_body_size = client_snapshot.max_response_body_size;
     opts.ssl_verify_mode = msock->socket->priv->getSslVerifyModeSetting();
     opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
     opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
@@ -9986,11 +10098,128 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
 
     ReferenceHolder<QoreHashNode> ans(xsink);
     int code = 0;
-    int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
+    bool got_headers = false;
+    bool got_end_stream = false;
+    bool is_chunked_response = false;
+    std::string resp_content_encoding;
+    std::string resp_content_type;
+    bool chunk_charset_set = false;
+    QoreHttpBodyCharset chunk_charset;
+    SimpleRefHolder<BinaryNode> accumulated_body;
+    StreamedBodyDecoder body_decoder;
+    ReferenceHolder<QoreHashNode> resp_trailers(xsink);
+
+    auto deliver_chunk = [&] (QoreValue chunk) -> int {
+        QoreValue cb_data;
+        if ((resp_content_encoding.empty() || body_decoder.active()) && chunk.getType() == NT_BINARY) {
+            const BinaryNode* bin = chunk.get<const BinaryNode>();
+            if (!chunk_charset_set) {
+                chunk_charset = qore_get_http_body_charset(
+                    resp_content_type.empty() ? nullptr : resp_content_type.c_str(),
+                    bin->getPtr(), bin->size(), getAssumedHttpEncoding());
+                chunk_charset_set = true;
+            } else {
+                chunk_charset.bom_len = 0;
+            }
+            if (chunk_charset.enc && chunk_charset.bom_len <= bin->size()) {
+                cb_data = new QoreStringNode(
+                    static_cast<const char*>(bin->getPtr()) + chunk_charset.bom_len,
+                    bin->size() - chunk_charset.bom_len, chunk_charset.enc);
+            } else {
+                cb_data = chunk.refSelf();
+            }
+        } else {
+            cb_data = chunk.refSelf();
+        }
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
+        cb_arg->setKeyValue("data", cb_data, xsink);
+        cb_arg->setKeyValue("chunked", true, xsink);
+        args->push(cb_arg.release(), xsink);
+        ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
+        return *xsink ? -1 : 0;
+    };
+    StreamedBodyDecoder::sink_t decoded_sink = [&] (const char* buf, size_t len) -> int {
+        SimpleRefHolder<BinaryNode> bin(new BinaryNode());
+        bin->append(buf, len);
+        return deliver_chunk(*bin);
+    };
+    auto finish_recv_callback_non101 = [&] (QoreValue trailers_val) -> int {
+        if (body_decoder.active()) {
+            if (body_decoder.finish(decoded_sink, xsink)) {
+                return -1;
+            }
+        }
+        if (accumulated_body && accumulated_body->size()) {
+            bool ignore_encoding = false;
+            qore_uncompress_to_string_max_t dec =
+                get_decoder_for_content_encoding(resp_content_encoding.c_str(), ignore_encoding);
+            QoreValue cb_data;
+            const char* body_ct = resp_content_type.empty() ? nullptr : resp_content_type.c_str();
+            if (dec && !ignore_encoding) {
+                qore_uncompress_to_binary_max_t bin_dec =
+                    get_binary_decoder_for_content_encoding(resp_content_encoding.c_str(), xsink);
+                SimpleRefHolder<BinaryNode> decoded(bin_dec && !*xsink
+                    ? bin_dec(*accumulated_body, client_snapshot.max_response_body_size, xsink) : nullptr);
+                if (*xsink) {
+                    convert_response_body_limit_error(client_snapshot.max_response_body_size, xsink);
+                    return -1;
+                }
+                cb_data = qore_decode_http_response_body(body_ct,
+                    decoded ? *decoded : *accumulated_body, getAssumedHttpEncoding(), xsink);
+            } else if (resp_content_encoding.empty()) {
+                cb_data = qore_decode_http_response_body(body_ct, *accumulated_body,
+                    getAssumedHttpEncoding(), xsink);
+            } else {
+                cb_data = accumulated_body.release();
+            }
+            if (*xsink) {
+                return -1;
+            }
+            ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+            ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
+            cb_arg->setKeyValue("data", cb_data, xsink);
+            cb_arg->setKeyValue("chunked", false, xsink);
+            args->push(cb_arg.release(), xsink);
+            ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
+        cb_arg->setKeyValue("hdr", trailers_val.getType() == NT_HASH
+            && !trailers_val.get<const QoreHashNode>()->empty() ? trailers_val.refSelf() : QoreValue(), xsink);
+        cb_arg->setKeyValue("send_aborted", false, xsink);
+        if (obj) {
+            cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
+        }
+        args->push(cb_arg.release(), xsink);
+        ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
+        return *xsink ? -1 : 0;
+    };
+
+    int64_t ch_start_us = q_get_monotonic_us();
+    int64_t deadline_us = timeout_ms > 0 ? ch_start_us + static_cast<int64_t>(timeout_ms) * 1000 : 0;
     while (true) {
+        int recv_timeout_ms = timeout_ms;
+        if (deadline_us > 0) {
+            int64_t remaining_us = deadline_us - q_get_monotonic_us();
+            if (remaining_us <= 0) {
+                if (event_sink) {
+                    event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                        channel->getPhaseState());
+                }
+                channel->close();
+                xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                    "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
+                return nullptr;
+            }
+            recv_timeout_ms = static_cast<int>((remaining_us + 999) / 1000);
+        }
         bool timed_out = false;
         bool has_value = false;
-        ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value), xsink);
+        ValueHolder rv(channel->recv(recv_timeout_ms, xsink, timed_out, has_value), xsink);
         if (*xsink) {
             channel->close();
             return nullptr;
@@ -10006,10 +10235,13 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
             return nullptr;
         }
         if (!has_value) {
-            xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
-                "connection closed before WebSocket Upgrade response received");
-            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
-            return nullptr;
+            if (!got_headers) {
+                xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
+                    "connection closed before WebSocket Upgrade response received");
+                qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+                return nullptr;
+            }
+            break;
         }
         if (rv->getType() != NT_HASH) {
             continue;
@@ -10032,43 +10264,154 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         }
 
         QoreValue sc_val = h->getKeyValue("status_code");
-        if (sc_val.isNullOrNothing()) {
-            continue;
-        }
-
-        ans = transformConnMgrResponse(h, xsink);
-        if (*xsink) {
-            channel->close();
-            return nullptr;
-        }
-        code = static_cast<int>(sc_val.getAsBigInt());
-
-        if (info) {
-            set_body_content_type_info(xsink, **ans, *info);
+        if (!got_headers && !sc_val.isNullOrNothing()) {
+            ans = transformConnMgrResponse(h, xsink);
             if (*xsink) {
                 channel->close();
                 return nullptr;
             }
-            info->setKeyValue("response-headers", ans->refSelf(), xsink);
-            if (*xsink) {
-                channel->close();
-                return nullptr;
+            code = static_cast<int>(sc_val.getAsBigInt());
+            got_headers = true;
+
+            if (code != 101) {
+                if (processContentType(xsink, **ans)) {
+                    channel->close();
+                    return nullptr;
+                }
             }
-            QoreValue raw_hdrs = h->getKeyValue("headers_raw");
-            if (raw_hdrs.getType() == NT_HASH) {
-                info->setKeyValue("response-headers-raw", raw_hdrs.refSelf(), xsink);
+
+            if (info) {
+                set_body_content_type_info(xsink, **ans, *info);
+                if (*xsink) {
+                    channel->close();
+                    return nullptr;
+                }
+                // Copy for non-101 so ans stays unique when setting "body" / "trailers" below (qore#9858)
+                info->setKeyValue("response-headers", code == 101 ? ans->refSelf() : ans->copy(), xsink);
+                if (*xsink) {
+                    channel->close();
+                    return nullptr;
+                }
+                QoreValue raw_hdrs = h->getKeyValue("headers_raw");
+                if (raw_hdrs.getType() == NT_HASH) {
+                    info->setKeyValue("response-headers-raw", raw_hdrs.refSelf(), xsink);
+                    if (*xsink) {
+                        channel->close();
+                        return nullptr;
+                    }
+                }
+                setConnMgrResponseUri(info, h, xsink);
                 if (*xsink) {
                     channel->close();
                     return nullptr;
                 }
             }
-            setConnMgrResponseUri(info, h, xsink);
-            if (*xsink) {
-                channel->close();
-                return nullptr;
+
+            // Status 101 switches protocols immediately: no HTTP body follows.
+            // Any other status is a normal HTTP response whose body must be read to end_stream (RFC 9110 §7.8,
+            // qore#9858).
+            if (code == 101) {
+                break;
+            }
+
+            {
+                std::optional<std::string> te = get_string_header_value(xsink, **ans, "transfer-encoding", true);
+                if (te && qore_ascii_strcasestr(te->c_str(), "chunked")) {
+                    is_chunked_response = true;
+                }
+                if (*xsink) {
+                    xsink->clear();
+                }
+                std::optional<std::string> ce = get_string_header_value(xsink, **ans, "content-encoding");
+                if (ce && !ce->empty() && qore_ascii_strcasecmp(ce->c_str(), "identity")) {
+                    resp_content_encoding = *ce;
+                }
+                if (*xsink) {
+                    xsink->clear();
+                }
+                QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
+                if (ct.getType() != NT_STRING) {
+                    ct = ans->getKeyValue("content-type");
+                }
+                resp_content_type = getBodyContentType(**ans, ct);
+                bool is_event_stream = false;
+                std::optional<std::string> ct_str = get_string_header_value(xsink, **ans, "content-type", true);
+                if (*xsink) {
+                    xsink->clear();
+                }
+                if (ct_str && qore_ascii_strcasestr(ct_str->c_str(), "text/event-stream")) {
+                    is_event_stream = true;
+                }
+                if (!recv_callback || (!is_chunked_response && !is_event_stream)) {
+                    accumulated_body = new BinaryNode();
+                }
+                if (recv_callback && !accumulated_body && !client_snapshot.encoding_passthru
+                        && body_decoder.init(resp_content_encoding, xsink)) {
+                    channel->close();
+                    return nullptr;
+                }
+            }
+
+            if (recv_callback) {
+                ReferenceHolder<QoreHashNode> cb_hdr(http_fields_at_top_level.load(std::memory_order_relaxed)
+                    ? ans->hashRefSelf() : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
+                if (msock->socket->priv->runHeaderCallback(xsink, "HTTPClient", mname,
+                        *recv_callback, nullptr, *cb_hdr, copy_info_for_callback(info, xsink), false, obj)) {
+                    channel->close();
+                    return nullptr;
+                }
+            }
+            // Fall through: headers, body, and end_stream may arrive in the same channel event.
+        }
+
+        if (!got_headers) {
+            continue;
+        }
+
+        QoreValue body_val = h->getKeyValue("body");
+        if (!body_val.isNullOrNothing()) {
+            if (accumulated_body) {
+                if (body_val.getType() == NT_BINARY) {
+                    const BinaryNode* bin = body_val.get<const BinaryNode>();
+                    accumulated_body->append(bin->getPtr(), bin->size());
+                } else if (body_val.getType() == NT_STRING) {
+                    QoreStringValueHelper str(body_val);
+                    accumulated_body->append(str->c_str(), str->size());
+                }
+                if (client_snapshot.max_response_body_size > 0
+                        && static_cast<int64>(accumulated_body->size()) > client_snapshot.max_response_body_size) {
+                    xsink->raiseException("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "the response body "
+                        "of at least %lld bytes exceeds the maximum response body size of %lld bytes",
+                        static_cast<long long>(accumulated_body->size()),
+                        static_cast<long long>(client_snapshot.max_response_body_size));
+                    channel->close();
+                    return nullptr;
+                }
+            } else if (recv_callback) {
+                int rc = body_decoder.active()
+                    ? body_decoder.decode(body_val, decoded_sink, xsink)
+                    : deliver_chunk(body_val);
+                if (rc) {
+                    channel->close();
+                    return nullptr;
+                }
             }
         }
-        break;
+
+        QoreValue end_val = h->getKeyValue("end_stream");
+        if (end_val.getAsBool()) {
+            got_end_stream = true;
+            QoreValue tv = h->getKeyValue("trailers");
+            if (recv_callback) {
+                if (finish_recv_callback_non101(tv)) {
+                    channel->close();
+                    return nullptr;
+                }
+            } else if (tv.getType() == NT_HASH && !tv.get<const QoreHashNode>()->empty()) {
+                resp_trailers = tv.get<const QoreHashNode>()->hashRefSelf();
+            }
+            break;
+        }
     }
 
     channel->close();
@@ -10083,17 +10426,69 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         if (adoptH1SocketIntoMsock(h1, true, xsink)) {
             return nullptr;
         }
+        if (recv_callback) {
+            // the header given to the callback, without the fields at its top level if the option is off (qore#6811)
+            ReferenceHolder<QoreHashNode> cb_hdr(http_fields_at_top_level.load(std::memory_order_relaxed)
+                ? ans->hashRefSelf() : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
+            if (msock->socket->priv->runHeaderCallback(xsink, "HTTPClient", mname,
+                    *recv_callback, nullptr, *cb_hdr, copy_info_for_callback(info, xsink), false, obj)) {
+                return nullptr;
+            }
+            return nullptr;
+        }
+        last_url_protocol = request_target ? 1 : 0;
+        return ans.release();
     }
 
     if (recv_callback) {
-        // the header given to the callback, without the fields at its top level if the option is off (qore#6811)
-        ReferenceHolder<QoreHashNode> cb_hdr(http_fields_at_top_level.load(std::memory_order_relaxed)
-            ? ans->hashRefSelf() : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
-        if (msock->socket->priv->runHeaderCallback(xsink, "HTTPClient", mname,
-                *recv_callback, nullptr, *cb_hdr, copy_info_for_callback(info, xsink), false, obj)) {
+        if (!got_end_stream) {
+            if (finish_recv_callback_non101(QoreValue())) {
+                return nullptr;
+            }
+        }
+        last_url_protocol = request_target ? 1 : 0;
+        return nullptr;
+    }
+
+    if (accumulated_body && accumulated_body->size()) {
+        qore_uncompress_to_string_max_t dec = nullptr;
+        const char* content_encoding = normalizeContentEncoding(xsink, **ans, false, dec);
+        if (*xsink) {
             return nullptr;
         }
-        return nullptr;
+        QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
+        if (ct.getType() != NT_STRING) {
+            ct = ans->getKeyValue("content-type");
+        }
+        std::string content_type = getBodyContentType(**ans, ct);
+        QoreValue processed = process_binary_body(*accumulated_body,
+            content_type.empty() ? nullptr : content_type.c_str(),
+            getAssumedHttpEncoding(), content_encoding, client_snapshot.encoding_passthru,
+            client_snapshot.max_response_body_size, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        QoreValue body_node = processed ? processed : QoreValue(accumulated_body.release());
+        ans->setKeyValue("body", body_node, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        if (info) {
+            QoreValue bv = ans->getKeyValue("body");
+            if (!bv.isNullOrNothing()) {
+                info->setKeyValue("response-body", bv.refSelf(), xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
+            }
+        }
+    }
+
+    if (resp_trailers) {
+        ans->setKeyValue("trailers", resp_trailers.release(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
     }
 
     if (!client_snapshot.error_passthru && !*xsink && (code < 100 || code >= 300)) {
@@ -10954,7 +11349,7 @@ public:
             if (installRedirectConnection(conn, next_phase, xsink)) {
                 if (!mapUserDisconnectError(xsink) && !*xsink) {
                     xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot send the redirected request to "
-                        "'%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
+                        "'%s'", get_request_url_msg(request->conn, request->target).c_str());
                 }
                 done = true;
                 phase = Phase::DONE;
@@ -11904,7 +12299,7 @@ public:
         request->task_xsink.assimilate(task_xsink);
         if (!conn && !request->task_xsink) {
             request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot acquire a connection for the "
-                "redirect to '%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
+                "redirect to '%s'", get_request_url_msg(request->conn, request->target).c_str());
         }
         request->task_done = true;
         notifier->notify();
@@ -11919,7 +12314,7 @@ public:
         }
         request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow the redirect to '%s': the "
             "async I/O dispatcher cannot run the task that acquires the connection",
-            mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
+            get_request_url_msg(request->conn, request->target).c_str());
         request->task_done = true;
         notifier->notify();
     }

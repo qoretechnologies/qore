@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class FireworksSandboxFirstTest
+
+#! Code in one sandbox reads the types of the FireworksAi application before the application is registered
+class FireworksSandboxFirstTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("FireworksSandboxFirstTest", "FireworksDataProvider", "FireworksAi",
+            "fireworks", {
+        "url": "https://fireworks.example.com",
+        "apikey": "key",
+    }, 133, ("restricted-first", "trusted-first")) {
+    }
+}

@@ -7,6 +7,23 @@
 # use (memory.peak); a macOS job reports the machine's CPUs and memory.  It only reads; a value that cannot be read is
 # reported as unknown.
 
+# Some Kubernetes containers see the host hierarchy. At its root the CPU counters cover the whole
+# node and the limit files are absent. Resolve the container's own cgroup in that case.
+qore_ci_cgroup() {
+    _root=${1:-/sys/fs/cgroup}
+    if [ -r "$_root/cgroup.controllers" ] && [ ! -r "$_root/cpu.max" ]; then
+        _path=$(awk -F: '$1 == "0" { print $3; exit }' "${2:-/proc/self/cgroup}" 2>/dev/null) || _path=""
+        case "$_path" in
+            */../*|*/..) ;;
+            /*) if [ -r "$_root$_path/cpu.max" ] || [ -r "$_root$_path/memory.max" ]; then
+                    echo "$_root$_path"
+                    return
+                fi ;;
+        esac
+    fi
+    echo "$_root"
+}
+
 # Prints the value of a file, or "unknown"
 qore_ci_read_value() {
     if [ -r "$1" ]; then
@@ -40,12 +57,12 @@ qore_ci_resource_report_values() {
     echo "mem_total_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || echo unknown)"
     echo "loadavg=$(qore_ci_read_value /proc/loadavg)"
     if [ -r /sys/fs/cgroup/cgroup.controllers ]; then
-        # cgroup v2: the job's container
+        _cg=$(qore_ci_cgroup)
         for f in cpu.max cpu.weight memory.max memory.high memory.current memory.peak memory.swap.max; do
-            echo "cgroup.$f=$(qore_ci_read_value /sys/fs/cgroup/$f)"
+            echo "cgroup.$f=$(qore_ci_read_value "$_cg/$f")"
         done
-        echo "cgroup.cpu.stat=$(qore_ci_read_value /sys/fs/cgroup/cpu.stat)"
-        echo "cgroup.memory.events=$(qore_ci_read_value /sys/fs/cgroup/memory.events)"
+        echo "cgroup.cpu.stat=$(qore_ci_read_value "$_cg/cpu.stat")"
+        echo "cgroup.memory.events=$(qore_ci_read_value "$_cg/memory.events")"
     else
         # cgroup v1
         echo "cgroup.cpu.cfs_quota_us=$(qore_ci_read_value /sys/fs/cgroup/cpu/cpu.cfs_quota_us)"
@@ -65,7 +82,7 @@ qore_ci_resource_report_values() {
 # The arguments for tests are the number of CPUs online and the cgroup directory (/sys/fs/cgroup by default).
 qore_ci_test_jobs() {
     _cpus=${1:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 1)}
-    _cgroup=${2:-/sys/fs/cgroup}
+    _cgroup=${2:-$(qore_ci_cgroup)}
     _memory_mb=${QORE_CI_TEST_JOB_MEMORY_MB:-1536}
     _max=${QORE_CI_MAX_TEST_JOBS:-4}
     _quota=""
@@ -73,8 +90,8 @@ qore_ci_test_jobs() {
     _limit=""
     # a file a pod does not have is no limit; the callers run under set -e, where a failing read or command
     # substitution in an assignment would end the job's script
-    if [ -r "$_cgroup/cpu.max" ]; then
-        read -r _quota _period < "$_cgroup/cpu.max" || _quota=""
+    if [ -r "$_cgroup/cpu.max" ] || [ -r "$_cgroup/memory.max" ]; then
+        [ -r "$_cgroup/cpu.max" ] && read -r _quota _period < "$_cgroup/cpu.max" || _quota=""
         _limit=$(cat "$_cgroup/memory.max" 2>/dev/null) || _limit=""
     else
         _quota=$(cat "$_cgroup/cpu/cpu.cfs_quota_us" 2>/dev/null) || _quota=""

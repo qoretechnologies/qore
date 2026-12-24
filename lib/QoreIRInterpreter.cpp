@@ -4613,6 +4613,16 @@ static __attribute__((noinline)) void qore_ir_list_store_result(const QoreListNo
     qore_ir_set_store_result(values, cleanup, result_id, l->retrieveEntry(index).refSelf(), xsink);
 }
 
+//! stores \a val, whose reference the list takes, as an element of the list and sets the result to the value stored
+/** The result is taken before the value replaced is released, whose destructor can change the list
+*/
+static __attribute__((noinline)) void qore_ir_list_store_with_result(QoreListNode* l, size_t index, QoreValue val,
+        IRValueSlots& values, IRCleanupSlots& cleanup, uint32_t result_id, ExceptionSink* xsink) {
+    QoreValue rv;
+    qore_list_private::setEntry(*l, index, val, xsink, rv);
+    qore_ir_set_store_result(values, cleanup, result_id, rv, xsink);
+}
+
 //! assigns an element of a container that a local designates through a weak reference
 //! (qore_weak_local_container_store()), setting the result if \a result_id is not 0
 static __attribute__((noinline)) bool qore_ir_weak_container_store(const LocalVar* lv,
@@ -12371,9 +12381,11 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
     // with the AST interpreter, but not those of a function (see QoreIRInterpreter::execute())
     // the request of a handler that the handler runs is taken by it
     int outer_flow = qore_ir_take_handler_flow();
+    // without a debugger, the handler has the current Program, from which its calls are made, but no block, so that it
+    // makes no debugger events (qore#9827)
     QoreIRInterpreter::execute(*handler.handler_ir, rv, obe_xsink, nullptr, nullptr, nullptr,
-                               &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements, dbg_pgm,
-                               false, nullptr, parent_slot_cache, true);
+                               &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements,
+                               dbg_pgm ? dbg_pgm : getProgram(), false, nullptr, parent_slot_cache, true);
     int flow = qore_ir_take_handler_flow();
     // the request of the handler that ran this one goes on, unless a value that this run handed over to the same
     // function replaced it (see qore_ir_handler_return(), qore#7625)
@@ -19079,10 +19091,12 @@ load_local_done:
                             } else {
                                 // Make the update with already-referenced (and potentially coerced) value.
                                 // (list is already in TLS and will be cleaned up normally)
-                                l->setEntry(index, entry, xsink);
-                                // the value stored, which the element type can convert
-                                if (lis_inst->result.isValid() && !*xsink) {
-                                    qore_ir_list_store_result(l, index, values, cleanup, lis_inst->result.id, xsink);
+                                // the result is the value stored, which the element type can convert
+                                if (lis_inst->result.isValid()) {
+                                    qore_ir_list_store_with_result(l, index, entry, values, cleanup,
+                                        lis_inst->result.id, xsink);
+                                } else {
+                                    l->setEntry(index, entry, xsink);
                                 }
                             }
                         }
@@ -21798,6 +21812,8 @@ load_local_done:
                     toBits(context_inst->where_exp),
                     toBits(context_inst->sort_exp),
                     context_inst->sort_type, xsink);
+                // the expressions are evaluated as AST, which changes local variables on the runtime stack (qore#9905)
+                invalidateExternalCaches();
                 if (state && !ir_pointer_fits(reinterpret_cast<void*>(state))) {
                     qore_rt_context_destroy(state, xsink);
                     ir_pointer_raise(reinterpret_cast<void*>(state), xsink);
@@ -21867,6 +21883,8 @@ load_local_done:
             case QoreIROpcode::ContextDestroy: {
                 QoreValue state_val = getIRValue(values, inst->operands[0]);
                 qore_rt_context_destroy(ir_value_handle(state_val), xsink);
+                // the release of the data can run a destructor that changes a variable (qore#9905)
+                invalidateExternalCaches();
                 // the object is released: the slot no longer holds its address, so that IR that uses it again (only IR
                 // read from a malformed AOT module) finds no object (qore#6451)
                 setValueSlotDirect(values, inst->operands[0].id, QoreValue(static_cast<int64_t>(0)));
@@ -21897,6 +21915,9 @@ load_local_done:
                 auto* find_inst = static_cast<QoreIRFindInstruction*>(inst);
                 QoreValue result = fromBits(qore_rt_find_mode(toBits(find_inst->exp),
                     toBits(find_inst->find_exp), toBits(find_inst->where), find_inst->mode, xsink));
+                // the expressions are evaluated as AST, which changes local variables on the runtime stack, also if an
+                // exception is raised (qore#9669, qore#9905)
+                invalidateExternalCaches();
                 if (xsink && *xsink) {
                     if (branchToExceptionTarget(inst)) {
                         break;

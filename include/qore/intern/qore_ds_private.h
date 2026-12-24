@@ -514,6 +514,44 @@ struct qore_ds_copy_snapshot {
     qore_ds_creators_t creators;
 };
 
+//! an event of a connection that this thread is reporting to a mutation observer, for the scope of the object
+/** The code of the observer runs in the thread that holds the transaction lock or the pool connection, in the middle of
+    the call that raised the event (the outer call).  Only the outer call releases what it holds: an action that the
+    observer makes on the same object ends without a release, whatever happened to the connection meanwhile, and what
+    it leaves to do is recorded in qore_ds_private::observer_end for the end of the outer call.
+
+    The records of a thread are kept in a list on its stack.
+*/
+class QoreDsObserverCall {
+public:
+    DLLLOCAL explicit QoreDsObserverCall(const qore_ds_private* ds);
+
+    DLLLOCAL ~QoreDsObserverCall();
+
+    //! returns true if the connection was lost or closed before the event or since
+    DLLLOCAL bool isLost() const;
+
+    //! returns true if the connection was lost or closed by the code of the observer
+    DLLLOCAL bool isLostInCall() const;
+
+    //! returns true if this thread is in an observer's call for \a ds: an outer call holds the connection
+    DLLLOCAL static bool isNested(const qore_ds_private* ds);
+
+    //! returns true if this thread is in an observer's call for \a ds, whose connection has not been lost
+    DLLLOCAL static bool isLive(const qore_ds_private* ds);
+
+    QoreDsObserverCall(const QoreDsObserverCall&) = delete;
+    QoreDsObserverCall& operator=(const QoreDsObserverCall&) = delete;
+
+private:
+    const qore_ds_private* ds;
+    QoreDsObserverCall* prev;
+    //! qore_ds_private::conn_seq when the event was raised
+    unsigned conn_seq;
+    //! true if the connection had been lost when the event was raised
+    bool lost;
+};
+
 struct qore_ds_private : public QoreDbiForkObject {
     // mutex
     mutable QoreThreadLock m;
@@ -542,6 +580,26 @@ struct qore_ds_private : public QoreDbiForkObject {
     bool keep_lock = false;
     //! true while a driver commit call is in progress; used to derive commit ambiguity structurally
     bool commit_in_progress = false;
+    //! changed whenever the connection is lost or closed; changed and read by the thread that holds the connection
+    unsigned conn_seq = 0;
+
+    //! set by the code of a mutation observer: the call that it observes releases the connection when it ends
+    /** The connection was lost, or the thread resources were cleaned up or the object was deleted in the observer; a
+        transaction that is open then is rolled back; see endObservedAction()
+    */
+    bool observer_end = false;
+
+    //! true while the execution of a statement is reported whose work is not recorded in active_transaction yet
+    bool unrecorded_work = false;
+
+    //! incremented by each commit that succeeds; see dispatchMutationEvent()
+    unsigned commits = 0;
+
+    //! set with observer_end if the call that is observed cannot go on with the connection
+    /** The connection was lost, also if the code of the observer opened it again: the call is not in its transaction
+    */
+    bool observer_interrupted = false;
+
     //! set when the driver reports a lost or aborted connection; flushed at the next core boundary
     bool mutation_conn_lost = false;
     //! true while the driver owns an active native bulk-load protocol session
@@ -662,6 +720,11 @@ struct qore_ds_private : public QoreDbiForkObject {
         design/datasource-mutation-observer.md
     */
     bool stream_rejected = false;
+    //! set when the driver has reported the end of a stream that it has completed, until the next statement
+    /** An exception that is raised after that, such as one of a mutation observer, does not tell that the statement has
+        failed: its work can be stored.
+    */
+    bool stream_completed = false;
 
     // interface for the parent class
     DatasourceStatementHelper* dsh;
@@ -1279,6 +1342,45 @@ struct qore_ds_private : public QoreDbiForkObject {
         }
     }
 
+    //! sets unrecorded_work while the execution of a statement is reported
+    class UnrecordedWork {
+    public:
+        DLLLOCAL UnrecordedWork(qore_ds_private& ds, bool work) : ds(ds), old(ds.unrecorded_work) {
+            ds.unrecorded_work = old || work;
+        }
+
+        DLLLOCAL ~UnrecordedWork() {
+            ds.unrecorded_work = old;
+        }
+
+        UnrecordedWork(const UnrecordedWork&) = delete;
+        UnrecordedWork& operator=(const UnrecordedWork&) = delete;
+
+    private:
+        qore_ds_private& ds;
+        bool old;
+    };
+
+    //! returns true if the event reports work that is not recorded in active_transaction yet
+    /** A statement is recorded after its result has been reported; in autocommit mode it is only lost if the library
+        commits it afterwards.  A query can change data as well, but it starts no transaction.  The events of a stream
+        are raised in the middle of a call of the driver.
+    */
+    DLLLOCAL bool isUnrecordedWork(const SqlMutationEvent& ev) const {
+        switch (ev.event) {
+            case SQL_MUTATION_EVENT_STREAM_BEGIN:
+            case SQL_MUTATION_EVENT_STREAM_PROGRESS:
+            case SQL_MUTATION_EVENT_STREAM_END:
+                return true;
+            case SQL_MUTATION_EVENT_POST_EXEC:
+                return ev.outcome == SQL_MUTATION_OUTCOME_OK
+                    && (ev.stmt_class != SQL_STMT_CLASS_READ || inTransaction())
+                    && (!getAutoCommit() || qore_dbi_private::get(*dsl)->commitsInLibrary());
+            default:
+                return false;
+        }
+    }
+
     //! delivers an observer event; fills in the datasource-derived fields first
     /** @return 0 to continue, -1 if an admission event was rejected
 
@@ -1299,11 +1401,95 @@ struct qore_ds_private : public QoreDbiForkObject {
         ev.tx_seq = ++tx_seq;
         ev.in_transaction = inTransaction();
         ev.autocommit = getAutoCommit();
-        int rc = ctx->dispatch(ev, *ds, xsink);
+        const bool usable = isopen && !connection_aborted;
+        // the state of a failed commit (qore#9799) belongs to the application: it stays as it is unless the observer
+        // commits work itself
+        const bool failed_commit = qore_thread_has_failed_commit(identity);
+        const unsigned old_commits = commits;
+        int rc;
+        {
+            QoreDsObserverCall call(this);
+            UnrecordedWork uw(*this, isUnrecordedWork(ev));
+            rc = ctx->dispatch(ev, *ds, xsink);
+            // recovery code can have opened a closed connection again, and it can have ended a transaction or started
+            // one after the driver had connected again itself
+            if (!usable || call.isLostInCall() || (call.isLost() && ev.in_transaction != inTransaction())) {
+                observer_end = true;
+                observer_interrupted = true;
+                // a call whose connection was lost in the observer does not go on; when the end of a transaction was
+                // reported, there is nothing left to do
+                if (call.isLostInCall() && ev.event != SQL_MUTATION_EVENT_OUTCOME) {
+                    if (!*xsink) {
+                        xsink->raiseException(SQL_MUTATION_OBSERVER_ERR, "the connection was lost in a mutation "
+                            "observer of the object, whose code did not raise the exception");
+                    }
+                    rc = -1;
+                }
+            }
+        }
+        if (old_commits == commits) {
+            if (failed_commit) {
+                qore_thread_set_failed_commit(identity);
+            } else {
+                qore_thread_clear_failed_commit(identity);
+            }
+        }
         if (rc && ev.isAdmission()) {
             dispatchMutationNotExecuted(ev, xsink);
         }
         return rc;
+    }
+
+    //! refuses a call by an observer that the outer call cannot go on after
+    /** The call that raised the event goes on with the connection and its transaction when the observer returns.  When
+        the connection has been lost, there is no transaction, and the recovery code of an application can run here
+        (qore#8226).
+
+        @param call the name of the refused method
+        @param xsink for the exception
+        @param always if true, the call is also refused when the connection has been lost
+
+        @return 0 if the call can be made, -1 if an exception was raised
+    */
+    DLLLOCAL int checkNotInObserver(const char* call, ExceptionSink* xsink, bool always = false) const {
+        if (!(always ? QoreDsObserverCall::isNested(this) : QoreDsObserverCall::isLive(this))) {
+            return 0;
+        }
+        xsink->raiseException(SQL_MUTATION_OBSERVER_ERR, "a mutation observer cannot call %s() for the object that it "
+            "observes, as the call that it observes continues with the transaction", call);
+        return -1;
+    }
+
+    //! ends a transaction that the code of an observer left open and that no caller knows
+    /** Called before the connection is given to its next user, when no observer runs
+
+        @return true if there was a transaction, which has been rolled back; an exception was raised then
+    */
+    DLLLOCAL bool endObserverTransaction(ExceptionSink* xsink) {
+        assert(!QoreDsObserverCall::isNested(this));
+        if (!isopen || connection_aborted || !inTransaction()) {
+            return false;
+        }
+        if (getAutoCommit()) {
+            // a statement object puts the datasource in a transaction in autocommit mode as well, although there is
+            // none to roll back: the server commits by itself, or the library does it here
+            autoCommit(xsink);
+            {
+                TransactionEnd tx(*this);
+            }
+            transactionDone(true, true, xsink);
+            return false;
+        }
+        xsink->raiseException(SQL_MUTATION_OBSERVER_ERR, "a transaction is open that no code can continue after what a "
+            "mutation observer of the object did; it has been rolled back");
+        // no event is raised for it, as for every operation of an observer
+        {
+            TransactionEnd tx(*this);
+            discardTransaction(xsink);
+        }
+        // no statement returns results of the transaction
+        transactionDone(true, true, xsink);
+        return true;
     }
 
     //! emits the terminal event for an operation that an admission point rejected
@@ -1349,6 +1535,51 @@ struct qore_ds_private : public QoreDbiForkObject {
         dispatchMutationEvent(term, xsink);
     }
 
+    //! returns true if the call that is running cannot go on with the connection; see observer_interrupted
+    /** False in the calls that the observer makes itself: its recovery code uses the connection
+    */
+    DLLLOCAL bool isInterrupted() const {
+        return observer_interrupted && !QoreDsObserverCall::isNested(this);
+    }
+
+    //! ends a transaction that an observer started when the end of a transaction was reported to it
+    /** @return true if there was one, which has been rolled back; an exception was raised then
+    */
+    DLLLOCAL bool endTransactionOfObserver(ExceptionSink* xsink) {
+        // the end of a transaction in recovery code is not reported, so no observer ran here
+        return !QoreDsObserverCall::isNested(this) && endObserverTransaction(xsink);
+    }
+
+    //! called when an action on the connection ends, before the transaction lock or the pool connection is released
+    /** The transaction of an observer that no caller knows is rolled back: one that recovery code started after the
+        connection had been lost, or that a statement of the observer started in a call that keeps no transaction.
+
+        @param temporary the action acquired the connection only for itself
+
+        @return true if the connection must be released, false if the action decides
+    */
+    DLLLOCAL bool endObservedAction(bool temporary, ExceptionSink* xsink) {
+        if (QoreDsObserverCall::isNested(this)) {
+            return false;
+        }
+        // a connection lost in a call that reports no event, such as a fetch: the loss belongs to this call and not to
+        // the next one on the connection
+        flushMutationConnectionLost(xsink);
+        const bool end = observer_end;
+        observer_end = false;
+        observer_interrupted = false;
+        if (end || (temporary && getMutationCtx() && !keep_lock)) {
+            endObserverTransaction(xsink);
+        }
+        if (end && isopen) {
+            // no statement keeps driver data on a connection that is given up
+            transactionDone(true, true, xsink);
+        }
+        // a loss when the work of the observer was ended is not one of the next call
+        mutation_conn_lost = false;
+        return end;
+    }
+
 #ifdef DEBUG
     //! triggers an armed debug connection abort when the current operation matches it
     /** Debug builds only.  The abort goes through the ordinary Datasource::connectionAborted()
@@ -1381,17 +1612,28 @@ struct qore_ds_private : public QoreDbiForkObject {
 #endif
 
     //! emits a transaction start event
-    DLLLOCAL void dispatchMutationTxBegin(ExceptionSink* xsink) {
+    /** @return 0 for OK, -1 if the connection and the transaction were lost in the observer (an exception was raised)
+    */
+    DLLLOCAL int dispatchMutationTxBegin(ExceptionSink* xsink) {
         if (!observes(SQL_MUTATION_MASK_TX)) {
-            return;
+            return 0;
         }
+        const unsigned seq = conn_seq;
         SqlMutationEvent ev(SQL_MUTATION_EVENT_TX_BEGIN, SQL_STMT_CLASS_BEGIN);
         dispatchMutationEvent(ev, xsink);
+        return seq == conn_seq ? 0 : -1;
     }
 
     //! emits a terminal transaction outcome event and ends the transaction identity
     DLLLOCAL void dispatchMutationOutcome(int stmt_class, int outcome, int replay_safe,
             ExceptionSink* driver_xsink, ExceptionSink* xsink) {
+        if (QoreDsObserverCall::isNested(this)) {
+            // no event is reported for the calls of an observer, and the identity and the loss that are recorded belong
+            // to the call that it observes
+            return;
+        }
+        // the event is reported for a lost connection also after the flag is cleared
+        QoreDsObserverCall call(this);
         mutation_conn_lost = false;
         if (observes(SQL_MUTATION_MASK_TX)) {
             SqlMutationEvent ev(SQL_MUTATION_EVENT_OUTCOME, stmt_class);
@@ -1405,6 +1647,14 @@ struct qore_ds_private : public QoreDbiForkObject {
         tx_seq = 0;
     }
 
+    //! returns true if work that was lost with the connection, with no commit in flight, can be replayed
+    /** In autocommit mode, a server that commits each statement itself can have stored the work before the connection
+        was lost.
+    */
+    DLLLOCAL bool lostWorkReplaySafe() const {
+        return !getAutoCommit() || qore_dbi_private::get(*dsl)->commitsInLibrary();
+    }
+
     //! reports a connection loss recorded by the driver at the next core boundary
     /** The event is not emitted from Datasource::connectionAborted()/connectionLost() because
         those are called by the driver from inside a driver call; emitting there would run observer
@@ -1415,8 +1665,8 @@ struct qore_ds_private : public QoreDbiForkObject {
         if (!mutation_conn_lost) {
             return;
         }
-        // no commit was in flight, so no commit can have been applied: the operation can be replayed
-        dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK, SQL_MUTATION_OUTCOME_LOST_CONNECTION, 1, xsink, xsink);
+        dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK, SQL_MUTATION_OUTCOME_LOST_CONNECTION, lostWorkReplaySafe(),
+            xsink, xsink);
     }
 
     DLLLOCAL void addStatement(QoreSQLStatement* stmt) {
@@ -1468,9 +1718,8 @@ struct qore_ds_private : public QoreDbiForkObject {
         transactionDone(false, true, xsink);
         // mark connection aborted
         connection_aborted = true;
-        if (getMutationCtx()) {
-            mutation_conn_lost = true;
-        }
+        ++conn_seq;
+        setMutationConnectionLost();
         // close the datasource; the connection is lost, and the driver reports that, so an error closing it is a
         // warning event
         ExceptionSink close_xsink;
@@ -1488,9 +1737,27 @@ struct qore_ds_private : public QoreDbiForkObject {
         assert(isopen);
         // close statements but do not clear datasource or statements in the datasource
         transactionDone(false, false, xsink);
-        if (getMutationCtx() && inTransaction()) {
+        // without work in the transaction nothing is lost: the driver connects again and executes the statement
+        if (!hasWork()) {
+            return;
+        }
+        ++conn_seq;
+        setMutationConnectionLost();
+    }
+
+    //! records that the loss of the connection is to be reported to the mutation observer
+    /** A loss in a call that the observer makes itself is not: no event is reported for its calls, and a commit that was
+        reported to it would be followed by a loss of the same operation
+    */
+    DLLLOCAL void setMutationConnectionLost() {
+        if (getMutationCtx() && !QoreDsObserverCall::isNested(this)) {
             mutation_conn_lost = true;
         }
+    }
+
+    //! returns true if statements have been executed that are lost with the connection
+    DLLLOCAL bool hasWork() const {
+        return active_transaction || unrecorded_work;
     }
 
     DLLLOCAL void connectionRecovered(ExceptionSink* xsink) {
@@ -1515,13 +1782,49 @@ struct qore_ds_private : public QoreDbiForkObject {
     }
 
     //! raises the exception for a commit that failed or lost the connection without an exception from the driver
-    /** @return -1 in every case
+    /** the argument has the key that DBI drivers set as well when the server may have committed (qore#9575)
+
+        @return -1 in every case
     */
     DLLLOCAL static int raiseCommitOutcomeUnknown(ExceptionSink* xsink) {
-        xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
+        QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+        arg->setKeyValue("commit_outcome_unknown", true, xsink);
+        xsink->raiseExceptionArg("DATASOURCE-COMMIT-OUTCOME-UNKNOWN", arg,
             "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
         return -1;
     }
+
+    //! clears the flags of a transaction once, when the driver has ended it
+    /** The driver sees the flags until its commit or rollback returns (qore#9575).  They are cleared before the outcome is
+        reported to an observer, whose code can use the datasource and start another transaction, and at the latest when
+        the object is destroyed, also if an exception is thrown
+    */
+    class TransactionEnd {
+    public:
+        DLLLOCAL TransactionEnd(qore_ds_private& ds) : ds(ds) {
+        }
+
+        DLLLOCAL ~TransactionEnd() {
+            end();
+        }
+
+        DLLLOCAL void end() {
+            if (ended) {
+                return;
+            }
+            ended = true;
+            ds.setInTransaction(false);
+            ds.active_transaction = false;
+            ds.commit_in_progress = false;
+        }
+
+        TransactionEnd(const TransactionEnd&) = delete;
+        TransactionEnd& operator=(const TransactionEnd&) = delete;
+
+    private:
+        qore_ds_private& ds;
+        bool ended = false;
+    };
 
     //! rolls the transaction back on the server, and closes the connection if the driver cannot do that (qore#9799)
     /** The connection has no transaction open afterwards, so somebody else can use it.
@@ -1599,6 +1902,12 @@ struct qore_ds_private : public QoreDbiForkObject {
         @return 0 for OK, -1 if an exception was raised
     */
     DLLLOCAL int autoCommit(ExceptionSink* xsink) {
+        if (unrecorded_work && QoreDsObserverCall::isLive(this)) {
+            // the call that the observer observes has work on the connection, such as the rows of a bulk load, which it
+            // commits or discards when it ends, together with that of the observer; if the connection was lost in the
+            // observer, that work is gone, and the call commits nothing
+            return 0;
+        }
         // the caller's sink can already hold the exception of the statement; a driver can report an error with an
         // exception alone
         ExceptionSink commit_xsink;
@@ -1633,11 +1942,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         // keep in_transaction / active_transaction visible to the driver until commit() returns so drivers that check
         // ds->activeTransaction() / ds->isInTransaction() on a lost connection never mistake a commit for an
         // outside-transaction statement and retry it on a new session (qore#9575)
-        ON_BLOCK_EXIT([this]() {
-            setInTransaction(false);
-            active_transaction = false;
-            commit_in_progress = false;
-        });
+        TransactionEnd tx(*this);
         // the flag is what makes commit ambiguity structural: any failure or connection loss while
         // it is set means the core cannot know whether the server applied the commit
         commit_in_progress = true;
@@ -1648,6 +1953,8 @@ struct qore_ds_private : public QoreDbiForkObject {
             int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
             if (rc || connection_aborted || (*xsink && !had_error)) {
                 qore_thread_set_failed_commit(identity);
+            } else {
+                ++commits;
             }
             if ((rc || connection_aborted) && !*xsink) {
                 rc = raiseCommitOutcomeUnknown(xsink);
@@ -1674,10 +1981,12 @@ struct qore_ds_private : public QoreDbiForkObject {
 #else
         int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
 #endif
-        commit_in_progress = false;
-        if (rc || connection_aborted || (*xsink && !had_error)) {
+        const bool failed = rc || connection_aborted || (*xsink && !had_error);
+        if (failed) {
             // before the outcome is reported, as the code of an observer can repeat the work
             qore_thread_set_failed_commit(identity);
+        } else {
+            ++commits;
         }
         if ((rc || connection_aborted) && !*xsink) {
             rc = raiseCommitOutcomeUnknown(xsink);
@@ -1686,11 +1995,16 @@ struct qore_ds_private : public QoreDbiForkObject {
             // before the outcome is reported, as the code of an observer can use the connection
             discardTransaction(xsink);
         }
+        tx.end();
         // a commit that did not demonstrably succeed is always ambiguous and is never reported as a
         // rollback: the server may have applied it
         const bool known = !rc && !*xsink && !connection_aborted;
         dispatchMutationOutcome(SQL_STMT_CLASS_COMMIT,
             known ? SQL_MUTATION_OUTCOME_COMMIT : SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS, 0, xsink, xsink);
+        if (endTransactionOfObserver(xsink) && failed) {
+            // also if the observer committed something before: work that it repeated for the application is gone
+            qore_thread_set_failed_commit(identity);
+        }
         return rc;
     }
 
@@ -1699,10 +2013,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         //printd(5, "qore_ds_private::rollbackIntern() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
         assert(isopen);
         // keep in_transaction / active_transaction visible to the driver until rollback() returns (qore#9575)
-        ON_BLOCK_EXIT([this]() {
-            setInTransaction(false);
-            active_transaction = false;
-        });
+        TransactionEnd tx(*this);
         // a request to stop the thread does not refuse the rollback; if the driver cannot roll the transaction back, the
         // server ends it with the connection (qore#9799)
         const int rc = rollbackServer(xsink, xsink);
@@ -1710,9 +2021,11 @@ struct qore_ds_private : public QoreDbiForkObject {
         if (!getMutationCtx()) {
             return rc;
         }
+        tx.end();
         // no commit was attempted either way, so the operation can always be replayed
         dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK,
             known ? SQL_MUTATION_OUTCOME_ROLLBACK : SQL_MUTATION_OUTCOME_ROLLBACK_ERROR, 1, xsink, xsink);
+        endTransactionOfObserver(xsink);
         return rc;
     }
 
@@ -1773,6 +2086,23 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     DLLLOCAL int checkReconnect(ExceptionSink* xsink) const;
 
+    //! ends an active bulk load of a connection that is about to be closed
+    /** A native protocol session cannot survive a close/reopen cycle.  Give the driver a final abort callback so it can
+        close its wire-level state and stream boundary, which is reported to a mutation observer.
+    */
+    DLLLOCAL void abortBulkLoad() {
+        const bool active = bulk_load_active && isopen && !connection_aborted;
+        bulk_load_active = false;
+        if (active) {
+            ExceptionSink bulk_xsink;
+            qore_dbi_private::get(*dsl)->bulkLoadEnd(ds, false, &bulk_xsink);
+            if (getAutoCommit() && isopen && !connection_aborted) {
+                discardBulkLoad(&bulk_xsink);
+            }
+            bulk_xsink.clear();
+        }
+    }
+
     DLLLOCAL int close(ExceptionSink* xsink) {
         assert(xsink);
         // a transaction of the parent of a child process created with fork() ends with the connection without an
@@ -1785,15 +2115,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         }
         if (isopen) {
             //printd(5, "qore_ds_private::close() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
-            if (bulk_load_active && !connection_aborted) {
-                // A native protocol session cannot survive a close/reopen cycle.  Give the driver a
-                // final abort callback so it can close its wire-level state and stream boundary.
-                ExceptionSink bulk_xsink;
-                bulk_load_active = false;
-                qore_dbi_private::get(*dsl)->bulkLoadEnd(ds, false, &bulk_xsink);
-                bulk_xsink.clear();
-            }
-            bulk_load_active = false;
+            abortBulkLoad();
             // what is raised here is checked in a sink of its own, as the caller's can already hold an exception
             ExceptionSink close_xsink;
             // the statements prepared on the connection are closed while it is still open, as their driver data
@@ -1802,6 +2124,7 @@ struct qore_ds_private : public QoreDbiForkObject {
             transactionDone(false, true, &close_xsink);
             qore_dbi_private::get(*dsl)->close(ds, &close_xsink);
             isopen = false;
+            ++conn_seq;
             clearCheckedTargets();
             setInTransaction(false);
             active_transaction = false;

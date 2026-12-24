@@ -39,7 +39,7 @@
 %modern
 
 module YamlRpcClient {
-    version = "1.7";
+    version = "1.8";
     desc = "YamlRpcClient module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -154,6 +154,11 @@ Content-Length: 118
     @endcode
 
     @section yamlrpcclient_relnotes YamlRpcClient Module Release History
+
+    @subsection yrc_v_1_8 YamlRpcClient v1.8
+    - a ping of a connection of this module through an HTTP proxy opens a TCP connection to the proxy, as before; the
+      \c HEAD request that plain HTTP connections send through a proxy is not used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @subsection yrc_v_1_7 YamlRpcClient v1.7
     - the connection's client takes the \c ssl_ca_cert_data option and a \c ssl_ca_file location of the connection as
@@ -468,6 +473,10 @@ public class YamlRpcConnection inherits ConnectionProvider::HttpBasedConnection 
         }
 
         return new YamlRpcClientIo::YamlRpcClientIo(http_url, real_opts - "url");
+    }
+
+    private bool usesConnectOnlyPing() {
+        return True;
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

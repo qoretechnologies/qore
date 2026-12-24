@@ -89,7 +89,7 @@ each vendor's API worked, because none of these is on the path a `%requires` tak
 |---|---|---|
 | Connection scheme | `qlib/ConnectionProvider/ConnectionSchemeCache.qc` → `SchemeMap` | the scheme is unknown to the index, so the app is dropped from it |
 | Provider factory | `qlib/DataProvider/DataProvider.qc` → `FactoryMap` | the module loads but the app never appears in the apps list |
-| Presentation catalog | `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json` | `Presentation.qtest` fails; the app has no translatable strings |
+| Presentation catalog | `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json` | `Presentation-3.qtest` fails; the app has no translatable strings |
 | Module list | `doxygen/lang/120_modules.dox.tmpl` | the module is missing from the published module index |
 | Release note | `doxygen/lang/900_release_notes.dox.tmpl` | the new module is unannounced |
 
@@ -410,6 +410,13 @@ provider, or only needs the connection, never registers the actions at all.
   `JinaDataProvider`, `BflDataProvider`, `StabilityAiDataProvider`, `AzureDocumentIntelligenceDataProvider` and
   `GoogleDocumentAiDataProvider` took 0.3 to 1.3 s to load on a debug build; they now take less than 0.1 s, as
   the other modules do.
+- **The API schemas and action sets that a module keeps for every caller are lazy values, too**
+  (`DataProviderActionCatalog::registerLazyValue()`), not a `LazySharedValue` or a static member of the module
+  alone: the catalog publishes such a value when it is built, before the application is registered, so no caller can
+  change it with the methods of the schema, and types that code in a sandbox builds from it are not kept in it. The
+  registration of the app would be refused with such types, and only the actions registered before the refusal would
+  be left (qore#9872). `<App>SandboxFirst.qtest` and `<App>SandboxOrders.qtest` check the orders of the first
+  readers for AssemblyAI, Azure OpenAI, Bedrock, Fireworks and Together.
 - `examples/test/qlib/RestSchemaActions/LazyModuleActions.qtest` loads every module that makes a lazy
   registration, checks that loading builds no action set (`RestSchemaActionSet::getConstructionCount()`) and that
   the first read builds them once, also from concurrent threads, and fails if a module with a lazy registration is

@@ -32,6 +32,7 @@
 #include "qore/intern/ConnectionPool.h"
 #include "qore/intern/QC_AbstractConnectionPool.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/SqlMutationContext.h"
 
 #include <algorithm>
 
@@ -52,7 +53,8 @@ ConnectionPool::~ConnectionPool() {
 
 void ConnectionPool::init(ExceptionSink* xsink) {
     for (int i = 0; i < min_size; ++i) {
-        QoreObject* resource = createResourceImpl(xsink);
+        // created without the lock, as it runs Qore code
+        ReferenceHolder<QoreObject> resource(createResourceImpl(xsink), xsink);
         if (*xsink) {
             return;
         }
@@ -60,12 +62,19 @@ void ConnectionPool::init(ExceptionSink* xsink) {
             xsink->raiseException("CONNECTIONPOOL-ERROR", "createResource() returned NOTHING");
             return;
         }
-        pool.push_back(resource);
+        // stored with the lock: another thread can read the objects of the pool (getValuesForCheck())
+        AutoLocker al(this);
+        size_t n = pool.size();
+        pool.reserve(n + 1);
+        last_released.reserve(n + 1);
+        free_list.push_back(static_cast<int>(n));
+        pool.push_back(resource.release());
         last_released.push_back(q_get_monotonic_us());
-        free_list.push_back(i);
         ++live_count;
+        if (live_count > peak_size) {
+            peak_size = live_count;
+        }
     }
-    peak_size = live_count;
 }
 
 QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
@@ -208,17 +217,20 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
             int64 elapsed_us = q_get_monotonic_us() - start_us;
             int64 elapsed_ms = elapsed_us / 1000;
             if (elapsed_ms >= warning_ms) {
-                ReferenceHolder<ResolvedCallReferenceNode> cb(
-                    warning_callback->refRefSelf(), xsink);
-                QoreValue cb_arg = warning_arg.refSelf();
-                ReferenceHolder<QoreHashNode> stats(getStatsIntern(xsink), xsink);
-                sl.unlock();
+                {
+                    // released before the pool is locked again: if the callback was replaced meanwhile, these are
+                    // the last references, and a destructor that they run can use the pool
+                    ReferenceHolder<ResolvedCallReferenceNode> cb(warning_callback->refRefSelf(), xsink);
+                    ValueHolder cb_arg(warning_arg.refSelf(), xsink);
+                    ReferenceHolder<QoreHashNode> stats(getStatsIntern(xsink), xsink);
+                    sl.unlock();
 
-                // Invoke callback outside lock
-                ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                args->push(stats.release(), xsink);
-                args->push(cb_arg, xsink);
-                (*cb)->invoke(*args, xsink).discard(xsink);
+                    // Invoke callback outside lock
+                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                    args->push(stats.release(), xsink);
+                    args->push(cb_arg.release(), xsink);
+                    (*cb)->invoke(*args, xsink).discard(xsink);
+                }
 
                 if (*xsink) {
                     // Ignore callback errors
@@ -397,25 +409,61 @@ int ConnectionPool::cleanupIdle(ExceptionSink* xsink) {
 
 void ConnectionPool::setWarningCallback(int64 wms, ResolvedCallReferenceNode* cb,
     QoreValue arg, ExceptionSink* xsink) {
+    // the old values are released after the lock, as a destructor that they run can use the pool
+    ReferenceHolder<ResolvedCallReferenceNode> old_callback(xsink);
+    ValueHolder old_arg(xsink);
     AutoLocker al(this);
-    if (warning_callback) {
-        warning_callback->deref(xsink);
-    }
-    warning_arg.discard(xsink);
+    old_callback = warning_callback;
+    old_arg = warning_arg;
     warning_ms = wms;
     warning_callback = cb;
     warning_arg = arg;
 }
 
 void ConnectionPool::clearWarningCallback(ExceptionSink* xsink) {
-    AutoLocker al(this);
-    warning_ms = 0;
-    if (warning_callback) {
-        warning_callback->deref(xsink);
-        warning_callback = nullptr;
+    setWarningCallback(0, nullptr, QoreValue(), xsink);
+}
+
+QoreListNode* ConnectionPool::getValuesForCheck() const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // declared before the lock, so that a list that is not returned is released after the lock: the last reference to
+    // a value that it holds can run a destructor
+    ReferenceHolder<QoreListNode> rv(&xs);
+    // the pool calls no Qore code and releases no value with its lock held, and a thread that waits for an object
+    // releases it, so the lock is held only for changes of the fields
+    QoreThreadLock* l = const_cast<ConnectionPool*>(this);
+    if (!qore_private_data_visit_waits()) {
+        if (l->trylock()) {
+            qore_private_data_values_busy();
+            return nullptr;
+        }
+    } else {
+        l->lock();
     }
-    warning_arg.discard(xsink);
-    warning_arg = QoreValue();
+    ON_BLOCK_EXIT_OBJ(*l, &QoreThreadLock::unlock);
+    try {
+        rv = new QoreListNode(autoTypeInfo);
+        for (QoreObject* resource : pool) {
+            // nullptr: a slot whose object was removed
+            if (resource) {
+                rv->push(resource->objectRefSelf(), nullptr);
+            }
+        }
+        if (warning_callback) {
+            rv->push(warning_callback->refRefSelf(), nullptr);
+        }
+        if (warning_arg) {
+            rv->push(warning_arg.refSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_connection_pool_check_values(AbstractPrivateData* pd) {
+    return static_cast<ConnectionPool*>(pd)->getValuesForCheck();
 }
 
 int ConnectionPool::waitForWaiters(int n, int64 timeout_ms, ExceptionSink* xsink) {

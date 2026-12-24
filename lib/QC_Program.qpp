@@ -3717,6 +3717,106 @@ nothing Program::setTimeZoneRegion(string region) [flags=NAMED_ARGS] {
     }
 }
 
+//! Sets the URL parse mode of the Program: how the code of the Program reads URLs
+/** @param mode the URL parse mode of the Program; with @ref nothing, the Program follows the process-wide mode (see
+    set_global_url_parse_mode())
+
+    @par Example:
+    @code{.py}
+pgm.setUrlParseMode(UrlParseMode::Strict);
+    @endcode
+
+    The mode applies to the code of the Program and to the code of the user modules that it calls, as for
+    set_global_url_parse_mode(), and takes precedence over the process-wide mode; a call can give its own mode with
+    the \c QURL_MODE_* @ref parse_url_options.  A Program created by the code of this Program takes its mode.
+
+    When the calling code is not governed by a restricting sandbox, the mode is the mode of the Program, and the
+    process-wide record of the URLs reported in the mode @ref Qore::UrlParseMode "UrlParseMode::Warn" is cleared.
+    When it is (see @ref url_parse_mode_sandbox):
+    - the mode can only be made stricter than the one in effect for the Program;
+    - the mode is a floor, not a pin: the Program reads URLs in the stricter of this mode and the process-wide mode
+      in effect when the URL is read, so a process-wide mode made stricter later applies to the Program too; with
+      @ref nothing, the mode in effect now stays the floor of a Program that sets a mode;
+    - the record of the reported URLs is not cleared, as it is shared by the whole process.
+
+    See @ref url_parse_modes.
+
+    @throw URL-PARSE-MODE-ERROR the calling code is governed by a restricting sandbox, or acts for such code, and the
+    mode that would be in effect for the Program is less strict than the one in effect now: such code can only make
+    the mode stricter
+    @throw SET-URL-PARSE-MODE-ERROR invalid mode value
+
+    @see
+    - getUrlParseMode()
+    - get_url_parse_mode()
+
+    @since %Qore 3.0
+*/
+nothing Program::setUrlParseMode(*enum<UrlParseMode> mode) [flags=NAMED_ARGS] {
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    int requested = -1;
+    if (!mode.isNothing()) {
+        int64 mode_val = mode.getAsBigInt();
+        if (mode_val < QORE_URL_PARSE_COMPAT || mode_val > QORE_URL_PARSE_STRICT) {
+            xsink->raiseException("SET-URL-PARSE-MODE-ERROR", "invalid URL parse mode %lld; valid modes are: "
+                "UrlParseMode::Compat (0), UrlParseMode::Warn (1) and UrlParseMode::Strict (2)", (long long)mode_val);
+            return QoreValue();
+        }
+        requested = (int)mode_val;
+    }
+    int global = qore_global_url_parse_mode.load(std::memory_order_acquire);
+    int program_mode = qore_program_get_url_parse_mode(p);
+    int current = program_mode < 0 ? global : program_mode;
+    // code that a restricting sandbox governs can only make the mode in effect for the Program stricter (qore#8827)
+    if (qore_check_url_parse_mode_change(current, requested < 0 ? global : requested, "Program::setUrlParseMode()",
+            xsink)) {
+        return QoreValue();
+    }
+    if (qore_caller_restricts_process_control()) {
+        // a mode set by such code is a floor, never a pin: the Program reads URLs in the stricter of it and the
+        // process-wide mode, so that a process-wide mode made stricter later applies to the Program too; with no
+        // mode, the mode in effect now stays the floor of a Program that sets one
+        if (requested < 0 && program_mode >= 0) {
+            requested = program_mode;
+        }
+        qore_program_set_url_parse_mode(p, requested, true);
+        // the record of the URLs reported in the mode Warn is process-wide: such code does not clear it, so that it
+        // cannot make URLs that were reported be reported again
+        return QoreValue();
+    }
+    qore_program_set_url_parse_mode(p, requested);
+    qore_reset_url_parse_warnings();
+}
+
+//! Returns the URL parse mode that the Program sets, or @ref nothing if it follows the process-wide mode
+/** @par Example:
+    @code{.py}
+*UrlParseMode mode = pgm.getUrlParseMode();
+    @endcode
+
+    @return the URL parse mode that the Program sets, or @ref nothing if it follows the process-wide mode (see
+    get_global_url_parse_mode()); for a mode set by code governed by a restricting sandbox, which is a floor (see
+    setUrlParseMode()), the stricter of it and the process-wide mode
+
+    @see
+    - setUrlParseMode()
+    - get_url_parse_mode()
+
+    @since %Qore 3.0
+*/
+*enum<UrlParseMode> Program::getUrlParseMode() {
+    int mode = qore_program_get_url_parse_mode(p);
+    if (mode < 0) {
+        return QoreValue();
+    }
+    const QoreEnumMember* member = enumUrlParseMode->findMemberByValue(static_cast<int64>(mode));
+    assert(member);
+    return QoreValue::makeEnum(member);
+}
+
 //! Sets the default time zone for the Program object based on the number of seconds east of UTC; for zones west of UTC, use negative numbers
 /** Time zones set with this method cannot have any daylight savings time information; to set a zone with daylight savings time information, use Program::setTimeZoneRegion() instead
 

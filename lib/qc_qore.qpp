@@ -563,6 +563,26 @@ enum TlsVerifyMode : int {
     Tolerant = 1,
 };
 
+//! The URL parse modes: how @ref Qore::parse_url() "parse_url()", the clients and the user modules read a URL
+/** The modes are ordered from the least to the most strict; code that a restricting sandbox governs can only make the
+    mode stricter.  See @ref url_parse_modes.
+
+    @see
+    - set_global_url_parse_mode()
+    - @ref Qore::Program::setUrlParseMode() "Program::setUrlParseMode()"
+    - @ref parse_url_options
+
+    @since %Qore 3.0
+*/
+enum UrlParseMode : int {
+    //! The default: the strict reading where it accepts a URL, else %Qore 2's (see @ref url_parse_mode_compat_accepted)
+    Compat = 0,
+    //! As \c Compat, and a warning for each URL that the strict reading refuses (see @ref url_parse_mode_warn)
+    Warn = 1,
+    //! The strict reading: the authority ends at the first \c "/", \c "?" or \c "#", and ambiguous URLs are refused (see @ref url_parse_mode_strict)
+    Strict = 2,
+};
+
 /** @defgroup encoding_errors_constants Encoding Errors Constants
     The values of the \c encoding_errors option of the text readers (@ref Qore::ReadOnlyFile "ReadOnlyFile",
     @ref Qore::File "File", @ref Qore::StreamReader "StreamReader",

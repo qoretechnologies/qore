@@ -611,8 +611,9 @@ static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCalle
 
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
+        // a host that can hold credentials is masked (qore_msg_host_text(); qore#8827)
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
-            qore_msg_text(host).c_str());
+            qore_msg_host_text(host).c_str());
         return;
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -4110,8 +4111,9 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
 
     @throw UNKNOWN-CLASS a class path cannot be resolved
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described above)
-    or runs the code of a sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
+    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described
+    above) or runs the code of a sandboxed %Program (the description names the cause and its remedy; see
+    @ref sandbox_published_objects), or one
     that cannot be checked, or the check was stopped by a limit or a cancellation, or with \a strict, the value
     reaches an object that the publication does not freeze and that is not frozen
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the publication, which can be made
@@ -4196,8 +4198,9 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     publish
 
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described above)
-    or runs the code of a sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
+    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described
+    above) or runs the code of a sandboxed %Program (the description names the cause and its remedy; see
+    @ref sandbox_published_objects), or one
     that cannot be checked, or the check
     was stopped by a limit or a cancellation
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again

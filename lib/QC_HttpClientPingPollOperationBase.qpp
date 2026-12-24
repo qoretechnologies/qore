@@ -88,6 +88,32 @@ HttpClientPingPollOperationPriv::~HttpClientPingPollOperationPriv() {
     }
 }
 
+int HttpClientPingPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    {
+        QorePollOperationValueLock il(inner_lock);
+        if (!il) {
+            return -1;
+        }
+        // the walk reads the values of the inner operation with its object
+        if (inner_obj) {
+            values.push(inner_obj->refSelf(), nullptr);
+        } else if (inner_op) {
+            return -1;
+        }
+    }
+    QorePollOperationValueLock el(error_lock);
+    if (!el) {
+        return -1;
+    }
+    if (output) {
+        values.push(output->refSelf(), nullptr);
+    }
+    if (error_info) {
+        values.push(error_info->refSelf(), nullptr);
+    }
+    return 0;
+}
+
 void HttpClientPingPollOperationPriv::cleanup(ExceptionSink* xsink) {
     // the inner operation is taken under the lock that its users hold while they take it, and released after it: a
     // thread that uses it holds references of its own until it is done
@@ -454,7 +480,8 @@ const char* HttpClientPingPollOperationPriv::getStateImpl() const {
 qclass HttpClientPingPollOperationBase [
     ns=Qore;
     arg=HttpClientPingPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<*hash<auto>>
+    vparent=SocketPollOperationBase<*hash<auto>>;
+    values_visitor=qore_poll_operation_check_values
 ];
 
 //! Creates the HTTP client ping/verify poll operation base

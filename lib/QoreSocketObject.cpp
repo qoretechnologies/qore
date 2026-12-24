@@ -1131,14 +1131,12 @@ private:
 class QoreSocketObjectQuicQueryPollOperation : public SocketPollOperationBase {
 public:
     enum class Action {
-        FirstSessionClosed,
         FirstSessionId,
         GoawayState,
         GoawayReceived,
         PeerCertificate,
         CipherName,
         CipherVersion,
-        StreamComplete,
         StreamTrailers,
         MaxDatagramSize,
         DatagramSupported,
@@ -1156,14 +1154,12 @@ public:
     //! returns the name of an action, for the tests of the actions; nullptr for Action::Count, which is not an action
     static constexpr const char* actionNameOf(Action action) {
         switch (action) {
-            case Action::FirstSessionClosed: return "FirstSessionClosed";
             case Action::FirstSessionId: return "FirstSessionId";
             case Action::GoawayState: return "GoawayState";
             case Action::GoawayReceived: return "GoawayReceived";
             case Action::PeerCertificate: return "PeerCertificate";
             case Action::CipherName: return "CipherName";
             case Action::CipherVersion: return "CipherVersion";
-            case Action::StreamComplete: return "StreamComplete";
             case Action::StreamTrailers: return "StreamTrailers";
             case Action::MaxDatagramSize: return "MaxDatagramSize";
             case Action::DatagramSupported: return "DatagramSupported";
@@ -1248,10 +1244,6 @@ public:
         }
 
         switch (action) {
-            case Action::FirstSessionClosed:
-                setFirstSessionClosed();
-                break;
-
             case Action::FirstSessionId:
                 setFirstSessionId(xsink);
                 break;
@@ -1274,10 +1266,6 @@ public:
 
             case Action::CipherVersion:
                 setCipherVersion(xsink);
-                break;
-
-            case Action::StreamComplete:
-                setStreamComplete();
                 break;
 
             case Action::StreamTrailers:
@@ -1360,9 +1348,6 @@ private:
 
     DLLLOCAL QoreValue defaultValue() const {
         switch (action) {
-            case Action::FirstSessionClosed:
-            case Action::StreamComplete:
-                return true;
             case Action::FirstSessionId:
             case Action::MaxDatagramSize:
                 return 0;
@@ -1407,11 +1392,6 @@ private:
     DLLLOCAL void setStreamAcked() {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
         output = session ? session->streamAckedBytes(stream_id) : static_cast<int64_t>(-1);
-    }
-
-    DLLLOCAL void setFirstSessionClosed() {
-        std::shared_ptr<QuicSession> session = qore_socket_object_get_first_quic_session(sock);
-        output = !session || session->isClosed();
     }
 
     DLLLOCAL void setFirstSessionId(ExceptionSink* xsink) {
@@ -1490,11 +1470,6 @@ private:
         if (!str.empty()) {
             output = new QoreStringNode(str.c_str());
         }
-    }
-
-    DLLLOCAL void setStreamComplete() {
-        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
-        output = !session || session->isStreamComplete(stream_id);
     }
 
     DLLLOCAL void setStreamTrailers() {
@@ -6492,6 +6467,14 @@ int qore_socket_object_private::flushHttp2PendingDataForAsyncPoll(ExceptionSink*
     return h2 ? h2->sendPendingData(0, xsink) : 0;
 }
 
+int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2 || !h2->wantWrite()) {
+        return 0;
+    }
+    return h2->sendPendingData(0, xsink);
+}
+
 int QoreSocketObject::submitHttp2Ping(ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("Socket", "submitHttp2Ping", xsink);
     if (*xsink) {
@@ -7745,16 +7728,10 @@ int qore_socket_object_private::submitQuicClientTrailers(int64_t stream_id, cons
 }
 
 bool QoreSocketObject::isQuicSessionClosed() const {
-    ExceptionSink xsink;
-    ValueHolder rv(qore_socket_object_exec_quic_query(const_cast<QoreSocketObject*>(this),
-        new QoreSocketObjectQuicQueryPollOperation(const_cast<QoreSocketObject*>(this),
-            QoreSocketObjectQuicQueryPollOperation::Action::FirstSessionClosed),
-        "isQuicSessionClosed", &xsink), &xsink);
-    if (xsink) {
-        xsink.clear();
-        return true;
-    }
-    return rv->getAsBool();
+    // read directly, as by isQuicSessionClosedOrGone(), under the locks of the socket and the session: a query made on
+    // the I/O thread is a wait, whose error (as when the thread is cancelled) is not a closed session (qore#9738)
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_first_quic_session(this);
+    return !session || session->isClosed();
 }
 
 int QoreSocketObject::waitForQuicClientStreamDrain(int64_t stream_id, int timeout_ms,
@@ -8297,16 +8274,9 @@ BinaryNode* QoreSocketObject::readQuicStreamDataBlock(int64_t session_id, int64_
 }
 
 bool QoreSocketObject::isQuicStreamComplete(int64_t session_id, int64_t stream_id) const {
-    ExceptionSink xsink;
-    ValueHolder rv(qore_socket_object_exec_quic_query(const_cast<QoreSocketObject*>(this),
-        new QoreSocketObjectQuicQueryPollOperation(const_cast<QoreSocketObject*>(this),
-            QoreSocketObjectQuicQueryPollOperation::Action::StreamComplete, session_id, stream_id),
-        "isQuicStreamComplete", &xsink), &xsink);
-    if (xsink) {
-        xsink.clear();
-        return true;
-    }
-    return rv->getAsBool();
+    // read directly, as by isQuicSessionClosed() (qore#9738)
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(this, session_id);
+    return !session || session->isStreamComplete(stream_id);
 }
 
 QoreHashNode* qore_socket_object_private::getQuicStreamTrailers(int64_t session_id, int64_t stream_id,

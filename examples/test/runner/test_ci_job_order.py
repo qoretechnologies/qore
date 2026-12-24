@@ -14,7 +14,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, cmake_suites, NOT_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, cmake_suites, needs, NOT_JOBS  # noqa: E402
 
 
 def stage_jobs(blocks, stage):
@@ -80,10 +80,29 @@ class CiJobOrderTest(unittest.TestCase):
         self.assert_all_before(ordered, exec_single, cmake_jobs + short_tail, "test stage ast vs cmake")
         self.assert_all_before(ordered, cmake_jobs, short_tail, "test stage cmake vs short tail")
 
+    def test_test_jobs_wait_only_for_their_inputs(self):
+        common = {"resolve-qore-test-base-images", "tree-already-tested"}
+        for job in stage_jobs(self.blocks, "test"):
+            with self.subTest(job=job):
+                inputs = needs(self.blocks[job])
+                if job == "check-build-warnings":
+                    # The checker fetches build logs, including both macOS shards.
+                    self.assertEqual(common | {"build-ubuntu-amd64", "build-ubuntu-arm64", "build-alpine-amd64",
+                                               "build-alpine-arm64", "build-perf", "test-macos",
+                                               "check-build-separate-units"}, set(inputs))
+                elif job == "test-macos":
+                    self.assertEqual({"tree-already-tested"}, set(inputs))
+                elif job == "test-tsan-ubuntu-amd64":
+                    self.assertEqual(common, set(inputs))
+                elif job.startswith("test-"):
+                    build = "build-perf" if job == "test-perf" else "build-" + "-".join(job.split("-")[-2:])
+                    self.assertEqual(common | {build}, set(inputs))
+                    self.assertEqual({"optional": False, "artifacts": True}, inputs[build])
+
     def test_cmake_matrix_puts_runner_suite_first(self):
         for job in ("test-cmake-alpine-amd64", "test-cmake-ubuntu-amd64"):
             with self.subTest(job=job):
-                self.assertEqual(["runner-1", "runner-2"], cmake_suites(self.blocks, job)[:2])
+                self.assertEqual(["runner-parallel", "cmake-allocations"], cmake_suites(self.blocks, job))
 
 
 if __name__ == "__main__":

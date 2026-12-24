@@ -4,13 +4,15 @@
 
 # Regression test for qore#9575: a connection lost during Datasource::commit() or DatasourcePool::commit() must
 # never be re-executed on a new session and reported as a successful commit.
-# Skips gracefully if the external pgsql binary module is absent or QORE_DB_CONNSTR_PGSQL is unset; the cases of the
-# driver's half of qore#9575 (a lost transaction stays lost and is never continued in autocommit mode, and a lost
-# commit has an unknown outcome) skip with a pgsql driver older than 3.6.
+# The cases with the pgsql driver are skipped if the external pgsql module is absent or QORE_DB_CONNSTR_PGSQL is unset;
+# those of the driver's half of qore#9575 (a lost transaction stays lost and is never continued in autocommit mode, and
+# a lost commit has an unknown outcome) also with a pgsql driver older than 3.6.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+# a mock driver with fault injection
+%requires dbitest
 
 %try-module pgsql
 %define NoPgsql
@@ -55,6 +57,8 @@ class CommitLostConnectionTest inherits QUnit::Test {
             "mode after a lost connection", \poolBeginKilledBeforeFirstStatementTest());
         addTestCase("Datasource: with no transaction started, a lost connection reconnects transparently",
             \idleDropReconnectsTest());
+        addTestCase("a commit that fails without an exception of the driver has an unknown outcome",
+            \silentCommitFailureTest());
         set_return_value(main());
     }
 
@@ -243,6 +247,25 @@ class CommitLostConnectionTest inherits QUnit::Test {
         int pid2 = ds.selectRow("select pg_backend_pid() as pid").pid;
         ds.rollback();
         assertTrue(pid2 != pid1, "outside-transaction SELECT reconnected to a new backend");
+    }
+
+    # the core raises the exception, with the key that marks an unknown outcome in the exceptions of a driver as well
+    silentCommitFailureTest() {
+        hash<auto> config = {"type": "dbitest", "user": "u", "pass": "p", "db": "db",
+            "options": {"fault": "commit-silent"}};
+        foreach AbstractDatasource ds in (new Datasource(config), new DatasourcePool(config)) {
+            ds.beginTransaction();
+            ds.exec("insert into t values (1)");
+            *hash<ExceptionInfo> commit_ex;
+            try {
+                ds.commit();
+            } catch (hash<ExceptionInfo> ex) {
+                commit_ex = ex;
+            }
+            assertEq("DATASOURCE-COMMIT-OUTCOME-UNKNOWN", commit_ex.err, ds.className());
+            assertEq({"commit_outcome_unknown": True}, commit_ex.arg, ds.className());
+            assertFalse(ds.currentThreadInTransaction(), "the transaction has ended");
+        }
     }
 
     # terminates every backend that a pool opened with the given "application-name": a pool does not tell which of its

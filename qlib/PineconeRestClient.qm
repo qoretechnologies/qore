@@ -32,7 +32,7 @@
 %requires QoreRagTypes
 
 module PineconeRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Pinecone vector DB REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -130,6 +130,11 @@ module PineconeRestClient {
     variables.
 
     @section PineconeRestClientRelnotes Release Notes
+
+    @subsection PineconeRestClientv1_3 PineconeRestClient v1.3
+    - the host of a resolved address is checked as it is used:
+      @ref QoreRagUtils::PineconeVectorStore::checkIndexHost() "PineconeVectorStore::checkIndexHost()" refuses an
+      index host that is not valid text with \c VECTOR-STORE-ERROR
 
     @subsection PineconeRestClientv1_2 PineconeRestClient v1.2
     - hardened @ref QoreRagUtils::PineconeVectorStore::checkIndexHost() "PineconeVectorStore::checkIndexHost()" to
@@ -992,7 +997,14 @@ public class PineconeVectorStore inherits AbstractVectorStore {
         }
         # a scheme is accepted only if it is the one this client uses (checked before "@" so
         # "http://user:pw@host" reports the disallowed scheme with credentials masked)
-        bool has_scheme = host =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+        # a value that is not valid in its encoding cannot be read by a regular expression, and is refused here
+        bool has_scheme;
+        try {
+            has_scheme = host =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+        } catch (hash<ExceptionInfo> ex) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which is not valid text; "
+                "refusing to use it", PineconeVectorStore::diagnosticHost(host));
+        }
         if (has_scheme && host !~ /^https:\/\//i) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
                 "scheme other than \"https\"; refusing to send the API key over it",

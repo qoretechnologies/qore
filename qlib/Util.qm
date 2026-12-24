@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.9";
+    version = "3.10";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -115,6 +115,23 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_10 Util 3.10
+    - @ref Util::parse_to_qore_value() and @ref Util::parse_to_qore_literal_value() now tokenize and parse nested
+      expressions in a single pass, scanning runs of ordinary characters at once so runtime is linear in both text
+      length and nesting depth (<a href="https://github.com/qoretechnologies/qore/issues/9815">issue 9815</a>)
+    - added @ref Util::is_plain_url_host() "is_plain_url_host()", which tells whether a host is a plain host name or an
+      IP address
+    - new function: @ref Util::get_http_url_reading() "get_http_url_reading()", which gives the origin, the request
+      target and the user information of an HTTP URL from one reading of it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" refuses an endpoint whose whole text, with its
+      fragment, is not read with the authority that was checked
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" refuses an endpoint whose path or query has an
+      \c "\@" that follows a \c ":" in every @ref url_parse_modes "URL parse mode": the compatibility reading, the
+      default mode, takes the text after it for the host, so that the clients would connect to another host than the
+      one that was checked (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @section util_3_9 Util 3.9
     - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads the literal values
@@ -637,6 +654,93 @@ public string sub ip_address_type_ex(string address) {
         throw "INVALID-IP-ADDRESS", sprintf("Invalid IP address: %y", address);
     }
     return rv;
+}
+
+#! Returns @ref True if a host is a plain host name or an IP address
+/** A plain host is one that a URL gives as it is, with no character that a URL or a resolver reads in another way:
+
+    - an IPv4 address in dotted decimal notation (four numbers from 0 to 255 without leading zeros; see
+      @ref ip_address_type())
+    - an IPv6 address (see @ref ip_address_type()), in brackets or not, without a zone: a host with a \c "%" (also
+      \c "%25") is not a plain host
+    - a host name of at most 253 characters (not counting one trailing \c "."), made of labels separated by \c "."
+      of 1 to 63 characters each: ASCII letters in any case, digits, \c "-" and \c "_"; a label does not start or
+      end with \c "-", and the last label is not a number (all digits, or \c "0x" followed by hexadecimal digits),
+      which resolvers can read as a part of an IPv4 address; a name is looked up as it is given, so an
+      internationalized name must be given in its ASCII form (\c "xn--..."), and a name with a non-ASCII character
+      is not a plain host
+
+    Anything else is not a plain host: an empty string, a string that is not valid in its encoding, white space
+    anywhere (also a final newline), control characters, a name that ends in more than one \c ".", and every other
+    ASCII character, such as \c "/", \c "\\", \c "@", \c "?", \c "#", \c ":" (outside an IPv6 address), \c "%",
+    \c "=" or a bracket outside an IPv6 address.
+
+    @param host the host, as @ref Qore::parse_url() "parse_url()" returns it or as it is written in a URL
+
+    @return @ref True if the host is a plain host name or an IP address
+
+    @par Example:
+    @code{.py}
+bool b = is_plain_url_host("api.example.com");    # True
+b = is_plain_url_host("[2001:db8::1]");           # True
+b = is_plain_url_host("xn--bcher-kva.de");        # True
+b = is_plain_url_host("bücher.de");               # False
+b = is_plain_url_host("api.example.com/x");       # False
+    @endcode
+
+    @see
+    - @ref format_url_host()
+    - @ref ip_address_type()
+
+    @since Util 3.10
+*/
+public bool sub is_plain_url_host(string host) {
+    try {
+        return Util::is_plain_url_host_intern(host.encoding() == "UTF-8" ? host : convert_encoding(host, "UTF-8"));
+    } catch (hash<ExceptionInfo> ex) {
+        # a string that is not valid in its encoding
+        return False;
+    }
+}
+
+#! Returns @ref True if a host in UTF-8 is a plain host name or an IP address; see @ref is_plain_url_host()
+bool sub is_plain_url_host_intern(string addr) {
+    # only printable ASCII characters: ip_address_type() allows a final newline
+    if (!addr.val() || addr =~ /[^\x21-\x7e]/) {
+        return False;
+    }
+    bool brackets = addr =~ /^\[.*\]\z/s;
+    if (brackets) {
+        addr = addr.substr(1, -1);
+    }
+    if (addr.find(":") >= 0) {
+        # an IPv6 address, without a zone
+        return addr.find("%") < 0 && ip_address_type(addr) == "IPv6";
+    }
+    if (brackets) {
+        return False;
+    }
+    if (ip_address_type(addr) == "IPv4") {
+        return True;
+    }
+    if (addr[-1] == ".") {
+        addr = addr.substr(0, -1);
+    }
+    # split() drops an empty last label
+    if (addr.length() > 253 || addr[-1] == ".") {
+        return False;
+    }
+    list<string> labels = addr.split(".");
+    if (!labels || labels.last() =~ /^([0-9]+|0x[0-9a-f]*)\z/i) {
+        return False;
+    }
+    foreach string label in (labels) {
+        # ASCII letters, digits, "_", and "-" inside
+        if (label.length() > 63 || label !~ /^[_A-Za-z0-9](?:[-_A-Za-z0-9]*[_A-Za-z0-9])?\z/) {
+            return False;
+        }
+    }
+    return True;
 }
 
 #! Returns a string of the bits set in an integer
@@ -1204,51 +1308,51 @@ const int ET_CurlyBracketString = 3;
 const int ET_Eq = 4;
 const int ET_Comma = 5;
 const int ET_Placeholder = 6;
+const int ET_BracketTokens = 7;
+const int ET_CurlyBracketTokens = 8;
 const hash<string, string> EtMap = {
     ET_RawString: "raw string",
     ET_QuotedString: "quoted string",
     ET_BracketString: "bracket expression",
     ET_CurlyBracketString: "curly bracket expression",
+    ET_BracketTokens: "bracket expression",
+    ET_CurlyBracketTokens: "curly bracket expression",
     ET_Placeholder: "placeholder",
     ET_Eq: "=",
     ET_Comma: ",",
 };
 const list<string> Suffixes = ("th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th");
 
-# private scanner for parse_to_qore_value()
-/** Byte-indexed: walks UTF-8 bytes via getByte() for O(1) per-call access
-    instead of arg[i]'s O(N) char index → O(N^2) total.  Input is
-    normalized to UTF-8 once at entry; bracket/quote/placeholder tokens
-    are all ASCII so byte-wise compares are correct.  Multi-byte UTF-8
-    inside quoted/bracket bodies is preserved byte-for-byte through the
-    <tt>str += chr(b)</tt> accumulator (matches the original char-at-a-time
-    concat semantics for any UTF-8 source). */
-list<hash> sub scan_exp(string arg, *int max_depth) {
+# private single-pass scanner for parse_to_qore_value() and parse_to_qore_literal_value() (qore#9815)
+/** Tokenizes runs of ordinary characters in a single PCRE2 pass and builds a nested token tree directly without
+    cutting out and re-scanning bracket bodies at each level.  Returns {"tokens": list<hash<auto>>, "raw_toks":
+    *list<string>}.  Input is normalized to UTF-8 once at entry.
+*/
+hash<auto> sub scan_exp_tree(string arg, *int max_depth) {
     if (arg.encoding() != "UTF-8") {
         arg = convert_encoding(arg, "UTF-8");
     }
+    if (arg.empty()) {
+        return {"tokens": (), "raw_toks": ()};
+    }
 
-    list<hash> l = ();
+    *list<string> toks = regex_extract(arg, "([^,=\"'(){}\\[\\]$<>]+|[,=\"'(){}\\[\\]$<>])", RE_Global);
+    int ntoks = toks.size();
 
-    # bracket stack
-    string bracket_stack;
+    list<list<hash<auto>>> frame_tokens = ((),);
+    list<string> frame_close = ("",);
+    list<int> frame_start = (-1,);
+    int depth = 0;
 
-    # active quote character
     *string quote;
-
-    # active file ref
     *string placeholder;
-
-    int len = arg.size();
-    # the text of the current token: empty, not NOTHING, so that a quoted empty string at the start of the text is an
-    # empty string (qore#6954)
     string str = "";
 
-    for (int i = 0; i < len; ++i) {
-        int b = arg.getByte(i);
+    for (int ti = 0; ti < ntoks; ++ti) {
+        string tok = toks[ti];
         if (placeholder) {
-            if (b == ord(">")) {
-                l += {
+            if (tok == ">") {
+                push frame_tokens[depth], {
                     "type": ET_Placeholder,
                     "val": {
                         "type": remove placeholder,
@@ -1258,134 +1362,246 @@ list<hash> sub scan_exp(string arg, *int max_depth) {
                 str = "";
                 continue;
             }
-        } else {
-            if (b == ord(",")) {
-                if (!quote && !bracket_stack) {
-                    trim str;
-                    if (str.val()) {
-                        l += ("type": ET_RawString, "val": str);
-                        str = "";
+            if (depth > 0) {
+                if (tok == frame_close[depth]) {
+                    string ph_err = sprintf("Unterminated placeholder in %y", "$" +
+                        (placeholder == "string" ? "" : placeholder) + "<" + str);
+                    delete placeholder;
+                    str = "";
+                    pop frame_tokens;
+                    pop frame_close;
+                    int start_ti = pop frame_start;
+                    --depth;
+                    if (start_ti + 2 < ti && (toks[start_ti + 1] == "%STR" || toks[start_ti + 1] == "%EVAL")
+                            && toks[start_ti + 2] == "=") {
+                        string raw_inner = toks[(start_ti + 1) .. (ti - 1)].join("");
+                        push frame_tokens[depth], {
+                            "type": tok == "}" ? ET_CurlyBracketString : ET_BracketString,
+                            "val": raw_inner,
+                        };
+                    } else {
+                        push frame_tokens[depth], {
+                            "type": tok == "}" ? ET_CurlyBracketTokens : ET_BracketTokens,
+                            "tokens": (),
+                            "empty": False,
+                            "raw_start": start_ti,
+                            "raw_end": ti,
+                            "scan_err": ph_err,
+                        };
                     }
-                    l += ("type": ET_Comma);
                     continue;
                 }
-            } else if (b == ord("=")) {
-                if (!quote && !bracket_stack) {
-                    trim str;
-                    if (str.val()) {
-                        l += ("type": ET_RawString, "val": str);
-                        str = "";
+                if (tok == '"' || tok == "'" || FwdParenMap{tok}) {
+                    # rare case: quote or opening bracket inside a placeholder inside brackets;
+                    # match the outermost open bracket using quote + bracket stack only (matching scan_exp())
+                    delete placeholder;
+                    str = "";
+                    int outer_start = frame_start[1];
+                    string outer_close = frame_close[1];
+                    # unwind frames back to depth 0
+                    while (depth > 0) {
+                        pop frame_tokens;
+                        pop frame_close;
+                        pop frame_start;
+                        --depth;
                     }
-                    l += ("type": ET_Eq);
-                    continue;
-                }
-            } else if (b == ord('"') || b == ord("'")) {
-                string c = chr(b);
-                if (quote) {
-                    if (c == quote) {
-                        delete quote;
-                        if (!bracket_stack) {
-                            l += ("type": ET_QuotedString, "val": str);
-                            str = "";
+                    string bstack = outer_close;
+                    *string bq;
+                    int j = outer_start + 1;
+                    for (; j < ntoks; ++j) {
+                        string bt = toks[j];
+                        if (bq) {
+                            if (bt == bq) {
+                                delete bq;
+                            }
                             continue;
                         }
-                    }
-                } else {
-                    quote = c;
-                    if (!bracket_stack) {
-                        trim str;
-                        if (str.val()) {
-                            l += ("type": ET_RawString, "val": str);
-                            str = "";
+                        if (bt == '"' || bt == "'") {
+                            bq = bt;
+                            continue;
                         }
-                        continue;
-                    }
-                }
-            } else if (!quote) {
-                string c = chr(b);
-                *string p = FwdParenMap{c};
-                if (p) {
-                    bool first;
-                    if (!bracket_stack) {
-                        first = True;
-                        trim str;
-                        if (str.val()) {
-                            l += {"type": ET_RawString, "val": str};
-                            str = "";
+                        *string bp = FwdParenMap{bt};
+                        if (bp) {
+                            bstack += bp;
+                            if (exists max_depth && bstack.size() > max_depth) {
+                                throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d "
+                                    "levels deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
+                            }
+                            continue;
+                        }
+                        if (ParenMap{bt} && bt == bstack[-1]) {
+                            splice bstack, -1;
+                            if (bstack.empty()) {
+                                break;
+                            }
                         }
                     }
-                    bracket_stack += p;
-                    # the literal mode of parse_to_qore_literal_value() refuses text nested more deeply than it reads,
-                    # before the body is read again at the next level
-                    if (exists max_depth && bracket_stack.size() > max_depth) {
-                        throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d levels "
-                            "deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
+                    if (bq) {
+                        string qstr = toks[(outer_start + 1) ..].join("");
+                        throw "PARSE-ERROR", sprintf("Unterminated quoted string in %y", bq + qstr);
                     }
-                    if (first) {
-                        continue;
-                    }
-                } else if (ParenMap{c} && (c == bracket_stack[-1])) {
-                    splice bracket_stack, -1;
-                    if (!bracket_stack) {
-                        l += {
-                            "type": b == ord("}") ? ET_CurlyBracketString : ET_BracketString,
-                            "val": str,
-                        };
-                        str = "";
-                        continue;
-                    }
-                } else if (!bracket_stack && (b == ord("$"))) {
-                    # Look ahead for $TYPE< placeholder syntax: scan ASCII
-                    # letters/digits then a '<'.  Replaces the original
-                    # arg[(i+1)..] =~ x/^([a-z0-9]*<)/i regex+slice (which
-                    # mixed char and byte semantics under multi-byte input).
-                    int j = i + 1;
-                    while (j < len) {
-                        int b2 = arg.getByte(j);
-                        bool is_letter_digit = (b2 >= ord("a") && b2 <= ord("z"))
-                            || (b2 >= ord("A") && b2 <= ord("Z"))
-                            || (b2 >= ord("0") && b2 <= ord("9"));
-                        if (!is_letter_digit) {
-                            break;
+                    if (!bstack.empty()) {
+                        string rest = toks[(outer_start + 1) ..].join("");
+                        trim rest;
+                        if (rest.val()) {
+                            push frame_tokens[0], {"type": ET_RawString, "val": rest};
                         }
-                        ++j;
+                        return {"tokens": frame_tokens[0], "raw_toks": toks};
                     }
-                    if (j < len && arg.getByte(j) == ord("<")) {
-                        # the white space before a placeholder separates it, as at "," and "=": it is no value of its
-                        # own (quoted white space is a quoted string)
-                        trim str;
-                        if (str.val()) {
-                            l += {"type": ET_RawString, "val": str};
-                        }
-                        str = "";
-                        # ft = TYPE (without trailing '<'); ASCII chars only
-                        string ft = "";
-                        for (int k = i + 1; k < j; ++k) {
-                            ft += chr(arg.getByte(k));
-                        }
-                        i = j;  # advance past the '<'
-                        placeholder = ft.empty() ? "string" : ft;
-                        continue;
-                    }
+                    string raw_inner = (outer_start + 1 < j) ? toks[(outer_start + 1) .. (j - 1)].join("") : "";
+                    push frame_tokens[0], {
+                        "type": outer_close == "}" ? ET_CurlyBracketString : ET_BracketString,
+                        "val": raw_inner,
+                    };
+                    ti = j;
+                    continue;
                 }
             }
+            str += tok;
+            continue;
         }
-        str += chr(b);
+        if (quote) {
+            if (tok == quote) {
+                delete quote;
+                push frame_tokens[depth], {"type": ET_QuotedString, "val": str};
+                str = "";
+                continue;
+            }
+            str += tok;
+            continue;
+        }
+        if (tok == ",") {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            push frame_tokens[depth], {"type": ET_Comma};
+            continue;
+        }
+        if (tok == "=") {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            push frame_tokens[depth], {"type": ET_Eq};
+            continue;
+        }
+        if (tok == '"' || tok == "'") {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            quote = tok;
+            continue;
+        }
+        *string close_ch = FwdParenMap{tok};
+        if (close_ch) {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            ++depth;
+            if (exists max_depth && depth > max_depth) {
+                throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d levels "
+                    "deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
+            }
+            push frame_tokens, ();
+            push frame_close, close_ch;
+            push frame_start, ti;
+            continue;
+        }
+        if (depth > 0 && tok == frame_close[depth]) {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            list<hash<auto>> inner_toks = pop frame_tokens;
+            pop frame_close;
+            int start_ti = pop frame_start;
+            --depth;
+            if (start_ti + 2 < ti && (toks[start_ti + 1] == "%STR" || toks[start_ti + 1] == "%EVAL")
+                    && toks[start_ti + 2] == "=") {
+                string raw_inner = toks[(start_ti + 1) .. (ti - 1)].join("");
+                push frame_tokens[depth], {
+                    "type": tok == "}" ? ET_CurlyBracketString : ET_BracketString,
+                    "val": raw_inner,
+                };
+            } else {
+                push frame_tokens[depth], {
+                    "type": tok == "}" ? ET_CurlyBracketTokens : ET_BracketTokens,
+                    "tokens": inner_toks,
+                    "empty": start_ti + 1 == ti,
+                    "raw_start": start_ti,
+                    "raw_end": ti,
+                };
+            }
+            continue;
+        }
+        if (tok == "$") {
+            if (ti + 1 < ntoks && toks[ti + 1] == "<") {
+                if (str.val()) {
+                    trim str;
+                    if (str.val()) {
+                        push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                    }
+                    str = "";
+                }
+                placeholder = "string";
+                ++ti;
+                continue;
+            }
+            if (ti + 2 < ntoks && toks[ti + 2] == "<" && toks[ti + 1] =~ /^[a-zA-Z0-9]+\z/) {
+                if (str.val()) {
+                    trim str;
+                    if (str.val()) {
+                        push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                    }
+                    str = "";
+                }
+                placeholder = toks[ti + 1];
+                ti += 2;
+                continue;
+            }
+        }
+        str += tok;
     }
 
     if (quote) {
-        throw "PARSE-ERROR", sprintf("Unterminated quoted string in %y", quote + str);
+        string qstr = depth > 0 ? toks[(frame_start[1] + 1) ..].join("") : str;
+        throw "PARSE-ERROR", sprintf("Unterminated quoted string in %y", quote + qstr);
     }
-    if (placeholder) {
+    if (depth > 0) {
+        string rest = toks[(frame_start[1] + 1) ..].join("");
+        trim rest;
+        if (rest.val()) {
+            push frame_tokens[0], {"type": ET_RawString, "val": rest};
+        }
+    } else if (placeholder) {
         throw "PARSE-ERROR", sprintf("Unterminated placeholder in %y", "$" +
             (placeholder == "string" ? "" : placeholder) + "<" + str);
+    } else if (str.val()) {
+        trim str;
+        if (str.val()) {
+            push frame_tokens[0], {"type": ET_RawString, "val": str};
+        }
     }
 
-    trim str;
-    if (str.val())
-        l += ("type": ET_RawString, "val": str);
-
-    return l;
+    return {"tokens": frame_tokens[0], "raw_toks": toks};
 }
 
 # private, non-exported function: tries to evaluate the argument as a Qore expression/value
@@ -1423,63 +1639,69 @@ auto sub parse_to_basic_value(*string arg, *bool literal) {
     if (arg.empty())
         return;
 
-    # see if there is aprocessing cmd
-    if (*list<*string> pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
-        if (pc[0] == "STR")
-            return pc[1];
-        if (literal)
-            throw_literal_eval_error();
-        # must be EVAL
-        return eval_text(pc[1], True).value;
+    int b0 = arg.getByte(0);
+    # see if there is a processing cmd
+    if (b0 == ord("%")) {
+        if (*list<*string> pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
+            if (pc[0] == "STR")
+                return pc[1];
+            if (literal)
+                throw_literal_eval_error();
+            # must be EVAL
+            return eval_text(pc[1], True).value;
+        }
     }
 
-    # see if it's an int
-    {
-        int i = int(arg);
-        if (i == arg)
-            return i;
-    }
+    if ((b0 >= ord("0") && b0 <= ord("9")) || b0 == ord("-") || b0 == ord("+") || b0 == ord(".")) {
+        # see if it's an int
+        {
+            int i = int(arg);
+            if (i == arg)
+                return i;
+        }
 
-    {
-        float f = float(arg);
-        if (f == arg) {
-            return f;
-        } else if (arg =~ /\.[0-9]*0+$/) {
-            string arg0 = arg;
-            arg0 =~ s/0+$//;
-            if (arg0 =~ /\.$/) {
-                arg0 += "0";
-            }
-            if (f == arg0) {
+        {
+            float f = float(arg);
+            if (f == arg) {
                 return f;
+            } else if (arg =~ /\.[0-9]*0+$/) {
+                string arg0 = arg;
+                arg0 =~ s/0+$//;
+                if (arg0 =~ /\.$/) {
+                    arg0 += "0";
+                }
+                if (f == arg0) {
+                    return f;
+                }
             }
         }
-    }
 
-    {
-        number n = number(arg);
-        if (n == arg) {
-            return n;
-        } else if (arg =~ /\.[0-9]*0+$/) {
-            string arg0 = arg;
-            arg0 =~ s/0+$//;
-            if (arg0 =~ /\.$/) {
-                arg0 += "0";
-            }
-            if (n == arg0) {
+        {
+            number n = number(arg);
+            if (n == arg) {
                 return n;
+            } else if (arg =~ /\.[0-9]*0+$/) {
+                string arg0 = arg;
+                arg0 =~ s/0+$//;
+                if (arg0 =~ /\.$/) {
+                    arg0 += "0";
+                }
+                if (n == arg0) {
+                    return n;
+                }
             }
         }
+
+        # see if it's a date/time value
+        if (b0 >= ord("0") && b0 <= ord("9")
+                && arg =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}([-T ][0-5][0-9]:[0-5][0-9](:[0-5][0-9](\.[0-9]+)))?/)
+            return date(arg);
     }
 
     if (arg == "True" || arg == "true")
         return True;
     if (arg == "False" || arg == "false")
         return False;
-
-    # see if it's a date/time value
-    if (arg =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}([-T ][0-5][0-9]:[0-5][0-9](:[0-5][0-9](\.[0-9]+)))?/)
-        return date(arg);
 
     return arg;
 }
@@ -1651,23 +1873,36 @@ public auto sub parse_to_qore_value(string arg) {
 # the parser of parse_to_qore_value() and parse_to_qore_literal_value(): with literal, %EVAL= and the placeholders of
 # locations raise PARSE-ERROR at every level
 auto sub parse_to_qore_value_intern(string arg, bool literal) {
-    # see if there is aprocessing cmd
-    if (*list pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
-        if (pc[0] == "STR")
-            return pc[1];
-        else if (literal)
-            throw_literal_eval_error();
-        else # must be EVAL
-            return eval_text(pc[1], True).value;
+    # see if there is a processing cmd
+    if (arg.size() >= 5 && arg.getByte(0) == ord("%")) {
+        if (*list pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
+            if (pc[0] == "STR")
+                return pc[1];
+            else if (literal)
+                throw_literal_eval_error();
+            else # must be EVAL
+                return eval_text(pc[1], True).value;
+        }
     }
 
+    hash<auto> scan = scan_exp_tree(arg, literal ? MaxLiteralValueDepth : NOTHING);
+    return parse_qore_value_tokens(scan.tokens, scan.raw_toks, literal);
+}
+
+# reconstructs the raw text of a token for PARSE-ERROR formatting (error path only)
+auto sub token_err_val(hash<auto> h, *list<string> raw_toks) {
+    if (h.type == ET_BracketTokens || h.type == ET_CurlyBracketTokens) {
+        if (h.empty) {
+            return "";
+        }
+        return raw_toks[(h.raw_start + 1) .. (h.raw_end - 1)].join("");
+    }
+    return h.val;
+}
+
+auto sub parse_qore_value_tokens(list<hash<auto>> l, *list<string> raw_toks, bool literal) {
     # keep "auto" here; recursive closure frames must not leak across calls
     auto v;
-
-    # the scan of the whole text counts every level of its nesting (a level below reads a part of it)
-    list<hash> l = scan_exp(arg, literal ? MaxLiteralValueDepth : NOTHING);
-
-    #map printf("%d: %y: %y, ", $#, EtMap{$1.type}, $1.val), l; printf("\n");
 
     bool do_break;
     bool in_hash;
@@ -1689,14 +1924,26 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
         # get the value
         auto val;
         switch (l[i+2].type) {
+            case ET_BracketTokens: {
+                if (l[i+2].scan_err) {
+                    throw "PARSE-ERROR", l[i+2].scan_err;
+                }
+                val = !l[i+2].empty
+                    ? parse_qore_value_tokens(l[i+2].tokens, raw_toks, literal) : ();
+                break;
+            }
+            case ET_CurlyBracketTokens: {
+                if (l[i+2].scan_err) {
+                    throw "PARSE-ERROR", l[i+2].scan_err;
+                }
+                val = !l[i+2].empty
+                    ? parse_qore_value_tokens(l[i+2].tokens, raw_toks, literal) : {};
+                break;
+            }
             case ET_BracketString: val = !l[i+2].val.empty()
                 ? parse_to_qore_value_intern(l[i+2].val, literal) : (); break;
             case ET_CurlyBracketString: val = !l[i+2].val.empty()
                 ? parse_to_qore_value_intern(l[i+2].val, literal) : {}; break;
-            # a raw string has no "=" (the scanner splits the text at each one outside quotes and brackets), but for
-            # the rest of a text that ends inside a bracket that is not closed: a %EVAL= is a raw string followed by
-            # "=" (a key, refused below, or a value, refused here), the whole text at a level (refused above), or in
-            # such a rest (refused by parse_to_basic_value())
             case ET_RawString: {
                 if (literal && l[i+3].type == ET_Eq && trim(l[i+2].val) == "%EVAL") {
                     throw_literal_eval_error();
@@ -1709,7 +1956,6 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_Eq: throw "PARSE-ERROR", sprintf("Cannot parse %y after %y", EtMap{ET_Eq}, EtMap{ET_Eq});
             case ET_Placeholder: val = process_placeholder(l[i+2].val.type, l[i+2].val.path, literal); break;
         }
-        #printf("do_eq() i: %d key: %y v: %y val: %y\n", i, key, v, val);
         if (!exists v) {
             v{key} = val;
             in_hash = True;
@@ -1765,7 +2011,8 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
         }
     };
 
-    for (int i = 0; i < l.size(); ++i) {
+    int n = l.size();
+    for (int i = 0; i < n; ++i) {
         hash<auto> h = l[i];
         # get preceding type
         *int pt;
@@ -1776,7 +2023,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_RawString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
                 # check next symbol, if it's an "=" sign, then use as a hash key
                 if (l[i+1].type == ET_Eq) {
@@ -1792,12 +2039,27 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                 do_break = False;
                 break;
             }
+            case ET_CurlyBracketTokens: {
+                if (pt && pt != ET_Comma && pt != ET_Eq) {
+                    throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type},
+                        token_err_val(h, raw_toks), EtMap{pt}, token_err_val(l[i-1], raw_toks));
+                }
+                if (h.scan_err) {
+                    throw "PARSE-ERROR", h.scan_err;
+                }
+                if (h.empty) {
+                    do_val({});
+                } else {
+                    do_val(parse_qore_value_tokens(h.tokens, raw_toks, literal));
+                }
+                do_break = True;
+                break;
+            }
             case ET_CurlyBracketString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
-                # empty brackets are an empty hash, as after "=" (issue #7897)
                 if (h.val.empty()) {
                     do_val({});
                 } else {
@@ -1806,12 +2068,27 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                 do_break = True;
                 break;
             }
+            case ET_BracketTokens: {
+                if (pt && pt != ET_Comma && pt != ET_Eq) {
+                    throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type},
+                        token_err_val(h, raw_toks), EtMap{pt}, token_err_val(l[i-1], raw_toks));
+                }
+                if (h.scan_err) {
+                    throw "PARSE-ERROR", h.scan_err;
+                }
+                if (h.empty) {
+                    do_val((), True);
+                } else {
+                    do_val(parse_qore_value_tokens(h.tokens, raw_toks, literal), True);
+                }
+                do_break = True;
+                break;
+            }
             case ET_BracketString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
-                # empty parentheses are an empty list, as after "=" (issue #7897)
                 if (h.val.empty()) {
                     do_val((), True);
                 } else {
@@ -1823,7 +2100,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_QuotedString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
                 # check next symbol, if it's an "=" sign, then use as a hash key
                 if (l[i+1].type == ET_Eq) {
@@ -1852,7 +2129,8 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             }
             case ET_Eq: {
                 if (i) {
-                    throw "PARSE-ERROR", sprintf("cannot parse %y after %y (%y)", EtMap{h.type}, EtMap{l[i-1].type}, h.val);
+                    throw "PARSE-ERROR", sprintf("cannot parse %y after %y (%y)", EtMap{h.type}, EtMap{l[i-1].type},
+                        h.val);
                 } else {
                     throw "PARSE-ERROR", sprintf("cannot parse %y at the beginning of the expression", EtMap{h.type});
                 }
@@ -1860,7 +2138,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_Placeholder: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
                 do_val(process_placeholder(h.val.type, h.val.path, literal));
                 do_break = False;
@@ -3450,7 +3728,9 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     @throw HTTP-ENDPOINT-URL-ERROR the URL is not an absolute HTTP(S) URL with a host, or default_path
     is not a path, or either input contains a NUL character, or the path or query has an '@' that
     @ref Qore::parse_url() "parse_url()" would take for the end of user information (an '@' that follows a ':' in the
-    path or the query), so that it reads another host than the authority of the URL; a raw \c "/" or \c "?" in a user
+    path or the query), so that it reads another host than the authority of the URL, in the strict reading or in the
+    reading of the @ref url_parse_modes "URL parse mode" in effect (the compatibility reading of the default mode takes
+    the text after such an '@' for the host); a raw \c "/" or \c "?" in a user
     name or a password, or such an '@' in a path or a query, must be percent-encoded. Invalid URL errors do not
     include credentials.
 
@@ -3488,17 +3768,167 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     string path = parts[1].val() ? parts[1] : "/" + ltrim(default_path ?? "", "/");
     string endpoint = parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
-    # The clients read the endpoint again with parse_url(), which refuses an endpoint whose path or query has an '@'
-    # after a ':' (it would end the user information after the authority, qore#8827); it is refused here as well,
-    # with no text of it, so that the host that was checked is the host that is connected to (qore#8845).  When
-    # parse_url() accepts the endpoint it reads the authority that was checked: both end at the first '/', '?' or '#'.
-    try {
-        parse_url(endpoint);
-    } catch (hash<ExceptionInfo> ex) {
-        throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an ambiguous authority: a raw '/' or '?' in a user "
-            "name or a password must be given as %2F or %3F, and an '@' that follows a ':' in a path or a query as %40";
+    # the endpoint with the fragment of the URL, encoded as the path and the query are, must be read with the
+    # authority that was checked: the compatibility reading takes the text after an '@' in a fragment for the host
+    # (qore#8827)
+    {
+        *string frag = (url =~ x/#(.*)$/s)[0];
+        *hash<HttpUrlReading> r;
+        try {
+            r = get_http_url_reading(endpoint + (exists frag ? "#" + encode_http_request_target(frag) : ""));
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        if (!r.same) {
+            Util::throw_ambiguous_endpoint();
+        }
+    }
+    # The clients read the endpoint again with parse_url().  An endpoint whose path or query has an '@' after a ':'
+    # is refused by parse_url() in every URL parse mode (except after an IPv6 address in brackets) (qore#8827,
+    # qore#9640); it is refused here, with no text of it, so that the host that was checked is the host that is
+    # connected to (qore#8845): the endpoint must be accepted by the strict reading and by the reading of the URL
+    # parse mode in effect, and both must read the authority that was checked; they end it at the first '/', '?' or
+    # '#' then.
+    foreach bool strict in ((True, False)) {
+        hash<UrlInfo> einfo;
+        try {
+            einfo = strict ? parse_url(endpoint, QURL_MODE_STRICT) : parse_url(endpoint);
+        } catch (hash<ExceptionInfo> ex) {
+            Util::throw_ambiguous_endpoint();
+        }
+        if (einfo.host !== info.host || einfo.port !== info.port || einfo.username !== info.username
+                || einfo.password !== info.password) {
+            Util::throw_ambiguous_endpoint();
+        }
     }
     return endpoint;
+}
+
+#! The origin, the request target and the user information of an HTTP URL from one reading of it
+/** @see get_http_url_reading()
+
+    @since Util 3.10
+*/
+public hashdecl HttpUrlReading {
+    #! the origin: the scheme in lower case, the host and any port, without user information
+    /** The host keeps its spelling in the URL and no default port is added: two origins must not be compared as
+        text; compare the scheme and the host in lower case and the effective port from \c info instead
+    */
+    string origin;
+    #! the origin with the user information of the reading, if any: the text of the URL up to its path, or made from
+    #! the reading, with the user information percent-encoded where needed
+    string userinfo_origin;
+    #! the request target: the path and the query, without the fragment; empty if the URL has neither
+    string target;
+    #! the user name of the reading as given in the URL (not percent-decoded), if any
+    *string username;
+    #! the password of the reading as given in the URL (not percent-decoded), if any
+    *string password;
+    #! @ref True "True" if the text of the URL up to the first \c "/", \c "?" or \c "#" after the \c "//" is the
+    #! authority of the reading: the origin and the target are then the text of the URL
+    bool same = False;
+    #! the result of @ref Qore::parse_url() "parse_url()" for the URL
+    hash<UrlInfo> info;
+}
+
+#! Returns the origin, the request target and the user information of an HTTP URL from one reading of it
+/** The reading is the result of @ref Qore::parse_url() "parse_url()" for the URL in the
+    @ref url_parse_modes "URL parse mode" of the caller.  If the text of the URL up to the first \c "/", \c "?" or
+    \c "#" after the \c "//" gives the host, the port and the user information of the reading, and the rest gives its
+    path, the origin and the target are the text of the URL; otherwise they are made from the reading, so that one
+    reading of the URL gives the origin and the user information (ex: <tt>http://u:pa%2Fss\@b.example/p</tt> has
+    the origin <tt>http://b.example</tt>, the target \c "/p", the user name \c "u" and the password \c "pa%2Fss", as
+    @ref Qore::parse_url() "parse_url()" gives it without \c QURL_DECODE)
+
+    @param url an absolute URL with a host
+
+    @return the origin, the target and the user information of the URL, or @ref nothing if the reading has no host
+
+    @note this function only gives the reading of @ref Qore::parse_url() "parse_url()" in another form (the origin, the
+    target and the user information); it has no rule of its own for reading a URL, and none must be added here: a
+    rule for reading URLs belongs to parse_url(), so that every reader of a URL reads it alike (see
+    @ref url_parse_modes)
+
+    @note the host of the origin keeps its spelling in the URL and no default port is added: two origins must not be
+    compared as text; compare the scheme and the host in lower case and the effective port from the \c info member
+    instead
+
+    @throw PARSE-URL-ERROR the URL cannot be parsed in the URL parse mode in effect
+
+    @par Example:
+    @code{.py}
+*hash<HttpUrlReading> r = get_http_url_reading("https://u:p@api.example.com:8443/v1?x=1#top");
+# r.origin = "https://api.example.com:8443", r.target = "/v1?x=1", r.username = "u", r.password = "p"
+    @endcode
+
+    @since Util 3.10
+*/
+public *hash<HttpUrlReading> sub get_http_url_reading(string url) {
+    hash<UrlInfo> info = parse_url(url);
+    # the reading of parse_url() only, given in another form: no rule of its own reads the URL otherwise (qore#9640)
+    if (!info.host.val()) {
+        return;
+    }
+    string target = info.path ?? "";
+    int i = target.find("#");
+    if (i >= 0) {
+        target = target.substr(0, i);
+    }
+    *string userinfo = exists info.username
+        ? info.username + (exists info.password ? ":" + info.password : "")
+        : NOTHING;
+    *list<*string> parts = url =~ x/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(?:([^\/?#]*)@)?([^\/?#]*)([^#]*)/s;
+    bool same = False;
+    if (parts && parts[2].val() && (parts[3] ?? "") == target && parts[1] === userinfo) {
+        try {
+            hash<UrlInfo> a = parse_url(parts[0] + "://" + parts[2]);
+            same = a.host === info.host && a.port === info.port;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    string origin;
+    string userinfo_origin;
+    if (same) {
+        origin = parts[0].lwr() + "://" + parts[2];
+        # the text of the URL up to its path
+        userinfo_origin = parts[0] + "://" + (exists userinfo ? userinfo + "@" : "") + parts[2];
+    } else {
+        string scheme = (info.protocol ?? "http").lwr() + "://";
+        # a UNIX socket path is given as a "socket=" host
+        string host = info.host =~ /^\//
+            ? "socket=" + encode_url(info.host, True)
+            : format_url_host(info.host);
+        if (exists info.port) {
+            host += ":" + info.port;
+        }
+        origin = scheme + host;
+        # the delimiters of the authority in the user information are percent-encoded, so that it is read back as
+        # the same user information
+        code enc = string sub (string s, bool user) {
+            foreach list<string> l in ((("/", "%2F"), ("?", "%3F"), ("#", "%23"), ("@", "%40"), ("[", "%5B"),
+                    ("]", "%5D"))) {
+                s = replace(s, l[0], l[1]);
+            }
+            return user ? replace(s, ":", "%3A") : s;
+        };
+        userinfo_origin = scheme + (exists info.username
+            ? enc(info.username, True) + (exists info.password ? ":" + enc(info.password, False) : "") + "@"
+            : "") + host;
+    }
+    return <HttpUrlReading>{
+        "origin": origin,
+        "userinfo_origin": userinfo_origin,
+        "target": target,
+        "username": info.username,
+        "password": info.password,
+        "same": same,
+        "info": info,
+    };
+}
+
+#! Throws the error of an endpoint whose authority the readings of a URL do not read as it was checked
+sub throw_ambiguous_endpoint() {
+    throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an ambiguous authority: a raw '/' or '?' in a user "
+        "name or a password must be given as %2F or %3F, and an '@' that follows a ':' in a path or a query as %40";
 }
 
 #! Returns a host as it is written in the authority of a URL

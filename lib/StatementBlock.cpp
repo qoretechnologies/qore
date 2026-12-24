@@ -1901,7 +1901,7 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
 
     std::string error;
     if (use_jit) {
-        ok = QoreJIT::instance().executeWithFallback(*ir_func, ir_return_value, xsink, error,
+        ok = QoreJIT::instance().executeWithFallback(*ir_func, ir_return_value, xsink, error, pgm,
             &pre_instantiated);
 
         // Clear any pending deopt request from top-level JIT execution.

@@ -13,8 +13,8 @@ between has the setLogger() of another object than the one checked called.
 The check reads the .qm and .qc files of qlib, without their comments, string literals and regular expressions, and
 fails:
 - for each call of setLogger() on another object (``<expression>.setLogger(...)``; not a call of the method of a base
-  class or of a static method, ``Class::setLogger(...)``, nor ``self.setLogger(...)``), unless ALLOWED lists it with
-  its reason;
+  class or of a static method, ``Class::setLogger(...)``, nor ``self.setLogger(...)``), unless ALLOWED lists it, in the
+  function or method that makes it, with its reason;
 - for each call with arguments of another method that is given a logger for the object (LOGGER_METHODS:
   ``postponeUpdateOptions()`` and ``startPollConnect()``) whose receiver is not a name or whose argument is not
   ``getLoggerForObject(<logger>, <receiver>)``; the name must be a local variable or a parameter, not a member, which
@@ -23,6 +23,15 @@ fails:
   method as a string literal.
 
 A call through the reflection API (``Method::call()`` and the like) is not seen; the library makes none.
+
+It also fails for each setLogger() method of a class of qlib that inherits LoggerWrapper, also through other classes of
+qlib, whose body does not call the setLogger() method of a base class (``<Class>::setLogger(...)``, which ends in the
+owner check of LoggerWrapper::setLogger()) or LoggerWrapper::setLoggerAndGiveTo() unconditionally (at the top level of
+its body) before it gives the logger to another object with setLoggerOf() or decides to with mayGiveLoggerTo()
+(qore#9623), unless ALLOWED_OVERRIDES lists it with its reason: an override that leaves the base out skips the owner
+check, and does not store the logger that the object itself and its child objects log with.  A class whose base
+classes are not found in qlib (a builtin class) is not checked, nor a class of the same name as another one, whose
+base classes are joined.
 
 A logger that is given to another object in another way (an option of a constructor, a member assigned directly) is
 not seen; such code also gives the logger with getLoggerForObject().
@@ -51,12 +60,39 @@ SET_OBJECT_LOGGER_RE = re.compile(r"(?<![\w.])(?:(?:Logger::)?LoggerWrapper::)?s
 #: qualified) whose last argument is the receiver
 FORWARD_RE = re.compile(r"^(?:(?:Logger::)?LoggerWrapper::)?getLoggerForObject\s*\((?P<args>.*)\)$", re.S)
 
-#: calls of setLogger() on another object that the check accepts: (file relative to qlib, the call without white
-#: space) -> reason
+#: calls of setLogger() on another object that the check accepts: (file relative to qlib, the function or method that
+#: makes the call, the call without white space) -> reason
 ALLOWED = {
-    ("Logger.qm", "obj.setLogger(LoggerWrapper::getLoggerForObject(logger,obj))"):
-        "LoggerWrapper::setLoggerOf() itself",
+    ("Logger.qm", "setLoggerOf", "obj.setLogger(l)"):
+        "LoggerWrapper::setLoggerOf() itself (l = LoggerWrapper::getLoggerForObject(logger, obj))",
 }
+
+#: setLogger() methods of classes that inherit LoggerWrapper that do not call the method of a base class: (file relative
+#: to qlib, class) -> reason
+ALLOWED_OVERRIDES = {
+    ("HttpClientIo/HttpClientConnectionManager.qc", "HttpClientLogMasker"):
+        "always refuses: the logger of the masking logger of a connection manager is set only by the manager",
+    ("HttpClientIo/HttpClientConnectionManager.qc", "HttpClientDeferringLogger"):
+        "always refuses: the logger of the deferring logger of a connection manager is its masking logger",
+}
+
+#: a class declaration: its name, and the list of its base classes
+CLASS_RE = re.compile(r"(?<![\w:])class\s+(?P<name>\w+)\s*(?:inherits\s+(?P<bases>[^{;]*))?\{")
+#: the definition of a setLogger() method (not a call: a declaration whose parameter list is followed by its body)
+SET_LOGGER_DEF_RE = re.compile(r"(?m)^[ \t]*(?:(?:public|private(?::internal|:hierarchy)?|synchronized|final|nothing)"
+    r"\s+)*setLogger\s*\([^()]*\)\s*\{")
+#: a call of the setLogger() method of a base class, or of LoggerWrapper::setLoggerAndGiveTo(), which makes the owner
+#: check and stores the logger after it gives it to the objects that it is given
+BASE_SET_LOGGER_RE = re.compile(r"(?<![\w.:])(?:\w+::)+(?:setLogger|setLoggerAndGiveTo)\s*\(")
+#: a call of LoggerWrapper::setLoggerAndGiveTo(), which gives the logger to the objects that it is given
+GIVE_AND_SET_RE = re.compile(r"(?<![\w.])(?:(?:Logger::)?LoggerWrapper::)?setLoggerAndGiveTo\s*\(")
+#: a call that gives the logger to another object, or decides whether to
+GIVE_RE = re.compile(r"(?<![\w.])(?:(?:Logger::)?LoggerWrapper::)?(?:setLoggerOf|mayGiveLoggerTo)\s*\(")
+#: the declaration of a function or method before the brace that opens its body
+FUNC_DECL_RE = re.compile(r"(?P<name>\w+)\s*\([^{};]*\)\s*(?::[^{};]*)?\s*$")
+#: the keywords whose block is not a function's
+BLOCK_KEYWORDS = {"if", "while", "for", "foreach", "switch", "catch", "try", "do", "else", "sub", "on_exit",
+    "on_error", "on_success"}
 
 #: a dynamic call of a method that a logger is given to (call_object_method(obj, "setLogger", logger) or
 #: call_object_method_args())
@@ -168,6 +204,25 @@ def other_object_calls(code, regex):
         yield m, receiver
 
 
+def enclosing_function(code, pos):
+    """Returns the name of the function or method whose body contains the position, or None"""
+    depth = 0
+    i = pos - 1
+    while i >= 0:
+        c = code[i]
+        if c == "}":
+            depth += 1
+        elif c == "{":
+            if depth:
+                depth -= 1
+            else:
+                m = FUNC_DECL_RE.search(code, max(0, i - 400), i)
+                if m and m.group("name") not in BLOCK_KEYWORDS:
+                    return m.group("name")
+        i -= 1
+    return None
+
+
 def call_text(code, m):
     """Returns the text of the call that starts at the match without white space, or None if it is not terminated"""
     end = closing(code, m.end())
@@ -179,7 +234,7 @@ def check_text(rel, text):
     code = strip_code(text)
     errors = []
     for m, receiver in other_object_calls(code, SET_LOGGER_RE):
-        if (rel, call_text(code, m)) in ALLOWED:
+        if (rel, enclosing_function(code, m.start()), call_text(code, m)) in ALLOWED:
             continue
         line = code.count("\n", 0, m.start()) + 1
         end = closing(code, m.end())
@@ -208,15 +263,80 @@ def check_text(rel, text):
     return errors
 
 
+def class_bodies(code):
+    """Yields the classes declared in the code: (name, [base class names without namespaces], body start, body end)"""
+    for m in CLASS_RE.finditer(code):
+        bases = []
+        for b in (m.group("bases") or "").split(","):
+            words = b.split()
+            if words:
+                # the access modifier, if any, then the name, possibly with namespaces
+                bases.append(words[-1].split("::")[-1])
+        end = closing(code, m.end())
+        yield m.group("name"), bases, m.end(), len(code) if end < 0 else end
+
+
+def check_overrides(sources):
+    """Returns the errors of the setLogger() methods of the classes that inherit LoggerWrapper; sources: (file relative
+    to qlib, code without comments and strings)"""
+    classes = []
+    parents = {}
+    for rel, code in sources:
+        for name, bases, start, end in class_bodies(code):
+            classes.append((rel, code, name, start, end))
+            parents.setdefault(name, set()).update(bases)
+    wrappers = {"LoggerWrapper"}
+    changed = True
+    while changed:
+        changed = False
+        for name, bases in parents.items():
+            if name not in wrappers and bases & wrappers:
+                wrappers.add(name)
+                changed = True
+    errors = []
+    for rel, code, name, start, end in classes:
+        if name == "LoggerWrapper" or name not in wrappers:
+            continue
+        body = code[start:end]
+        for m in SET_LOGGER_DEF_RE.finditer(body):
+            # a method of this class: at the top level of the class's body
+            if body.count("{", 0, m.start()) != body.count("}", 0, m.start()):
+                continue
+            mend = closing(body, m.end())
+            method = body[m.end():len(body) if mend < 0 else mend]
+            line = code.count("\n", 0, start + m.start()) + 1
+            if (rel, name) in ALLOWED_OVERRIDES:
+                continue
+            # the base call must be made unconditionally: at the top level of the method's body, not in a block
+            base = None
+            for b in BASE_SET_LOGGER_RE.finditer(method):
+                if method.count("{", 0, b.start()) == method.count("}", 0, b.start()):
+                    base = b
+                    break
+            given = GIVE_RE.search(method)
+            if not base:
+                errors.append("%s:%d: %s::setLogger() does not call the setLogger() method of a base class (or "
+                    "LoggerWrapper::setLoggerAndGiveTo()) unconditionally, which ends in the owner check of "
+                    "LoggerWrapper::setLogger() and stores the logger" % (rel, line, name))
+            elif given and given.start() < base.start():
+                errors.append("%s:%d: %s::setLogger() gives the logger to another object before it calls the "
+                    "setLogger() method of a base class (the owner check)" % (rel, line, name))
+    return errors
+
+
 def check_all():
-    """Returns the errors of all qlib sources, and the number of calls of setLoggerOf() found"""
+    """Returns the errors of all qlib sources, and the number of calls of setLoggerOf() and setLoggerAndGiveTo()"""
     errors = []
     count = 0
+    sources = []
     for path in sorted(QLIB.rglob("*.q[mc]")):
         rel = str(path.relative_to(QLIB))
         text = path.read_text(errors="replace")
         errors += check_text(rel, text)
-        count += len(SET_OBJECT_LOGGER_RE.findall(strip_code(text)))
+        code = strip_code(text)
+        count += len(SET_OBJECT_LOGGER_RE.findall(code)) + len(GIVE_AND_SET_RE.findall(code))
+        sources.append((rel, code))
+    errors += check_overrides(sources)
     return errors, count
 
 
@@ -229,11 +349,12 @@ class LoggerForwardersTest(unittest.TestCase):
         self.assertGreater(count, 85)
 
     def test_allowed_exist(self):
-        # every entry of ALLOWED is still a call in its file
-        for (rel, call) in ALLOWED:
+        # every entry of ALLOWED is still a call in its function in its file
+        for (rel, func, call) in ALLOWED:
             code = strip_code((QLIB / rel).read_text(errors="replace"))
-            calls = [call_text(code, m) for m, r in other_object_calls(code, SET_LOGGER_RE)]
-            self.assertEqual(1, calls.count(call), (rel, call))
+            calls = [(enclosing_function(code, m.start()), call_text(code, m))
+                for m, r in other_object_calls(code, SET_LOGGER_RE)]
+            self.assertEqual(1, calls.count((func, call)), (rel, func, call))
 
     def test_detects(self):
         bare = (
@@ -266,6 +387,7 @@ class LoggerForwardersTest(unittest.TestCase):
             "    call_object_method(f(a, b), \"setLogger\", logger);\n",
             # the Logger.qm exception is only for its own file and its own call
             "    obj.setLogger(logger);\n",
+            "    obj.setLogger(l);\n",
             "    obj.setLogger(LoggerWrapper::getLoggerForObject(logger, obj));\n",
         )
         for src in bare:
@@ -294,14 +416,98 @@ class LoggerForwardersTest(unittest.TestCase):
         )
         for src in good:
             self.assertEqual([], check_text("X.qc", src), src)
-        # setLoggerOf() itself, and no other call in its file
+        # setLoggerOf() itself, and no other call in its file, also not the same call in another function
         self.assertEqual([], check_text("Logger.qm",
-            "        obj.setLogger(LoggerWrapper::getLoggerForObject(logger, obj));\n"))
+            "    static setLoggerOf(*object obj, *LoggerInterface logger, *object holder) {\n"
+            "        obj.setLogger(l);\n    }\n"))
+        self.assertEqual(1, len(check_text("Logger.qm", "        obj.setLogger(l);\n")))
+        self.assertEqual(1, len(check_text("Logger.qm",
+            "    static other(*object obj) {\n        obj.setLogger(l);\n    }\n")))
+        self.assertEqual(1, len(check_text("Logger.qm",
+            "    static setLoggerOf(*object obj) {\n        if (x) {\n        }\n    }\n"
+            "    static other(*object obj) {\n        obj.setLogger(l);\n    }\n")))
+        self.assertEqual([], check_text("Logger.qm",
+            "    static setLoggerOf(*object obj) {\n        if (x) {\n            obj.setLogger(l);\n        }\n"
+            "    }\n"))
+        self.assertEqual(1, len(check_text("Logger.qm",
+            "    static restoreLogger(*object obj) {\n        obj.setLogger(l);\n    }\n")))
         self.assertEqual(1, len(check_text("Logger.qm", "        obj.setLogger(logger);\n")))
+        self.assertEqual(1, len(check_text("Logger.qm",
+            "        obj.setLogger(LoggerWrapper::getLoggerForObject(logger, obj));\n")))
         # a call without arguments gives no logger
         self.assertEqual([], check_text("X.qc", "    return client.startPollConnect();\n"))
         self.assertEqual([], check_text("X.qc",
             "    return conn.startPollConnect(Logger::LoggerWrapper::getLoggerForObject(getLogger(), conn));\n"))
+
+    def test_allowed_overrides_exist(self):
+        # every entry of ALLOWED_OVERRIDES is still a class of its file with a setLogger() method
+        for (rel, cls) in ALLOWED_OVERRIDES:
+            code = strip_code((QLIB / rel).read_text(errors="replace"))
+            found = [body for name, bases, start, end in class_bodies(code) if name == cls
+                for body in (code[start:end],) if SET_LOGGER_DEF_RE.search(body)]
+            self.assertEqual(1, len(found), (rel, cls))
+
+    def test_overrides_detect(self):
+        base = "class LoggerWrapper inherits LoggerInterface {\n    setLogger(*LoggerInterface l) {\n    }\n}\n"
+        bad = (
+            # no call of the base class's method
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        Logger::LoggerWrapper::setLoggerOf(rest, logger);\n    }\n}\n",
+            # through another class, with namespaces and an access modifier
+            "class Q inherits private Ns::P {\n    setLogger(*LoggerInterface logger) {\n    }\n}\n"
+            "class P inherits DataProvider::LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        LoggerWrapper::setLogger(logger);\n    }\n}\n",
+            # the logger is given on before the owner check
+            "class P inherits Logger::LoggerWrapper {\n    public setLogger(*LoggerInterface logger) {\n"
+            "        LoggerWrapper::setLoggerOf(rest, logger);\n        LoggerWrapper::setLogger(logger);\n    }\n}\n",
+            # a call on self is not the base class's method
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        self.setLogger(logger);\n    }\n}\n",
+            # the base call only in a branch
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        if (x) {\n            LoggerWrapper::setLogger(logger);\n        }\n"
+            "        LoggerWrapper::setLoggerOf(rest, logger, self);\n    }\n}\n",
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        try {\n            LoggerWrapper::setLogger(logger);\n        } catch (hash<ExceptionInfo> ex) {\n"
+            "        }\n    }\n}\n",
+            # the decision to give the logger before the owner check
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        bool b = LoggerWrapper::mayGiveLoggerTo(rest, logger, self);\n"
+            "        LoggerWrapper::setLogger(logger);\n    }\n}\n",
+            # setLoggerAndGiveTo() only in a branch
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        if (x) {\n            LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));\n        }\n    }\n}\n",
+        )
+        for src in bad:
+            self.assertEqual(1, len(check_overrides((("X.qc", strip_code(base)), ("Y.qc", strip_code(src))))), src)
+
+    def test_overrides_accept(self):
+        base = "class LoggerWrapper inherits LoggerInterface {\n    setLogger(*LoggerInterface l) {\n    }\n}\n"
+        good = (
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        Logger::LoggerWrapper::setLogger(logger);\n        LoggerWrapper::setLoggerOf(rest, logger);\n"
+            "    }\n}\n",
+            "class P inherits Base {\n    setLogger(*LoggerInterface logger) {\n"
+            "        Base::setLogger(logger);\n    }\n}\nclass Base inherits LoggerWrapper {\n}\n",
+            # the helper that makes the owner check and stores the logger
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, track_rest));\n    }\n}\n",
+            # a lock before the base call, and the base call before the decision
+            "class P inherits LoggerWrapper {\n    setLogger(*LoggerInterface logger) {\n"
+            "        AutoLock al(m);\n        LoggerWrapper::setLogger(logger);\n"
+            "        if (v && LoggerWrapper::mayGiveLoggerTo(v, logger, self)) {\n"
+            "            LoggerWrapper::setLoggerOf(v, logger, self);\n        }\n    }\n}\n",
+            # not a class that inherits LoggerWrapper
+            "class P inherits Other {\n    setLogger(*LoggerInterface logger) {\n"
+            "        LoggerWrapper::setLoggerOf(rest, logger);\n    }\n}\n",
+            # a call of setLogger() in another method is not a definition
+            "class P inherits LoggerWrapper {\n    f() {\n        setLogger(l);\n    }\n}\n",
+            # the method of a nested block is not the class's own
+            "class P inherits LoggerWrapper {\n    f() {\n        code c = sub () {\n"
+            "            setLogger(*LoggerInterface logger) {\n        };\n    }\n}\n",
+        )
+        for src in good:
+            self.assertEqual([], check_overrides((("X.qc", strip_code(base)), ("Y.qc", strip_code(src)))), src)
 
     def test_strip_code(self):
         # lines are kept, and code after a string, a comment or a regular expression is kept

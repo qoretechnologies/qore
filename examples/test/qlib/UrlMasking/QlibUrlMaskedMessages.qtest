@@ -107,8 +107,17 @@ public class QlibUrlMaskedMessagesTest inherits QUnit::Test {
             "host_field": "host",
             "allowed_host_suffixes": "example.com",
         };
-        checkError("REST-SCHEMA-HOST-ERROR", "uses scheme", \RestSchemaHostRouter::checkResolvedHost(), src,
-            "http://user:" + Secret + "@api.example.com");
+        # the error gives the scheme and the host source, and no text of the value
+        try {
+            RestSchemaHostRouter::checkResolvedHost(src, "http://user:" + Secret + "@api.example.com");
+            fail("REST-SCHEMA-HOST-ERROR: expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-SCHEMA-HOST-ERROR", ex.err, ex.desc);
+            assertRegex("uses scheme \"http\"", ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "the password is not given: " + ex.desc);
+            assertEq(-1, ex.desc.find("user"), "the user name is not given: " + ex.desc);
+            assertEq(-1, ex.desc.find("api.example.com"), "the host is not given: " + ex.desc);
+        }
     }
 
     debugMcpUrlTest() {

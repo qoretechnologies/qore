@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# enum-namespace-location.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The members of an enum are in a namespace of the enum's name; when that namespace cannot be added to a namespace
+# (a class of the same name, or a namespace of the same name declared without "public" in a module), the error gives
+# the location of the enum, in a program and in a user module.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/enum-namespace-location"
+%requires QUnit
+
+%exec-class EnumNamespaceLocationTest
+
+class EnumNamespaceLocationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EnumNamespaceLocationTest", "1.0") {
+        addTestCase("a class and an enum of the same name in two blocks of a namespace", \classEnumTest());
+        addTestCase("a namespace and a public enum of the same name in a module", \moduleTest());
+        set_return_value(main());
+    }
+
+    #! returns the parse errors of \a src
+    private static list<hash<ExceptionInfo>> parseErrors(string src, string label) {
+        Program p(PO_NEW_STYLE);
+        list<hash<ExceptionInfo>> rv = ();
+        try {
+            p.parse(src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                push rv, e;
+            }
+        }
+        return rv;
+    }
+
+    classEnumTest() {
+        list<hash<ExceptionInfo>> errors = parseErrors("namespace X {\n"
+            "    class B {}\n"
+            "}\n"
+            "namespace X {\n"
+            "    enum B {\n"
+            "        V = 1\n"
+            "    }\n"
+            "}\n"
+            "class Late {} class Late {}\n", "class-enum");
+        list<hash<ExceptionInfo>> enum_errors = select errors,
+            $1.desc =~ /cannot add namespace 'B' to existing namespace 'X'/;
+        assertEq(1, enum_errors.size(), sprintf("%y", errors));
+        assertEq("class-enum", enum_errors[0].file);
+        # the location of the enum
+        assertEq(5, enum_errors[0].line);
+        # the code after it is parsed
+        assertTrue((select errors, $1.desc =~ /class 'Late' already exists/).size() > 0, sprintf("%y", errors));
+        # the same in a namespace declared once more after the enum
+        errors = parseErrors("namespace X { class B {} } namespace X { public enum B { V = 1 } } "
+            "namespace X { class C {} }", "class-enum-2");
+        assertEq(1, (select errors, $1.desc =~ /cannot add namespace 'B'/).size(), sprintf("%y", errors));
+    }
+
+    moduleTest() {
+        Program p(PO_NEW_STYLE);
+        try {
+            p.loadModule("EnumNsLocMod");
+            assertTrue(False, "the module cannot be loaded");
+        } catch (hash<ExceptionInfo> ex) {
+            string all = "";
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                all += sprintf("%s:%d: %s: %s\n", e.file, e.line, e.err, e.desc);
+            }
+            # the error gives the location of the enum in the module
+            assertRegex("EnumNsLocMod\\.qm:20: PARSE-EXCEPTION: namespace '[:A-Za-z]*B' is declared both with and "
+                "without the 'public' keyword", all);
+        }
+    }
+}

@@ -47,11 +47,13 @@ fi
 
 # the tests take the build's tools from these variables (a qpp in the PATH would be the image's)
 cd ${QORE_SRC_DIR}
-# Local runs discover all runner tests, including allocations. CI assigns allocations to their own job.
+# Local runs discover all runner tests, including allocations. CI runs allocations alongside the CMake checks.
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 set -- "${QORE_CI_CMAKE_SUITE:-all}"
 if [ "$1" = all ]; then
     set -- cmake runner
+elif [ "$1" = cmake-allocations ]; then
+    set -- cmake call-allocations
 fi
 for suite do
     case "$suite" in
@@ -67,8 +69,8 @@ for suite do
             qore_ci_suite "runner checks (examples/test/runner)" \
                 gosu qore python3 -B -W error -m unittest discover -s examples/test/runner -p "test_*.py" -v
             ;;
-        runner-1|runner-2)
-            # Both shards use the same allocation skip as unsharded CI discovery.
+        runner-parallel|runner-1|runner-2)
+            # All runner jobs use the same allocation skip as unsharded CI discovery.
             qore_ci_suite "runner checks ($suite)" gosu qore env QORE_CI_CMAKE_SUITE=runner \
                 python3 -B -W error examples/test/docker_test/runner-shard.py "$suite"
             ;;

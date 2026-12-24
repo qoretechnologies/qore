@@ -134,6 +134,13 @@ public namespace DnsTestServer {
             return queries{label} ?? 0;
         }
 
+        #! Returns the number of queries answered, for any name
+        int getTotalQueries() {
+            m.lock();
+            on_exit m.unlock();
+            return (foldl $1 + $2, queries.iterator()) ?? 0;
+        }
+
         #! Makes the next \c A and \c AAAA queries for \c mixeddrop names the first ones, which are answered
         resetMixedDrop() {
             m.lock();

@@ -163,6 +163,18 @@ class ParallelRunnerTest(unittest.TestCase):
         self.assertIsNone(current)
         return blocks
 
+    def test_memory_pressure_delays_extra_workers(self):
+        # The fifth test must start after one of the first four ends, even if the cgroup stays full.
+        (self.shared / "memory.max").write_text(str(16 * 1024 ** 3) + "\n")
+        (self.shared / "memory.current").write_text(str(15 * 1024 ** 3) + "\n")
+        for i in range(5):
+            self.make_test(f"{i}.qtest", 'echo start >> "$SHARED/events"\nsleep 1\necho end >> "$SHARED/events"\n')
+        result = self.run_runner(5, {"QORE_TEST_CGROUP": str(self.shared)})
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        events = (self.shared / "events").read_text().splitlines()
+        self.assertEqual(5, events.count("end"))
+        self.assertLessEqual(events.index("end"), 4)
+
     def test_tests_run_at_the_same_time_and_print_whole(self):
         # a and b meet: each blocks until the other one runs
         self.fifo("ab")

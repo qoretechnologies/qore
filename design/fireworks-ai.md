@@ -36,8 +36,8 @@ path-level server routing, which the schema pruner deliberately rejects.
 |Anthropic-compatible Messages API|1|`/inference/v1/...`
 
 `FireworksManifest.qc` explicitly selects operations and owns their presentation. `FireworksSchema.qc`
-records the checksum, size, version, and counts of each unmodified upstream document. A mutex protects
-lazy construction; the completed action-set cache is published only after every set has been built.
+records the checksum, size, version, and counts of each unmodified upstream document. The action sets are a
+lazy value of the action catalog, which is published only after every set has been built.
 Inference, upload, and response sets refer to the control set for resource dropdowns.
 
 Re-import the schemas from the repository root:

@@ -30,7 +30,7 @@
 %modern
 
 module MllpUtil {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for sending and receiving MLLP-framed HL7 v2 messages";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -130,6 +130,11 @@ listener.start(*string sub (string msg) {
     @since 2.0
 
     @par Release Notes
+
+    @par MllpUtil 1.2
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection errors of @ref MllpUtil::MllpClient "MllpClient"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @par MllpUtil 1.1
     - a connection refuses an \c ssl_ca_file at a path that holds a private key or no PEM certificate when it is

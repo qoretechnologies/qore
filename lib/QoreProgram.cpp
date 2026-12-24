@@ -1090,6 +1090,9 @@ void qore_program_private::fixupAllAfterFork(int tid, ThreadProgramData* tpd) {
             dp->fixupAfterFork();
         }
     }
+#ifdef DEBUG
+    qore_dbg_debug_call_gap_fixup_after_fork();
+#endif
 }
 
 void qore_program_private::getUserFeaturesOfProgramsWithData(strset_t& features) {
@@ -1807,15 +1810,7 @@ qore_program_private::~qore_program_private() {
         xsink.handleExceptions();
     }
     printd(5, "qore_program_private::~qore_program_private() this: %p pgm: %p, pgmid: " QLLD "\n", this, pgm, (int64)programId);
-    if (qore_debug_program_private* dp = dpgm.load(std::memory_order_relaxed)) {
-        // if the object is being destroyed when thread is terminating via a deref then we send sync detach event to this thread
-        // the thread can be stopped.
-        ThreadLocalProgramData *tlpd = get_thread_local_program_data();
-        if (tlpd) {
-            tlpd->dbgDetach(nullptr);
-        }
-        dp->removeProgram(pgm);
-    }
+    detachFromDebugProgram(nullptr);
     // wait till all debug calls are finished, no new calls possible as dpgm->removeProgram() set dpmg to NULL
     qore_counter_ops(debug_program_counter).waitForZero();
     // the sandbox managers that the Program still holds (a Program is destroyed only once it has been cleared, as
@@ -3126,6 +3121,65 @@ static bool qore_program_created_by_module_code(const qore_program_private* cp) 
         || cp->pwo.parse_options.load().hasAny(QoreParseOptions(PO_IN_MODULE));
 }
 
+//! The flag of the URL parse mode of a Program that marks a mode set by code that a restricting sandbox governs: the
+//! mode is a floor, and the process-wide mode applies when it is stricter (qore#8827)
+static constexpr int Q_URL_PARSE_MODE_FLOOR = 0x10;
+
+//! Returns the mode (QORE_URL_PARSE_*) of a stored URL parse mode, or -1 if none is set
+static int q_url_parse_mode_value(int stored) {
+    return stored < 0 ? -1 : (stored & ~Q_URL_PARSE_MODE_FLOOR);
+}
+
+//! Merges the URL parse mode of a creator into the one stored for a Program: the stricter mode is kept, with the
+//! floor flag of either side, so that creating a Program never makes a mode less strict, now or when the
+//! process-wide mode is made stricter later (a Program whose parent or creator has a floor follows the process-wide
+//! mode as that one does)
+static int q_url_parse_mode_merge(int stored, int creator) {
+    if (stored < 0) {
+        return creator;
+    }
+    int mode = q_url_parse_mode_value(stored);
+    int creator_mode = q_url_parse_mode_value(creator);
+    return (creator_mode > mode ? creator_mode : mode) | ((stored | creator) & Q_URL_PARSE_MODE_FLOOR);
+}
+
+void qore_program_private_base::inheritUrlParseMode(const QoreProgram& creator) {
+    int creator_mode = creator.priv->url_parse_mode.load(std::memory_order_acquire);
+    if (creator_mode < 0) {
+        return;
+    }
+    int stored = url_parse_mode.load(std::memory_order_acquire);
+    while (true) {
+        int merged = q_url_parse_mode_merge(stored, creator_mode);
+        if (merged == stored || url_parse_mode.compare_exchange_weak(stored, merged, std::memory_order_acq_rel)) {
+            break;
+        }
+    }
+}
+
+int qore_program_get_url_parse_mode(const QoreProgram* pgm) {
+    int stored = qore_program_private::get(*const_cast<QoreProgram*>(pgm))->url_parse_mode
+        .load(std::memory_order_acquire);
+    int mode = q_url_parse_mode_value(stored);
+    if (mode >= 0 && (stored & Q_URL_PARSE_MODE_FLOOR)) {
+        // a mode set by code that a restricting sandbox governs is never less strict than the process-wide mode
+        int global = qore_global_url_parse_mode.load(std::memory_order_acquire);
+        if (global > mode) {
+            return global;
+        }
+    }
+    return mode;
+}
+
+void qore_program_set_url_parse_mode(QoreProgram* pgm, int mode, bool floor) {
+    assert(mode >= -1 && mode <= QORE_URL_PARSE_STRICT);
+    if (mode >= 0) {
+        qore_url_parse_mode_program_set.store(true, std::memory_order_release);
+    }
+    qore_program_private::get(*pgm)->url_parse_mode.store(mode >= 0 && floor ? mode | Q_URL_PARSE_MODE_FLOOR : mode,
+        std::memory_order_release);
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
@@ -3164,6 +3218,9 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     //    p_pgm->priv->pwo.parse_options & PO_NO_CHILD_PO_RESTRICTIONS);
 
     TZ.store(p_pgm->currentTZ(), std::memory_order_release);
+    // the URL parse mode of the creator is inherited, so that code that a sandbox governs cannot leave the mode that
+    // the creator has by creating a Program (qore#8827)
+    url_parse_mode.store(p_pgm->priv->url_parse_mode.load(std::memory_order_acquire), std::memory_order_release);
 
     setCreatorChain(*p_pgm);
 
@@ -3589,15 +3646,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     qore_run_exit_hooks(pgm);
 
     // detach itself from debug
-    if (qore_debug_program_private* dp = dpgm.load(std::memory_order_relaxed)) {
-        // if the object is being destroyed when thread is terminating via a deref then we send sync detach event to
-        // this thread the thread can be stopped.
-        ThreadLocalProgramData *tlpd = get_thread_local_program_data();
-        if (tlpd) {
-            tlpd->dbgDetach(xsink);
-        }
-        dp->removeProgram(pgm);
-    }
+    detachFromDebugProgram(xsink);
 
     // this is probably not necessary, as the next waiting for thread
     // termination will wait for the same threads as well
@@ -3908,47 +3957,54 @@ public:
             : pgm(pgm), objs(objs) {
     }
 
+    //! visits a value and the values in it, each before the values that it holds, in their order
+    /** without recursion, as the containers can be nested to any depth
+    */
     void visit(QoreValue v) {
-        // the type is the node's own, so that the node of each case is never null (see
-        // QoreConstantOnlyObjectFinder::visit())
-        AbstractQoreNode* n = v.getInternalNode();
-        if (!n) {
-            return;
-        }
-        switch (n->getType()) {
-            case NT_OBJECT: {
-                QoreObject* o = static_cast<QoreObject*>(n);
-                if (o->reference_count() > 1 && o->isValid()
-                        && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
-                        && seen.insert(o).second) {
-                    objs.push_back(o);
-                }
-                break;
-            }
-            case NT_LIST: {
-                const QoreListNode* l = static_cast<const QoreListNode*>(n);
-                if (!seen.insert(l).second) {
+        assert(todo.empty());
+        push(v);
+        while (!todo.empty()) {
+            AbstractQoreNode* n = todo.back();
+            todo.pop_back();
+            switch (n->getType()) {
+                case NT_OBJECT: {
+                    QoreObject* o = static_cast<QoreObject*>(n);
+                    if (o->reference_count() > 1 && o->isValid()
+                            && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
+                            && seen.insert(o).second) {
+                        objs.push_back(o);
+                    }
                     break;
                 }
-                ConstListIterator i(l);
-                while (i.next()) {
-                    visit(i.getValue());
-                }
-                break;
-            }
-            case NT_HASH: {
-                const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
-                if (!seen.insert(h).second) {
+                case NT_LIST: {
+                    const QoreListNode* l = static_cast<const QoreListNode*>(n);
+                    if (!seen.insert(l).second) {
+                        break;
+                    }
+                    const size_t first = todo.size();
+                    ConstListIterator i(l);
+                    while (i.next()) {
+                        push(i.getValue());
+                    }
+                    std::reverse(todo.begin() + first, todo.end());
                     break;
                 }
-                ConstHashIterator i(h);
-                while (i.next()) {
-                    visit(i.get());
+                case NT_HASH: {
+                    const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
+                    if (!seen.insert(h).second) {
+                        break;
+                    }
+                    const size_t first = todo.size();
+                    ConstHashIterator i(h);
+                    while (i.next()) {
+                        push(i.get());
+                    }
+                    std::reverse(todo.begin() + first, todo.end());
+                    break;
                 }
-                break;
+                default:
+                    break;
             }
-            default:
-                break;
         }
     }
 
@@ -3958,6 +4014,27 @@ private:
     std::vector<QoreObject*>& objs;
     //! the containers and objects visited, which constant values can share
     std::unordered_set<const void*> seen;
+    //! the nodes still to be visited, the next one last
+    std::vector<AbstractQoreNode*> todo;
+
+    //! adds a value to the nodes still to be visited; a value of another type holds nothing to visit
+    void push(QoreValue v) {
+        // the type is the node's own, so that the node of each case is never null (see
+        // QoreConstantOnlyObjectFinder::push())
+        AbstractQoreNode* n = v.getInternalNode();
+        if (!n) {
+            return;
+        }
+        switch (n->getType()) {
+            case NT_OBJECT:
+            case NT_LIST:
+            case NT_HASH:
+                todo.push_back(n);
+                break;
+            default:
+                break;
+        }
+    }
 };
 }
 
@@ -3995,8 +4072,17 @@ public:
     };
 
     //! visits the value of a constant, which holds one reference of it
+    /** The values that it holds are visited after it, in their order, without recursion, as the containers and the
+        closures can be nested to any depth
+    */
     void visitConstant(QoreValue v) {
-        visit(v, NoParent);
+        assert(todo.empty());
+        push(v, NoParent);
+        while (!todo.empty()) {
+            Todo t = todo.back();
+            todo.pop_back();
+            visit(t);
+        }
     }
 
     //! adds the objects that only the constants hold to \a objs, with their reference counts, in the order in which
@@ -4072,7 +4158,18 @@ private:
         return first;
     }
 
-    void visit(QoreValue v, size_t parent) {
+    //! a node still to be visited: a value or a captured variable, and the node that holds it
+    struct Todo {
+        AbstractQoreNode* node;
+        ClosureVarValue* cvv;
+        size_t parent;
+    };
+
+    //! the nodes still to be visited, the next one last
+    std::vector<Todo> todo;
+
+    //! adds a value to the nodes still to be visited; a value of another type holds nothing to visit
+    void push(QoreValue v, size_t parent) {
         // the type is the node's own, so that the node of each case is never null: the type of the value does not
         // show the compiler that get<T>() returns a node, as the type of an enum value is that of its base value,
         // which it does not see, and get<T>() returns nullptr for a base value that is not a node (qore#8898); an
@@ -4081,33 +4178,56 @@ private:
         if (!n) {
             return;
         }
+        switch (n->getType()) {
+            case NT_OBJECT:
+            case NT_LIST:
+            case NT_HASH:
+            case NT_FUNCREF:
+            case NT_RUNTIME_CLOSURE:
+                todo.push_back({n, nullptr, parent});
+                break;
+            default:
+                break;
+        }
+    }
+
+    void visit(const Todo& t) {
         size_t i;
+        if (t.cvv) {
+            if (addRef(t.cvv, nullptr, t.cvv->references.load(), t.parent, i)) {
+                nodes[i].changeable = true;
+                push(t.cvv->val.getValue(), i);
+            }
+            return;
+        }
+        AbstractQoreNode* n = t.node;
+        const size_t first = todo.size();
         switch (n->getType()) {
             case NT_OBJECT: {
                 QoreObject* o = static_cast<QoreObject*>(n);
                 // an object being destroyed is not deleted again: its deletion would fail and leave it as it is, and
                 // the caller would find it again forever
                 if (o->isCurrent()) {
-                    addRef(o, o, o->reference_count(), parent, i);
+                    addRef(o, o, o->reference_count(), t.parent, i);
                 }
                 break;
             }
             case NT_LIST: {
                 const QoreListNode* l = static_cast<const QoreListNode*>(n);
-                if (addRef(l, nullptr, l->reference_count(), parent, i)) {
+                if (addRef(l, nullptr, l->reference_count(), t.parent, i)) {
                     ConstListIterator li(l);
                     while (li.next()) {
-                        visit(li.getValue(), i);
+                        push(li.getValue(), i);
                     }
                 }
                 break;
             }
             case NT_HASH: {
                 const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
-                if (addRef(h, nullptr, h->reference_count(), parent, i)) {
+                if (addRef(h, nullptr, h->reference_count(), t.parent, i)) {
                     ConstHashIterator hi(h);
                     while (hi.next()) {
-                        visit(hi.get(), i);
+                        push(hi.get(), i);
                     }
                 }
                 break;
@@ -4115,24 +4235,19 @@ private:
             case NT_FUNCREF: {
                 // a call reference that holds a value: a pseudo-method call reference, or a callback bound to a
                 // sandbox (qore#8792)
-                const AbstractQoreNode* r = v.getInternalNode();
-                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(r)) {
-                    if (addRef(r, nullptr, r->reference_count(), parent, i)) {
-                        visit(const_cast<AbstractQoreNode*>(held), i);
+                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(n)) {
+                    if (addRef(n, nullptr, n->reference_count(), t.parent, i)) {
+                        push(const_cast<AbstractQoreNode*>(held), i);
                     }
                 }
                 break;
             }
             case NT_RUNTIME_CLOSURE: {
                 const QoreClosureBase* c = static_cast<const QoreClosureBase*>(n);
-                if (addRef(c, nullptr, c->reference_count(), parent, i)) {
+                if (addRef(c, nullptr, c->reference_count(), t.parent, i)) {
                     if (cvv_vec_t* cvec = c->getCvec()) {
                         for (ClosureVarValue* cvv : *cvec) {
-                            size_t ci;
-                            if (addRef(cvv, nullptr, cvv->references.load(), i, ci)) {
-                                nodes[ci].changeable = true;
-                                visit(cvv->val.getValue(), ci);
-                            }
+                            todo.push_back({nullptr, cvv, i});
                         }
                     }
                 }
@@ -4141,6 +4256,8 @@ private:
             default:
                 break;
         }
+        // the first of the nodes added is visited next
+        std::reverse(todo.begin() + first, todo.end());
     }
 };
 }
@@ -5978,13 +6095,140 @@ QoreHashNode* qore_program_private::getSourceIndicesIntern(name_section_sline_st
     return rv.release();
 }
 
+#ifdef DEBUG
+namespace {
+struct DbgDebugCallGapGate {
+    std::mutex m;
+    std::condition_variable cv;
+    std::atomic<bool> armed{false};
+    bool entered = false;
+    bool released = false;
+    int count_at_wait = -1;
+    int enter_count = 0;
+};
+QoreNeverDestroyed<DbgDebugCallGapGate> dbg_debug_call_gap_gate;
+} // anonymous namespace
+
+void qore_dbg_debug_call_gap_arm() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    g.entered = false;
+    g.released = false;
+    g.count_at_wait = -1;
+    g.enter_count = 0;
+    g.armed.store(true, std::memory_order_release);
+}
+
+void qore_dbg_debug_call_gap_enter(const qore_debug_program_private*) {
+    auto& g = dbg_debug_call_gap_gate.value;
+    if (!g.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::unique_lock<std::mutex> ul(g.m);
+    if (!g.armed.load(std::memory_order_relaxed) || g.released || g.entered) {
+        return;
+    }
+    g.entered = true;
+    ++g.enter_count;
+    g.cv.notify_all();
+    g.cv.wait(ul, [&g] { return g.released || !g.armed.load(std::memory_order_relaxed); });
+}
+
+void qore_dbg_debug_call_gap_before_wait(const qore_debug_program_private*, int count) {
+    auto& g = dbg_debug_call_gap_gate.value;
+    if (!g.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lg(g.m);
+    if (!g.armed.load(std::memory_order_relaxed)) {
+        return;
+    }
+    g.count_at_wait = count;
+    g.released = true;
+    g.cv.notify_all();
+}
+
+bool qore_dbg_debug_call_gap_wait_enter(int timeout_ms) {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::unique_lock<std::mutex> ul(g.m);
+    return g.cv.wait_for(ul, std::chrono::milliseconds(timeout_ms),
+        [&g] { return g.entered || !g.armed.load(std::memory_order_relaxed); }) && g.entered;
+}
+
+void qore_dbg_debug_call_gap_release() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    g.released = true;
+    g.cv.notify_all();
+}
+
+void qore_dbg_debug_call_gap_disarm() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    g.armed.store(false, std::memory_order_release);
+    g.released = true;
+    g.cv.notify_all();
+}
+
+int qore_dbg_debug_call_gap_count_at_wait() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    return g.count_at_wait;
+}
+
+int qore_dbg_debug_call_gap_enter_count() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    return g.enter_count;
+}
+
+void qore_dbg_debug_call_gap_fixup_after_fork() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    new (&g.m) std::mutex();
+    new (&g.cv) std::condition_variable();
+    g.entered = false;
+    g.released = true;
+    g.count_at_wait = -1;
+    g.enter_count = 0;
+    g.armed.store(false, std::memory_order_release);
+}
+#endif
+
+void qore_program_private::detachFromDebugProgram(ExceptionSink* xsink) {
+    if (!dpgm.load(std::memory_order_acquire)) {
+        return;
+    }
+    // If the Program is being destroyed while this thread is attached, send a sync detach event first
+    // (without holding dpgm_ad across dbgDetach, which acquires its own count via getDebugProgram()).
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    if (tlpd) {
+        tlpd->dbgDetach(xsink);
+    }
+    // Hold the debugger's call count under pgm->tlock before releasing tlock so a concurrent
+    // DebugProgram::destructor() -> waitForTerminationAndClear() cannot free dp before
+    // dp->removeProgram(pgm) runs (qore#9831).
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* dp;
+    {
+        AutoLocker al(tlock);
+        dp = dpgm.load(std::memory_order_relaxed);
+        if (dp) {
+            dp->incCallCount(dpgm_ad);
+        }
+    }
+    if (dp) {
+        dp->removeProgram(pgm);
+    }
+}
+
 void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
     // once for the Program (qore#7676)
     if (aot_warning_given.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (!p) {
         // the debugger was detached meanwhile: the next one gets the warning
         aot_warning_given.store(false, std::memory_order_release);
@@ -6000,75 +6244,78 @@ void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
         "may give no entry/exit events, and some of its functions cannot be stepped", label.c_str());
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), nullptr);
     info->setKeyValue("label", new QoreStringNode(label), nullptr);
-    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink);
+    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink, dpgm_ad);
 }
 
 void qore_program_private::onAttach(DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
+    // a warning for code registered while the debugger is attached (qore#7789); delivered before taking the
+    // outer debugger call count so dropping the last DebugProgram reference inside onWarning() cannot deadlock
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     printd(5, "qore_program_private::onAttach() this: %p, dp: %p\n", this, p);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onAttach(pgm, rs, rts, xsink);
+        p->onAttach(pgm, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 void qore_program_private::onDetach(DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     printd(5, "qore_program_private::onDetach() this: %p, dp: %p\n", this, p);
     if (p) {
-        p->onDetach(pgm, rs, rts, xsink);
+        p->onDetach(pgm, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onStep(const StatementBlock *blockStatement, const AbstractStatement *statement, unsigned bkptId, int &flow, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
+        p->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onFunctionEnter(const StatementBlock *statement, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onFunctionEnter(pgm, statement, rs, rts, xsink);
+        p->onFunctionEnter(pgm, statement, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onFunctionExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
+        p->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onException(const AbstractStatement *statement, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onException(pgm, statement, rs, rts, xsink);
+        p->onException(pgm, statement, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
@@ -6076,12 +6323,12 @@ void qore_program_private::onException(const AbstractStatement *statement, Debug
 
 void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, const QoreListNode* hits,
         DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
+        p->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
@@ -6089,28 +6336,30 @@ void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, 
 
 void qore_program_private::onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        p->onDataBreakpointExpired(pgm, ids, xsink);
+        p->onDataBreakpointExpired(pgm, ids, xsink, dpgm_ad);
     }
 }
 
 void qore_program_private::onDataBreakpointForeignChange(const AbstractStatement* statement, const QoreListNode* hits,
         ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        p->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
+        p->onDataBreakpointForeignChange(pgm, statement, hits, xsink, dpgm_ad);
     }
 }
 
 void qore_program_private::onExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onExit(pgm, statement, returnValue, rs, rts, xsink);
+        p->onExit(pgm, statement, returnValue, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }

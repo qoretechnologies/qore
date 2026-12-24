@@ -35,7 +35,7 @@
 module AzureOpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "Azure OpenAI actions for inference, media, files, batches, evaluation, and model customization";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -176,6 +176,11 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section azureopenaidataproviderrelnotes Release Notes
+
+    @subsection azureopenaidataprovider_v1_2 AzureOpenAiDataProvider v1.2
+    - the API descriptions and their action sets are published for the whole process when they are built, so that all
+      actions of the application are registered also after code in a sandbox read their types first
+      (<a href="https://github.com/qoretechnologies/qore/issues/9872">issue 9872</a>)
 
     @subsection azureopenaidataprovider_v1_1 AzureOpenAiDataProvider v1.1
     - the actions generated from each of the module's API descriptions are registered in a list of their own,

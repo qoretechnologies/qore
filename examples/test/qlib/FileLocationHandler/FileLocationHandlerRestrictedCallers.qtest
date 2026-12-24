@@ -14,6 +14,7 @@
 %prepend-module-path "${SCRIPT_DIR}"
 %requires FileLocationHandler
 %requires FileLocationLentReader
+%requires reflection
 %requires ../../RefusedQuicPort.qm
 
 %exec-class FileLocationHandlerRestrictedCallersTest
@@ -143,10 +144,104 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
             addTestCase("handlers bound to a client, " + m, sub () { testBound(m); });
             addTestCase("locations that a lent object reads, " + m, sub () { testLent(m); });
             addTestCase("the domains that a refusal names, " + m, sub () { testRefusedDomains(m); });
+            addTestCase("classes derived from write providers, " + m, sub () { testDerivedWriters(m); });
         }
         addTestCase("registered scheme", \testRegistered());
         addTestCase("the domains of locations", \testLocationDomains());
         set_return_value(main());
+    }
+
+    #! an object of a class that a Program derives from a write provider has the access of that Program in all calls
+    /** This is also so if the class changes the path that it inherits, whoever writes the output, and if other code
+        creates the object.  Each use is made with a class of unrestricted code first, which writes to the changed path
+    */
+    private testDerivedWriters(string mode) {
+        TmpDir tmp("qore-flh-derived-");
+        string d = realpath(tmp.path);
+        mkdir(d + "/allowed");
+        mkdir(d + "/other");
+        string target = d + "/other/f";
+        # how the path is changed: in the constructor, by the code that writes the output, or by a method
+        foreach hash<auto> c in ({
+            "JsonFileWriteDataProvider": ("JsonFileDataProvider", "path", {"a": "x"}),
+            "YamlDocumentWriteDataProvider": ("YamlDocumentDataProvider", "opts.path", {"a": "x"}),
+            "Hl7v2WriteDataProvider": ("Hl7v2Util", "path", {"tag": "PID", "fields": ("x",)}),
+        }.pairIterator()) {
+            string source = sprintf("%%modern
+%%requires %s
+class Derived inherits %s {
+    private {
+        *string later;
+    }
+    constructor(hash<auto> opts, string how, string np) : %s(opts) {
+        if (how == 'constructor') {
+            set(np);
+        } else if (how == 'override') {
+            later = np;
+        }
+    }
+    set(string np) {
+        self.%s = np;
+    }
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> opts) {
+        if (later) {
+            set(later);
+        }
+        return %s::createRecordImpl(rec, opts);
+    }
+}
+object sub make(hash<auto> opts, string how, string np) {
+    return new Derived(opts, how, np);
+}
+sub set(object o, string np) {
+    o.set(np);
+}", c.value[0], c.key, c.key, c.value[1], c.key);
+            foreach hash<auto> i in ({
+                "unrestricted": (0, False, NOTHING),
+                "file system": (PO_NO_FILESYSTEM, False, "PERMISSION-DENIED"),
+                "policy": (0, True, "FILESYSTEM-ACCESS-DENIED"),
+            }.pairIterator()) {
+                Program p(PO_NEW_STYLE | i.value[0]);
+                p.setExecMode(Modes{mode});
+                if (i.value[1]) {
+                    SandboxManager sm();
+                    sm.setFilesystemDefaultPolicy(False);
+                    sm.addFilesystemAllowedPath(d + "/allowed", QSEC_ALL);
+                    # the class can use the private members that it inherits
+                    sm.setUncontrolledApiPolicy(True);
+                    p.setSandboxManager(sm);
+                }
+                p.parse(source, "derived");
+                Class cls = Class::forName(p, "Derived");
+                foreach string how in ("constructor", "override", "method") {
+                    foreach string maker in ("the Program", "other code") {
+                        foreach string path in (target, d + "/allowed/../other/f") {
+                            string label = sprintf("%s, %s, %s, made by %s, %s, %s", c.key, i.key, how, maker, path,
+                                mode);
+                            unlink(target);
+                            # with a path that the class changes after the provider has prepared it, except if it is
+                            # refused to the creator; the HL7 v2 provider needs one
+                            hash<auto> opts = c.key =~ /^Hl7/ || i.key != "file system" ? {"path": d + "/allowed/f"}
+                                : {};
+                            *string err;
+                            try {
+                                object o = maker == "other code" ? cls.newObject(opts, how, path)
+                                    : p.callFunction("make", opts, how, path);
+                                if (how == "method") {
+                                    p.callFunction("set", o, path);
+                                }
+                                o.createRecord(c.value[2]);
+                                o.finishCreate();
+                            } catch (hash<ExceptionInfo> ex) {
+                                err = ex.err == "CREATE-RECORD-ERROR" ? ex.desc.split(":")[0] : ex.err;
+                            }
+                            assertEq(i.value[2], err, label);
+                            assertEq(!exists i.value[2], is_file(target), label);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private testDomain(string mode, int po, hash<string, string> uses) {

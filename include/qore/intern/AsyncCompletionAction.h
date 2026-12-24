@@ -39,6 +39,7 @@
 #include "qore/intern/ql_debug.h"
 #endif
 #include "qore/intern/QoreEventNotifier.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/SseEventFramer.h"
 #include "qore/intern/WebSocketStreamFrameState.h"
 #include "qore/QoreQueue.h"
@@ -83,6 +84,41 @@ private:
     std::lock_guard<std::mutex> lg;
 };
 
+//! The action of a request whose Promise object %Qore code gave (qore#9868)
+/** Remembers the object, which the public class PromiseAction holds, for the registration checks
+*/
+class DLLLOCAL ObjectPromiseAction : public PromiseAction, public QoreAsyncActionValues {
+public:
+    //! The base class takes a reference to both, which it releases with the last reference to the action
+    DLLLOCAL ObjectPromiseAction(QorePromise* promise, QoreObject* object) : PromiseAction(promise, object),
+            promise(promise), object(object) {
+        assert(object);
+    }
+
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
+
+private:
+    QorePromise* const promise;
+    QoreObject* const object;
+};
+
+//! The action of createPromiseWithNotifierAction(): the promise is resolved, then the notifier is signaled (qore#9868)
+class DLLLOCAL ObjectPromiseNotifierAction : public CompositeAction, public QoreAsyncActionValues {
+public:
+    //! Adds both actions, which it references; no other action is added
+    DLLLOCAL ObjectPromiseNotifierAction(ObjectPromiseAction* promise_action, AbstractAsyncAction* notifier_action)
+            : promise_action(promise_action) {
+        add(promise_action);
+        add(notifier_action);
+    }
+
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
+
+private:
+    //! held by the base class until the last reference to this action is released
+    ObjectPromiseAction* const promise_action;
+};
+
 //! Pushes the result to a QoreChannel (non-blocking trySend for I/O thread)
 /** Used for streaming responses (SSE, gRPC, WebSocket, A2A). The I/O thread
     pushes each chunk/frame/event via trySend(); the user reads via recv()
@@ -93,8 +129,11 @@ private:
 
     @since %Qore 3.0
 */
-class DLLLOCAL ChannelAction : public AbstractAsyncAction {
+class DLLLOCAL ChannelAction : public AbstractAsyncAction, public QoreAsyncActionValues {
 public:
+    //! Gives the values of the channel, of the queue of an installed frame state or parser, and the notifier's object
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
+
     DLLLOCAL ChannelAction(QoreChannel* channel, QoreEventNotifier* notifier = nullptr,
             QoreObject* notifier_obj = nullptr) : channel(channel), notifier(notifier), notifier_obj(notifier_obj) {
         assert(channel);
@@ -445,7 +484,7 @@ public:
     }
 
 private:
-    std::mutex mtx;
+    mutable std::mutex mtx;
     QoreChannel* channel;
     std::unique_ptr<WebSocketStreamFrameState> frame_state;
     AbstractAsyncAction* sse_state = nullptr;
@@ -691,8 +730,11 @@ DLLLOCAL QoreHashNode* parseSseEvent(ExceptionSink* xsink, const QoreString& buf
 
     @since %Qore 3.0
 */
-class SseAction : public AbstractAsyncAction {
+class SseAction : public AbstractAsyncAction, public QoreAsyncActionValues {
 public:
+    //! Gives the contents of the queue and the notifier's object
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
+
     //! Creates an SSE action that pushes parsed events to a Queue
     /** @param queue the target Queue (will be ref'd)
     */
@@ -831,7 +873,7 @@ private:
     Queue* queue;           //!< ref'd Queue for event delivery
     QoreEventNotifier* notifier = nullptr; //!< optional notifier for event wakeups
     QoreObject* notifier_obj = nullptr; //!< ref'd EventNotifier object keeping fd valid
-    std::mutex mtx;         //!< serializes buffered replay with I/O-thread delivery
+    mutable std::mutex mtx;         //!< serializes buffered replay with I/O-thread delivery
     //! splits the stream into events: line endings are normalized and a leading byte order mark is dropped
     SseEventFramer framer;
     bool too_large = false; //!< true once an event exceeded MaxEventSize; the rest of the stream is discarded
@@ -916,8 +958,11 @@ DLLLOCAL inline void dbgAssertNothingAfterEnd(AbstractAsyncAction* action) {
     of the stream is discarded; the end of the stream pushes the sentinel, after an error if it ended inside a frame
     (qore#7247).
 */
-class EventStreamAction : public AbstractAsyncAction {
+class EventStreamAction : public AbstractAsyncAction, public QoreAsyncActionValues {
 public:
+    //! Gives the contents of the queue and the notifier's object
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
+
     //! The size of the prelude of a frame
     static constexpr size_t PreludeSize = 12;
     //! The size of the CRC-32 at the end of a frame
@@ -1004,7 +1049,7 @@ private:
     Queue* queue;           //!< ref'd Queue for frame delivery
     QoreEventNotifier* notifier = nullptr; //!< optional notifier for wakeups
     QoreObject* notifier_obj = nullptr; //!< ref'd EventNotifier object keeping fd valid
-    std::mutex mtx;         //!< serializes buffered replay with I/O-thread delivery
+    mutable std::mutex mtx;         //!< serializes buffered replay with I/O-thread delivery
     //! the bytes received that no frame was made from yet
     std::string buf;
     //! true once an error was pushed: the rest of the stream is discarded

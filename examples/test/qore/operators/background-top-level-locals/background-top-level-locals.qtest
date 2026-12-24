@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class BackgroundTopLevelLocalsTest
+
+#! Tests that a background expression gives no value to a top-level local variable in the new thread (qore#9669)
+/** Each thread has its own top-level local variables.  The IR interpreter, the JIT and compiled code gave the new
+    thread the value of each one that the expression uses, so that every function called there saw it; the AST
+    interpreter does not.
+*/
+class BackgroundTopLevelLocalsTest inherits QUnit::Test {
+    private {
+        string worker = get_script_dir() + "/background-top-level-locals-worker.q";
+        #! the output of the worker with the AST interpreter
+        string expected;
+
+        #! the number of expressions in the worker
+        const Expressions = 145;
+    }
+
+    constructor() : Test("BackgroundTopLevelLocalsTest", "1.0", \ARGV) {
+        expected = run("ast");
+        addTestCase("the AST interpreter gives the variables no value", \astTest());
+        addTestCase("the other execution modes do as the AST interpreter", \modeTest());
+        addTestCase("a compiled program does as the AST interpreter", \compiledTest());
+        set_return_value(main());
+    }
+
+    private string run(string mode, string env = "") {
+        return ExecModeHarness::run_stdout(sprintf("%s%s --exec-mode=%s %s", env, TestInterpreter::qore_interpreter(),
+            mode, worker));
+    }
+
+    #! returns the number of times that each line occurs, in the order of their first occurrence
+    private static hash<string, int> countLines(list<string> lines) {
+        hash<string, int> rv = {};
+        foreach string line in (lines) {
+            ++rv{line};
+        }
+        return rv;
+    }
+
+    astTest() {
+        list<string> lines = expected.split("\n");
+        assertEq(Expressions, (select lines, $1 =~ /^TOP /).size());
+        assertEq(Expressions, (select lines, $1 =~ /^FN /).size());
+        list<string> calls = select lines, $1 =~ / sees=/;
+        assertTrue(calls.size() >= 2 * Expressions, "each thread reported");
+        # the only functions that see a value are asg() and asgl(), which assign variables in the new thread, and w(),
+        # called after them there, and a function that a closure calls, for the variable that the closure has captured;
+        # each expression is started twice
+        assertEq({
+            "  asg arg=6 sees=[\"l\", \"i\"]": 2,
+            "  w arg=6 sees=[\"l\", \"i\"]": 2,
+            "  asgl arg=1 sees=[\"l\", \"s\"]": 2,
+            "  w arg=1 sees=[\"l\", \"s\"]": 2,
+            "  inner arg=5 sees=[\"i\"]": 2,
+        }, countLines((select calls, $1 !~ / sees=\[\]$/)), "only the variables assigned or captured in the new thread have a value");
+        # the assignments in the new thread do not change the variables of the starting thread
+        assertEq((), (select lines, $1 =~ /^  after / && $1 !~ /^  after l=\[1, 2\] i=5 j=2 s="abc" /));
+        # but a closure and a reference do
+        assertRegex("SHARED closure variable\n[^\n]*\n  after [^\n]* cap=\\[99, 4\\] rt=10 ", expected);
+        assertRegex("SHARED new closure\n[^\n]*\n  after [^\n]* cap=\\[99, 95\\] rt=10 ", expected);
+        assertRegex("SHARED reference\n[^\n]*\n  after [^\n]* cap=\\[99, 95\\] rt=6 ", expected);
+    }
+
+    modeTest() {
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run(mode), mode);
+        }
+        # the functions compiled before they run
+        assertEq(expected, run("jit", "QORE_JIT_SYNC_COMPILE=1 "), "jit (synchronous)");
+    }
+
+    compiledTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-background-top-level-locals-");
+        string exe = tmp.path + "/worker";
+        int rc;
+        string out = backquote(sprintf("%s -o %s %s 2>&1", qcc, exe, worker), \rc);
+        assertEq(0, rc, "qcc: " + out);
+        # -b must be the first argument of a compiled program
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(exe + " -b");
+        assertEq(0, r.rc, "exit status; stderr: " + r.stderr);
+        assertEq(expected, r.stdout, "output");
+        assertEq("", r.stderr, "stderr");
+    }
+}

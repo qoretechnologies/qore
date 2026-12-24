@@ -904,9 +904,9 @@ constexpr int QORE_DBG_PENDING_HOLD_POINTS = 3;
 struct QoreDbgPendingPlaceholderHolds {
     std::mutex m;
     std::condition_variable cond;
-    //! the retiring point is armed: read without the lock by every retirement in a debug build
-    std::atomic<bool> retiring_armed{false};
-    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    //! the points that are armed: changed with the lock, read without it where the code passes a point, so that a point
+    //! that no test armed does nothing: it takes no lock and starts no wait
+    std::atomic<bool> armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
     bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
     bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
     //! a thread waits in qore_dbg_pending_placeholder_wait_held() for the point (quiescent: see its caller)
@@ -922,15 +922,15 @@ QoreDbgPendingPlaceholderHolds& qore_dbg_pending_placeholder_holds() {
 //! holds the calling thread at the point, if armed, until qore_dbg_pending_placeholder_release()
 void qore_dbg_pending_placeholder_hold_point(int point) {
     QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
+    if (!h.armed[point].load(std::memory_order_acquire)) {
+        return;
+    }
     std::unique_lock<std::mutex> lock(h.m);
     if (!h.armed[point]) {
         return;
     }
     // one hold per arming
     h.armed[point] = false;
-    if (point == QORE_DBG_PENDING_HOLD_RETIRING) {
-        h.retiring_armed.store(false, std::memory_order_release);
-    }
     h.held[point] = true;
     h.cond.notify_all();
     h.cond.wait(lock, [&h, point] () { return h.released[point]; });
@@ -946,9 +946,6 @@ void qore_dbg_pending_placeholder_hold_arm(int point) {
     std::lock_guard<std::mutex> lock(h.m);
     h.armed[point] = true;
     h.released[point] = false;
-    if (point == QORE_DBG_PENDING_HOLD_RETIRING) {
-        h.retiring_armed.store(true, std::memory_order_release);
-    }
 }
 
 bool qore_dbg_pending_placeholder_wait_held(int point) {
@@ -974,9 +971,6 @@ void qore_dbg_pending_placeholder_release(int point) {
     QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::lock_guard<std::mutex> lock(h.m);
     h.armed[point] = false;
-    if (point == QORE_DBG_PENDING_HOLD_RETIRING) {
-        h.retiring_armed.store(false, std::memory_order_release);
-    }
     if (h.held[point]) {
         h.released[point] = true;
     }
@@ -984,7 +978,7 @@ void qore_dbg_pending_placeholder_release(int point) {
 }
 
 void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner) {
-    if (!qore_dbg_pending_placeholder_holds().retiring_armed.load(std::memory_order_acquire)) {
+    if (!qore_dbg_pending_placeholder_holds().armed[QORE_DBG_PENDING_HOLD_RETIRING].load(std::memory_order_acquire)) {
         return;
     }
     bool placeholder = false;
@@ -1006,6 +1000,12 @@ void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner) {
 
 #ifdef DEBUG
 void qore_dbg_pending_orphaning_hold() {
+    // the caller has types that are retired and not in the retirement list yet: a wait frees the retired types that no
+    // thread reads when it ends, and with them classes that these types can name, so a wait starts only if a test armed
+    // the point (qore#9864)
+    if (!qore_dbg_pending_placeholder_holds().armed[QORE_DBG_PENDING_HOLD_ORPHANING].load(std::memory_order_acquire)) {
+        return;
+    }
     QoreTypeQuiescentWaitHelper qwh;
     qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_ORPHANING);
 }

@@ -1,0 +1,171 @@
+list unused read: 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list unused shorten: 1 "a new value that is long enough" null
+list unused empty: 0 null null
+list unused grow: 1002 "a new value that is long enough" "b"
+list unused remove: 1 "b" null
+list unused assign: 2 "from the destructor" "b"
+list result read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list result shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list result empty: "a new value that is long enough" / 0 null null
+list result grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list result remove: "a new value that is long enough" / 1 "b" null
+list result assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list index read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list index shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list index empty: "a new value that is long enough" / 0 null null
+list index grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list index remove: "a new value that is long enough" / 1 "b" null
+list index assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list untyped read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list untyped shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list untyped empty: "a new value that is long enough" / 0 null null
+list untyped grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list untyped remove: "a new value that is long enough" / 1 "b" null
+list untyped assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list typed read: null / 2 null null read null
+list typed shorten: null / 1 null null
+list typed empty: null / 0 null null
+list typed grow: RUNTIME-TYPE-ERROR
+list typed remove: null / 1 null null
+list typed assign: RUNTIME-TYPE-ERROR
+list nested read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list nested shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list nested empty: "a new value that is long enough" / 0 null null
+list nested grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list nested remove: "a new value that is long enough" / 1 "b" null
+list nested assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list member read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list member shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list member empty: "a new value that is long enough" / 0 null null
+list member grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list member remove: "a new value that is long enough" / 1 "b" null
+list member assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list global read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list global shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list global empty: "a new value that is long enough" / 0 null null
+list global grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list global remove: "a new value that is long enough" / 1 "b" null
+list global assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list closure read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+list closure shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+list closure empty: "a new value that is long enough" / 0 null null
+list closure grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+list closure remove: "a new value that is long enough" / 1 "b" null
+list closure assign: "a new value that is long enough" / 2 "from the destructor" "b"
+list remove read: 2 null "b" read null
+list remove shorten: 1 null null
+list remove empty: 0 null null
+list remove grow: 1002 null "b"
+list remove remove: 1 "b" null
+list remove assign: 2 "from the destructor" "b"
+list delete read: 2 null "b" read null
+list delete shorten: 1 null null
+list delete empty: 0 null null
+list delete grow: 1002 null "b"
+list delete remove: 1 "b" null
+list delete assign: 2 "from the destructor" "b"
+list splice read: 3 "a new value that is long enough" "s" read "a new value that is long enough"
+list splice shorten: 1 "a new value that is long enough" null
+list splice empty: 0 null null
+list splice grow: 1003 "a new value that is long enough" "s"
+list splice remove: 2 "s" "b"
+list splice assign: 3 "from the destructor" "s"
+list extract read: 3 "a new value that is long enough" "s" read "a new value that is long enough"
+list extract shorten: 1 "a new value that is long enough" null
+list extract empty: 0 null null
+list extract grow: 1003 "a new value that is long enough" "s"
+list extract remove: 2 "s" "b"
+list extract assign: 3 "from the destructor" "s"
+list shift read: 1 "b" null read "b"
+list shift shorten: 1 "b" null
+list shift empty: 0 null null
+list shift grow: 1001 "b" "g0"
+list shift remove: 0 null null
+list shift assign: 1 "from the destructor" null
+list raise: ELEMENT / 2 "a new value that is long enough" "b" read null
+list raise result: ELEMENT "not assigned" / 2 "a new value that is long enough" "b" read null
+list refused: RUNTIME-TYPE-ERROR / 2 "old value of the element" "b" read "old value of the element"
+list gap: RUNTIME-TYPE-ERROR / 1 read 1
+hash unused read: 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash unused shorten: 1 "a new value that is long enough" null
+hash unused empty: 0 null null
+hash unused grow: 1002 "a new value that is long enough" "b"
+hash unused remove: 1 null "b"
+hash unused assign: 2 "from the destructor" "b"
+hash result read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash result shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash result empty: "a new value that is long enough" / 0 null null
+hash result grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash result remove: "a new value that is long enough" / 1 null "b"
+hash result assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash key read: 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash key shorten: 1 "a new value that is long enough" null
+hash key empty: 0 null null
+hash key grow: 1002 "a new value that is long enough" "b"
+hash key remove: 1 null "b"
+hash key assign: 2 "from the destructor" "b"
+hash key result read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash key result shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash key result empty: "a new value that is long enough" / 0 null null
+hash key result grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash key result remove: "a new value that is long enough" / 1 null "b"
+hash key result assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash untyped read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash untyped shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash untyped empty: "a new value that is long enough" / 0 null null
+hash untyped grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash untyped remove: "a new value that is long enough" / 1 null "b"
+hash untyped assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash typed read: null / 2 null null read null
+hash typed shorten: null / 1 null null
+hash typed empty: null / 0 null null
+hash typed grow: RUNTIME-TYPE-ERROR
+hash typed remove: null / 1 null null
+hash typed assign: RUNTIME-TYPE-ERROR
+hash hashdecl read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash hashdecl shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash hashdecl empty: "a new value that is long enough" / 0 null null
+hash hashdecl grow: INVALID-MEMBER
+hash hashdecl remove: "a new value that is long enough" / 1 null "b"
+hash hashdecl assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash nested read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash nested shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash nested empty: "a new value that is long enough" / 0 null null
+hash nested grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash nested remove: "a new value that is long enough" / 1 null "b"
+hash nested assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash member read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash member shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash member empty: "a new value that is long enough" / 0 null null
+hash member grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash member remove: "a new value that is long enough" / 1 null "b"
+hash member assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash global read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash global shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash global empty: "a new value that is long enough" / 0 null null
+hash global grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash global remove: "a new value that is long enough" / 1 null "b"
+hash global assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash closure read: "a new value that is long enough" / 2 "a new value that is long enough" "b" read "a new value that is long enough"
+hash closure shorten: "a new value that is long enough" / 1 "a new value that is long enough" null
+hash closure empty: "a new value that is long enough" / 0 null null
+hash closure grow: "a new value that is long enough" / 1002 "a new value that is long enough" "b"
+hash closure remove: "a new value that is long enough" / 1 null "b"
+hash closure assign: "a new value that is long enough" / 2 "from the destructor" "b"
+hash remove read: 1 null "b" read null
+hash remove shorten: 0 null null
+hash remove empty: 0 null null
+hash remove grow: 1001 null "b"
+hash remove remove: 1 null "b"
+hash remove assign: 2 "from the destructor" "b"
+hash delete read: 1 null "b" read null
+hash delete shorten: 0 null null
+hash delete empty: 0 null null
+hash delete grow: 1001 null "b"
+hash delete remove: 1 null "b"
+hash delete assign: 2 "from the destructor" "b"
+hash raise: ELEMENT / 2 "a new value that is long enough" "b" read null
+hash raise result: ELEMENT "not assigned" / 2 "a new value that is long enough" "b" read null
+hash raise key: ELEMENT "not assigned" / 2 "a new value that is long enough" "b" read null
+hash refused: RUNTIME-TYPE-ERROR / 2 "old value of the key" "b" read "old value of the key"
+hash refused new key: RUNTIME-TYPE-ERROR "not assigned" / 2 "old value of the key" "b" read 2

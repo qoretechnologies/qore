@@ -417,6 +417,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                 int sid = self.getSessionId();
                 if (sid) {
                     sock.cancelQuicStream(sid, stream_id);
+                    self.releaseStream(stream_id);
                 }
             } catch () {}
             throwClosedDuringSubmission();
@@ -497,6 +498,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                 int sid = self.getSessionId();
                 if (sid) {
                     sock.cancelQuicStream(sid, stream_id);
+                    self.releaseStream(stream_id);
                 }
             } catch () {}
             throwClosedDuringSubmission();
@@ -583,6 +585,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                 int sid = self.getSessionId();
                 if (sid) {
                     sock.cancelQuicStream(sid, stream_id);
+                    self.releaseStream(stream_id);
                 }
             } catch () {}
             throwClosedDuringSubmission();
@@ -665,6 +668,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                 int sid = self.getSessionId();
                 if (sid) {
                     sock.cancelQuicStream(sid, stream_id);
+                    self.releaseStream(stream_id);
                 }
             } catch () {}
             throwClosedDuringSubmission();
@@ -735,6 +739,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             try {
                 sock.cancelQuicStream(sid, stream_id);
             } catch () {}
+            self.releaseStream(stream_id);
         }
 
         log(LoggerLevel::DEBUG, "cancelled request: stream_id=%d", stream_id);

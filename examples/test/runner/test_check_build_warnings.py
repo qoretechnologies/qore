@@ -246,6 +246,20 @@ class FetchTest(unittest.TestCase):
         self.assertIn("ubuntu-amd64-release: lib/QuicPollOperations.cpp:648 [-Wunused-variable]", text)
         self.assertTrue(all(r[1] == "jt" for r in api.requests))
 
+    def test_missing_failed_macos_shard_names_the_shard(self):
+        api = GitLab([{"id": 6, "name": "test-macos 1/2", "status": "failed"},
+                      {"id": 7, "name": "test-macos 2/2", "status": "success"}],
+                     {(6, "trace"): "section_start:1:step_script\n=== Installing Rust toolchain ===\n"
+                                    "section_end:2:step_script\nERROR: Job failed: exit status 1\n",
+                      (7, "build/build.log"): CLANG_LOG})
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        self.assertIn("missing build log(s) from failed build job(s): macos-release-1 (test-macos 1/2)",
+                      self.stdout.getvalue())
+        data = json.loads(report.with_suffix(".json").read_text())
+        self.assertEqual(2, len(data["macos-release-2"]))
+
     def test_macos_trace_when_runner_cannot_upload(self):
         src = "/var/tmp/builds/mirror/qore"
         prefix = "2026-12-03T11:34:18.498654Z 01O "
@@ -391,6 +405,22 @@ class FetchTest(unittest.TestCase):
         self.assertIn("alpine-amd64-debug: no build.log in build-alpine-amd64 (job failed before producing the log)",
                       out)
         self.assertIn("missing build log(s) from failed build job(s): alpine-amd64-debug (build-alpine-amd64)", out)
+
+    def test_both_macos_shards_contribute_warnings(self):
+        src = "/var/tmp/builds/mirror/qore"
+        trace = ("=== Building Qore on macOS ===\n"
+                 f"-- Build files have been written to: {src}/build\n"
+                 f"{src}/lib/QoreLib.cpp:17:4: warning: missing case [-Wswitch]\n"
+                 "=== Running Tests ===\n")
+        api = GitLab([{"id": 6, "name": "test-macos 1/2", "status": "success"},
+                      {"id": 7, "name": "test-macos 2/2", "status": "failed"}],
+                     {(6, "build/build.log"): CLANG_LOG, (7, "trace"): trace})
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        data = json.loads(report.with_suffix(".json").read_text())
+        self.assertEqual(2, len(data["macos-release-1"]))
+        self.assertEqual(["missing case"], [w["message"] for w in data["macos-release-2"]])
 
     def test_failed_macos_tests_still_reports_macos_warnings(self):
         api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}],

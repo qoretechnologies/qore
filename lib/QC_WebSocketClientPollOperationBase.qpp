@@ -1194,6 +1194,46 @@ void WebSocketClientPollOperationPriv::endClosed(uint16_t code, const char* reas
     ++frames_pushed_in_cycle;
 }
 
+int WebSocketClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    // the walk reads the contents of the queues with their objects, which are set by the constructor and released with
+    // the last reference to this operation; the frames in progress are binary data
+    if (!recv_queue_obj || !send_queue_obj) {
+        return -1;
+    }
+    values.push(recv_queue_obj->refSelf(), nullptr);
+    values.push(send_queue_obj->refSelf(), nullptr);
+    {
+        QorePollOperationValueLock el(error_lock);
+        if (!el) {
+            return -1;
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+    }
+    // the last references to the operations are released by a callback worker, after the lock
+    QorePollOpOffThreadRef<SocketPollOperationBase> sop, rop;
+    {
+        // held by the I/O thread only to set the pointers
+        QorePollOperationValueLock ol(op_lock);
+        if (!ol) {
+            return -1;
+        }
+        if (send_op) {
+            send_op->ref();
+            sop = send_op;
+        }
+        if (recv_op) {
+            recv_op->ref();
+            rop = recv_op;
+        }
+    }
+    if (sop && qore_poll_operation_add_inner_values(*sop, values)) {
+        return -1;
+    }
+    return rop ? qore_poll_operation_add_inner_values(*rop, values) : 0;
+}
+
 void WebSocketClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     releaseSendOp(xsink);
     releaseRecvOp(xsink);
@@ -1279,7 +1319,8 @@ qclass WebSocketClientPollOperationBase [
     ns=Qore;
     dom=NETWORK;
     arg=WebSocketClientPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<hash<auto>>
+    vparent=SocketPollOperationBase<hash<auto>>;
+    values_visitor=qore_poll_operation_check_values
 ];
 
 //! Creates the WebSocket client poll operation base

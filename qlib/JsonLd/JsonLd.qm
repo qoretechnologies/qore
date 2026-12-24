@@ -33,7 +33,7 @@
 %modern
 
 module JsonLd {
-    version = "1.1";
+    version = "1.2";
     desc = "JSON-LD 1.1 processing module implementing W3C JSON-LD 1.1 algorithms";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -86,6 +86,13 @@ module JsonLd {
     @endcode
 
     @section jsonldrelnotes JsonLd Release Notes
+
+    @subsection jsonldv1_2 JsonLd v1.2
+    - a document, a remote \c \@context or \c \@import, or a \c Link header context whose URL the strict reading
+      and the reading of the @ref url_parse_modes "URL parse mode" in effect do not read with the same host, port and
+      user information is refused with \c JSON-LD-ERROR: a relative reference resolved against a URL with user
+      information could name another host for it in the compatibility reading
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection jsonldv1_1 JsonLd v1.1
     - remote \c \@context, \c \@import, and \c Link header context URLs that carry user information or fail

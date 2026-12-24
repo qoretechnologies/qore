@@ -5354,7 +5354,9 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             A view applies to all code that uses the schema in the thread while \a code runs, also to code of another
             user that runs there (such as host code that \a code calls, and that uses the same schema through a REST
             client without a base path or logger of its own): that code then gets the base path of the view and logs
-            to its logger.
+            to its logger.  This includes the views that sandboxed code makes, also of a published schema: host code
+            that sandboxed code can call, and that depends on the base path or the logger of a schema, gives both in a
+            view of its own.
 
             @param view the base path and logger of the user
             @param code the code to run, called with no arguments

@@ -108,9 +108,19 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
         return conn;
     }
 
-    #! Sets the logger for the data provider
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Makes a GET request to the Square API

@@ -13,6 +13,8 @@
 class LoginPoller inherits FtpPoller {
     constructor(hash<auto> opts) : FtpPoller(opts) {
     }
+    constructor(FtpClient ftp, hash<auto> opts) : FtpPoller(ftp, opts) {
+    }
     singleFileEvent(hash<FtpPollerFileEventInfo> event) {
     }
     postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
@@ -35,6 +37,7 @@ class FtpPollerUrlLogin inherits QUnit::Test {
         addTestCase("URL fields decode once", \urlTest());
         addTestCase("literal options", \optionsTest());
         addTestCase("log omits login", \logTest());
+        addTestCase("log masks a host that can hold credentials", \maskedHostLogTest());
         set_return_value(main());
     }
 
@@ -61,6 +64,33 @@ class FtpPollerUrlLogin inherits QUnit::Test {
         assertTrue(messages.size() > 0);
         foreach string msg in (messages) {
             assertFalse(msg =~ /fixture|sample/);
+        }
+    }
+
+    # the compatibility reading of "ftp://nx.invalid:<pw>:21/p" takes the host "nx.invalid:<pw>", which holds text of
+    # the user information: the log of the poller masks it, and an ordinary host is still given (qore#9640); the
+    # ".invalid" name is never resolved to an address (RFC 6761)
+    maskedHostLogTest() {
+        string secret = "FAKEPW9640";
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            list<string> messages = ();
+            code record = sub (string msg) { messages += msg; };
+            try {
+                LoginPoller poller(new FtpClient("ftp://nx.invalid:" + secret + ":21/p"), {"path": dir.path,
+                    "log_info": record, "log_detail": record});
+            } catch (hash<ExceptionInfo> ex) {
+                # the host is not found
+            }
+            assertRegex("^ftp://<masked>:21: logging in", messages[0] ?? "", mi.key + ": the host is masked");
+            assertEq(0, (select messages, $1.find(secret) >= 0).size(), mi.key + ": no secret in the log: "
+                + replace(messages.join("|"), secret, "<pw>"));
+            # an ordinary host is still given
+            messages = ();
+            LoginPoller poller({"host": "127.0.0.1", "port": serv.getPort(), "user": User, "pass": Pass,
+                "path": dir.path, "log_info": record, "log_detail": record});
+            assertRegex("^ftp://127\\.0\\.0\\.1:" + serv.getPort() + ": ", messages[0], mi.key + ": ordinary host");
         }
     }
 }

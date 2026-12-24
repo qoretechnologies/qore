@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.3";
+    version = "2.4";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,11 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_4 Pop3Client 2.4
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection target of its debug log and of its poll operations
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection pop3client_v2_3 Pop3Client 2.3
     - a connection refuses an \c ssl_ca_file at a path that holds a private key or no PEM certificate when it is
@@ -525,7 +530,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         }
         applySslVerifyCert(sock);
 
-        logDbg("user: %y server: %y (%s)", user, connect, token ? "SASL XOAUTH2" : "LOGIN");
+        logDbg("user: %y server: %y (%s)", user, connectMsg(), token ? "SASL XOAUTH2" : "LOGIN");
     }
 
     #! disconnects if connected and destroys the object
@@ -544,6 +549,32 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
     */
     string getTarget() {
         return connect;
+    }
+
+    #! Returns the connection target for a log message or an exception: its host masked if it can hold credentials
+    /** The compatibility reading of a URL can take text of its user information, with a password, for the host (ex:
+        the host \c "user:password" of a URL that ends the user information without an \c "@"); see get_masked_host()
+        (qore#8827)
+    */
+    private string connectMsg() {
+        # a message is built in catch blocks and cleanup code, also on a thread whose cancellation is pending: this
+        # method has no cancellation point and raises nothing (the target is split with string functions, as the
+        # extraction of a regular expression is a cancellation point), and a target that cannot be given is masked
+        try {
+            # a UNIX domain socket path is given as get_masked_host() gives it: whole unless it holds an '@' or a ':',
+            # as the compatibility reading can take a target that starts with a '/' from user information (ex:
+            # "/user:password:80" of "pop3:///user:password:80/x")
+            if (connect =~ /^\//) {
+                return get_masked_host(connect) ?? "<masked>";
+            }
+            int colon = connect.rfind(":");
+            string port = colon >= 0 ? connect.substr(colon + 1) : "";
+            return port =~ /^[0-9]+\z/
+                ? sprintf("%s:%s", get_masked_host(connect.substr(0, colon)) ?? "", port)
+                : (get_masked_host(connect) ?? "");
+        } catch () {
+            return "<masked>";
+        }
     }
 
     #! Returns a hash with information about the Pop3Client for polling operations
@@ -1508,11 +1539,11 @@ pop3.setEventQueue();
         Pop3FetchPollOperation fetch(self);
 
         Pop3StatPollOperation stat_op = fetch.getStatOp();
-        execPollOperation(stat_op, sprintf("pop3-fetch-stat:%s", connect));
+        execPollOperation(stat_op, sprintf("pop3-fetch-stat:%s", connectMsg()));
 
         *Pop3RetrPollOperation retr_op = fetch.createRetrOp();
         if (retr_op) {
-            execPollOperation(retr_op, sprintf("pop3-fetch-retr:%s", connect));
+            execPollOperation(retr_op, sprintf("pop3-fetch-retr:%s", connectMsg()));
         }
 
         return fetch.getMail();
@@ -1546,13 +1577,13 @@ pop3.setEventQueue();
         Pop3CommandPollOperation op(self, command, multi);
         # this pipeline implicitly connects + authenticates, so bound it by connectTimeout
         # (callers only invoke this when the client is not yet connected)
-        execPollOperation(op, sprintf("pop3-command:%s:%s", connect, command), connectTimeout);
+        execPollOperation(op, sprintf("pop3-command:%s:%s", connectMsg(), command), connectTimeout);
         return op;
     }
 
     private Pop3ConnectedCommandPollOperation connectedCommandAsyncIntern(string command, bool multi = False) {
         Pop3ConnectedCommandPollOperation op(sock, command, multi, max_response_size);
-        execPollOperation(op, sprintf("pop3-connected-command:%s:%s", connect, command));
+        execPollOperation(op, sprintf("pop3-connected-command:%s:%s", connectMsg(), command));
         return op;
     }
 
@@ -1650,7 +1681,7 @@ pop3.setEventQueue();
     private connectAsyncIntern() {
         try {
             Pop3PingPollOperation op(self, sock, False);
-            execPollOperation(op, sprintf("pop3-connect:%s", connect), connectTimeout);
+            execPollOperation(op, sprintf("pop3-connect:%s", connectMsg()), connectTimeout);
         } catch (hash<ExceptionInfo> ex) {
             sock.close();
             rethrow;

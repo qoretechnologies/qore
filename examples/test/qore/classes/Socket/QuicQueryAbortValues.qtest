@@ -38,14 +38,12 @@ class QuicQueryAbortValuesTest inherits QUnit::Test {
     public {
         #! the value of each query when it is aborted: the value of the query when there is no session
         const Expected = {
-            "FirstSessionClosed": True,
             "FirstSessionId": 0,
             "GoawayState": NOTHING,
             "GoawayReceived": False,
             "PeerCertificate": NOTHING,
             "CipherName": NOTHING,
             "CipherVersion": NOTHING,
-            "StreamComplete": True,
             "StreamTrailers": NOTHING,
             "MaxDatagramSize": 0,
             "DatagramSupported": False,

@@ -11,9 +11,13 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ci_required_status import ci_blocks  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 REPORT = ROOT / "examples/test/docker_test/ci-resource-report.sh"
@@ -72,6 +76,64 @@ class CiTestJobsTest(unittest.TestCase):
         files = {"cpu.max": "max 100000", "memory.max": str(8 * gib)}
         self.assertEqual(8, self.jobs(32, files, {"QORE_CI_MAX_TEST_JOBS": "16", "QORE_CI_TEST_JOB_MEMORY_MB": "1024"}))
         self.assertEqual(1, self.jobs(32, files, {"QORE_CI_TEST_JOB_MEMORY_MB": "8192"}))
+
+    def test_container_limits_in_a_host_cgroup_mount(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cgroup.controllers").touch()
+            group = root / "pod" / "build"
+            group.mkdir(parents=True)
+            (group / "cpu.max").write_text("400000 100000\n")
+            proc = root / "proc-cgroup"
+            for path, want in (("/pod/build", group), ("/", root), ("/absent", root), ("/pod/../pod/build", root)):
+                with self.subTest(path=path):
+                    proc.write_text(f"0::{path}\n")
+                    result = subprocess.run(["sh", "-ec", '. "$1"; qore_ci_cgroup "$2" "$3"', "sh", str(REPORT),
+                                             str(root), str(proc)], check=True, capture_output=True, text=True)
+                    self.assertEqual(str(want), result.stdout.strip())
+
+    @unittest.skipUnless(Path("/sys/fs/cgroup/cgroup.controllers").is_file(), "requires cgroup v2")
+    def test_resource_report_reads_events_from_the_same_container_as_the_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "memory.events").write_text("oom_kill 12345\n")
+            (root / "cpu.stat").write_text("usage_usec 54321\n")
+            result = subprocess.run(["sh", "-ec",
+                                     '. "$1"; qore_ci_cgroup() { echo "$container"; }; '
+                                     'container=$2; qore_ci_resource_report test', "sh", str(REPORT), directory],
+                                    check=True, capture_output=True, text=True)
+            self.assertIn("cgroup.cpu.stat=usage_usec 54321", result.stdout.splitlines())
+            self.assertIn("cgroup.memory.events=oom_kill 12345", result.stdout.splitlines())
+
+    def test_parallel_linux_jobs_fit_the_runner_budget(self):
+        text, blocks = ci_blocks()
+        # A job-only variable cannot identify a pipeline when GitLab expands resource groups.
+        self.assertNotRegex(text, r"(?m)^\s*resource_group:.*\bCI_PIPELINE_ID\b")
+        jobs = {}
+        for name, block in blocks.items():
+            parallel = re.search(r"(?m)^  parallel: (\d+)$", block)
+            if name.startswith("test-") and name != "test-macos" and parallel:
+                self.assertIn("  extends: .parallel-tests\n", block, name)
+                jobs[name] = int(parallel[1])
+                if name.endswith("-arm64"):
+                    self.assertIn('    QORE_CI_MAX_TEST_JOBS: "6"', block)
+        self.assertEqual({"test-ubuntu-amd64": 4, "test-alpine-amd64": 4, "test-tiered-ubuntu-amd64": 2,
+                          "test-jit-ubuntu-amd64": 2, "test-ir-ubuntu-amd64": 2,
+                          "test-ubuntu-arm64": 2, "test-alpine-arm64": 2}, jobs)
+        # 14 amd64 shards, TSan and one shared AST/perf slot leave four slots for the build-system matrix.
+        for job in ("test-ast-ubuntu-amd64", "test-perf"):
+            self.assertIn('  resource_group: "ast-perf-$CI_PIPELINE_IID"', blocks[job])
+        for job in ("test-ast-ubuntu-amd64", "test-tsan-ubuntu-amd64", ".cmake-test-suites"):
+            self.assertIn("  extends: .parallel-tests\n", blocks[job])
+        template = blocks[".parallel-tests"]
+        self.assertIn("  extends: .not-nightly\n", template)
+        self.assertIn('    KUBERNETES_CPU_REQUEST: "4"', template)
+        self.assertIn('    KUBERNETES_CPU_LIMIT: "8"', template)
+        self.assertIn('    QORE_CI_MAX_TEST_JOBS: "8"', template)
+        env = {"QORE_CI_MAX_TEST_JOBS": "8"}
+        self.assertEqual(8, self.jobs(32, {}, env))
+        self.assertEqual(4, self.jobs(32, {"cpu.max": "400000 100000"}, env))
+        self.assertEqual(5, self.jobs(32, {"memory.max": str(8 * 1024 ** 3)}, env))
 
     def test_linux_test_jobs_run_tests_in_parallel(self):
         # the test scripts of the Linux jobs set QORE_TEST_JOBS from the pod's limits and give it to run_tests.sh,

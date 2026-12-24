@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class AssemblyAiSandboxOrdersTest
+
+#! Code in two sandboxes at once, or the host, first reads the types of the AssemblyAI application
+class AssemblyAiSandboxOrdersTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("AssemblyAiSandboxOrdersTest", "AssemblyAiDataProvider", "AssemblyAI",
+            "assemblyai", {
+        "apikey": "key",
+    }, 33, ("two-first", "host-first")) {
+    }
+}

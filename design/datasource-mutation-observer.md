@@ -258,8 +258,15 @@ the driver `commit` call.  No error text is examined.
 | commit raised, or the connection was lost during commit | `SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS` | `False` |
 | rollback returned 0 | `SQL_MUTATION_OUTCOME_ROLLBACK` | `True` |
 | rollback raised | `SQL_MUTATION_OUTCOME_ROLLBACK_ERROR` | `True` |
-| connection lost or aborted with no commit in flight | `SQL_MUTATION_OUTCOME_LOST_CONNECTION` | `True` |
+| connection lost or aborted with no commit in flight | `SQL_MUTATION_OUTCOME_LOST_CONNECTION` | `True`; in autocommit mode `False` if the server commits by itself |
 | admission rejected the operation or the stream | `SQL_MUTATION_OUTCOME_NOT_EXECUTED` | `True` |
+
+An exception of an observer at the end of a stream does not make the statement fail: the driver has completed it.  In
+autocommit mode its outcome is then `COMMIT_AMBIGUOUS`, not `ROLLBACK`.
+
+In autocommit mode, a server that commits each statement itself (that of a driver with a `begin` method) can have stored
+a statement whose answer was lost with the connection, so `replay_safe` is `False` for every connection lost there, also
+if the statement did not reach the server.
 
 A commit that raises is **always** ambiguous.  It is never reported as a rollback, because the core
 cannot know whether the server applied it.  This is the single most important rule in this design: a
@@ -268,6 +275,11 @@ consumer that released a reservation on a false rollback would undercount storag
 `replay_safe` is `True` only when the core can structurally prove that no commit was attempted.  A
 consumer replaying an operation may therefore reuse the reservation associated with `op_id` when
 `replay_safe` is `True`, and must not create a second reservation when it is `False`.
+
+One case is not covered: SQL text that changes data (ex: `INSERT` with `RETURNING`) given to a select method with
+autocommit off and no open transaction.  A select method starts no transaction, so a server that commits each statement
+itself can have stored the change before the connection was lost, and `replay_safe` is still `True`.  A consumer that
+relies on `replay_safe` must start the transaction with `beginTransaction()` first.
 
 ### Transaction identity
 
@@ -331,6 +343,45 @@ A per-`(context, thread)` flag suppresses event emission for operations issued f
 observer callback.  An observer may therefore query the same datasource — for example to read a
 current size — without recursing.  Suppressed operations execute normally; only the events are
 withheld.
+
+The callback runs in the middle of the call that raised the event (the outer call), which holds the transaction lock
+or the pool connection.  `QoreDsObserverCall` records this per thread and connection.  **Only the outer call releases
+what it holds**: an action that the observer makes on the same object ends without a release, whatever happened to the
+connection meanwhile (`QoreDsObserverCall::isNested()`), so the lock and the connection are released exactly once, and no
+other thread gets them before the outer call ends.
+
+- The observer can run queries and statements.  A statement at the `PRE_EXEC` event of a statement can start the
+  transaction, which the outer call continues (a write fence does this).
+- `beginTransaction()`, `commit()`, `rollback()` and `setAutoCommit()` raise `SQL-MUTATION-OBSERVER-ERROR` and change
+  nothing, unless the connection has been lost: recovery code can use the object then (qore#8226).  It gets the closed
+  connection opened again, and the outer call does not go on with it (`isInterrupted()`).
+- `close()` and `reset()` raise the error in every case.  If the observer deletes the object or cleans up the resources
+  of its thread, the error is raised as well, and the outer call ends the transaction and releases the connection
+  (`observer_end`).
+- If the connection is lost in the observer's own statement and the observer does not raise the exception, the outer
+  call raises `SQL-MUTATION-OBSERVER-ERROR`: its transaction is gone.  If the transaction has no work yet, nothing is
+  lost: the driver connects again and executes the statement, and the outer call goes on (`hasWork()`; a statement
+  whose execution is being reported and the rows of a bulk load count as work).
+- When the outer call ends (`endObservedAction()`), a transaction that nobody can continue is rolled back and
+  `SQL-MUTATION-OBSERVER-ERROR` is raised: one started when the end of a transaction was reported, in recovery code, or
+  at the events of a query that keeps no transaction.  Otherwise the next user of the connection would continue it.  The
+  reported outcome stands.  The statements of the connection are closed with it.  In autocommit mode there is nothing to
+  roll back: what a statement object of the observer did is committed, as every statement is.  If the library commits
+  for the driver, an observer does not commit the work of the outer call that is reported to it, such as the rows of a
+  bulk load: what it does at such an event is committed or discarded with that work.
+- A connection lost in a call that reports no event, such as a fetch, is reported when that call ends, so that the loss
+  is not taken for one of the next transaction.  If the driver connects again after it has raised the loss of a
+  transaction, the later `rollback()` of the application is reported as well, for a new `tx_id`.
+- No event is reported for a call that the observer makes, also not for a connection that it loses: a commit that has
+  been reported must not be followed by a loss of the same operation, which could be replayed
+  (`setMutationConnectionLost()`).
+- The state of a failed commit (qore#9799) belongs to the application: `dispatchMutationEvent()` leaves it as it was
+  before the event, unless the observer itself committed work.
+
+No internal lock of the object is held while the observer runs, also when a thread's cleanup or `close()` rolls a
+transaction back or `close()` ends a bulk load.
+
+An observer must not wait for another thread that needs the same connection.
 
 ### `hashdecl Qore::SQL::SqlMutationEventInfo`
 
@@ -493,9 +544,9 @@ bypassing the public `Datasource` methods.
 Deterministic coverage of failover, commit ambiguity, driver exceptions, and stream boundaries
 requires a driver that can be made to fail on command.  `modules/dbi_test` provides one: a mock DBI
 driver registered as `dbitest`, with driver options selecting fault injection
-(`fail-on-exec`, `fail-on-commit`, `lost-connection-during-commit`, `abort-on-exec`,
-`abort-connection`) and a simulated bounded COPY stream.  It is a test artifact and is not installed
-by default; `run_tests.sh` discovers `build/modules/*` automatically.
+(such as `exec`, `commit`, `abort-on-exec`, `abort-on-next`, `abort-on-commit` and `idle-drop`) and a simulated
+bounded COPY stream.  It is a test artifact and is not installed by default; `run_tests.sh` discovers
+`build/modules/*` automatically.
 
 Test matrix:
 
@@ -526,8 +577,9 @@ dbg_ds_arm_connection_abort(AbstractDatasource ds, string op_id, int when, bool 
 
 It arms a one-shot connection abort for an exact declared `op_id`, at either
 `SQL_MUTATION_FAULT_AFTER_EXEC` (after the statement has been executed and before any commit, giving
-`LOST_CONNECTION` with `replay_safe` `True`) or `SQL_MUTATION_FAULT_ON_COMMIT` (with the
-`commit_in_progress` flag set, giving `COMMIT_AMBIGUOUS`).  An arming that does not match the
+`LOST_CONNECTION` with `replay_safe` `True`, or `False` in autocommit mode with a driver whose server
+commits each statement itself) or `SQL_MUTATION_FAULT_ON_COMMIT` (with the `commit_in_progress` flag
+set, giving `COMMIT_AMBIGUOUS`).  An arming that does not match the
 current operation's `op_id` is left untouched, and a match consumes it.  A statement that an observer
 callback issues itself (a write fence that reads a row at `PRE_EXEC`, for example) runs under the
 same declaration but is not the declared operation: by default it never takes the arming, as its

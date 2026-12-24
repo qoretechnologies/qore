@@ -212,13 +212,9 @@ class HttpClientReceiveErrorMaskedUrlTest inherits QUnit::Test {
                         arg = ex.arg;
                     }
                     assertEq(404, arg.status_code, label);
-                    # the body as received; the body of the error response to an upgrade request is not read
-                    if (upgrade) {
-                        assertFalse(arg.hasKey("body"), label + ": no body");
-                    } else {
-                        string rbody = arg.body.typeCode() == NT_BINARY ? arg.body.toString() : arg.body;
-                        assertEq(body, rbody, label + ": body");
-                    }
+                    # the body as received, also that of a refused upgrade request (qore#9858)
+                    string rbody = arg.body.typeCode() == NT_BINARY ? arg.body.toString() : arg.body;
+                    assertEq(body, rbody, label + ": body");
                     # no password outside of the body
                     assertEq(-1, sprintf("%y", arg - "body").find(Secret), label + ": headers");
                     # the headers are given with their user information masked

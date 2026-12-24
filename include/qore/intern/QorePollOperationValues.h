@@ -35,6 +35,9 @@
 #include "qore/AbstractPrivateData.h"
 #include "qore/QoreThreadLock.h"
 
+#include <vector>
+
+class AbstractAsyncAction;
 class QoreListNode;
 class QoreObject;
 class SocketPollOperationBase;
@@ -140,5 +143,59 @@ DLLLOCAL int qore_poll_operation_add_inner_values(const SocketPollOperationBase*
     @return a new list of the values; nullptr if they cannot be read
 */
 DLLLOCAL QoreListNode* qore_poll_operation_check_values(AbstractPrivateData* pd);
+
+//! An action of an asynchronous request that gives the Qore values that it holds to the registration checks (qore#9868)
+/** An action class of the library derives from this class as well as from AbstractAsyncAction.  It is internal, as
+    QorePollOperationValues is: the public action classes do not change, and an action of a type that does not derive
+    from this class is refused (see QoreAsyncActionCheckRefs::getValuesForCheck()).
+*/
+class QoreAsyncActionValues {
+public:
+    //! Adds a new reference to each value that the action holds to \a values
+    /** Called from any thread with a reference to the action, while the I/O thread can execute it, and without a lock of
+        the operation that holds the action.  No reference is released while a lock of the action is held.
+
+        @param values the list to add the values to
+
+        @return 0 if all values were given, -1 if they cannot be read (the check then refuses the operation)
+
+        @throw std::bad_alloc is handled by the caller
+    */
+    DLLLOCAL virtual int getValuesForCheck(QoreListNode& values) const = 0;
+
+protected:
+    DLLLOCAL ~QoreAsyncActionValues() = default;
+};
+
+//! The actions of an operation whose values a registration check reads (qore#9868)
+/** The references are taken with the lock of the operation that protects its actions, and the values are read after it:
+    the lock of an action is held while the action gives data to the session of its connection, so it is never taken
+    with a lock of the operation held.  A last reference is released by a callback worker, as the release of an action
+    completes its request (see qore_async_action_deref_off_thread()).
+*/
+class QoreAsyncActionCheckRefs {
+public:
+    DLLLOCAL QoreAsyncActionCheckRefs() = default;
+
+    DLLLOCAL ~QoreAsyncActionCheckRefs();
+
+    //! Takes a reference to the action, which can be nullptr
+    DLLLOCAL void add(AbstractAsyncAction* action);
+
+    //! Adds the values of the actions to \a values; returns -1 if those of one of them cannot be read
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const;
+
+    DLLLOCAL QoreAsyncActionCheckRefs(const QoreAsyncActionCheckRefs&) = delete;
+    DLLLOCAL QoreAsyncActionCheckRefs& operator=(const QoreAsyncActionCheckRefs&) = delete;
+
+private:
+    std::vector<AbstractAsyncAction*> actions;
+};
+
+//! Releases a reference to an action; the last one is released by a callback worker
+/** For a thread that holds a temporary reference and must not complete the request of the action or release what it
+    holds; see qore_socket_poll_op_deref_off_thread()
+*/
+DLLLOCAL void qore_async_action_deref_off_thread(AbstractAsyncAction* action);
 
 #endif

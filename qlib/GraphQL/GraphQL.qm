@@ -29,7 +29,7 @@
 %modern
 
 module GraphQL {
-    version = "1.0";
+    version = "1.1";
     desc = "User module implementing a transport-agnostic GraphQL execution engine";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -82,6 +82,19 @@ hash<auto> result = executor.execute("{ hello(name: \"Ada\") }");
     @endcode
 
     @section graphqlrelnotes Release Notes
+
+    @subsection graphqlv1_1 GraphQL v1.1
+    - improved validation performance and depth/complexity enforcement in
+      @ref GraphQLHandler::GraphQLValidator "GraphQLValidator"
+    - arguments, directives, fragment spreads, and inline fragments count in the complexity of a
+      query (each fragment spread and inline fragment counts 1 each time it is expanded; the first
+      use of each variable or composite variable default in an operation does not charge for its
+      element values, while repeated uses charge their value count); existing clients that send
+      queries with large literal arguments, many fragment spreads or inline fragments, or repeated
+      or incomplete \c @skip / \c @include directives may now be refused by validation
+    - @ref GraphQLHandler::GraphQLExecutor "GraphQLExecutor" converts each field node's arguments
+      once per operation rather than once per resolved list element; a custom scalar whose coercer
+      returns an object now gives the same object to every list item
 
     @subsection graphqlv1_0 GraphQL v1.0
     - initial release

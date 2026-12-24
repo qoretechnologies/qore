@@ -698,7 +698,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                         sprintf("request body size %d exceeds maximum %d bytes",
                             body_bin.size(), m_max_message_size));
                 }
-                request = codec.deserialize(body_bin);
+                try {
+                    request = codec.deserialize(body_bin);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                        sprintf("%s: %s", ex.err, ex.desc));
+                }
             }
         }
 
@@ -767,7 +775,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                         frame_data = ConnectCompression::decompress(frame_data,
                             recv_encoding);
                     }
-                    request = codec.deserialize(frame_data);
+                    try {
+                        request = codec.deserialize(frame_data);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                            rethrow;
+                        }
+                        return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                            sprintf("%s: %s", ex.err, ex.desc));
+                    }
                 }
             }
         }
@@ -868,7 +884,16 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             ConnectCompression::negotiateEncoding(http_get_list_field(hdr, ConnectAcceptEncodingHeader));
 
         # Parse all client messages from the buffered body
-        list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
+        list<auto> messages;
+        try {
+            messages = parseStreamMessages(body, codec, recv_encoding);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                sprintf("%s: %s", ex.err, ex.desc));
+        }
 
         # Create server stream with pre-parsed messages
         # the server's values of the request: the code of its I/O, the minimum rate of its listener and its logger,
@@ -965,7 +990,16 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             ConnectCompression::negotiateEncoding(http_get_list_field(hdr, ConnectAcceptEncodingHeader));
 
         # Parse all client messages from the buffered body
-        list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
+        list<auto> messages;
+        try {
+            messages = parseStreamMessages(body, codec, recv_encoding);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
+                sprintf("%s: %s", ex.err, ex.desc));
+        }
 
         # Create server stream with pre-parsed messages
         # the server's values of the request: the code of its I/O, the minimum rate of its listener and its logger,

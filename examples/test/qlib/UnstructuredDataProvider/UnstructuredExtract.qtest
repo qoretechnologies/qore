@@ -1096,6 +1096,11 @@ string sub extract_doc(object c) {
         });
         checkMasked("no origin", "UNSTRUCTURED-EXTRACT-ERROR", "has no origin", ex,
             (MockTransformHandler::LocPass, MockTransformHandler::LocSig), ("fake-user:<masked>@", "sig=<masked>"));
+        # a URL without a scheme has no origin
+        foreach string url in ("fake-user@no-scheme/x", "no-scheme.example:8443/x", "fake-user:"
+                + MockTransformHandler::LocPass + "@no-scheme.example:80/x") {
+            assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "has no origin", \OriginClient::origin(), (url,), url);
+        }
 
         # the bound expires while the job runs: the message gives its location
         handler.configure("pending");

@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+
+%exec-class UtilParseQoreValuePerfAndParityTest
+
+public class UtilParseQoreValuePerfAndParityTest inherits QUnit::Test {
+    constructor() : Test("UtilParseQoreValuePerfAndParityTest", "1.0") {
+        addTestCase("deeply nested scaling and accuracy", \deepNestingTest());
+        addTestCase("large list parsing", \largeListTest());
+        addTestCase("bracketed directives and edge cases", \bracketedEdgeCasesTest());
+        addTestCase("placeholder edge cases inside brackets", \placeholderBracketEdgeCasesTest());
+        addTestCase("multibyte UTF-8 and encoding conversion", \encodingTest());
+        addTestCase("literal value depth limit and restrictions", \literalValueTest());
+        addTestCase("restricted caller PO_NO_EMBEDDED_LOGIC", \restrictedCallerTest());
+        addTestCase("serialize_to_string round-trip", \roundTripTest());
+
+        set_return_value(main());
+    }
+
+    deepNestingTest() {
+        # Build a 40-level nested hash/list structure
+        int depth = 40;
+        string s = "leaf=42,flag=true,pi=3.14,txt='hello, world'";
+        for (int d = depth; d >= 1; --d) {
+            s = sprintf("{k%d=(%s),n%d=%d}", d, s, d, d);
+        }
+        auto v = parse_to_qore_value(s);
+        assertEq(NT_HASH, v.typeCode());
+        hash<auto> cur = v;
+        for (int d = 1; d <= depth; ++d) {
+            assertEq(d, cur{"n" + d});
+            cur = cur{"k" + d};
+        }
+        assertEq(42, cur.leaf);
+        assertEq(True, cur.flag);
+        assertEq(3.14, cur.pi);
+        assertEq("hello, world", cur.txt);
+
+        # Also verify linear scaling on a ~32 KB x 40-level nested payload (would take seconds with O(depth * N))
+        list<string> items = ();
+        int total = 2;
+        while (total < 32 * 1024) {
+            push items, s;
+            total += s.size() + 1;
+        }
+        string big_nested = "(" + items.join(",") + ")";
+        auto nv = parse_to_qore_value(big_nested);
+        assertEq(NT_LIST, nv.typeCode());
+        assertEq(items.size(), nv.size());
+        assertEq(1, nv[0].n1);
+        assertEq(1, nv[nv.size() - 1].n1);
+    }
+
+    largeListTest() {
+        # Build a ~250 KB list of integers
+        list<string> parts = ();
+        int len = 2;
+        int i = 1;
+        while (len < 250 * 1024) {
+            string p = string(i);
+            push parts, p;
+            len += p.size() + 1;
+            ++i;
+        }
+        int expected_count = parts.size();
+        string arg = "(" + parts.join(",") + ")";
+        auto v = parse_to_qore_value(arg);
+        assertEq(NT_LIST, v.typeCode());
+        assertEq(expected_count, v.size());
+        assertEq(1, v[0]);
+        assertEq(expected_count, v[expected_count - 1]);
+        assertEq("list<int>", v.fullType());
+    }
+
+    bracketedEdgeCasesTest() {
+        # %STR= and %EVAL= at top level and inside brackets
+        assertEq("a,b", parse_to_qore_value("%STR=a,b"));
+        assertEq("a,b", parse_to_qore_value("(%STR=a,b)"));
+        assertEq({"a": "x,y"}, parse_to_qore_value("{a=(%STR=x,y)}"));
+        assertEq((3, 4), parse_to_qore_value("((%EVAL=1+2),4)"));
+        assertEq(3, parse_to_qore_value("(%EVAL=1+2)"));
+
+        # Empty and whitespace brackets
+        assertEq((), parse_to_qore_value("()"));
+        assertEq({}, parse_to_qore_value("{}"));
+        assertEq(NOTHING, parse_to_qore_value("( )"));
+        assertEq(NOTHING, parse_to_qore_value("{ }"));
+        assertEq((), parse_to_qore_value("((()))"));
+        assertEq({}, parse_to_qore_value("{{{}}}"));
+
+        # Single-element parenthesized lists (issue #7897)
+        assertEq(((1, 2), (3, 4)), parse_to_qore_value("((1,2),(3,4))"));
+        assertEq(((1, 2),), parse_to_qore_value("((1,2),)"));
+        assertEq((1,), parse_to_qore_value("(1,)"));
+        assertEq(1, parse_to_qore_value("(1)"));
+
+        # Unclosed brackets and syntax errors
+        assertEq("a,b", parse_to_qore_value("(a,b"));
+        assertEq("{a=1", parse_to_qore_value("({a=1"));
+        assertThrows("PARSE-ERROR", "cannot parse \"curly bracket expression\"", \parse_to_qore_value(), "{}{}");
+        assertThrows("PARSE-ERROR", "cannot parse \"bracket expression\"", \parse_to_qore_value(), "()()");
+        assertThrows("PARSE-ERROR", "Unterminated quoted string", \parse_to_qore_value(), "('unterminated)");
+        assertThrows("PARSE-ERROR", "Unterminated quoted string", \parse_to_qore_value(), "\"unterminated");
+
+        # Inline binary placeholders
+        assertEq({"a": <6162>, "b": <6364>, "c": <616263>},
+            parse_to_qore_value("{a=$hexdata<6162>,b=$base64data<Y2Q=>,c=$base64urldata<YWJj>}"));
+        assertEq(binary(), parse_to_qore_value("$hexdata<>"));
+    }
+
+    placeholderBracketEdgeCasesTest() {
+        # Exact parity with legacy scan_exp() on broken placeholders inside brackets
+        assertThrows("PARSE-ERROR", "Unterminated placeholder in \"\\$<a\"", \parse_to_qore_value(), "($<a)b>)");
+        assertThrows("PARSE-ERROR", "Unterminated quoted string", \parse_to_qore_value(), "{$<a>=1,$<a\"b>=2}");
+        # Error evaluation order: earlier invalid placeholder fails before later deferred placeholder error
+        assertThrows("PARSE-HEX-ERROR", \parse_to_qore_value(), "($hexdata<bad>=(k=$<unclosed))");
+        # Unclosed outer bracket drops leading '(' and does not raise Unterminated placeholder
+        assertEq("{\"x\"<$null<", parse_to_qore_value("({\"x\"<$null<"));
+        # Unclosed inner mixed bracket inside placeholder keeps outer bracket unclosed
+        assertEq("(),$<unclosed,(,,({ false),),)",
+            parse_to_qore_value("((),$<unclosed,(,,({ false),),)"));
+        # Unterminated placeholder at top level
+        assertThrows("PARSE-ERROR", "Unterminated placeholder", \parse_to_qore_value(), "$<unclosed");
+        # Newline after placeholder type name is not a placeholder (PCRE $ vs \z, qore#9815)
+        assertEq("$hexdata\n<ff>", parse_to_qore_value("$hexdata\n<ff>"));
+        assertEq("$h\n<f", parse_to_qore_value("$h\n<f"));
+        assertEq("$hexdata\n<ff>", parse_to_qore_literal_value("$hexdata\n<ff>"));
+        assertEq("$h\n<f", parse_to_qore_literal_value("$h\n<f"));
+    }
+
+    encodingTest() {
+        assertEq({"café": "日本語", "emoji": "🚀"},
+            parse_to_qore_value("{café='日本語',emoji=\"🚀\"}"));
+        # Non-UTF-8 input is converted to UTF-8
+        string latin1 = convert_encoding("{k='café'}", "ISO-8859-1");
+        assertEq("ISO-8859-1", latin1.encoding());
+        hash<auto> h = parse_to_qore_value(latin1);
+        assertEq({"k": "café"}, h);
+        assertEq("UTF-8", h.k.encoding());
+    }
+
+    literalValueTest() {
+        # Nesting depth 100 succeeds, 101 throws LITERAL-VALUE-ERROR with reason "depth"
+        string ok_str = strmul("(", 100) + "1" + strmul(")", 100);
+        assertEq(1, parse_to_qore_literal_value(ok_str));
+
+        string deep_str = strmul("(", 101) + "1" + strmul(")", 101);
+        try {
+            parse_to_qore_literal_value(deep_str);
+            fail("expected LITERAL-VALUE-ERROR for depth 101");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LITERAL-VALUE-ERROR", ex.err);
+            assertEq("depth", ex.arg.reason);
+        }
+
+        # %EVAL= rejected at top level and inside brackets
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_literal_value(), "%EVAL=1+1");
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_literal_value(), "(%EVAL=1+1)");
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_literal_value(), "{a=(%EVAL=1+1)}");
+
+        # Location placeholder rejected, inline data allowed
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_literal_value(), "($</etc/passwd>)");
+        assertEq(<deadbeef>, parse_to_qore_literal_value("($hexdata<deadbeef>)"));
+    }
+
+    restrictedCallerTest() {
+        Program p(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+        p.parse("
+%requires Util
+auto sub run_parse(string s) {
+    return Util::parse_to_qore_value(s);
+}
+", "restricted_caller");
+
+        assertEq({"a": (1, 2, "x")}, p.callFunction("run_parse", "{a=(1,2,x)}"));
+        assertEq("1+2", p.callFunction("run_parse", "(%STR=1+2)"));
+        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("run_parse", "%EVAL=1+2"));
+        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("run_parse", "(%EVAL=1+2)"));
+        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("run_parse", "{a=(%EVAL=1+2)}"));
+    }
+
+    roundTripTest() {
+        hash<auto> data = {
+            "int": 42,
+            "float": 3.5,
+            "bool": True,
+            "str": "hello, world = (test)",
+            "list": (1, "two", {"nested": (10, 20)}),
+            "single": (99,),
+            "date": 2026-01-02T03:04:05Z,
+        };
+        string ser = serialize_to_string(data);
+        auto parsed = parse_to_qore_value(ser);
+        assertEq(data, parsed);
+    }
+}

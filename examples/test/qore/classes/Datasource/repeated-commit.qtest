@@ -84,6 +84,7 @@ class RepeatedCommitTest inherits QUnit::Test {
                 addTestCase("an observer that uses the datasource" + info, \observerTest(), args);
             }
         }
+        addTestCase("a commit of an observer that fails", \observerOwnCommitTest());
         addTestCase("a statement that cannot be closed", \closeErrorTest());
         addTestCase("autocommit", \autocommitTest());
 %endif
@@ -345,20 +346,81 @@ class RepeatedCommitTest inherits QUnit::Test {
 
     #! an observer can repeat the lost work when the outcome is reported
     observerTest(string driver, string kind) {
-        AbstractDatasource ds = getDs(driver, kind, "commit-done");
-        bool used = False;
-        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e, auto arg) {
-            if (e.event == SQL_MUTATION_EVENT_OUTCOME && !used) {
-                used = True;
-                ds.select("x");
+        # the state belongs to the application: what the observer does leaves it as it is, unless it is a commit
+        hash<string, code> acts = {
+            "select": sub (AbstractDatasource ds) { ds.select("x"); },
+            "selectRow": sub (AbstractDatasource ds) { ds.selectRow("x"); },
+            "describe": sub (AbstractDatasource ds) { ds.describe("x"); },
+            "exec": sub (AbstractDatasource ds) { ds.exec("tx:observer"); },
+        };
+        foreach hash<auto> i in (acts.pairIterator()) {
+            code act = i.value;
+            AbstractDatasource ds = getDs(driver, kind, "commit-done");
+            bool used = False;
+            ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e, auto arg) {
+                if (e.event == SQL_MUTATION_EVENT_OUTCOME && !used) {
+                    used = True;
+                    act(ds);
+                }
+            }, SQL_MUTATION_MASK_ALL);
+            on_exit ds.clearMutationObserver();
+            fail(ds);
+            assertTrue(used, i.key);
+            assertEq(Err, RepeatedCommitTest::commit(ds), i.key);
+            if (i.key == "exec") {
+                # a statement at the event below starts a transaction, which can be committed
+                continue;
             }
-        }, SQL_MUTATION_MASK_ALL);
-        on_exit ds.clearMutationObserver();
-        fail(ds);
-        assertTrue(used);
-        # the state is set before the observer is called, so that what the observer does ends it
-        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds));
-        assertEq(Err, RepeatedCommitTest::commit(ds));
+
+            # nor does a statement that the observer refuses end it, also if the observer queries the datasource first
+            ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> e, auto arg) {
+                if (e.event != SQL_MUTATION_EVENT_PRE_EXEC) {
+                    return NOTHING;
+                }
+                act(ds);
+                return <SqlMutationDecisionInfo>{"admit": False};
+            }, SQL_MUTATION_MASK_ALL);
+            try {
+                ds.exec("tx:refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertNeq("DBI-TEST-EXEC-ERROR", ex.err, i.key);
+            }
+            assertEq(Err, RepeatedCommitTest::commit(ds), i.key + ", refused");
+            Qore::DbiTest::take_committed();
+        }
+    }
+
+    #! an observer does not set the state of the application either
+    observerOwnCommitTest() {
+        foreach string driver in (Drivers) {
+            foreach string fault in (("commit", "commit-rc0", "commit-silent")) {
+                string info = driver + ", " + fault;
+                Datasource ds = cast<Datasource>(getDs(driver, "Datasource", ""));
+                bool used = False;
+                *string err;
+                ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e, auto arg) {
+                    if (e.event != SQL_MUTATION_EVENT_OUTCOME || used) {
+                        return;
+                    }
+                    used = True;
+                    ds.setOption("fault", "abort-on-exec");
+                    try {
+                        ds.exec("tx:lost");
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    ds.setOption("fault", fault);
+                    ds.exec("tx:observer");
+                    err = RepeatedCommitTest::commit(ds);
+                    ds.setOption("fault", "");
+                }, SQL_MUTATION_MASK_ALL);
+                on_exit ds.clearMutationObserver();
+                ds.exec("tx:1");
+                RepeatedCommitTest::commit(ds);
+                assertNeq("ok", err, info);
+                assertEq(("tx:1",), Qore::DbiTest::take_committed(), info);
+                assertEq("ok", RepeatedCommitTest::commit(ds), info);
+            }
+        }
     }
 
     #! the work was committed, although the statement raised an error
@@ -370,6 +432,24 @@ class RepeatedCommitTest inherits QUnit::Test {
             stmt.prepare("tx:1");
             stmt.exec();
             assertNeq("ok", RepeatedCommitTest::commit(stmt), driver);
+            assertEq(("tx:1",), Qore::DbiTest::take_committed(), driver);
+            assertEq("ok", RepeatedCommitTest::commit(ds), driver);
+
+            # also if the observer of the outcome starts a transaction, which is rolled back
+            ds = cast<Datasource>(getDs(driver, "Datasource", "stmt-close"));
+            bool used = False;
+            ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e, auto arg) {
+                if (e.event == SQL_MUTATION_EVENT_OUTCOME && !used) {
+                    used = True;
+                    ds.exec("tx:observer");
+                }
+            }, SQL_MUTATION_MASK_ALL);
+            on_exit ds.clearMutationObserver();
+            stmt = new SQLStatement(ds);
+            stmt.prepare("tx:1");
+            stmt.exec();
+            assertNeq("ok", RepeatedCommitTest::commit(stmt), driver);
+            assertTrue(used, driver);
             assertEq(("tx:1",), Qore::DbiTest::take_committed(), driver);
             assertEq("ok", RepeatedCommitTest::commit(ds), driver);
         }

@@ -67,7 +67,7 @@ public class MewsRestDataProviderBase inherits DataProvider::AbstractDataProvide
             }
             self.sdp = new SwaggerDataProvider(cast<SwaggerSchema>(v), rest);
             if (logger) {
-                Logger::LoggerWrapper::setLoggerOf(self.sdp, logger);
+                Logger::LoggerWrapper::setLoggerOf(self.sdp, logger, self);
             }
         }
     }
@@ -75,8 +75,8 @@ public class MewsRestDataProviderBase inherits DataProvider::AbstractDataProvide
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
-        Logger::LoggerWrapper::setLoggerOf(sdp, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerOf(sdp, logger, self);
     }
 
     static AbstractRestClient getRestConnection(*hash<auto> options) {

@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+
+%exec-class SandboxRegisteredConnectionPoolTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! returns a closure that captures only the value; one made in a method also captures the test object
+code sub capture(auto v) {
+    return auto sub () { return v; };
+}
+
+#! a pool of the host whose objects come from the given code
+class TestPool inherits AbstractConnectionPool {
+    private {
+        code make;
+    }
+
+    constructor(code make, hash<ConnectionPoolOptions> opts) : AbstractConnectionPool(opts) {
+        self.make = make;
+    }
+
+    AbstractPoolableResource createResource() {
+        return make();
+    }
+}
+
+#! uses the pool in its destructor and pushes the number of objects in use
+class PoolUser {
+    private {
+        AbstractConnectionPool pool;
+        Queue destroyed;
+    }
+
+    constructor(AbstractConnectionPool pool, Queue destroyed) {
+        self.pool = pool;
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.push(pool.getStats().in_use);
+    }
+}
+
+#! an object of a pool that holds a value
+class PoolItem inherits AbstractPoolableResource {
+    public {
+        auto v;
+    }
+
+    constructor(auto v) {
+        self.v = v;
+    }
+
+    nothing close() {
+    }
+}
+
+#! answers each request; holds each one while "hold" is set
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        bool hold = False;
+        #! gets a value for each request
+        Queue entered();
+        #! releases one held request for each value
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # read before the request is announced: the test changes it as soon as it knows of the request
+        bool wait = hold;
+        entered.push(True);
+        if (wait) {
+            release.get(HangGuard);
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Connection pools in the process-wide registrations of code that no sandbox governs (#9868)
+/** Host code can register an object that reaches a connection pool, also while the pool creates objects; a value of
+    sandboxed code in the pool is refused, and sandboxed code changes no callback of a registered pool.
+*/
+class SandboxRegisteredConnectionPoolTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+        int key_seq = 0;
+        #! the sandboxed Program that makes the refused values
+        Program tenant;
+    }
+
+    public {
+        const TenantSource = "
+code sub tenant_closure() {
+    return int sub () { return 1; };
+}
+
+string sub set_callback(object pool) {
+    try {
+        pool.setWarningCallback(1, sub (auto stats, auto arg) {}, NOTHING);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+string sub clear_callback(object pool) {
+    try {
+        pool.clearWarningCallback();
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredConnectionPoolTest", "1.0", \ARGV) {
+        tenant = makeTenant();
+        addTestCase("the objects, the callback and its argument", \poolTest());
+        addTestCase("a registration while an object is created", \poolCreateTest());
+        addTestCase("a replaced warning callback is released without the lock", \poolCallbackTest());
+        addTestCase("sandboxed code and a registered pool", \poolSetterTest());
+        addTestCase("a REST client pool that sends requests", \restPoolTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    poolTest() {
+        TestPool pool(AbstractPoolableResource sub () { return new PoolItem({"a": 1}); },
+            <ConnectionPoolOptions>{"min": 2, "max": 3});
+        assertAccepted(pool, "no object");
+        pool.init();
+        assertEq(2, pool.getStats().pool_size);
+        assertAccepted(pool, "objects of the host");
+        PoolItem item = pool.acquire();
+        assertAccepted(pool, "an object in use");
+        code cb = sub (hash<auto> stats, auto arg) {};
+        pool.setWarningCallback(1, cb, {"a": 1});
+        assertAccepted(pool, "a callback of the host");
+        # what a registered pool holds takes no value of sandboxed code
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { item.v = closure(); }, NOTHING, "an object of the pool");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { pool.setWarningCallback(1, cb, {"a": closure()}); },
+            NOTHING, "the argument of the callback");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { pool.setWarningCallback(1, closure(), NOTHING); },
+            NOTHING, "the callback");
+        assertAccepted(pool, "the refused values are not in the pool");
+        pool.release();
+        pool.clearWarningCallback();
+        assertAccepted(pool, "the callback was removed");
+
+        # pools that are not registered yet: the value is found, and only that keeps the pool from being registered
+        TestPool used(AbstractPoolableResource sub () { return new PoolItem(1); },
+            <ConnectionPoolOptions>{"min": 0, "max": 1});
+        item = used.acquire();
+        item.v = closure();
+        assertRefused(used, "an object in use that holds sandboxed code");
+        item.v = 1;
+        assertAccepted(used, "the object was cleared");
+        used.release();
+
+        TestPool arg(AbstractPoolableResource sub () { return new PoolItem(1); },
+            <ConnectionPoolOptions>{"min": 0, "max": 1});
+        arg.setWarningCallback(1, cb, {"a": closure()});
+        assertRefused(arg, "an argument that holds sandboxed code");
+        arg.setWarningCallback(1, closure(), NOTHING);
+        assertRefused(arg, "a callback of sandboxed code");
+        arg.clearWarningCallback();
+        assertAccepted(arg, "the refused callback was removed");
+
+        TestPool idle(AbstractPoolableResource sub () { return new PoolItem(closure()); },
+            <ConnectionPoolOptions>{"min": 1, "max": 1});
+        idle.init();
+        assertRefused(idle, "a free object that holds sandboxed code");
+    }
+
+    #! the pool creates its objects without its lock, so a registration does not wait for it
+    poolCreateTest() {
+        Queue creating();
+        Queue go();
+        TestPool pool(AbstractPoolableResource sub () {
+            creating.push(True);
+            go.get(HangGuard);
+            return new PoolItem(1);
+        }, <ConnectionPoolOptions>{"min": 0, "max": 1});
+        Counter done(1);
+        *hash<auto> err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                pool.acquire();
+                pool.release();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        }();
+        {
+            on_exit {
+                go.push(True);
+                assertEq(0, done.waitForZero(HangGuard), "the object was created");
+            }
+            creating.get(HangGuard);
+            assertAccepted(pool, "an object is being created");
+            assertEq(1, done.getCount(), "still being created");
+        }
+        assertNothing(err);
+        assertEq(1, pool.getStats().pool_size);
+        assertAccepted(pool, "the object was created");
+    }
+
+    #! a destructor that uses the pool runs when the pool releases a replaced callback
+    poolCallbackTest() {
+        code make = AbstractPoolableResource sub () { return new PoolItem(1); };
+        # replaced and removed by a caller
+        foreach bool remove_it in (False, True) {
+            TestPool pool(make, <ConnectionPoolOptions>{"min": 0, "max": 1});
+            Queue destroyed();
+            pool.setWarningCallback(1, sub (auto stats, auto arg) {}, new PoolUser(pool, destroyed));
+            if (remove_it) {
+                pool.clearWarningCallback();
+            } else {
+                pool.setWarningCallback(1, sub (auto stats, auto arg) {}, NOTHING);
+            }
+            assertEq(0, destroyed.get(HangGuard), "the destructor used the pool");
+        }
+
+        # removed by the callback itself, while acquire() runs it: acquire() has the last reference
+        TestPool pool(make, <ConnectionPoolOptions>{"min": 0, "max": 1, "timeout_ms": 500});
+        Queue destroyed();
+        Counter calls();
+        pool.setWarningCallback(1, sub (auto stats, auto arg) {
+            calls.inc();
+            pool.clearWarningCallback();
+        }, new PoolUser(pool, destroyed));
+        pool.acquire();
+        Queue result();
+        background sub () {
+            try {
+                pool.acquire();
+                result.push("acquired");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.desc);
+            }
+        }();
+        # the wait of the thread times out, which runs the callback, and then the thread gives up
+        assertRegex("timed out waiting for a free resource", result.get(HangGuard));
+        assertEq(1, calls.getCount(), "the callback ran");
+        assertEq(1, destroyed.get(HangGuard), "the destructor used the pool");
+        pool.release();
+    }
+
+    #! sandboxed code that has a registered pool changes no callback of it
+    poolSetterTest() {
+        TestPool pool(AbstractPoolableResource sub () { return new PoolItem(1); },
+            <ConnectionPoolOptions>{"min": 0, "max": 1});
+        # not registered: the sandboxed code owns the change
+        assertEq("ok", tenant.callFunction("set_callback", pool));
+        assertEq("ok", tenant.callFunction("clear_callback", pool));
+
+        string k = key();
+        set_app_registry(k, capture(pool));
+        foreach string func in ("set_callback", "clear_callback") {
+            string rv = tenant.callFunction(func, pool);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*the warning callback of", rv, func);
+        }
+        # the host still can
+        pool.setWarningCallback(1, sub (auto stats, auto arg) {}, {"a": 1});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pool.setWarningCallback(), (1, closure()));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pool.setWarningCallback(),
+            (1, sub (auto stats, auto arg) {}, {"a": closure()}));
+        pool.clearWarningCallback();
+        set_app_registry(k, NOTHING);
+    }
+
+    #! the pool of the REST client: its base classes hold the HTTP connections and the pool
+    restPoolTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+        HoldHandler handler();
+        server.setDefaultHandler("hold", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit {
+            handler.hold = False;
+            handler.release.push(True);
+            server.stop();
+        }
+        server.waitForAsyncIo();
+
+        RestClientIoPool pool({"url": sprintf("http://127.0.0.1:%d", port), "data": "text"},
+            <ConnectionPoolOptions>{"min": 1, "max": 2});
+        assertAccepted(pool, "no request yet");
+        assertEq("ok", pool.restGet("a").body);
+        assertTrue(handler.entered.get(HangGuard));
+        assertAccepted(pool, "an idle connection");
+
+        handler.hold = True;
+        Counter done(1);
+        *hash<auto> err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                pool.restGet("b");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        }();
+        {
+            on_exit {
+                handler.hold = False;
+                handler.release.push(True);
+                assertEq(0, done.waitForZero(HangGuard), "the request ended");
+            }
+            assertTrue(handler.entered.get(HangGuard));
+            assertAccepted(pool, "in the middle of a request");
+            assertEq(1, done.getCount(), "the registration did not wait for the request");
+        }
+        assertNothing(err);
+
+        # a new pool: it is not registered, so it takes the callback, and is refused for it
+        RestClientIoPool refused({"url": sprintf("http://127.0.0.1:%d", port), "data": "text"});
+        refused.setWarningCallback(1, closure(), NOTHING);
+        assertRefused(refused, "a callback of sandboxed code");
+        refused.clearWarningCallback();
+        assertAccepted(refused, "the callback was removed");
+    }
+
+    private static Program makeTenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a new closure of the sandboxed Program
+    private code closure() {
+        return tenant.callFunction("tenant_closure");
+    }
+
+    private string key() {
+        string k = sprintf("q9868p-%d-%d", ++key_seq, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! host code registers a closure that captures the value
+    private assertAccepted(auto v, string label) {
+        string k = key();
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: the registration was refused: %s: %s", label, ex.err, ex.desc));
+        }
+        assertTrue(exists get_app_registry(k), label + ": registered");
+        set_app_registry(k, NOTHING);
+    }
+
+    #! host code cannot register the value, for what it holds, and not as private data that the check cannot read
+    private assertRefused(auto v, string label, *string reason) {
+        string k = key();
+        *hash<auto> err;
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, label + ": refused");
+        assertFalse((err.desc ?? "") =~ /cannot be (walked|checked)/, label + ": refused for the value: " + err.desc);
+        if (reason) {
+            assertRegex(reason, err.desc, label);
+        }
+        assertNothing(get_app_registry(k), label + ": not registered");
+    }
+}

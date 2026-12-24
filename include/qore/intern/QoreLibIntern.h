@@ -2443,6 +2443,168 @@ enum qore_tls_verify_mode_e : int {
 */
 DLLLOCAL extern std::atomic<int> qore_global_tls_verify_mode;
 
+//! The URL parse modes; the values of the Qore::UrlParseMode enum, ordered from the least to the most strict
+//! (qore#8827)
+enum qore_url_parse_mode_e : int {
+    //! the compatibility reading of %Qore 2
+    QORE_URL_PARSE_COMPAT = 0,
+    //! the compatibility reading, and a warning for a URL that the strict reading refuses
+    QORE_URL_PARSE_WARN = 1,
+    //! the strict reading
+    QORE_URL_PARSE_STRICT = 2,
+};
+
+//! The process-wide URL parse mode (qore#8827); QORE_URL_PARSE_COMPAT by default
+DLLLOCAL extern std::atomic<int> qore_global_url_parse_mode;
+
+//! True once any Program has set a URL parse mode, so that the mode of the calling Program is looked up (qore#8827)
+DLLLOCAL extern std::atomic<bool> qore_url_parse_mode_program_set;
+
+//! The number of URLs that the warnings of the URL parse mode Warn are remembered for (qore#8827)
+/** A URL is reported once while it is remembered; the record keeps only keyed hashes of the URLs, and the oldest is
+    removed when it is full
+*/
+#define QORE_URL_PARSE_WARNING_RECORD_SIZE 4096
+
+//! Returns the URL parse mode that QoreURL options give (QORE_URL_PARSE_*), or -1 if they give none
+DLLLOCAL inline int q_url_options_parse_mode(int options) {
+    int bits = options & QURL_MODE_MASK;
+    return bits ? (bits >> 4) - 1 : -1;
+}
+
+//! Returns the QoreURL option bits for a URL parse mode (QORE_URL_PARSE_*)
+DLLLOCAL inline int q_url_parse_mode_options(int mode) {
+    assert(mode >= QORE_URL_PARSE_COMPAT && mode <= QORE_URL_PARSE_STRICT);
+    return (mode + 1) << 4;
+}
+
+//! Returns the URL parse mode of the caller: the mode of the calling Program if it sets one, else the process-wide
+//! mode (qore#8827), or the floor of a QoreUrlParseModeFloor of the thread if that is stricter and the calling
+//! Program is the one that the floor was set for
+DLLLOCAL int qore_get_url_parse_mode();
+
+//! Sets a floor of the URL parse mode of the code of the calling Program in the current thread while it exists
+/** While the object exists, qore_get_url_parse_mode() gives the stricter of the mode that it gives without it and the
+    floor, as long as the calling Program is the one that called the library when the object was created: the code of
+    a user module that this Program calls follows it (the calling Program is still this one), and gets the floor too;
+    the code of other Programs (the code of a host called back, the initialization of a module loaded meanwhile) keeps
+    its own mode, and other threads, also the ones started meanwhile, are not affected.  The floors of a thread form
+    a chain, so that the floor of a Program applies again in a call back into its code from inside the scope of a
+    floor of another Program; a floor never makes the mode less strict: the strictest floor of the chain for the
+    calling Program applies.  The object leaves the chain when it is destroyed.
+*/
+class QoreUrlParseModeFloor {
+public:
+    //! sets the floor (a QORE_URL_PARSE_* mode) for the calling Program in the current thread
+    DLLLOCAL QoreUrlParseModeFloor(int floor);
+
+    //! removes the floor from the chain of the thread
+    DLLLOCAL ~QoreUrlParseModeFloor();
+
+    QoreUrlParseModeFloor(const QoreUrlParseModeFloor&) = delete;
+    QoreUrlParseModeFloor& operator=(const QoreUrlParseModeFloor&) = delete;
+
+    //! returns the strictest floor of the chain of the thread for the given Program, or -1 if there is none
+    DLLLOCAL static int getFloor(const QoreProgram* pgm);
+
+    //! returns True if the thread has a floor
+    DLLLOCAL static bool active();
+
+private:
+    //! the Program that the floor applies to
+    const QoreProgram* pgm;
+    //! the floor
+    int floor;
+    //! the enclosing floor of the thread, if any
+    QoreUrlParseModeFloor* prev;
+};
+
+//! Returns the URL parse mode in effect for a Program that sets one, or -1 if it sets none (it follows the
+//! process-wide mode)
+/** A mode set as a floor (by code that a restricting sandbox governs) gives the process-wide mode when that is
+    stricter
+*/
+DLLLOCAL int qore_program_get_url_parse_mode(const QoreProgram* pgm);
+
+//! Sets the URL parse mode of a Program (QORE_URL_PARSE_*), or -1 so that it follows the process-wide mode; the caller
+//! checks the change with qore_check_url_parse_mode_change()
+/** @param floor true if the mode is a floor: the Program then reads URLs in the stricter of this mode and the
+    process-wide mode in effect when the URL is read; set for a mode that code governed by a restricting sandbox sets,
+    so that such code cannot keep a Program at a mode less strict than the process-wide one (qore#8827)
+*/
+DLLLOCAL void qore_program_set_url_parse_mode(QoreProgram* pgm, int mode, bool floor = false);
+
+//! Checks a change of a URL parse mode: code that a restricting sandbox governs can only make it stricter
+/** @param current the mode in effect now
+    @param requested the mode that would be in effect after the change
+    @param what what is changed, for the message
+    @param xsink a \c URL-PARSE-MODE-ERROR exception is raised here if the change is refused
+
+    @return 0 if the change is allowed, -1 if not (qore#8827)
+*/
+DLLLOCAL int qore_check_url_parse_mode_change(int current, int requested, const char* what, ExceptionSink* xsink);
+
+//! Reports a URL that the strict reading refuses in the URL parse mode Warn (qore#8827)
+/** The URL is reported once while it is remembered (see QORE_URL_PARSE_WARNING_RECORD_SIZE): a hash of the type
+    UrlParseWarningInfo is pushed to the queue set with set_url_parse_warning_queue(), or else a line is written on
+    stderr, unless the calling code is governed by a restricting sandbox (qore_caller_restricts_process_control()):
+    its warning is then dropped and the URL is not recorded; never fails, never blocks.
+
+    @param err the warning code: \c "URL-STRICT-REFUSED"
+    @param desc the description: a fixed text of the library, which gives no text of the URL, and which is therefore
+    one line of bounded length (with no control character); it is given whole
+    @param origin the scheme, host and port of the compatibility reading, without user information
+    @param url the URL, used only for the keyed hash of the record
+*/
+DLLLOCAL void q_url_report_parse_warning(const char* err, const std::string& desc, const std::string& origin,
+        const char* url) noexcept;
+
+//! Returns text of a URL for a warning of the URL parse mode Warn as one line of bounded length (qore#8827)
+/** Each control character (U+0000 to U+001F, U+007F to U+009F) and line or paragraph separator (U+2028, U+2029) is
+    given as \c \\xNN or \c \\uNNNN, each byte that is not valid UTF-8 as \c \\xNN and each \c '\\' as
+    \c "\\\\"; the result is cut before 256 bytes are exceeded, followed by \c "..."
+
+    It is not qore_msg_text(), which gives valid UTF-8 text unchanged, also with control characters and at any length,
+    as an exception message can hold several lines; it uses the same escapes when it escapes (\c \\xNN for a byte
+    that is not valid UTF-8, and a doubled \c '\\')
+*/
+DLLLOCAL std::string q_url_warning_text(const std::string& text);
+
+//! Returns the origin of a URL for a warning of the URL parse mode Warn: the scheme, the host and the port that the
+//! caller read, without user information, path, query or fragment (qore#8827)
+/** A part that q_mask_url_password() hides in \a url or that holds one of \a passwords is given as \c "<masked>", and
+    so are a host that can hold user information (qore_msg_host_masked(): an '@', a ':' outside an IPv6 address, also in
+    a host that starts with '/', or a '[' or a ']' that does not enclose one) and a scheme that is not a valid scheme,
+    as they can hold the user information; never gives a password that either reading finds; the host is given up to a
+    '#' or a '?' that the compatibility reading takes into it (with no port then, which comes from the text after it);
+    the whole origin is given as q_url_warning_text() gives it, so that no part of it, also the zone of an IPv6 address
+    (any text but a ':' after its '%'), can give a control character or exceed the cap
+
+    @param url the URL as given
+    @param scheme the scheme as read, or nullptr
+    @param host the host as read, or an empty string
+    @param port the port as read, or -1 if none
+    @param passwords the passwords that the readings found
+*/
+DLLLOCAL std::string q_url_warning_origin(const std::string& url, const char* scheme, const std::string& host,
+        int port, const std::vector<std::string>& passwords);
+
+//! Sets the queue that the warnings of the URL parse mode Warn are pushed to; takes the reference of \a queue, which
+//! can be nullptr; the record of reported URLs is cleared (qore#8827)
+DLLLOCAL void qore_set_url_parse_warning_queue(Queue* queue, ExceptionSink* xsink);
+
+//! Clears the record of URLs reported in the URL parse mode Warn (qore#8827)
+DLLLOCAL void qore_reset_url_parse_warnings() noexcept;
+
+//! Releases the warning queue of the URL parse mode Warn at library cleanup (qore#8827)
+DLLLOCAL void qore_url_parse_warning_cleanup(ExceptionSink* xsink);
+
+//! The typed hash of the warnings of the URL parse mode Warn (qore#8827)
+DLLLOCAL extern const TypedHashDecl* hashdeclUrlParseWarningInfo;
+
+//! The Qore::UrlParseMode enum (qore#8827)
+DLLLOCAL extern const QoreEnumDecl* enumUrlParseMode;
+
 DLLLOCAL extern qore_license_t qore_license;
 
 #ifndef NET_BUFSIZE
@@ -3762,6 +3924,21 @@ public:
     DLLLOCAL int assignNative(QoreValue v, ExceptionSink* xsink);
     template <bool Native>
     DLLLOCAL int assignNativeImpl(QoreValue v, ExceptionSink* xsink);
+    //! assign() that gives the value to release to the caller: the value replaced, or the value that was not assigned
+    /** The caller releases it when it does not use the hash any more and holds no lock: the release can run a
+        destructor that removes the key, and with it the member that this object refers to.  Values are released here
+        only by the conversion of the new value to the type of the hash's values (the one that was converted), and when
+        the hash takes a copy of its own of a value that a weak reference designates (the original, also when the copy
+        cannot be made: a caller that holds a lock keeps a reference of its own to it)
+
+        @param old an empty value, set to the value replaced, or to the value that the hash refused, with its reference
+
+        @throw std::bad_alloc a copy of the value could not be made; the value is released, \a old is empty and the
+        value of the key is not changed (a key created for the assignment stays without a value)
+    */
+    DLLLOCAL int assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink);
+    template <bool Native>
+    DLLLOCAL int assignTakeOldImpl(QoreValue v, QoreValue& old, ExceptionSink* xsink);
 
     //! assigns the value to the key; returns 0 for OK, -1 if THIS assignment failed (see the overload above)
     DLLLOCAL int assign(QoreValue v, SafeDerefHelper& sdh, ExceptionSink* xsink);
@@ -4321,9 +4498,47 @@ DLLLOCAL std::string q_mask_url_password(const char* url);
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
 
 //! Returns a URL for an error message: masked as q_mask_url_password() masks it, or \c "<masked>" for a URL that the
-//! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959); an empty string is returned
-//! as is; this is also what get_masked_url() returns
+//! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959), and for a URL whose host can
+//! hold credentials (q_url_compat_host_masked(), qore#9640); an empty string is returned as is; this is also what
+//! get_masked_url() returns
 DLLLOCAL std::string q_url_message_text(const std::string& url);
+
+//! Returns true if q_url_message_text() (get_masked_url()) of the text of a URL hides more of it than the password
+//! that a reader of the URL found in it, which a URL that the reader rebuilds from its parts masks (qore#9640)
+/** The hidden text is the text between the longest common prefix and the longest common suffix of the URL and of the
+    result of q_url_message_text(); it is "more" unless it is exactly the raw text of \a password (as
+    QoreURL::getPassword() gives it) and not empty; an empty hidden text of a masked result is "more" too (ex: for a
+    password such as "<", the mask shares its prefix and suffix).  A URL rebuilt from the parts of another reading than
+    that of get_masked_url() can show the text that get_masked_url() hides (ex: the path "/SECRET@host" of
+    "http:user:8080/SECRET@host"); a reader that gets true gives \a masked, the result of q_url_message_text(),
+    instead.  Fails safe: a password whose text cannot be told apart from the mask (ex: one that starts with '<') gives
+    true.
+
+    @param url the text of the URL as the reader read it
+    @param password the raw password that the reader found in the URL, or nullptr if none
+    @param masked set to the result of q_url_message_text() of \a url
+*/
+DLLLOCAL bool q_url_masked_text_hides_more(const std::string& url, const QoreString* password, std::string& masked);
+
+//! Returns true if the compatibility reading of a URL gives a host that can hold credentials (qore_msg_host_masked())
+//! and the strict reading does not give the same host (qore#9640)
+/** The compatibility reading can take text of the user information of a URL, with a password, for the host (ex:
+    \c "user:password" in <tt>http://user:password:3128/</tt>).  The URL is read with the compatibility reading in
+    every URL parse mode, without a warning: it is displayed where the mode can differ from that of the code that reads
+    it.  The \c QURL_MODE_* bits of \a options are ignored; the URL is given in UTF-8; never raises an exception
+
+    Used by q_url_message_text() (get_masked_url()) and get_safe_url()
+*/
+DLLLOCAL bool q_url_compat_host_masked(const std::string& url, int options = 0);
+//! returns true if the compatibility reading refuses a URL by the rule of its text authority (qore#9640)
+/** The strict reading refuses the whole URL, and the text of the URL before its path (after the first "://" if the
+    text before it has none of '/', '?', '#', '@' and ':', otherwise from its start, up to the first '/', '?' or '#')
+    is an authority whose host, port or user information is not that of the compatibility reading of the whole URL
+    (an empty port and user information with an '@' after the text count too); for a parser of its own that takes
+    the authority from the text of a URL (ex: the proxy URL of a connection manager), so that it refuses what
+    parse_url() refuses in the compatibility reading
+*/
+DLLLOCAL bool q_url_compat_refuses_text_authority(const std::string& url);
 
 //! Gives the text of a URL string in UTF-8, for parsing and masking it (qore#9022)
 /** The bytes of a string are the text of the URL only in an encoding in which every ASCII character is the same
@@ -4457,6 +4672,26 @@ DLLLOCAL bool q_url_append_bracketed_host_value(std::string& out, const char* ho
 */
 DLLLOCAL void q_url_append_host_value(std::string& out, const char* host, size_t len);
 
+//! Appends the authority "host[:port]" of a parsed host and port to a URL, so that the URL is read back with the
+//! same host and port (qore#9640)
+/** The host is written with q_url_append_host_value().  The port is written if it is positive and not \a
+    default_port, as the URL writers leave out the default port of a scheme; it is also written, or \a default_port
+    if the port is not positive, when the written host has a ':' and is not one host in brackets: such a host, which
+    the compatibility reading of a URL can take from its user information (ex: "user:1234" in
+    "http://user:1234:80/"), would otherwise be read back as a host and a port (ex: "http://user:1234/" as the host
+    "user" with the port 1234), with the text of a password as the port.  With the port, the URL is read back with
+    the same host and port by the compatibility reading, the strict reading refuses it, and get_masked_url() masks
+    it; an IPv6 address (in brackets) and a host without ':' are written as before.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+    @param port the port; not written if not positive (but see above)
+    @param default_port the default port of the scheme, which is not written for a host without ':' or in brackets;
+    a negative value writes any positive port
+*/
+DLLLOCAL void q_url_append_host_port(std::string& out, const char* host, size_t len, int port, int default_port);
+
 //! Returns true if a host cannot be written in a URL that gives it back: an IPv6 address with a zone that is not one
 //! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())
 DLLLOCAL bool q_url_host_has_invalid_zone(const char* host, size_t len);
@@ -4475,7 +4710,8 @@ DLLLOCAL extern const char q_url_invalid_zone_text[];
     port, which would be read as the host and the port, and the text after it a fragment, a query or a path with an
     '@', which would be read as user information followed by another host.  Such a URL is refused by parse_url() and
     by the proxy URL parser of the HTTP client connection manager, so that the two cannot read it differently
-    (qore#8827).
+    (qore#8827).  An authority that is an IPv6 address in brackets, with an optional port, and no '@' is not
+    ambiguous: the ':' in the brackets starts no password.
 
     @param url the URL as given, without a NUL character
     @param authority_end the offset in \a url of the end of the authority as the caller's parser ends it

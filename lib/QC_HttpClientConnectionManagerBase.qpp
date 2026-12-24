@@ -47,6 +47,7 @@
 qclass HttpClientConnectionManagerBase [
     ns=Qore;
     arg=HttpClientConnectionManagerBase* priv;
+    flags=noQoreValues
 ];
 
 //! Default constructor

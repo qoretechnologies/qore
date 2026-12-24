@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The host may set the logger of a REST client and of a server-sent event client that sandboxed code or a tenant
+# created, and release them, without an exception (qore#9623): the code of the connection manager that such code
+# created runs governed by its sandbox, so the manager's check of the code that changes its state took the host for
+# code that a sandbox restricts and refused it (PERMISSION-DENIED), also in the destructor of a server-sent event
+# client that the host released.  Other sandboxed code and another tenant are still refused the change of the logger
+# (SANDBOX-OBJECT-ACCESS-ERROR), and the destructor of a client raises no exception when such code releases it.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpClientIo
+%requires RestClientIo
+%requires ServerSentEventClient
+%requires reflection
+
+%exec-class RestClientIoSandboxClientHostLoggerTest
+
+#! the code of every kind of code
+const Code = "%modern
+%requires Logger
+%requires RestClientIo
+%requires ServerSentEventClient
+
+#! the client that the code holds until it releases it
+our *object held;
+
+object sub make_rest() {
+    return new RestClientIo({\"url\": \"http://127.0.0.1:1\"});
+}
+
+object sub make_sse() {
+    return new ServerSentEventClientIo({\"url\": \"http://127.0.0.1:1/events\"});
+}
+
+object sub make_sse_provider() {
+    return new ServerSentEventClientDataProvider(new ServerSentEventClientIo({\"url\": \"http://127.0.0.1:1/events\"}));
+}
+
+#! sets a logger of the code's own; returns the error, if any
+*string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"other\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+sub hold(object o) {
+    held = o;
+}
+
+#! closes the idle connections of a connection manager; returns the error, if any
+*string sub close_idle(object mgr) {
+    try {
+        mgr.closeIdleConnections();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! releases the client that the code holds, the last reference to it; returns the error, if any
+*string sub release() {
+    try {
+        held = NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+";
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class RestClientIoSandboxClientHostLoggerTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        #! the creators of the clients
+        hash<string, Program> pgms;
+        #! other code of each kind, which did not create them
+        hash<string, Program> others;
+    }
+
+    constructor() : QUnit::Test("RestClientIoSandboxClientHostLogger", "1.0", \ARGV) {
+        pgms = programs("creator");
+        others = programs("other");
+        addTestCase("the host sets the logger of a REST client of sandboxed code", \restTest());
+        addTestCase("the host sets the logger of a server-sent event client of sandboxed code", \sseTest());
+        addTestCase("the host releases a server-sent event client of sandboxed code", \releaseTest());
+        addTestCase("other sandboxed code is refused", \otherTest());
+        addTestCase("sandboxed code is refused the manager of the host", \hostManagerTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code that a sandbox governs
+    private hash<string, Program> programs(string name) {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain(sprintf("rest-client-io-host-logger-group-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain(sprintf("rest-client-io-host-logger-tenant-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(Code, sprintf("%s-%s", name, i.key));
+        }
+        return rv;
+    }
+
+    #! a member of an object, read with the reflection API
+    private auto held(object o, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger of a REST client, read with the reflection API: RestClientIo::getLogger() gives it only in a
+    #! RestrictedLogger to the code of a client that a sandbox governed the creation of
+    private auto clientLogger(RestClientIo rest) {
+        return held(rest, "RestClientIo::RestClientIo", "logger");
+    }
+
+    #! the logger that a connection manager logs into (that of its masking logger)
+    private auto managerLogger(HttpClientConnectionManager mgr) {
+        return held(held(mgr, "HttpClientIo::HttpClientConnectionManager", "log_masker"), "Logger::LoggerWrapper",
+            "logger");
+    }
+
+    #! checks that a manager that the code created logs into the host's logger, in a RestrictedLogger
+    private checkManager(string label, HttpClientConnectionManager mgr) {
+        auto l = managerLogger(mgr);
+        assertTrue(l instanceof RestrictedLogger, label + ": the manager has a RestrictedLogger");
+        if (l instanceof RestrictedLogger) {
+            assertTrue(held(l, "Logger::RestrictedLogger", "logger") === logger,
+                label + ": the RestrictedLogger holds the host's logger");
+        }
+    }
+
+    #! the host sets and clears the logger of a REST client that the code created
+    restTest() {
+        foreach string kind in (Governed) {
+            RestClientIo rest = pgms{kind}.callFunction("make_rest");
+            *hash<ExceptionInfo> err;
+            try {
+                rest.setLogger(logger);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+                kind + ": RestClientIo::setLogger()");
+            assertTrue(clientLogger(rest) === logger, kind + ": the client has the host's logger");
+            checkManager(kind + ": RestClientIo", rest.getConnectionManager());
+            rest.setLogger();
+            assertEq(NOTHING, clientLogger(rest), kind + ": the host clears the logger");
+            assertEq(NOTHING, managerLogger(rest.getConnectionManager()), kind + ": the manager's logger is cleared");
+        }
+    }
+
+    #! the host sets the logger of a server-sent event client that the code created
+    sseTest() {
+        foreach string kind in (Governed) {
+            ServerSentEventClientIo sse = pgms{kind}.callFunction("make_sse");
+            *hash<ExceptionInfo> err;
+            try {
+                sse.setLogger(logger);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+                kind + ": ServerSentEventClientIo::setLogger()");
+            assertTrue(held(sse, "Logger::LoggerWrapper", "logger") === logger,
+                kind + ": the client has the host's logger");
+            RestClientIo rest = held(sse, "ServerSentEventClient::ServerSentEventClientIo", "rest");
+            # a client that a sandbox governed the creation of gets the host's logger in a RestrictedLogger
+            auto rl = clientLogger(rest);
+            assertTrue(rl instanceof RestrictedLogger, kind + ": its REST client has a RestrictedLogger");
+            if (rl instanceof RestrictedLogger) {
+                assertTrue(held(rl, "Logger::RestrictedLogger", "logger") === logger,
+                    kind + ": the RestrictedLogger holds the host's logger");
+            }
+            checkManager(kind + ": ServerSentEventClientIo", rest.getConnectionManager());
+        }
+    }
+
+    #! the host releases a server-sent event client and a data provider with one that the code created
+    releaseTest() {
+        foreach string kind in (Governed) {
+            foreach string func in ("make_sse", "make_sse_provider") {
+                *object o = pgms{kind}.callFunction(func);
+                # the client's own connection manager, which the host holds after the client is released
+                object mgr = sseManager(func == "make_sse" ? o : held(o, "ServerSentEventClient::"
+                    "ServerSentEventClientDataProviderBase", "client"));
+                *string err;
+                try {
+                    # the last reference: the destructor runs here, in the host's frames
+                    o = NOTHING;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                assertEq(NOTHING, err, sprintf("%s: %s: released by the host", kind, func));
+                assertTrue(held(mgr, "HttpClientIo::HttpClientConnectionManager", "shutdown"),
+                    sprintf("%s: %s: the host closed the connections of its manager", kind, func));
+                o = pgms{kind}.callFunction(func);
+                err = NOTHING;
+                try {
+                    delete o;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                assertEq(NOTHING, err, sprintf("%s: %s: deleted by the host", kind, func));
+            }
+        }
+    }
+
+    #! sandboxed code that a sandbox restricts, also that of a sandbox of code safety only, which does not apply the
+    #! owner rules, cannot change the state of the connection manager of a client of the host or of other sandboxed
+    #! code
+    hostManagerTest() {
+        # a tenant that may use uncontrolled APIs is not restricted (see SandboxManager::isRestricted())
+        hash<string, Program> p = pgms - "tenant";
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+        {
+            Program cs(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+            cs.setSandboxManager(sm);
+            cs.parse(Code, "code-safety");
+            p."code-safety" = cs;
+        }
+%endif
+        foreach hash<auto> i in (p.pairIterator()) {
+            RestClientIo rest({"url": "http://127.0.0.1:1"});
+            assertEq("PERMISSION-DENIED", i.value.callFunction("close_idle", rest.getConnectionManager()),
+                i.key + ": closeIdleConnections()");
+        }
+        # nor the state of the manager of a client of other sandboxed code
+        hash<string, Program> q = others - "tenant";
+        if (p."code-safety") {
+            q."code-safety" = p."code-safety";
+        }
+        foreach string creator in (Governed) {
+            RestClientIo rest = pgms{creator}.callFunction("make_rest");
+            foreach hash<auto> i in (q.pairIterator()) {
+                assertEq("PERMISSION-DENIED", i.value.callFunction("close_idle", rest.getConnectionManager()),
+                    sprintf("%s: closeIdleConnections() of a manager of %s", i.key, creator));
+            }
+        }
+    }
+
+    #! the connection manager of a server-sent event client
+    private object sseManager(object sse) {
+        return cast<RestClientIo>(held(sse, "ServerSentEventClient::ServerSentEventClientIo", "rest"))
+            .getConnectionManager();
+    }
+
+    #! other sandboxed code and another tenant cannot change the logger, and release a client without an exception
+    otherTest() {
+        foreach string creator in (Governed) {
+            # the creator itself may change the logger of its client
+            foreach string func in ("make_rest", "make_sse") {
+                object o = pgms{creator}.callFunction(func);
+                assertEq(NOTHING, pgms{creator}.callFunction("set_logger", o),
+                    sprintf("%s: %s: the creator sets the logger", creator, func));
+            }
+            foreach string other in (Governed) {
+                string label = sprintf("%s: by %s", creator, other);
+                RestClientIo rest = pgms{creator}.callFunction("make_rest");
+                rest.setLogger(logger);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{other}.callFunction("set_logger", rest),
+                    label + ": RestClientIo::setLogger()");
+                assertTrue(clientLogger(rest) === logger, label + ": the REST client keeps its logger");
+                checkManager(label + ": RestClientIo", rest.getConnectionManager());
+
+                *ServerSentEventClientIo sse = pgms{creator}.callFunction("make_sse");
+                sse.setLogger(logger);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{other}.callFunction("set_logger", sse),
+                    label + ": ServerSentEventClientIo::setLogger()");
+                assertTrue(held(sse, "Logger::LoggerWrapper", "logger") === logger,
+                    label + ": the server-sent event client keeps its logger");
+
+                # the other code releases the last reference to the client: its destructor raises nothing, and closes
+                # the connections of its manager with the closure that the client took when it was created (qore#9608)
+                object mgr = sseManager(sse);
+                others{other}.callFunction("hold", sse);
+                remove sse;
+                assertEq(NOTHING, others{other}.callFunction("release"), label + ": released by the other code");
+                assertTrue(held(mgr, "HttpClientIo::HttpClientConnectionManager", "shutdown"),
+                    label + ": the connections of the manager are closed when the other code releases the client");
+            }
+        }
+    }
+}

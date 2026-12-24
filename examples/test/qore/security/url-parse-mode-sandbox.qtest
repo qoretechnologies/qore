@@ -1,0 +1,449 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class UrlParseModeSandboxTest
+
+#! Tests that code that a restricting sandbox governs can only make the URL parse mode stricter (qore#8827)
+/** The process-wide mode and the warning queue cannot be set by such code (PROCESS-ACCESS-DENIED); the mode of a
+    Program and the mode of a call to parse_url() can be made stricter, but not less strict
+    (URL-PARSE-MODE-ERROR), and a Program created by the code of a Program takes its mode; a mode that such code sets
+    on a Program is a floor that a stricter process-wide mode overrides, and such code does not clear the
+    process-wide record of the URLs reported in the mode Warn; trusted host code is not restricted
+*/
+class UrlParseModeSandboxTest inherits QUnit::Test {
+    public {
+        #! a URL that the strict reading refuses: a raw '/' in the password (a fake credential)
+        const AmbiguousUrl = "http://user:pa/ss@host.example.com:8080/path";
+    }
+
+    constructor() : Test("UrlParseModeSandboxTest", "1.0") {
+        addTestCase("process-wide settings", \processWideTest());
+        addTestCase("per-call mode", \perCallTest());
+        addTestCase("Program mode", \programModeTest());
+        addTestCase("child Program inheritance", \childProgramTest());
+        addTestCase("a mode set by restricted code is a floor", \floorTest());
+        addTestCase("restricted code does not clear the Warn record", \warnRecordTest());
+        addTestCase("a floor reaches a child created for another Program", \floorEvalChildTest());
+        addTestCase("a child keeps the floor of its parent or creator", \floorMergeTest());
+        addTestCase("trusted host code", \trustedHostTest());
+        addTestCase("restricted code does not write warnings to stderr", \restrictedStderrTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        set_url_parse_warning_queue();
+    }
+
+    setUp() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        set_url_parse_warning_queue();
+    }
+
+    #! returns a Program with trusted parse options that a restricting sandbox governs, with test functions
+    private Program getSandboxedProgram() {
+        SandboxManager sm();
+        # the default policy refuses uncontrolled APIs, which makes the code that the sandbox governs restricted
+        sm.setUncontrolledApiPolicy(False);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        pgm.parse("
+string sub try_call(code c) {
+    try {
+        c();
+        return \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub set_global(UrlParseMode mode) {
+    return try_call(sub () { set_global_url_parse_mode(mode); });
+}
+string sub set_queue() {
+    return try_call(sub () { set_url_parse_warning_queue(new Queue()); });
+}
+string sub parse_mode(string url, int options) {
+    return try_call(sub () { parse_url(url, options); });
+}
+string sub set_program_mode(Program p, *UrlParseMode mode) {
+    return try_call(sub () { p.setUrlParseMode(mode); });
+}
+auto sub effective_mode() {
+    return get_url_parse_mode();
+}
+list<auto> sub child_modes() {
+    Program child(PO_NEW_STYLE);
+    child.parse(\"auto sub m() { return get_url_parse_mode(); }\", \"child\");
+    return (child.getUrlParseMode(), child.callFunction(\"m\"));
+}
+list<auto> sub independent_modes() {
+    Program ind(PO_NEW_STYLE, True);
+    ind.parse(\"auto sub m() { return get_url_parse_mode(); }\", \"independent\");
+    return (ind.getUrlParseMode(), ind.callFunction(\"m\"));
+}
+", "url-parse-mode-sandbox");
+        return pgm;
+    }
+
+    processWideTest() {
+        Program pgm = getSandboxedProgram();
+        assertEq("PROCESS-ACCESS-DENIED", pgm.callFunction("set_global", UrlParseMode::Strict),
+            "restricted code cannot make the process-wide mode stricter");
+        assertEq("PROCESS-ACCESS-DENIED", pgm.callFunction("set_global", UrlParseMode::Compat),
+            "restricted code cannot set the process-wide mode");
+        assertEq(UrlParseMode::Compat, get_global_url_parse_mode(), "the process-wide mode is unchanged");
+        assertEq("PROCESS-ACCESS-DENIED", pgm.callFunction("set_queue"),
+            "restricted code cannot set the warning queue");
+    }
+
+    perCallTest() {
+        Program pgm = getSandboxedProgram();
+        # the warnings of the calls in the mode Warn are collected
+        Queue q();
+        set_url_parse_warning_queue(q);
+        on_exit set_url_parse_warning_queue();
+        # the process-wide mode Compat: a stricter mode for a call is allowed
+        assertEq("PARSE-URL-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_STRICT),
+            "restricted code can make a call strict, which refuses the URL");
+        assertEq("ALLOWED", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_WARN),
+            "restricted code can make a call Warn under Compat");
+        # a warning is read with an immediate timeout (-1): the parse pushed it before it returned, so a missing warning
+        # fails the test (QUEUE-TIMEOUT) instead of making it wait without end
+        assertEq("URL-STRICT-REFUSED", q.get(-1).err, "the call in the mode Warn reports the URL");
+        assertEq("ALLOWED", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_COMPAT),
+            "restricted code can give the mode in effect");
+        assertEq("ALLOWED", pgm.callFunction("parse_mode", AmbiguousUrl, 0),
+            "a call without a mode follows the mode in effect");
+
+        # the process-wide mode Strict: a less strict mode for a call is refused
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_COMPAT),
+            "restricted code cannot make a call Compat under Strict");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_WARN),
+            "restricted code cannot make a call Warn under Strict");
+        assertEq("PARSE-URL-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_STRICT),
+            "restricted code can give the mode in effect");
+        assertEq("PARSE-URL-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, 0),
+            "a call without a mode is strict under Strict");
+
+        # the process-wide mode Warn: Compat is refused, Strict is allowed
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_COMPAT),
+            "restricted code cannot make a call Compat under Warn");
+        assertEq("PARSE-URL-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_STRICT),
+            "restricted code can make a call strict under Warn");
+        assertEq(0, q.size(), "no URL is reported for the calls that are refused or strict");
+    }
+
+    programModeTest() {
+        Program pgm = getSandboxedProgram();
+        # the host sets the Program strict: the code of the Program follows it, and cannot make a call less strict
+        pgm.setUrlParseMode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Strict, pgm.getUrlParseMode(), "the Program mode is set");
+        assertEq(UrlParseMode::Strict, pgm.callFunction("effective_mode"),
+            "the code of the Program follows its mode");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_COMPAT),
+            "restricted code cannot make a call less strict than the mode of its Program");
+        assertEq("PARSE-URL-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, 0),
+            "the code of a strict Program reads URLs strictly under the process-wide mode Compat");
+
+        # restricted code can make another Program stricter, but not less strict
+        Program other(PO_NEW_STYLE);
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", other, UrlParseMode::Warn),
+            "restricted code can make a Program stricter");
+        assertEq(UrlParseMode::Warn, other.getUrlParseMode(), "the mode is set");
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", other, UrlParseMode::Strict),
+            "restricted code can make a Program stricter again");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("set_program_mode", other, UrlParseMode::Warn),
+            "restricted code cannot make a Program less strict");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("set_program_mode", other, NOTHING),
+            "restricted code cannot make a strict Program follow the process-wide mode Compat");
+        assertEq(UrlParseMode::Strict, other.getUrlParseMode(), "the mode is unchanged");
+
+        # following the process-wide mode is allowed when it is not less strict; the mode in effect stays the floor
+        # of the Program, so that a process-wide mode made less strict later does not make the Program less strict
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", other, NOTHING),
+            "restricted code can make a Program follow the process-wide mode when it is as strict");
+        assertEq(UrlParseMode::Strict, other.getUrlParseMode(), "the mode in effect stays the floor of the Program");
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        assertEq(UrlParseMode::Strict, other.getUrlParseMode(),
+            "a process-wide mode made less strict does not go below the floor");
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        # restricted code gives NOTHING to a Program that sets no mode: it still follows the process-wide mode
+        Program follows(PO_NEW_STYLE);
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", follows, NOTHING),
+            "restricted code can make a Program without a mode follow the process-wide mode");
+        assertNothing(follows.getUrlParseMode(), "the Program follows the process-wide mode");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("set_program_mode", other, UrlParseMode::Compat),
+            "restricted code cannot make a Program that follows the process-wide mode Strict less strict");
+
+        # the host is not restricted
+        pgm.setUrlParseMode(UrlParseMode::Compat);
+        assertEq(UrlParseMode::Compat, pgm.getUrlParseMode(), "the host can make a Program less strict");
+        assertEq(UrlParseMode::Compat, pgm.callFunction("effective_mode"),
+            "the Program mode takes precedence over the process-wide mode");
+        pgm.setUrlParseMode();
+        assertNothing(pgm.getUrlParseMode(), "the host can make a Program follow the process-wide mode");
+        assertEq(UrlParseMode::Strict, pgm.callFunction("effective_mode"),
+            "a Program without a mode follows the process-wide mode");
+    }
+
+    childProgramTest() {
+        Program pgm = getSandboxedProgram();
+        # a Program without a mode creates Programs without one
+        assertEq((NOTHING, UrlParseMode::Compat), pgm.callFunction("child_modes"),
+            "a Program created by a Program without a mode follows the process-wide mode");
+        pgm.setUrlParseMode(UrlParseMode::Strict);
+        assertEq((UrlParseMode::Strict, UrlParseMode::Strict), pgm.callFunction("child_modes"),
+            "a Program created by the code of a strict Program is strict");
+        pgm.setUrlParseMode(UrlParseMode::Warn);
+        assertEq((UrlParseMode::Warn, UrlParseMode::Warn), pgm.callFunction("child_modes"),
+            "a Program created by the code of a Program takes its mode");
+        # an independent Program, which inherits no code from the Program whose code creates it, takes its mode, so
+        # that code that a sandbox governs cannot leave its mode through it
+        assertEq((UrlParseMode::Warn, UrlParseMode::Warn), pgm.callFunction("independent_modes"),
+            "an independent Program created by the code of a Program takes its mode");
+        pgm.setUrlParseMode(UrlParseMode::Strict);
+        assertEq((UrlParseMode::Strict, UrlParseMode::Strict), pgm.callFunction("independent_modes"),
+            "an independent Program created by the code of a strict Program is strict");
+        pgm.setUrlParseMode();
+        assertEq((NOTHING, UrlParseMode::Compat), pgm.callFunction("independent_modes"),
+            "an independent Program created by a Program without a mode follows the process-wide mode");
+        # a Program that the host creates is independent
+        Program independent(PO_NEW_STYLE);
+        assertNothing(independent.getUrlParseMode(), "a Program that the host creates has no mode");
+    }
+
+    #! a mode that restricted code sets on a Program is a floor, not a pin: when the host makes the process-wide mode
+    #! stricter later, the Program follows it (qore#8827)
+    floorTest() {
+        Program pgm = getSandboxedProgram();
+        # under the process-wide mode Compat, restricted code sets the mode of its own Program to Compat, which does
+        # not make it less strict, and is allowed
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", pgm, UrlParseMode::Compat),
+            "restricted code can set the mode in effect on its own Program");
+        assertEq(UrlParseMode::Compat, pgm.getUrlParseMode(), "the Program sets Compat");
+        assertEq("ALLOWED", pgm.callFunction("parse_mode", AmbiguousUrl, 0), "its code reads the URL in Compat");
+
+        # the host makes the process-wide mode strict: the Program follows it, as its mode is a floor
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Strict, pgm.getUrlParseMode(),
+            "a process-wide mode stricter than the floor is in effect for the Program");
+        assertEq(UrlParseMode::Strict, pgm.callFunction("effective_mode"), "the code of the Program reads strictly");
+        assertEq("PARSE-URL-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, 0),
+            "the code of the Program refuses the URL");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("parse_mode", AmbiguousUrl, QURL_MODE_COMPAT),
+            "its code cannot make a call less strict than the process-wide mode");
+        assertEq("URL-PARSE-MODE-ERROR", pgm.callFunction("set_program_mode", pgm, UrlParseMode::Compat),
+            "its code cannot set Compat again: the mode in effect is Strict");
+        # a Program that its code creates takes the floor, and follows the stricter process-wide mode too
+        assertEq((UrlParseMode::Strict, UrlParseMode::Strict), pgm.callFunction("child_modes"),
+            "a Program created by its code follows the stricter process-wide mode");
+        assertEq((UrlParseMode::Strict, UrlParseMode::Strict), pgm.callFunction("independent_modes"),
+            "an independent Program created by its code follows the stricter process-wide mode");
+
+        # the floor stays: the process-wide mode made less strict again gives the floor
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        assertEq(UrlParseMode::Warn, pgm.getUrlParseMode(), "Warn is in effect, above the floor Compat");
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        assertEq(UrlParseMode::Compat, pgm.getUrlParseMode(), "the floor is in effect under Compat");
+        assertEq((UrlParseMode::Compat, UrlParseMode::Compat), pgm.callFunction("child_modes"),
+            "a Program created by its code has the floor under Compat");
+
+        # restricted code sets a floor on another Program in the same way
+        Program other(PO_NEW_STYLE);
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", other, UrlParseMode::Warn),
+            "restricted code can make another Program Warn under Compat");
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Strict, other.getUrlParseMode(), "the other Program follows the stricter mode");
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        assertEq(UrlParseMode::Warn, other.getUrlParseMode(), "the other Program keeps its floor Warn");
+
+        # a mode that the host sets is the mode of the Program, whatever the process-wide mode
+        pgm.setUrlParseMode(UrlParseMode::Compat);
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Compat, pgm.getUrlParseMode(), "a mode set by the host is not a floor");
+        assertEq(UrlParseMode::Compat, pgm.callFunction("effective_mode"),
+            "the code of the Program follows the mode that the host sets");
+    }
+
+    #! a Program that restricted code creates as the child of another Program (ProgramControl::createEvalProgram())
+    #! takes the parent's mode and the floor of the creating code's Program: with the same mode, the floor stays a
+    #! floor, so that restricted code cannot get a Program that a pin of the host keeps below a stricter
+    #! process-wide mode (qore#8827)
+    #! returns a Program that a restricting sandbox governs and whose code may use the debugger API, which creates a
+    #! child of another Program (a child with a parent and a creator that differ)
+    private Program getSandboxedDebugProgram() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(False);
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.setSandboxManager(sm);
+        pgm.parse("
+Program sub eval_child(Program parent) {
+    Program c = ProgramControl::resolveProgramId(parent.getProgramId()).createEvalProgram(PO_NEW_STYLE);
+    c.parse(\"auto sub m() { return get_url_parse_mode(); }\", \"eval child\");
+    return c;
+}
+list<auto> sub eval_child_modes(Program parent) {
+    Program c = eval_child(parent);
+    return (c.getUrlParseMode(), c.callFunction(\"m\"));
+}
+nothing sub set_program_mode(Program p, UrlParseMode mode) {
+    p.setUrlParseMode(mode);
+}
+", "url-parse-mode-floor-eval");
+        return pgm;
+    }
+
+    floorEvalChildTest() {
+        Program pgm = getSandboxedDebugProgram();
+        # the host pins a Program at Compat; the restricted code sets the floor Compat on its own Program
+        Program parent(PO_NEW_STYLE);
+        parent.setUrlParseMode(UrlParseMode::Compat);
+        pgm.callFunction("set_program_mode", pgm, UrlParseMode::Compat);
+        # the host makes the process-wide mode strict: the pinned Program stays Compat, the restricted code's
+        # Program follows the process-wide mode, and so does the child that the restricted code creates
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Compat, parent.getUrlParseMode(), "the host's pin stays");
+        assertEq(UrlParseMode::Strict, pgm.getUrlParseMode(), "the floor of the restricted code's Program");
+        assertEq((UrlParseMode::Strict, UrlParseMode::Strict), pgm.callFunction("eval_child_modes", parent),
+            "the child that restricted code creates for a pinned Program takes the floor");
+        # the host creates the same child: it takes the parent's pin
+        Program c = ProgramControl::resolveProgramId(parent.getProgramId()).createEvalProgram(PO_NEW_STYLE);
+        assertEq(UrlParseMode::Compat, c.getUrlParseMode(), "the child that the host creates takes the pin");
+    }
+
+    #! returns the mode of a Program and the mode that its code reads URLs in
+    private list<auto> modes(Program p) {
+        return (p.getUrlParseMode(), p.callFunction("m"));
+    }
+
+    #! A child whose parent and creating code set different modes takes the stricter mode, and keeps the floor of
+    #! either: it is never less strict than its parent or its creator, also after the host makes the process-wide
+    #! mode stricter (qore#8827)
+    floorMergeTest() {
+        # 1: the parent has a floor, the creator's mode (a pin) is stricter
+        {
+            # the restricted code of the parent sets the floor Compat on its own Program
+            Program parent = getSandboxedDebugProgram();
+            parent.callFunction("set_program_mode", parent, UrlParseMode::Compat);
+            # the host pins the creator at Warn
+            Program creator = getSandboxedDebugProgram();
+            creator.setUrlParseMode(UrlParseMode::Warn);
+            # the creator's restricted code creates a child of the parent
+            Program child = creator.callFunction("eval_child", parent);
+            assertEq((UrlParseMode::Warn, UrlParseMode::Warn), modes(child), "1: the stricter mode, of the creator");
+            # the host makes the process-wide mode strict: the parent follows it (its floor), the creator keeps its
+            # pin, and the child, which keeps the parent's floor, follows it too
+            set_global_url_parse_mode(UrlParseMode::Strict);
+            assertEq(UrlParseMode::Strict, parent.getUrlParseMode(), "1: the parent follows the process-wide mode");
+            assertEq(UrlParseMode::Warn, creator.getUrlParseMode(), "1: the creator's pin stays");
+            assertEq((UrlParseMode::Strict, UrlParseMode::Strict), modes(child),
+                "1: the child is not less strict than its parent");
+        }
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        # 2: the creator has a floor, the parent's mode (a pin) is stricter
+        {
+            # the host pins the parent at Warn
+            Program parent(PO_NEW_STYLE);
+            parent.setUrlParseMode(UrlParseMode::Warn);
+            # the restricted code of the creator sets the floor Compat on its own Program
+            Program creator = getSandboxedDebugProgram();
+            creator.callFunction("set_program_mode", creator, UrlParseMode::Compat);
+            Program child = creator.callFunction("eval_child", parent);
+            assertEq((UrlParseMode::Warn, UrlParseMode::Warn), modes(child), "2: the stricter mode, of the parent");
+            set_global_url_parse_mode(UrlParseMode::Strict);
+            assertEq(UrlParseMode::Warn, parent.getUrlParseMode(), "2: the parent's pin stays");
+            assertEq(UrlParseMode::Strict, creator.getUrlParseMode(), "2: the creator follows the process-wide mode");
+            assertEq((UrlParseMode::Strict, UrlParseMode::Strict), modes(child),
+                "2: the child is not less strict than its creator");
+        }
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        # 3: both pinned, the creator stricter: the child takes the stricter pin, and a process-wide mode made
+        # stricter does not change it (no side has a floor)
+        {
+            Program parent(PO_NEW_STYLE);
+            parent.setUrlParseMode(UrlParseMode::Compat);
+            Program creator = getSandboxedDebugProgram();
+            creator.setUrlParseMode(UrlParseMode::Warn);
+            Program child = creator.callFunction("eval_child", parent);
+            set_global_url_parse_mode(UrlParseMode::Strict);
+            assertEq((UrlParseMode::Warn, UrlParseMode::Warn), modes(child), "3: the stricter pin, not a floor");
+        }
+    }
+
+    #! code that a restricting sandbox governs does not clear the process-wide record of the URLs reported in the mode
+    #! Warn when it sets the mode of a Program; the host does (qore#8827)
+    warnRecordTest() {
+        Program pgm = getSandboxedProgram();
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        # a URL that only the compatibility reading accepts (a raw '/' in the password; a URL that the strict reading
+        # accepts is read with it without a warning, qore#9640): the host code reports it once
+        string url = "http://u:pa/x@record-host/";
+        parse_url(url);
+        assertEq(1, q.size(), "the URL is reported");
+        q.clear();
+        parse_url(url);
+        assertEq(0, q.size(), "the URL is reported once");
+
+        # restricted code sets the mode of Programs, which it may: the record is not cleared
+        Program other(PO_NEW_STYLE);
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", other, UrlParseMode::Warn),
+            "restricted code can set Warn on another Program under Warn");
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", other, UrlParseMode::Strict),
+            "restricted code can make another Program strict");
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", pgm, UrlParseMode::Warn),
+            "restricted code can set Warn on its own Program");
+        assertEq("ALLOWED", pgm.callFunction("set_program_mode", pgm, UrlParseMode::Warn),
+            "restricted code can set the same mode again");
+        parse_url(url);
+        assertEq(0, q.size(), "the record is not cleared when restricted code sets the mode of a Program");
+
+        # the host sets the mode of a Program: the record is cleared
+        other.setUrlParseMode(UrlParseMode::Strict);
+        parse_url(url);
+        assertEq(1, q.size(), "the record is cleared when the host sets the mode of a Program");
+    }
+
+    #! A Warn warning of restricted code goes only to a queue that the host set: without one, restricted code that
+    #! reads more unique URLs than the record holds, and a URL whose host has a newline, writes nothing to the
+    #! standard error output; the host's own warning is written (qore#8827); restricted
+    #! code that reads URLs whose percent-decoding fails gets the exception, and nothing is written for it (the
+    #! independent review of the qore#8827 fix-up, BL2); the child (url-parse-mode-sandbox-stderr.q) runs without a
+    #! queue
+    restrictedStderrTest() {
+        int rc;
+        string out = backquote(sprintf("%s %y 2>&1", TestInterpreter::qore_interpreter(),
+            get_script_dir() + "/url-parse-mode-sandbox-stderr.q"), \rc);
+        assertEq(0, rc, "the child ends normally");
+        list<string> lines = cast<list<string>>(select out.split("\n"), $1);
+        assertEq(4, lines.size(), "only the warning of the host is written");
+        assertEq("restricted: 5001", lines[0], "the restricted code read its URLs");
+        # each of 3 URLs in the mode in effect and in the 3 modes given with the options
+        assertEq("restricted decoding errors: 12", lines[1], "every decoding error of restricted code is raised, "
+            "and none is written");
+        assertRegex("^WARNING: URL-STRICT-REFUSED: http://\\[::1\\]:8080: ", lines[2], "the warning of the host");
+        assertEq("done", lines[3], "the child ends");
+        assertEq(-1, out.find("INJECTED"), "the newline host of restricted code is not written");
+    }
+
+    trustedHostTest() {
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Strict, get_url_parse_mode(), "the host follows the process-wide mode");
+        hash<UrlInfo> h = parse_url(AmbiguousUrl, QURL_MODE_COMPAT);
+        assertEq("host.example.com", h.host, "trusted host code can read a URL with Compat under Strict");
+        assertThrows("PARSE-URL-ERROR", \parse_url(), (AmbiguousUrl,), "a call without a mode is strict");
+    }
+}

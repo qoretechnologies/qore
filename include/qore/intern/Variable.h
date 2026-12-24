@@ -2763,6 +2763,17 @@ public:
     */
     DLLLOCAL void saveTempKept(const QoreValue& n);
 
+    //! Saves the value of a registered write's copy or slot, which owns a reference to it, and leaves no value in \a n
+    /** As saveTemp(), but for the release paths of a write, whose value may already be marked as registered.  An inline
+        enum value holds no node, but a reference to its declaration, which is released here: that runs no Qore code
+        (qore#9804)
+    */
+    DLLLOCAL void saveReplaced(QoreValue& n) {
+        if (AbstractQoreNode* node = n.takeIfNode()) {
+            tvec.push_back(node);
+        }
+    }
+
     //! Makes room in tvec for \a n more saves (qore#8081)
     /** Called before a value is detached from its holder or a slot is changed for a save: a failure (std::bad_alloc)
         changes nothing; no allocation when there is room, and otherwise the one that the save would have made

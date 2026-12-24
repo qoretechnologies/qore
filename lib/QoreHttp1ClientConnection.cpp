@@ -295,9 +295,11 @@ int Http1ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     if (!use_unix_target) {
         int n = snprintf(target_str, sizeof(target_str), "%s:%d", connect_host, connect_port);
         if (n <= 0 || (size_t)n >= sizeof(target_str)) {
+            // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its
+            // user information for the host (qore#8827)
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                 "connect target host:port string too long: host='%s' port=%d",
-                qore_msg_text(connect_host).c_str(), connect_port);
+                qore_msg_host_text(use_proxy ? proxy_host : target_host).c_str(), connect_port);
             return -1;
         }
     }

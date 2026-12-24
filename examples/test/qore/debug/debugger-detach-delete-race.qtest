@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent thread exit, DebugProgram destruction, and fork() across debugger call counters
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DebuggerDetachDeleteRaceTest
+
+#! DebugProgram subclass recording lifecycle events and optionally pausing in onAttach()/onDetach()
+class RaceDebugger inherits DebugProgram {
+    public {
+        Queue dtor_events;
+        *Queue attach_entered;
+        *Queue attach_release;
+        *Queue attach_done;
+        *Queue detach_entered;
+        *Queue detach_release;
+        *code self_drop_action;
+        bool throw_in_dtor = False;
+    }
+
+    constructor(Queue dtor_events) {
+        self.dtor_events = dtor_events;
+    }
+
+    destructor() {
+        dtor_events.push(True);
+        if (throw_in_dtor) {
+            throw "DEBUGGER-DTOR-TEST-ERROR", "intentional destructor exception";
+        }
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugRun;
+        if (attach_entered) {
+            Queue q = attach_entered;
+            remove attach_entered;
+            q.push(True);
+            if (attach_release) {
+                attach_release.get(30s);
+            }
+        }
+        if (self_drop_action) {
+            code action = self_drop_action;
+            remove self_drop_action;
+            action(pgm);
+        }
+        if (attach_done) {
+            attach_done.push(True);
+        }
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+        if (detach_entered) {
+            Queue q = detach_entered;
+            remove detach_entered;
+            q.push(True);
+            if (detach_release) {
+                detach_release.get(30s);
+            }
+        }
+    }
+
+    onStep(ProgramControl pgm, int bid, *int sid, *int bkid, reference flow, reference rs, reference rts) {
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+    }
+
+    onFunctionExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+
+    onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+}
+
+#! Verifies that DebugProgram destruction waits for in-flight calls that have passed getDebugProgram() (qore#9831)
+class DebuggerDetachDeleteRaceTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("DebuggerDetachDeleteRaceTest", "1.0") {
+        addTestCase("delete DebugProgram while thread is between getDebugProgram() and onDetach()",
+            \detachDeleteGapRaceTest());
+        addTestCase("drop last reference to DebugProgram during active callback without deadlock",
+            \lastRefDropDuringCallbackTest());
+        addTestCase("drop last reference during onDetach() with throwing destructor",
+            \lastRefDropDuringOnDetachThrowingDestructorTest());
+        addTestCase("callback removes Program and drops last reference to DebugProgram",
+            \selfRemoveAndDropInCallbackTest());
+        addTestCase("concurrent delete of Program and DebugProgram",
+            \concurrentDeleteProgramAndDebuggerTest());
+        addTestCase("fork() while another thread is held in getDebugProgram() gap",
+            \forkInGetDebugProgramGapTest());
+        set_return_value(main());
+    }
+
+    private runDetachGapCase(bool explicit_delete) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        Queue dtor_events();
+        Queue in_fn();
+        Queue exit_fn();
+
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse("sub f(Queue entered, Queue release) { entered.push(True); release.get(30s); }",
+            "debugger-detach-delete-race");
+
+        *RaceDebugger dbg = new RaceDebugger(dtor_events);
+        dbg.addProgram(pgm.getProgram());
+
+        Counter worker_done(1);
+        *hash<ExceptionInfo> worker_err;
+        background sub () {
+            on_exit worker_done.dec();
+            try {
+                pgm.callFunction("f", in_fn, exit_fn);
+            } catch (hash<ExceptionInfo> ex) {
+                worker_err = ex;
+            }
+        }();
+
+        # Wait until onAttach() has finished and the worker is inside f()
+        assertTrue(in_fn.get(Timeout));
+
+        # Arm the gap hook before f() returns so the worker parks right after getDebugProgram() in onDetach()
+        call_function("dbg_debug_call_gap", "arm");
+        on_exit call_function("dbg_debug_call_gap", "disarm");
+
+        exit_fn.push(True);
+        assertTrue(call_function("dbg_debug_call_gap", "wait_enter", Timeout));
+
+        # Destroy the debugger while the worker is parked after getDebugProgram() and before onDetach()
+        if (explicit_delete) {
+            delete dbg;
+        } else {
+            remove dbg;
+        }
+
+        assertEq(0, worker_done.waitForZero(Timeout));
+        assertNothing(worker_err);
+        assertEq(1, call_function("dbg_debug_call_gap", "enter_count"));
+        assertEq(1, call_function("dbg_debug_call_gap", "count_at_wait"));
+        assertEq(1, dtor_events.size());
+    }
+
+    detachDeleteGapRaceTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        runDetachGapCase(True);
+        runDetachGapCase(False);
+    }
+
+    lastRefDropDuringCallbackTest() {
+        Queue dtor_events();
+        Queue attach_entered();
+        Queue attach_release();
+
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse("int sub f() { return 1; }", "debugger-last-ref-drop");
+
+        *RaceDebugger dbg = new RaceDebugger(dtor_events);
+        dbg.attach_entered = attach_entered;
+        dbg.attach_release = attach_release;
+        dbg.addProgram(pgm.getProgram());
+
+        Counter worker_done(1);
+        *hash<ExceptionInfo> worker_err;
+        background sub () {
+            on_exit worker_done.dec();
+            try {
+                pgm.callFunction("f");
+            } catch (hash<ExceptionInfo> ex) {
+                worker_err = ex;
+            }
+        }();
+
+        assertTrue(attach_entered.get(Timeout));
+
+        # Drop the last external reference while the worker thread is inside onAttach()
+        remove dbg;
+
+        # Let onAttach() return; CallbackGuard must release the debugger call counter before dereferencing the
+        # QoreObject so the worker does not self-deadlock in DebugProgram::destructor()
+        attach_release.push(True);
+
+        assertEq(0, worker_done.waitForZero(Timeout));
+        assertNothing(worker_err);
+        assertEq(1, dtor_events.size());
+    }
+
+    lastRefDropDuringOnDetachThrowingDestructorTest() {
+        Queue dtor_events();
+        Queue detach_entered();
+        Queue detach_release();
+
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse("int sub f() { return 1; }", "debugger-detach-null-xsink-dtor");
+
+        *RaceDebugger dbg = new RaceDebugger(dtor_events);
+        dbg.detach_entered = detach_entered;
+        dbg.detach_release = detach_release;
+        dbg.throw_in_dtor = True;
+        dbg.addProgram(pgm.getProgram());
+
+        Counter worker_done(1);
+        *hash<ExceptionInfo> worker_err;
+        background sub () {
+            on_exit worker_done.dec();
+            try {
+                pgm.callFunction("f");
+            } catch (hash<ExceptionInfo> ex) {
+                worker_err = ex;
+            }
+        }();
+
+        # Wait until the worker is inside onDetach() (which runs with xsink == nullptr on thread exit)
+        assertTrue(detach_entered.get(Timeout));
+
+        # Drop the last external reference so ~CallbackGuard() runs the throwing destructor on the worker thread
+        remove dbg;
+        detach_release.push(True);
+
+        assertEq(0, worker_done.waitForZero(Timeout));
+        assertNothing(worker_err);
+        assertEq(1, dtor_events.size());
+    }
+
+    selfRemoveAndDropInCallbackTest() {
+        Queue dtor_events();
+        Queue attach_done();
+        Queue ref_holder();
+
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse("int sub f() { return 1; }", "debugger-self-remove-drop");
+
+        *RaceDebugger dbg = new RaceDebugger(dtor_events);
+        dbg.attach_done = attach_done;
+        dbg.self_drop_action = sub (ProgramControl pc) {
+            # Remove the program and discard the last external reference to the debugger from inside onAttach()
+            *RaceDebugger d = ref_holder.get(Timeout);
+            d.removeProgram(pc);
+            remove d;
+        };
+        dbg.addProgram(pgm.getProgram());
+        ref_holder.push(dbg);
+        remove dbg;
+
+        Counter worker_done(1);
+        *hash<ExceptionInfo> worker_err;
+        background sub () {
+            on_exit worker_done.dec();
+            try {
+                pgm.callFunction("f");
+            } catch (hash<ExceptionInfo> ex) {
+                worker_err = ex;
+            }
+        }();
+
+        assertTrue(attach_done.get(Timeout));
+        assertEq(0, worker_done.waitForZero(Timeout));
+        assertNothing(worker_err);
+        assertEq(1, dtor_events.size());
+    }
+
+    concurrentDeleteProgramAndDebuggerTest() {
+        for (int i = 0; i < 20; ++i) {
+            Queue dtor_events();
+            Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+            pgm.parse("int sub f() { return 1; }", "debugger-concurrent-delete");
+            RaceDebugger dbg(dtor_events);
+            dbg.addProgram(pgm.getProgram());
+
+            Counter ready(2);
+            Counter go(1);
+            Counter done(2);
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                go.waitForZero();
+                delete pgm;
+            }();
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                go.waitForZero();
+                delete dbg;
+            }();
+            assertEq(0, ready.waitForZero(Timeout));
+            go.dec();
+            assertEq(0, done.waitForZero(Timeout));
+            assertEq(1, dtor_events.size());
+        }
+    }
+
+    forkInGetDebugProgramGapTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        Queue dtor_events();
+        hash<PipeInfo> result = File::getPipe();
+
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse("int sub f() { return 1; }", "debugger-fork-in-gap");
+
+        RaceDebugger dbg(dtor_events);
+        dbg.addProgram(pgm.getProgram());
+
+        call_function("dbg_debug_call_gap", "arm");
+        on_exit call_function("dbg_debug_call_gap", "disarm");
+
+        Counter worker_done(1);
+        background sub () {
+            on_exit worker_done.dec();
+            pgm.callFunction("f");
+        }();
+
+        assertTrue(call_function("dbg_debug_call_gap", "wait_enter", Timeout));
+
+        int pid = fork();
+        if (!pid) {
+            list<string> r;
+            try {
+                delete dbg;
+                r += "debugger deleted";
+                delete pgm;
+                r += "program deleted";
+            } catch (hash<ExceptionInfo> ex) {
+                r += ex.err;
+            }
+            result.write.write(r.join(","));
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        result.write.close();
+
+        call_function("dbg_debug_call_gap", "release");
+        assertEq(0, worker_done.waitForZero(Timeout));
+
+        string child_result;
+        if (result.read.isDataAvailable(Timeout)) {
+            while (*binary data = result.read.readBinary(4096)) {
+                child_result += data.toString();
+            }
+        } else {
+            kill(pid, SIGKILL);
+        }
+        assertEq("debugger deleted,program deleted", child_result);
+        dbg.removeProgram(pgm.getProgram());
+    }
+}

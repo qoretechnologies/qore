@@ -94,11 +94,26 @@ struct con_info {
         username,
         password;
     bool ssl = false,
-        is_unix = false;
+        is_unix = false,
+        //! true if the host is given as "<masked>" in a URL for messages (see set_host_masked(); qore#9640)
+        host_masked = false;
+    //! the URL for messages if the client's own one would show text that get_masked_url() of the URL's text hides
+    //! (see set_masked_text(); qore#9640), otherwise empty
+    std::string masked_text;
+    //! the client's own URL for messages when masked_text was set: masked_text is given only while the client's own
+    //! URL for messages is still this one, as it is the text of the URL that the parts were read from (qore#9640)
+    std::string masked_own;
+    //! true if the origin of a request connection is masked in messages, as get_masked_url() of the reference that
+    //! it was read from hides more than its password (qore#9640)
+    bool msg_origin_masked = false;
+    //! true if the request target is masked in messages, as it can hold such text of a relative reference (qore#9640)
+    bool msg_target_masked = false;
 
     DLLLOCAL con_info(const con_info& old) : port(old.port), host(old.host), path(old.path),
             unix_urlencoded_path(old.unix_urlencoded_path), username(old.username), password(old.password),
-            ssl(old.ssl), is_unix(old.is_unix) {
+            ssl(old.ssl), is_unix(old.is_unix), host_masked(old.host_masked),
+            masked_text(old.masked_text), masked_own(old.masked_own), msg_origin_masked(old.msg_origin_masked),
+            msg_target_masked(old.msg_target_masked) {
     }
 
     DLLLOCAL con_info(int n_port = 0) : port(n_port) {
@@ -113,8 +128,82 @@ struct con_info {
         password = other.password;
         ssl = other.ssl;
         is_unix = other.is_unix;
+        host_masked = other.host_masked;
+        masked_text = other.masked_text;
+        masked_own = other.masked_own;
+        msg_origin_masked = other.msg_origin_masked;
+        msg_target_masked = other.msg_target_masked;
 
         return (*this);
+    }
+
+    //! Sets whether the host is given as "<masked>" in a URL for messages, after set_url() with the text of the URL
+    /** A host that can hold credentials (qore_msg_host_masked()), which the compatibility reading of a URL can take
+        from its user information (ex: "user:password" in "http://user:password:3128/"), is masked, unless the strict
+        reading of the URL gives the same host, which was then not taken from user information (ex: a "socket=" host
+        that starts with '[', "socket=%5B%5B::1%5D%5D"), as get_safe_url() does (qore#9640)
+    */
+    DLLLOCAL void set_host_masked(const char* url_text) {
+        host_masked = !host.empty() && qore_msg_host_masked(host);
+        if (host_masked && url_text) {
+            QoreURL strict_url(url_text, QURL_MODE_STRICT);
+            const QoreString* strict_host = strict_url.isValid() ? strict_url.getHost() : nullptr;
+            // the hosts are compared with their lengths, as either can hold a NUL character
+            host_masked = !strict_host || host != std::string(strict_host->c_str(), strict_host->size());
+        }
+        masked_text.clear();
+        masked_own.clear();
+        msg_origin_masked = false;
+        msg_target_masked = false;
+    }
+
+    //! Returns true if get_masked_url() of the text of a URI reference hides more than its password (qore#9640)
+    /** The password is the one that the strict reading finds; a reference that it refuses has none, so any text that
+        get_masked_url() hides is more; an empty text hides nothing
+    */
+    DLLLOCAL static bool ref_hides_more(const std::string& ref) {
+        // without an '@' there is no user information
+        if (ref.find('@') == std::string::npos) {
+            return false;
+        }
+        QoreURL url(ref.c_str(), QURL_MODE_STRICT);
+        std::string masked;
+        return q_url_masked_text_hides_more(ref, url.isValid() ? url.getPassword() : nullptr, masked);
+    }
+
+    //! Returns true if the origin of the connection is masked in a message, as the text of the URL or of the
+    //! reference that it was read from hides more than its password in get_masked_url() (qore#9640)
+    DLLLOCAL bool msg_origin_hidden() const {
+        return !masked_text.empty() || msg_origin_masked;
+    }
+
+    //! Returns true if get_masked_url() hides text of a request target; checked with an origin, as in a URL, so that
+    //! an ordinary target (ex: "/login?next=http://k/x") is not taken for a URL of its own (qore#9640)
+    DLLLOCAL static bool target_hides_more(const std::string& target) {
+        return target.find('@') != std::string::npos
+            && ref_hides_more((!target.empty() && target[0] == '/' ? "http://h" : "http://h/") + target);
+    }
+
+    //! Sets the URL for messages from the text of the URL, after all parts of the connection are set from it
+    /** The URL for messages is the result of get_masked_url() of the text if the client's own one, rebuilt from the
+        parts that the client read, would show more of the text than get_masked_url() shows
+        (q_url_masked_text_hides_more(); ex: "http://<masked>:8080/SECRET@host" for "http:user:8080/SECRET@host",
+        whose result of get_masked_url() is "<masked>"); a URL set without its text has no such URL for messages
+        (qore#9640)
+
+        @param url_text the text of the URL that the client read
+        @param raw_password the raw password that the client found in the URL, as QoreURL::getPassword() gives it
+    */
+    DLLLOCAL void set_masked_text(const char* url_text, const QoreString* raw_password) {
+        assert(url_text);
+        masked_text.clear();
+        masked_own.clear();
+        std::string masked;
+        if (q_url_masked_text_hides_more(url_text, raw_password, masked)) {
+            SimpleRefHolder<QoreStringNode> own(get_own_url(URL_MASK_PASSWORD));
+            masked_own.assign(own->c_str(), own->size());
+            masked_text = std::move(masked);
+        }
     }
 
     DLLLOCAL bool has_url() const {
@@ -170,6 +259,20 @@ struct con_info {
             return -1;
         }
         host = url.getHost() ? url.getHost()->c_str() : "";
+        // a host that starts with a '#' or a '?' is no host: the compatibility reading takes the fragment or the query
+        // that follows an empty authority for it (ex: "#x" of "http://#x"), where the strict reading has no host; it
+        // can never be a host name, so the URL is used as a URL without a host (a proxy URL is refused, qore#9707)
+        if (!host.empty() && (host[0] == '#' || host[0] == '?')) {
+            host.clear();
+        }
+        // a host that would be looked up or connected to is refused with a raw '\' or ASCII control character, also
+        // when the parser kept it (a string without a scheme, a port or user information, such as "a\b"); the path
+        // of a UNIX domain socket is not a host
+        if (!host.empty() && (url.getPort() || host[0] != '/')
+                && q_url_has_invalid_authority_char(host.data(), host.size())) {
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL %s", q_url_invalid_host_text);
+            return -1;
+        }
 
         // an explicit port 0 was read as no port (qore#8710)
         if (url.hasPort() && !url.getPort()) {
@@ -240,10 +343,31 @@ struct con_info {
             unix_urlencoded_path = tmp_path.c_str();
         }
 
+        // a host that can hold credentials is masked in a URL for messages; the callers that have the text of the URL
+        // keep a host that its strict reading gives too (set_host_masked(); qore#9640)
+        set_host_masked(nullptr);
+
         return 0;
     }
 
+    //! Returns the URL of the connection; with UC_MASK_PASSWORD, a URL for messages (qore#9640)
+    /** A URL for messages is the result of get_masked_url() of the text of the URL where the client's own one shows
+        more (see set_masked_text()), or \c "<masked>" if a part of the connection was changed after the URL was set
+        (ex: with setUserPassword() or a path set later), as that result is then the URL of other parts
+    */
     DLLLOCAL QoreStringNode* get_url(int opts = URL_NORMAL) const {
+        if ((opts & UC_MASK_PASSWORD) && !masked_text.empty()) {
+            SimpleRefHolder<QoreStringNode> own(get_own_url(URL_MASK_PASSWORD));
+            if (own->size() == masked_own.size() && !memcmp(own->c_str(), masked_own.data(), masked_own.size())) {
+                return new QoreStringNode(masked_text.c_str(), masked_text.size(), QCS_DEFAULT);
+            }
+            return new QoreStringNode("<masked>");
+        }
+        return get_own_url(opts);
+    }
+
+    //! Returns the URL of the connection rebuilt from its parts
+    DLLLOCAL QoreStringNode* get_own_url(int opts = URL_NORMAL) const {
         QoreStringNode *pstr = new QoreStringNode("http");
         if (ssl) {
             pstr->concat("s://");
@@ -296,12 +420,22 @@ struct con_info {
             // host "::1:8080" with the default port would be read as host "::1" with port 8080; its zone follows the
             // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
             // "socket=" host in brackets, whose zone the parser gives decoded (qore#8789)
-            std::string url_host;
-            q_url_append_host_value(url_host, host.c_str(), host.size());
-            pstr->concat(url_host.c_str(), url_host.size());
-        }
-        if (port && ((!ssl && port != 80) || (ssl && port != 443))) {
-            pstr->sprintf(":%d", port);
+            // a URL for messages (with its password masked) gives a host that can hold credentials as "<masked>":
+            // the compatibility reading of a URL can take text of its user information, with a password, for the
+            // host (ex: "user:password" in "http://user:password:3128/"; qore#9640)
+            if ((opts & UC_MASK_PASSWORD) && host_masked) {
+                pstr->concat("<masked>");
+                if ((!ssl && port != 80) || (ssl && port != 443)) {
+                    pstr->sprintf(":%d", port);
+                }
+            } else {
+                // the default port is left out, except after a host with a ':', such as one that the compatibility
+                // reading took from user information, which would be read back as a host and a port (ex:
+                // "http://u:1234/" for the host "u:1234"; qore#9640)
+                std::string url_host;
+                q_url_append_host_port(url_host, host.c_str(), host.size(), port, ssl ? 443 : 80);
+                pstr->concat(url_host.c_str(), url_host.size());
+            }
         }
         if (!path.empty() && (opts & UC_PATH)) {
             if (path[0] != '/') {
@@ -330,6 +464,11 @@ struct con_info {
         host.clear();
         path.clear();
         unix_urlencoded_path.clear();
+        host_masked = false;
+        masked_text.clear();
+        masked_own.clear();
+        msg_origin_masked = false;
+        msg_target_masked = false;
         ssl = false;
         is_unix = false;
     }

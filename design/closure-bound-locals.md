@@ -36,6 +36,30 @@ that holds a shared object - a table, a listener, a connection - contends with e
 Everything but the frame and the collector holds a reference of its own. New references are made only by the frame's
 own thread: `\var` and closure capture are evaluated in the frame, and every other holder copies one it already has.
 
+## A call has its own locals
+
+While a closure runs, its captured variables are *in effect*: `closure_rt_env` is the closure, and a lookup
+finds a captured variable there. `qore_rt_instantiate_local()` (native code) does not instantiate a local that it finds
+there, as the closure's own body must use the variable that it captured. The locals of a function or method are the same
+`LocalVar` objects in every call, so a method that is entered again from a closure that it created would take the
+captured variable of the call that created the closure for its own local, and both calls would write the same variable
+(#9887). Every call of code that is not a closure therefore takes the captured variables out of effect for the call and
+puts them into effect again when it ends, also with an exception:
+
+- `UserVariantBase::eval()` and `evalWithoutHelper()`: calls through the call path, also those that builtin code makes
+  (`memberGate()`, `methodGate()`, iterators, `sort()`, calls by name) and destructors.
+- `CodeContextHelper` for the body of user code: constructors, also of base classes, and copy methods, which run
+  without `eval()`. `UserClosureVariant::evalClosure()` puts the closure's variables into effect after it.
+- `ThreadCallFrameHelper` in the fast method calls of `lib/JITRuntime.cpp`: a call of a method of the current object,
+  a call through an object and a call of a static method.
+- `ThreadSafeLocalVarRuntimeEnvironmentHelper` with no closure in the fast function calls there, and
+  `QoreClosureEnvGuard` for the native entries of methods.
+
+The IR interpreter runs a method inline without this only if no local of its body is visible to other code
+(`QoreIRFunction::ast_visible_body_locals`), which a captured local is. Code that `background` starts has no
+captured variables in effect. A new way to enter user code must do the same;
+`examples/test/qore/closures/method-own-locals.qtest` has a row for each.
+
 ## A variable that only its frame can use takes no lock and makes no scan
 
 `ClosureVarValue::frameExclusive()` is true when:
@@ -147,6 +171,9 @@ a plain local variable gives:
   set, and that can need the variable's lock. The dereference that follows takes the scan the writes deferred: when
   a closure still holds the variable, it finds the cycle kept through it; when nothing does, the frame's own release
   then collects it.
+- The release can run code (a destructor), which uses the stack as any code does. `releaseEntry()` therefore works on a
+  copy of the entry, in each of its three forms (a variable, a frame boundary with variables left above it, the whole
+  stack): nothing that refers to a place of the stack is used across a release.
 
 A closure that outlives the frame, or an exception that unwinds it, ends the lending the same way: the release is the
 frame's, whatever made it leave. The writes made while the frame held the variable walked nothing; the one scan they
@@ -163,6 +190,9 @@ else holds it.
 
 ## Regression coverage
 
+- `examples/test/qore/closures/method-own-locals.qtest`: each kind of code entered again from a closure that it created
+  keeps its own locals, and the closure its captured variables; in each execution mode, executables and a module.
+  `examples/test/qlib/DataProvider/PipelineOutputCallbackOwnLocals.qtest` does so with nested data pipelines.
 - `examples/test/qore/vars/closure-bound-locals/closure-bound-locals.qtest`: scan counts (debug builds) for a
   variable used only by its frame, written through a reference, captured by a closure and released again; the objects
   those scans entered, which is none while the frame holds the variable and one walk of the graph when the frame
@@ -174,4 +204,8 @@ else holds it.
   threads through a closure - and the cycle is collected when it is released; a closure that outlives the frame, an
   exception that unwinds it, another thread replacing the value, and `remove` of the variable while the frame holds
   it; in each execution mode and a compiled module.
+- `examples/test/qore/closures/closure-stack-entry-release/closure-stack-entry-release.qtest` (debug builds): the
+  release of a variable whose object's destructor uses closure-bound variables, frames, more than a block of the stack
+  and more blocks than it keeps, for each form of the release (`dbg_hold_closure_var_release()`,
+  `dbg_closure_stack_release()`); in each execution mode, on the IR tier and in a compiled program.
 - ThreadSanitizer, with a module-free driver doing the same across threads, reports no race.

@@ -32,7 +32,10 @@ enum class cbor_errc
     unknown_type,
     illegal_chunked_string,
     bad_mdarray,
-    bad_extents
+    bad_extents,
+    bignum_limit_exceeded,
+    bignum_total_limit_exceeded,
+    number_exponent_limit_exceeded
 };
 
 class cbor_error_category_impl
@@ -75,6 +78,12 @@ public:
                 return "Invalid multi-dimensional array.";
             case cbor_errc::bad_extents:
                 return "Product of extents does not match number of elements.";
+            case cbor_errc::bignum_limit_exceeded:
+                return "CBOR bignum byte length exceeds max_bignum_bytes limit";
+            case cbor_errc::bignum_total_limit_exceeded:
+                return "CBOR total converted bignum byte length exceeds limit";
+            case cbor_errc::number_exponent_limit_exceeded:
+                return "CBOR arbitrary-precision number exponent exceeds max_number_exponent limit";
             default:
                 return "Unknown CBOR parser error";
         }

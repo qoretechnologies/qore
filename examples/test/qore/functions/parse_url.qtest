@@ -10,6 +10,8 @@
 
 public class parseUrlTest inherits QUnit::Test {
     constructor() : Test("parse_url test", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("password test", \passwordTest());
         addTestCase("case test", \caseTest());
         addTestCase("decode test", \decodeTest());
@@ -418,17 +420,18 @@ public class parseUrlTest inherits QUnit::Test {
             "http://1234#x:5678@proxy:8080",
             "http://1234#:5678@proxy",
             "http://user#x:5678@proxy",
-            # a raw "#" after an IPv6 address in brackets that the user name and the password of release 2.2.1 make
-            # up, and after one with a port of digits that release 2.2.1 read as a password
-            "http://[fe80::1:1234]#" + secret + "@proxy",
-            "http://[::1]:1234#" + secret + "@proxy",
+            # a raw "#" after brackets that the user name and the password of release 2.2.1 make up and that do not
+            # hold an IPv6 address, and after such brackets with a port of digits that release 2.2.1 read as a
+            # password; a valid IPv6 address in brackets is the host, and the "#" starts a fragment (see below)
+            "http://[fe80::1:1234x]#" + secret + "@proxy",
+            "http://[::1x]:1234#" + secret + "@proxy",
             # a fragment with an "@" that follows the host or port directly, which release 2.2.1 read as the end of
             # the user information
             "http://proxy:3128#@evil:80",
             "http://proxy.example.com:3128#@evil.example.com:80",
             "http://u:p@host:80#a:b@c:1",
             "http://user:pw@host#x@y",
-            "http://[::1]:80#@evil:80",
+            "http://[::1x]:80#@evil:80",
             "http://host#a@b",
             "ftp://u:p@ftp.example.com#@evil:21/",
             # a fragment with an "@" and a ':' after a path, which release 2.2.1 read as a password with a "/" (issue
@@ -467,6 +470,24 @@ public class parseUrlTest inherits QUnit::Test {
             assertEq(-1, ex.desc.find(secret), url);
             assertEq(-1, ex.desc.find("34"), url);
             assertNothing(parseURL(url), url);
+        }
+        # a valid IPv6 address in brackets ends the host, so that a raw "#" after it, or after its port, starts a
+        # fragment, and a later '@' is a part of the fragment, in every mode; get_masked_url() masks the password
+        # that release 2.2.1 read
+        foreach list<auto> c in (
+                ("http://[fe80::1:1234]#" + secret + "@proxy",
+                    <UrlInfo>{"protocol": "http", "host": "fe80::1:1234", "path": "#" + secret + "@proxy"}),
+                ("http://[::1]:1234#" + secret + "@proxy",
+                    <UrlInfo>{"protocol": "http", "host": "::1", "port": 1234, "path": "#" + secret + "@proxy"}),
+                ("http://[::1]:80#@evil:80", <UrlInfo>{"protocol": "http", "host": "::1", "port": 80,
+                    "path": "#@evil:80"}),
+            ) {
+            foreach int mode in (QURL_MODE_COMPAT, QURL_MODE_WARN, QURL_MODE_STRICT) {
+                assertEq(c[1], parse_url(c[0], mode), c[0]);
+            }
+            assertEq(c[1], parseURL(c[0]), c[0]);
+            assertEq(-1, get_masked_url(c[0]).find(secret), c[0]);
+            assertEq(-1, get_safe_url(c[0]).find(secret), c[0]);
         }
         # the password of digits is masked in get_masked_url() and not given in the error of get_safe_url()
         foreach string url in ("http://user:1234#" + secret + "@proxy", "http://user:1234#" + secret + "@proxy:8080") {
@@ -599,7 +620,7 @@ public class parseUrlTest inherits QUnit::Test {
             # in a path
             "http://host/a:b@evil/x",
             "http://host/a:b@evil",
-            "http://[::1]/users/a@b.com",
+            "http://[::1]x/users/a@b.com",
             "https://host/x:" + secret + "@evil.example.com/p",
             # in a fragment after a path
             "https://host/p#t=12:00&e=a@b.com",
@@ -653,6 +674,12 @@ public class parseUrlTest inherits QUnit::Test {
             parse_url("http://h:80/a/x@y"));
         assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "/users/a@b.com"},
             parse_url("http://host/users/a@b.com"));
+        # a valid IPv6 address in brackets ends the host, so that an '@' in the path after it is a part of the path,
+        # in every mode
+        foreach int mode in (QURL_MODE_COMPAT, QURL_MODE_WARN, QURL_MODE_STRICT) {
+            assertEq(<UrlInfo>{"protocol": "http", "host": "::1", "path": "/users/a@b.com"},
+                parse_url("http://[::1]/users/a@b.com", mode));
+        }
         assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "?email=a@b.com"},
             parse_url("http://host?email=a@b.com"));
         assertEq(<UrlInfo>{"protocol": "http", "host": "user", "port": 1234, "path": "?x@proxy"},

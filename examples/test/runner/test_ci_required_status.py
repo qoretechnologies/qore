@@ -169,8 +169,7 @@ class CiRequiredStatusConfigTest(unittest.TestCase):
             with self.subTest(job=job):
                 block = self.blocks[job]
                 self.assertIn("  timeout: 30 minutes\n", block)
-                # no image runs all of examples/test/runner in one 30-minute job (Ubuntu job 289439 exceeded it)
-                self.assertCountEqual(["runner-1", "runner-2", "cmake", "call-allocations"],
+                self.assertCountEqual(["runner-parallel", "cmake-allocations"],
                                       cmake_suites(self.blocks, job))
 
     def test_pipeline_passed_needs_every_job(self):

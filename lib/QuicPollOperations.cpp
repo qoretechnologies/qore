@@ -993,7 +993,7 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
     const std::vector<SocketResolvedAddrInfo>& addrs = resolver->getAddresses();
     if (addrs.empty()) {
         xsink->raiseException("QUIC-ERROR", "could not resolve remote address '%s:%s'",
-            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
+            qore_msg_host_text(host).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
 
@@ -1275,7 +1275,7 @@ int SocketQuicClientPollOperation::startAttempt(const SocketResolvedAddrInfo& ai
     }
     if (!a->session) {
         xsink->raiseException("QUIC-ERROR", "cannot create the QUIC session of a connection attempt to %s:%u",
-            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
+            qore_msg_host_text(host).c_str(), static_cast<unsigned>(port_));
         return -1;
     }
     printd(5, "SocketQuicClientPollOperation::startAttempt() %s:%s family %s fd %d\n", host.c_str(),
@@ -1299,7 +1299,7 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
         if (!rrv) {
             xsink->raiseException("QUIC-CONNECT-REFUSED",
                 "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable) and did not recover within "
-                "%lld ms; peer UDP port appears closed", qore_msg_text(host.c_str()).c_str(),
+                "%lld ms; peer UDP port appears closed", qore_msg_host_text(host).c_str(),
                 static_cast<unsigned>(port_), (long long)(a.econnrefused_grace_ns / 1000000LL));
             return -1;
         }
@@ -1343,7 +1343,7 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
         QuicSession::CloseReason reason = a.session->getCloseReason();
         if (reason == QuicSession::CloseReason::Unresponsive || reason == QuicSession::CloseReason::Idle) {
             xsink->raiseException("QUIC-HANDSHAKE-TIMEOUT", "QUIC handshake with %s:%u did not complete: the peer "
-                "sent nothing within the connect timeout", qore_msg_text(host.c_str()).c_str(),
+                "sent nothing within the connect timeout", qore_msg_host_text(host).c_str(),
                 static_cast<unsigned>(port_));
             return -1;
         }
@@ -1362,7 +1362,7 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
         if (attempts_.size() > 1 || race_next_ < race_addrs_.size()) {
             xsink->raiseException("QUIC-CONNECT-REFUSED",
                 "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable); peer UDP port appears closed",
-                qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
+                qore_msg_host_text(host).c_str(), static_cast<unsigned>(port_));
             return -1;
         }
         a.econnrefused_grace_ns = quic_econnrefused_grace_ns();
@@ -1476,7 +1476,7 @@ void SocketQuicClientPollOperation::failRace(ExceptionSink* xsink) {
     if (race_err_.empty()) {
         // not reached: every pass that ends the race records the error of an attempt first
         xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u",
-            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
+            qore_msg_host_text(host).c_str(), static_cast<unsigned>(port_));
         return;
     }
     QoreValue arg = race_arg_;
@@ -1530,7 +1530,7 @@ int SocketQuicClientPollOperation::openUnboundLocked(int family, ExceptionSink* 
     // so none is set (qore#9158)
     if (sock->priv->socket->priv->openINET(family, SOCK_DGRAM, 0)) {
         xsink->raiseErrnoException("QUIC-ERROR", errno, "cannot create the UDP socket of the QUIC connection to %s:%s",
-            host.c_str(), service.c_str());
+            qore_msg_host_text(host).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
     return 0;
@@ -1619,6 +1619,29 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
         SimpleRefHolder<BinaryNode> body(new BinaryNode());
         body->append(cached_stream->body.data(), cached_stream->body.size());
         h->setKeyValue("body", body.release(), nullptr);
+    }
+
+    // Trailers (RFC 9114 section 4.1; qore#9721)
+    if (!cached_stream->trailers.empty()) {
+        ReferenceHolder<QoreHashNode> trailers(new QoreHashNode(autoTypeInfo), nullptr);
+        for (const auto& t : cached_stream->trailers) {
+            if (t.second.empty()) {
+                continue;
+            }
+            if (t.second.size() == 1) {
+                trailers->setKeyValue(t.first.c_str(), qore_http_field_value_string(t.second[0].data(),
+                    t.second[0].size()), nullptr);
+            } else {
+                ReferenceHolder<QoreListNode> values(new QoreListNode(autoTypeInfo), nullptr);
+                for (const auto& v : t.second) {
+                    values->push(qore_http_field_value_string(v.data(), v.size()), nullptr);
+                }
+                trailers->setKeyValue(t.first.c_str(), values.release(), nullptr);
+            }
+        }
+        if (!trailers->empty()) {
+            h->setKeyValue("trailers", trailers.release(), nullptr);
+        }
     }
 
     // Flag whether response is complete.  Currently always true for client
@@ -1934,7 +1957,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                 "QUIC handshake target %s:%u refused datagrams (ICMP port "
                 "unreachable) and did not recover within %lld ms; peer UDP port "
                 "appears closed",
-                qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_),
+                qore_msg_host_text(host).c_str(), static_cast<unsigned>(port_),
                 (long long)(econnrefused_grace_ns_ / 1000000LL));
             return nullptr;
         }

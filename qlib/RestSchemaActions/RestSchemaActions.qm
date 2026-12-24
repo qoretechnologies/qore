@@ -33,7 +33,7 @@
 %requires(reexport) OpenApi3
 %requires(reexport) RestClient
 %requires FileLocationHandler
-%requires Util
+%requires Util >= 3.10
 
 %requires json
 %requires yaml
@@ -41,7 +41,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -436,6 +436,14 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_2 RestSchemaActions v1.2
+    - the host of a resolved address is checked as it is used: a host source must give a plain host name or an IP
+      address (see @ref Util::is_plain_url_host() "is_plain_url_host()"), with an optional port and a plain path,
+      and no query or fragment (see
+      @ref RestSchemaActions::RestSchemaHostRouter::checkResolvedHost() "RestSchemaHostRouter::checkResolvedHost()");
+      a path with percent-encoded characters, a host name with a non-ASCII character (an internationalized name must
+      be given in its \c "xn--" form) and an IPv6 address with a zone are refused
 
     @section restschemaactionsv1_1 RestSchemaActions v1.1
     - @ref RestSchemaActions::RestSchemaActionCodecs::registerCodecs() "RestSchemaActionCodecs::registerCodecs()"

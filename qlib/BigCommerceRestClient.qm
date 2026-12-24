@@ -38,9 +38,10 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
+%requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -99,6 +100,11 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_2 BigCommerceRestClient v1.2
+    - the store URL is made from the authority and the path of one reading of the URL (see
+      @ref Util::get_http_url_reading() "get_http_url_reading()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection bigcommercerestclientv1_1 BigCommerceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -244,11 +250,20 @@ public class BigCommerceRestClientBase {
     */
     static string getStoreUrl(string url, string store_hash) {
         # separate the scheme and authority from the path
-        *list<auto> parts = (url =~ x/^([^:\/]+:\/\/[^\/?#]*)([^?#]*)/);
-        if (!parts) {
+        if (url !~ /^[^:\/]+:\/\//) {
             return getStorePath(url, store_hash);
         }
-        return parts[0] + getStorePath(parts[1] ?? "", store_hash);
+        # the authority and the path come from the reading of the URL that the client makes (qore#8827)
+        *hash<HttpUrlReading> r = get_http_url_reading(url);
+        if (!r) {
+            return getStorePath(url, store_hash);
+        }
+        string path = r.target;
+        int i = path.find("?");
+        if (i >= 0) {
+            path = path.substr(0, i);
+        }
+        return r.userinfo_origin + getStorePath(path, store_hash);
     }
 }
 

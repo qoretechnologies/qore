@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the child of HttpClientCreatorProofTenantFirst.qtest: a Program with an isolation domain loads HttpClientIo first in
+# the process, then the host registers a logger that reaches the register of the proofs (qore#9849); it prints one line
+# for each check
+
+%requires Logger
+
+#! an appender that holds a value, as an appender that sends its events with a client of its own does
+class HoldingAppender inherits LoggerAppender {
+    public {
+        auto held;
+    }
+
+    constructor(auto held) : LoggerAppender("holding") {
+        self.held = held;
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+    }
+}
+
+const Src = "auto sub take_proof(string url) { return HttpClientIo::HttpClientCreatorProof::forClient(url); }
+bool sub release_proof(reference<auto> r) { remove r; return !exists r; }
+bool sub genuine(auto p) { return HttpClientIo::HttpClientCreatorProof::genuine(p); }";
+
+#! runs a check and prints its result, or the error that it raised
+sub check(string what, code c) {
+    try {
+        auto v = c();
+        printf("%s: %s\n", what, v instanceof string ? v : sprintf("%y", v));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s: %s\n", what, ex.err, ex.desc);
+    }
+}
+
+check("loaded before the tenant", bool sub () { return exists get_module_hash().HttpClientIo; });
+SandboxManager sm();
+sm.setIsolationDomain("qore-9849-tenant-first");
+Program tenant(PO_NEW_STYLE);
+tenant.setSandboxManager(sm);
+check("the tenant loads the module", bool sub () {
+    tenant.loadModule("HttpClientIo");
+    tenant.parse(Src, "tenant");
+    return exists get_module_hash().HttpClientIo;
+});
+auto early;
+check("the tenant's proof before the registration", string sub () {
+    auto p = tenant.callFunction("take_proof", "http://127.0.0.1:9");
+    string cls = p.className();
+    bool g = tenant.callFunction("genuine", p);
+    bool r = tenant.callFunction("release_proof", \p);
+    early = tenant.callFunction("take_proof", "http://127.0.0.1:10");
+    return sprintf("%s genuine %y released %y", cls, g, r);
+});
+
+Program host(PO_NEW_STYLE);
+Logger logger("qore-9849-tenant-first");
+check("the host registers a logger that reaches the register", bool sub () {
+    host.loadModule("HttpClientIo");
+    host.parse(Src, "host");
+    HoldingAppender appender(host.callFunction("take_proof", "http://127.0.0.1:11"));
+    logger.addAppender(appender);
+    set_async_io_logger(logger);
+    return SandboxManager::isRegisteredObject(appender.held) && host.callFunction("genuine", appender.held);
+});
+check("the tenant's early proof after the registration", string sub () {
+    bool g = tenant.callFunction("genuine", early);
+    bool r = tenant.callFunction("release_proof", \early);
+    return sprintf("genuine %y released %y", g, r);
+});
+check("a new proof of the tenant after the registration", string sub () {
+    auto p = tenant.callFunction("take_proof", "http://127.0.0.1:12");
+    bool g = tenant.callFunction("genuine", p);
+    bool r = tenant.callFunction("release_proof", \p);
+    return sprintf("genuine %y released %y", g, r);
+});
+check("a new proof of the host after the registration", string sub () {
+    auto p = host.callFunction("take_proof", "http://127.0.0.1:13");
+    bool g = host.callFunction("genuine", p);
+    bool r = host.callFunction("release_proof", \p);
+    return sprintf("genuine %y released %y", g, r);
+});

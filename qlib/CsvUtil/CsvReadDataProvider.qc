@@ -548,8 +548,9 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
 
     #! Creates the object from constructor options
     /** @note With the \c "path" option, the location is opened here, to check that it can be read, and closed again;
-        each search and each read of the record type opens it again.  With the \c "stream" option, the provider can be
-        searched once (qoretechnologies/qore#9422)
+        each search and each read of the record type opens it again, in the stricter of the
+        @ref url_parse_modes "URL parse mode" of the code that creates the provider and the mode of the code that
+        searches it.  With the \c "stream" option, the provider can be searched once (qoretechnologies/qore#9422)
     */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
@@ -566,9 +567,15 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
             string location = copts.path;
             *string encoding = copts.encoding;
             hash<auto> iopts = copts{CsvIterationOptionList} - "encoding";
+            # each search reads the location in the stricter of the creator's URL parse mode and that of the code that
+            # searches
+            UrlParseMode creator_url_mode = get_url_parse_mode();
             new_iterator = AbstractCsvIterator sub () {
                 # the location is read again for each search (qore#9422)
-                return new CsvIterator(FileLocationHandler::getBinaryStreamFromLocation(location), encoding, iopts);
+                Qore::InputStream is = call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
+                    return FileLocationHandler::getBinaryStreamFromLocation(location);
+                });
+                return new CsvIterator(is, encoding, iopts);
             };
             setInputInfo(new_iterator());
             return;

@@ -133,6 +133,10 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         - the query of \c effective_url is masked with @ref HttpServer::http_mask_url() "http_mask_url()"
         - \c response-body (also in \c info) is described with
           @ref HttpServer::http_get_value_summary() "http_get_value_summary()", without its data
+        - the \c Host and \c :authority values of \c headers and \c request-headers (also in \c info and in the
+          entries of \c redirects) are masked with
+          @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()" if their host can hold credentials
+          (since ConnectionProvider 3.19)
         - the other keys, such as \c headers (with \c Set-Cookie and \c Location), \c request-headers (with
           \c Authorization), \c status_message, \c redirects, \c info and any key that is not known, are masked
           together as one hash with @ref HttpServer::http_mask_value() "http_mask_value()", so that a key with a
@@ -178,9 +182,11 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             if (output.hasKey("response-body")) {
                 rv."response-body" = http_get_value_summary(output."response-body");
             }
-            hash<auto> rest = output - (plain_keys + ("effective_url", "response-body"));
+            # new hashes without the type of the caller's hashes ({} + ...): a copy keeps the type (ex:
+            # hash<string, hash<string, int>>), which a masked value may not have
+            hash<auto> rest = {} + (output - (plain_keys + ("effective_url", "response-body")));
             if (rest.info.typeCode() == NT_HASH) {
-                hash<auto> rinfo = rest.info;
+                hash<auto> rinfo = {} + rest.info;
                 if (rinfo.hasKey("response-body")) {
                     rinfo."response-body" = http_get_value_summary(rinfo."response-body");
                 }
@@ -193,10 +199,21 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
                         }
                     }
                 }
+                # the Host header of the request gives the host of the URL, which can hold credentials (qore#9640)
+                foreach string hk in ("headers", "request-headers") {
+                    if (rinfo.hasKey(hk)) {
+                        rinfo{hk} = http_mask_host_headers(rinfo{hk});
+                    }
+                }
                 if (rinfo.redirects.typeCode() == NT_LIST) {
                     rinfo.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rinfo.redirects;
                 }
                 rest.info = rinfo;
+            }
+            foreach string hk in ("headers", "request-headers") {
+                if (rest.hasKey(hk)) {
+                    rest{hk} = http_mask_host_headers(rest{hk});
+                }
             }
             if (rest.redirects.typeCode() == NT_LIST) {
                 rest.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rest.redirects;
@@ -212,7 +229,9 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (r.typeCode() != NT_HASH) {
             return r;
         }
-        hash<auto> rv = r;
+        # a new hash<auto> ({} + ...): a copy keeps the type of the caller's hash (ex: hash<string, int>), which a
+        # masked value may not have, and this method does not throw
+        hash<auto> rv = {} + r;
         foreach string k in ("request_url", "target_url", "location") {
             if (rv{k}.typeCode() == NT_STRING) {
                 rv{k} = http_mask_url(get_masked_url(rv{k}));
@@ -230,7 +249,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
                     }
                 }
             }
-            rv.headers = hdrs;
+            rv.headers = http_mask_host_headers(hdrs);
         }
         return rv;
     }
@@ -428,27 +447,38 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         @throw HTTP-CLIENT-URL-ERROR the URL has no host or an unsupported scheme
     */
     static hash<auto> splitUrl(string url) {
-        *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
-        if (!parts || !parts[1].val()) {
+        # the origin and the path come from the reading of the URL that gives the user information of the request
+        # (getRequestHeaders()), in the URL parse mode in effect (qore#8827)
+        # the scheme is checked first, as the text of the URL gives it, so that a URL with another scheme is refused
+        # for its scheme also if parse_url() refuses it (ex: for its port)
+        *string scheme = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\//)[0];
+        if (exists scheme) {
+            scheme = scheme.lwr();
+            if (scheme != "http" && scheme != "https") {
+                throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
+                    "\"https\"", http_mask_url(get_masked_url(url)), scheme);
+            }
+        }
+        *hash<HttpUrlReading> r;
+        if (exists scheme) {
+            try {
+                r = get_http_url_reading(url);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        if (!r) {
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
                 http_mask_url(get_masked_url(url)));
         }
-        string scheme = parts[0].lwr();
-        if (scheme != "http" && scheme != "https") {
-            throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
-                "\"https\"", http_mask_url(get_masked_url(url)), scheme);
-        }
         # user information is never part of the origin
-        string authority = parts[1];
-        authority =~ s/^.*@//s;
-        string path = HttpClientIoPollOperation::encodeRequestTarget(parts[2] ?? "");
+        string path = HttpClientIoPollOperation::encodeRequestTarget(r.target);
         if (path !~ /^\//) {
             path = "/" + path;
         }
         return {
-            "origin": scheme + "://" + authority,
+            "origin": r.origin,
             "path": path,
         };
     }
@@ -673,6 +703,112 @@ public class HttpConnectPollOperation inherits HttpClientIoPollOperation {
     }
 }
 
+#! Poll operation for non-blocking pings of plain HTTP connections through an HTTP proxy (qore#9757)
+/** For a plain \c http:// target through an HTTP proxy, opening a TCP connection to the proxy alone never asks the
+    proxy to authenticate or forward to the target.  When no \c ping_method is configured, this operation sends one
+    \c HEAD request through the proxy without following redirects:
+    - HTTP \c 407 (Proxy Authentication Required) fails and names the masked proxy URL
+    - HTTP \c 502, \c 503, and \c 504 fail, noting that these status codes can also come from the target server
+    - all other HTTP status codes succeed
+
+    @since ConnectionProvider 3.19
+*/
+public class HttpProxyPingPollOperation inherits HttpClientIoPollOperation {
+    private {
+        #! The proxy URL (masked before appearing in any error message)
+        string proxy_url;
+        #! The error code raised for proxy ping failures
+        string err_code;
+    }
+
+    #! Returns @ref True when a connect-only ping should probe the proxy with a single \c HEAD request
+    static bool applies(string target_url, *string proxy) {
+        return proxy.val() && (target_url =~ /^http:\/\//i);
+    }
+
+    #! Creates the poll operation using a new connection manager
+    constructor(string base_url, *hash<auto> http_opts, *Logger::LoggerInterface logger,
+            string err_code = "HTTP-PING-ERROR")
+            : HttpClientIoPollOperation(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
+                HttpClientIoPollOperation::getRequestParts(base_url, parse_url(base_url).path ?? "/").url,
+                "HEAD", NOTHING, NOTHING,
+                HttpProxyPingPollOperation::getProxyPingOptions(base_url, http_opts), logger) {
+        self.proxy_url = http_opts.proxy ?? "";
+        self.err_code = err_code;
+    }
+
+    #! Creates the poll operation using the given connection manager
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string base_url, *hash<auto> http_opts,
+            *Logger::LoggerInterface logger, string err_code = "HTTP-PING-ERROR")
+            : HttpClientIoPollOperation(mgr,
+                HttpClientIoPollOperation::getRequestParts(base_url, parse_url(base_url).path ?? "/").url,
+                "HEAD", NOTHING, NOTHING,
+                HttpProxyPingPollOperation::getProxyPingOptions(base_url, http_opts), logger) {
+        self.proxy_url = http_opts.proxy ?? "";
+        self.err_code = err_code;
+    }
+
+    #! Runs the plain-HTTP proxy ping synchronously using the given connection manager, closing it on exit
+    static pingSync(HttpClientIo::HttpClientConnectionManager mgr, string base_url, *hash<auto> http_opts,
+            *Logger::LoggerInterface logger, string err_code = "HTTP-PING-ERROR") {
+        on_exit mgr.closeAll();
+        HttpProxyPingPollOperation op(mgr, base_url, http_opts, logger, err_code);
+        on_exit {
+            if (!op.goalReached()) {
+                op.abort();
+            }
+        }
+        try {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 1s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == err_code) {
+                rethrow;
+            }
+            HttpClientIoPollOperation::rethrowError(ex);
+        }
+    }
+
+    #! Runs the plain-HTTP proxy ping synchronously, closing its temporary connection manager on exit
+    static pingSync(string base_url, *hash<auto> http_opts, *Logger::LoggerInterface logger,
+            string err_code = "HTTP-PING-ERROR") {
+        HttpProxyPingPollOperation::pingSync(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
+            base_url, http_opts, logger, err_code);
+    }
+
+    private static hash<HttpClientIoPollOptions> getProxyPingOptions(string base_url, *hash<auto> http_opts) {
+        hash<auto> req = HttpClientIoPollOperation::getRequestParts(base_url, parse_url(base_url).path ?? "/");
+        hash<HttpClientIoPollOptions> rv = HttpClientIoPollOperation::getOptions("http-ping", http_opts, 0);
+        rv.redirect_passthru = True;
+        rv.max_redirects = 0;
+        if (!rv.timeout_ms && http_opts.connect_timeout) {
+            timeout ct = http_opts.connect_timeout;
+            rv.timeout_ms = ct;
+        }
+        if (exists req.path) {
+            rv.path = req.path;
+        }
+        return rv;
+    }
+
+    #! Fails on HTTP 407 and 502-504; all other HTTP status codes succeed
+    private validateResponse(hash<auto> output) {
+        int code = output.code;
+        if (code == 407) {
+            string masked_proxy = http_mask_url(get_masked_url(proxy_url));
+            string msg = output.status_message.val() ? " " + http_mask_data(output.status_message) : "";
+            throw err_code, sprintf("proxy %y returned HTTP 407%s", masked_proxy, msg), getMaskedErrorArg(output);
+        }
+        if (code >= 502 && code <= 504) {
+            string masked_proxy = http_mask_url(get_masked_url(proxy_url));
+            string msg = output.status_message.val() ? " " + http_mask_data(output.status_message) : "";
+            throw err_code, sprintf("proxy %y returned HTTP %d%s (note: HTTP %d can also come from the target server)",
+                masked_proxy, code, msg, code), getMaskedErrorArg(output);
+        }
+    }
+}
+
 #! Poll operation for async HTTP ping requests
 /** Uses only non-blocking I/O for HTTP ping requests; the request is made with an
     @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", so HTTP/1.1, HTTP/2, and HTTP/3 are
@@ -879,6 +1015,12 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
             return new HttpPingPollOperation(getPingBaseUrl(), opts.ping_method, opts.ping_path, getPingHttpOpts(),
                 getPingHeaders(), getPingBody(opts.ping_method), logger);
         }
+        if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
+            string base_url = getPingBaseUrl();
+            hash<auto> ping_opts = getPingHttpOpts();
+            return new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
+                ping_opts, logger);
+        }
         object client = getPollImpl();
         if (client.hasCallableMethod("startPollConnect")) {
             # the synchronous client connects outside get() and getAsync(): code restricted from NETWORK may connect
@@ -901,6 +1043,31 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         }
         # the connection's client object does not support the polling API
         return new HttpConnectPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger);
+    }
+
+    #! Returns @ref True if this connection's synchronous @ref ping() performs only a connect-only check (qore#9757)
+    /** Subclasses whose @ref getImpl() only opens a connection (or creates a lazy client without doing real
+        initialization such as loading a WSDL) return @ref True so that a plain \c http:// connection through an HTTP
+        proxy probes the proxy with a single \c HEAD request on synchronous @ref ping() as well.
+    */
+    private bool usesConnectOnlyPing() {
+        return False;
+    }
+
+    #! Performs the internal ping
+    /** For a connect-only plain \c http:// target through an HTTP proxy without \c ping_method, sends one \c HEAD
+        request through the proxy (see @ref HttpProxyPingPollOperation); otherwise calls @ref get().
+    */
+    private pingImpl() {
+        if (usesConnectOnlyPing() && !opts.ping_method
+                && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
+            string base_url = getPingBaseUrl();
+            hash<auto> ping_opts = getPingHttpOpts();
+            HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
+                ping_opts, logger);
+            return;
+        }
+        AbstractConnectionWithInfo::pingImpl();
     }
 
     #! Returns @ref True since HTTP-based connections support the async request API

@@ -152,6 +152,8 @@ struct QoreReceiverLocationView;
 
 //! the default error code raised when an observer rejects an operation
 #define SQL_MUTATION_REJECTED_ERR "SQL-MUTATION-REJECTED"
+//! the error code raised when an observer uses the transaction of the object that it observes in a way that it cannot
+#define SQL_MUTATION_OBSERVER_ERR "SQL-MUTATION-OBSERVER-ERROR"
 //! the error code raised for an invalid mutation declaration
 #define SQL_MUTATION_DECLARATION_ERR "SQL-MUTATION-DECLARATION-ERROR"
 
@@ -165,7 +167,8 @@ struct QoreReceiverLocationView;
 //! no fault is armed
 #define SQL_MUTATION_FAULT_NONE             0
 //! abort the connection after the statement has been executed and before any commit
-/** the operation is reported with \c LOST_CONNECTION and \c replay_safe \c True
+/** the operation is reported with \c LOST_CONNECTION; \c replay_safe is \c True, but in autocommit mode with a driver
+    whose server commits each statement itself it is \c False
 */
 #define SQL_MUTATION_FAULT_AFTER_EXEC       1
 //! abort the connection while a commit is in flight

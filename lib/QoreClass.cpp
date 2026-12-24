@@ -15332,7 +15332,8 @@ QoreObject* qore_class_private::execCopy(LexicalSemanticPolicy policy, QoreObjec
 }
 
 template <bool Lexical>
-QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreObject* old, ExceptionSink* xsink) const {
+QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreObject* old,
+        ExceptionSink* xsink) const {
     QoreSandboxProvenanceHelper provenance(old);
     // Compiled calls can enter here directly, bypassing normal method dispatch.  Reject a deleted source
     // before allocating the copy; otherwise a failed copy can run a destructor on an uninitialized object.
@@ -15372,24 +15373,24 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     }
     ReferenceHolder<QoreObject> self(new QoreObject(cls, object_pgm, (QoreHashNode*)nullptr), xsink);
     qore_object_private* self_priv = qore_object_private::get(**self);
-    // the copy holds the state of the source object, so it keeps the source's creation provenance, also when that is
-    // none (an object of trusted code), instead of that of the code that copies it: copying does not give sandboxed
-    // code an object of its own with the state of an object that its sandbox did not create (qore#7033); the copy is
-    // not shared with any other code yet
-    self_priv->setCopyProvenance(*old_priv);
-#ifdef DEBUG
-    // a test deletes the source here, as another thread can after the check above (qore#8772)
-    if (qore_dbg_copy_source_deleted_now()) {
-        ExceptionSink del_xsink;
-        old->doDelete(&del_xsink);
-        xsink->assimilate(del_xsink);
-    }
-#endif
     // a copy whose data cannot be copied (the source was deleted, or memory for the copy cannot be allocated:
     // std::bad_alloc) has no members: it is invalidated without its destructor, which would use them, as an object
     // whose constructor fails is (qore#8772)
     int copy_rc;
     try {
+        // the copy holds the state of the source object, so it keeps the source's creation provenance, also when that
+        // is none (an object of trusted code), instead of that of the code that copies it: copying does not give
+        // sandboxed code an object of its own with the state of an object that its sandbox did not create
+        // (qore#7033); the copy is not shared with any other code yet
+        self_priv->setCopyProvenance(*old_priv, &provenance);
+#ifdef DEBUG
+        // a test deletes the source here, as another thread can after the check above (qore#8772)
+        if (qore_dbg_copy_source_deleted_now()) {
+            ExceptionSink del_xsink;
+            old->doDelete(&del_xsink);
+            xsink->assimilate(del_xsink);
+        }
+#endif
         copy_rc = self_priv->copyData(xsink, *old_priv);
     } catch (...) {
         // the holder gives up the reference first: obliterate() consumes it, and the deletion that it runs can throw

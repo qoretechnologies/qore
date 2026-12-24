@@ -23,12 +23,25 @@ class EventCollector {
         *AbstractDatasource reenter;
         #! the datasource that the observer runs a write statement of its own on at PRE_EXEC, if any (a write fence)
         *AbstractDatasource fence;
+        #! the datasource whose transaction state is recorded with each outcome, if any
+        *Datasource watched;
+        #! the datasource that the observer runs a write statement of its own on at the next outcome, if any
+        *Datasource outcome_writer;
+        #! the transaction state recorded with each outcome
+        list<bool> outcome_states();
         #! the results of the observer's own write statements
         list<auto> fence_results();
     }
 
     *hash<SqlMutationDecisionInfo> event(hash<SqlMutationEventInfo> ev) {
         events += ev;
+        if (watched && ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+            push outcome_states, watched.inTransaction();
+        }
+        if (outcome_writer && ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+            Datasource wds = remove outcome_writer;
+            wds.exec("insert into t values (9)");
+        }
         if (reenter) {
             # must not recurse: events raised inside an observer callback are suppressed
             reenter.select("select 1");
@@ -51,6 +64,9 @@ class EventCollector {
         reenter = NOTHING;
         fence = NOTHING;
         fence_results = ();
+        watched = NOTHING;
+        outcome_writer = NOTHING;
+        outcome_states = ();
     }
 
     #! returns all events with the given event code
@@ -145,6 +161,9 @@ public class MutationObserverTest inherits QUnit::Test {
         addTestCase("explicit transaction sequence", \explicitTransactionTest());
         addTestCase("known rollback", \rollbackTest());
         addTestCase("driver exception", \driverExceptionTest());
+        addTestCase("transaction state at the outcome", \outcomeStateTest());
+        addTestCase("transaction state in the driver", \driverStateTest());
+        addTestCase("silent commit failure", \silentCommitFailureTest());
         addTestCase("commit ambiguity", \commitAmbiguityTest());
         addTestCase("autocommit commit ambiguity", \autocommitAmbiguityTest());
         addTestCase("restartable failover", \failoverTest());
@@ -302,6 +321,72 @@ public class MutationObserverTest inherits QUnit::Test {
         ds.setOption("fault", "");
         ds.rollback();
         assertEq(SQL_MUTATION_OUTCOME_ROLLBACK, obs.outcome().outcome);
+    }
+
+    outcomeStateTest() {
+        # the transaction has ended when its outcome is reported
+        Datasource ds = getDs();
+        obs.watched = ds;
+        # the observer and the datasource hold each other
+        on_exit {
+            remove obs.watched;
+            remove obs.outcome_writer;
+        }
+        ds.exec("insert into t values (1)");
+        assertTrue(ds.inTransaction());
+        ds.commit();
+        ds.exec("insert into t values (2)");
+        ds.rollback();
+        ds.exec("insert into t values (3)");
+        ds.setOption("fault", "commit");
+        assertThrows("DBI-TEST-COMMIT-ERROR", \ds.commit());
+        ds.setOption("fault", "");
+        assertEq((False, False, False), obs.outcome_states);
+        assertFalse(ds.inTransaction());
+        # a statement of the observer starts another transaction, which is not continued by the next statement: it is
+        # rolled back (see mutation-observer-transaction.qtest)
+        foreach code end in (\ds.commit(), \ds.rollback()) {
+            ds.exec("insert into t values (4)");
+            obs.outcome_writer = ds;
+            assertThrows("SQL-MUTATION-OBSERVER-ERROR", "has been rolled back", end);
+            obs.events = ();
+            ds.select("select 1");
+            assertEq(False, obs.events[0].in_transaction, "the observer's transaction has ended");
+            ds.rollback();
+        }
+    }
+
+    driverStateTest() {
+        # a driver decides by the transaction state whether a lost statement may be executed again (qore#9575)
+        Datasource plain("dbitest:u/p@db");
+        plain.setAutoCommit(False);
+        plain.open();
+        foreach Datasource ds in (plain, getDs()) {
+            ds.setOption("fault", "tx-state");
+            ds.exec("insert into t values (1)");
+            ds.commit();
+            ds.exec("insert into t values (2)");
+            ds.rollback();
+            assertFalse(ds.inTransaction());
+            ds.setOption("fault", "");
+        }
+    }
+
+    silentCommitFailureTest() {
+        # the core raises an exception for a monitored datasource as well when the driver raised none
+        Datasource ds = getDs();
+        ds.exec("insert into t values (1)");
+        ds.setOption("fault", "commit-silent");
+        *hash<ExceptionInfo> commit_ex;
+        try {
+            ds.commit();
+        } catch (hash<ExceptionInfo> ex) {
+            commit_ex = ex;
+        }
+        assertEq("DATASOURCE-COMMIT-OUTCOME-UNKNOWN", commit_ex.err);
+        assertEq({"commit_outcome_unknown": True}, commit_ex.arg);
+        assertEq(SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS, obs.outcome().outcome);
+        ds.setOption("fault", "");
     }
 
     commitAmbiguityTest() {

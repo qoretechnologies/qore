@@ -19,7 +19,7 @@
 
 %exec-class ConnectionProviderDomainsPart1
 
-#! runs part 1 of 2 of the cases of ConnectionProviderDomainsBase: ConnectionProvider from its source (qore#6954)
+#! Runs the ast checks against the source of ConnectionProvider (qore#6954)
 class ConnectionProviderDomainsPart1 inherits ConnectionProviderDomainsBase {
     constructor() : ConnectionProviderDomainsBase("ConnectionProviderDomainsPart1", 1) {
     }

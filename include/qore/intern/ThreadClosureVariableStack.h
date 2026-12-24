@@ -76,7 +76,13 @@ private:
     }
 
     //! Releases the reference held by an entry that was just popped
-    DLLLOCAL static void releaseEntry(ClosureStackEntry& entry, ExceptionSink* xsink) {
+    /** The release can run code (a destructor), which uses the stack: nothing that refers to a slot of the stack is used
+        across it.
+
+        @param entry a copy of the entry
+        @param xsink for Qore-language exceptions
+    */
+    DLLLOCAL static void releaseEntry(const ClosureStackEntry entry, ExceptionSink* xsink) {
         if (entry.owner) {
             // the object the variable holds loses the real reference the frame lent it before the frame gives up the
             // variable: afterwards the variable's reference to it can be part of a cycle
@@ -125,7 +131,8 @@ public:
     DLLLOCAL void del(ExceptionSink* xsink) {
         while (curr->prev || curr->pos) {
             uninstantiateIntern();
-            ClosureStackEntry& entry = curr->var[curr->pos];
+            // a copy; see releaseEntry()
+            const ClosureStackEntry entry = curr->var[curr->pos];
             if (entry.cvv) {
                 releaseEntry(entry, xsink);
             }
@@ -306,7 +313,8 @@ public:
         }
         while (curr->prev || curr->pos) {
             uninstantiateIntern();
-            ClosureStackEntry& entry = curr->var[curr->pos];
+            // a copy; see releaseEntry()
+            const ClosureStackEntry entry = curr->var[curr->pos];
             if (!entry.cvv) {
                 return;
             }

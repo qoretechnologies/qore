@@ -50,7 +50,7 @@ SUITE_SCRIPTS = {
     ],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],
     DOCKER / "test-early-checks.sh": [
-        "./run_tests.sh -t",
+        "./run_tests.sh ${QTEST_LIST}",
         "qore-data-provider-i18n",
         "check-release-notes.py",
         "qore-module-api-headers.py",

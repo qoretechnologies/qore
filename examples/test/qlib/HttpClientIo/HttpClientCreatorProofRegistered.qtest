@@ -1,0 +1,209 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - process-wide async I/O logger registration and sandbox isolation domains
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpClientIo
+%requires reflection
+
+%exec-class HttpClientCreatorProofRegisteredTest
+
+#! an appender that holds a value, as an appender that sends its events with a client of its own does
+class HoldingAppender inherits LoggerAppender {
+    public {
+        auto held;
+    }
+
+    constructor(auto held) : LoggerAppender("holding") {
+        self.held = held;
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+    }
+}
+
+#! Clients can be created and released by code that a sandbox with an isolation domain governs after the async I/O
+#! logger of the process reaches a client (qore#9849)
+/** The logger that set_async_io_logger() registers is a process-wide registration, which reaches every object that
+    the logger holds: an appender that holds a client reaches its creator proof and the register of all proofs.  The
+    register is changed only in update scopes of its own methods, so code that a sandbox governs, also with an
+    isolation domain, still creates and releases clients and their proofs, and grants proofs, once that registration
+    exists, and the register keeps a record only for each proof that exists; the cases run in order, as the registration is process-wide and stays until the process ends
+*/
+class HttpClientCreatorProofRegisteredTest inherits QUnit::Test {
+    private {
+        #! the sandbox of the tenant, with an isolation domain
+        SandboxManager sm;
+
+        #! the tenant's Program
+        Program tenant;
+
+        #! a proof that the tenant took before the registration
+        auto early_proof;
+    }
+
+    constructor() : QUnit::Test("HttpClientCreatorProofRegistered", "1.0") {
+        sm = new SandboxManager();
+        sm.setIsolationDomain("qore-9849-tenant");
+        tenant = new Program(PO_NEW_STYLE);
+        tenant.setSandboxManager(sm);
+        tenant.loadModule("HttpClientIo");
+        tenant.parse("auto sub take_proof(string url) { return HttpClientIo::HttpClientCreatorProof::forClient(url); }
+nothing sub release_proof(reference<auto> r) { remove r; }", "tenant");
+
+        addTestCase("tenants before the registration", \tenantsBeforeTest());
+        addTestCase("the registration reaches the register", \registrationTest());
+        addTestCase("a tenant takes a proof after the registration", \tenantAfterTest());
+        addTestCase("a governed call takes a proof after the registration", \governedAfterTest());
+        addTestCase("a proof taken before the registration is released by the tenant", \earlyReleaseTest());
+        addTestCase("the register's records follow the proofs after the registration", \recordsTest());
+        addTestCase("grants after the registration", \grantTest());
+        addTestCase("the register is not reachable for the tenant", \unreachableTest());
+        addTestCase("genuine proofs after the registration", \genuineTest());
+        set_return_value(main());
+    }
+
+    tenantsBeforeTest() {
+        # two tenants' proofs before any registration
+        auto p1 = tenant.callFunction("take_proof", "http://127.0.0.1:9");
+        assertEq("HttpClientCreatorProof", p1.className());
+        Program other(PO_NEW_STYLE);
+        SandboxManager osm();
+        osm.setIsolationDomain("qore-9849-other");
+        other.setSandboxManager(osm);
+        other.loadModule("HttpClientIo");
+        other.parse("auto sub take_proof(string url) { return HttpClientIo::HttpClientCreatorProof::forClient(url); }",
+            "other");
+        auto p2 = other.callFunction("take_proof", "http://127.0.0.1:10");
+        assertEq("HttpClientCreatorProof", p2.className());
+        # the tenant keeps a proof over the registration
+        early_proof = tenant.callFunction("take_proof", "http://127.0.0.1:11");
+        assertEq("HttpClientCreatorProof", early_proof.className());
+    }
+
+    registrationTest() {
+        Logger logger("qore-9849");
+        HoldingAppender appender(HttpClientCreatorProof::forClient("http://127.0.0.1:12"));
+        logger.addAppender(appender);
+        set_async_io_logger(logger);
+        assertTrue(SandboxManager::isRegisteredObject(logger), "logger");
+        assertTrue(SandboxManager::isRegisteredObject(appender), "appender");
+        assertTrue(SandboxManager::isRegisteredObject(appender.held), "the appender's proof");
+    }
+
+    tenantAfterTest() {
+        # the tenant's code takes a proof: the register records it
+        auto p = tenant.callFunction("take_proof", "http://127.0.0.1:13");
+        assertEq("HttpClientCreatorProof", p.className());
+        # and releases it: the register removes it
+        tenant.callFunction("release_proof", \p);
+        assertNothing(p);
+    }
+
+    governedAfterTest() {
+        # host code that a governed call runs for the tenant
+        code take = auto sub () { return HttpClientCreatorProof::forClient("http://127.0.0.1:14"); };
+        auto p = SandboxManager::callGoverned(take, tenant);
+        assertEq("HttpClientCreatorProof", p.className());
+        SandboxManager::callGoverned(sub () { remove p; }, tenant);
+        assertNothing(p);
+    }
+
+    earlyReleaseTest() {
+        assertEq("HttpClientCreatorProof", early_proof.className());
+        tenant.callFunction("release_proof", \early_proof);
+        assertNothing(early_proof);
+    }
+
+    #! returns the register of the proofs, which trusted code reads by reflection
+    static object getRegister() {
+        return Class::forName("HttpClientIo::HttpClientCreatorProof").getStaticMember("registry").getValue();
+    }
+
+    recordsTest() {
+        object reg = getRegister();
+        assertTrue(SandboxManager::isRegisteredObject(reg), "the register is reached by the registration");
+        int before = reg.issued.size();
+        # proofs that the tenant takes and releases, in its own code and in governed calls, leave no record
+        for (int i = 0; i < 20; ++i) {
+            auto p = tenant.callFunction("take_proof", sprintf("http://127.0.0.1:%d", 100 + i));
+            assertEq(before + 1, reg.issued.size(), "a record while the tenant's proof exists");
+            tenant.callFunction("release_proof", \p);
+            p = SandboxManager::callGoverned(auto sub () {
+                return HttpClientCreatorProof::forClient(sprintf("http://127.0.0.1:%d", 200 + i));
+            }, tenant);
+            assertEq(before + 1, reg.issued.size(), "a record while the governed call's proof exists");
+            SandboxManager::callGoverned(sub () { remove p; }, tenant);
+        }
+        assertEq(before, reg.issued.size(), "no record stays after the proofs are released");
+
+        # a proof is genuine only with the serial number recorded for it
+        HttpClientCreatorProof p = HttpClientCreatorProof::forClient("http://127.0.0.1:16");
+        string key = get_object_unique_hash(p);
+        assertTrue(HttpClientCreatorProof::genuine(p), "a new proof");
+        int serial = reg.issued{key};
+        reg.issued{key} = serial + 1000000;
+        assertFalse(HttpClientCreatorProof::genuine(p), "another serial number recorded for the proof's hash");
+        reg.issued{key} = serial;
+        assertTrue(HttpClientCreatorProof::genuine(p), "its own serial number again");
+        remove p;
+        assertEq(before, reg.issued.size(), "the host's proof leaves no record");
+    }
+
+    grantTest() {
+        # the register's grant methods after the registration: a grant that a client of its target takes in the
+        # granting code's thread, and one that no client takes, which is revoked
+        HttpClientCreatorProof granting = HttpClientCreatorProof::forClient("http://127.0.0.1:15");
+        code take = bool sub () {
+            HttpClientCreatorProofGrant grant = granting.grantNext();
+            HttpClientCreatorProof p = HttpClientCreatorProof::forClient("http://127.0.0.1:15");
+            return p === granting;
+        };
+        assertTrue(take(), "the grant is taken");
+        code revoke = bool sub () {
+            {
+                HttpClientCreatorProofGrant grant = granting.grantNext();
+            }
+            HttpClientCreatorProof p = HttpClientCreatorProof::forClient("http://127.0.0.1:15");
+            return p === granting;
+        };
+        assertFalse(revoke(), "the grant is revoked");
+        # a governed call has no immediate caller, so it grants nothing, as before
+        assertFalse(SandboxManager::callGoverned(take, tenant), "no grant in a governed call");
+    }
+
+    genuineTest() {
+        # a proof that a tenant takes after the registration is recorded with its own token
+        auto p = tenant.callFunction("take_proof", "http://127.0.0.1:17");
+        assertTrue(HttpClientCreatorProof::genuine(p), "tenant proof");
+        assertTrue(HttpClientCreatorProof::genuine(HttpClientCreatorProof::forClient("http://127.0.0.1:18")),
+            "host proof");
+        # an object of another class is not a proof
+        assertFalse(HttpClientCreatorProof::genuine(new Mutex()), "another object");
+        tenant.callFunction("release_proof", \p);
+        assertNothing(p);
+    }
+
+    unreachableTest() {
+        # the tenant cannot name the register or reach it through a proof
+        foreach string src in (
+                "auto sub u() { return new HttpClientIo::HttpClientCreatorProofRegistry(); }",
+                "auto sub u() { HttpClientIo::HttpClientCreatorProof p = "
+                    "HttpClientIo::HttpClientCreatorProof::forClient('http://127.0.0.1:16'); "
+                    "return p.reg; }",
+                ) {
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.loadModule("HttpClientIo");
+            assertThrows("PARSE-EXCEPTION", \p.parse(), (src, "u"), src);
+        }
+    }
+}

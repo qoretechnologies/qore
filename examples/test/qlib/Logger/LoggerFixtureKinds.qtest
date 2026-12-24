@@ -1,0 +1,69 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cases of the logger tests that use the module of the test fixture (LoggerDelegationFixture.qm) with that module
+# as library code (qore#9623).  The tests load it by its path, as trusted code; here each runs in a child process of
+# the same interpreter, with the same options, that finds it by its name in a module directory of library code
+# (this directory, given first in QORE_MODULE_DIR) with LOGGER_FIXTURE_AS_LIBRARY defined.  The logger checks see the
+# code that calls library code: with the fixture as library code they see the code that calls the fixture, with it as
+# trusted code the fixture itself.  Each case must hold with both kinds.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class LoggerFixtureKindsTest
+
+public class LoggerFixtureKindsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerFixtureKinds", "1.0", \ARGV) {
+        addTestCase("the cases of the logger tests with the fixture as library code", \libraryTest());
+        set_return_value(main());
+    }
+
+    #! runs the cases of each test that use the fixture with the fixture as library code
+    libraryTest() {
+        # the test, and the patterns of its cases that use the fixture (see QUnit's --include)
+        hash<string, list<string>> tests = {
+            "LoggerCodeLoggerScope.qtest": (
+                "*test fixture*",
+                "*failed change*",
+                "*gets back its logger*",
+                "*after an error*",
+                "*from the host*",
+            ),
+            "LoggerDelegationAsync.qtest": (
+                "*test fixture*",
+                "*fails*",
+                "*refuses it*",
+            ),
+        };
+        string dir = get_script_dir();
+        string module_dir = dir + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "");
+        foreach hash<auto> t in (tests.pairIterator()) {
+            string command = "QORE_MODULE_DIR=" + shellQuote(module_dir) + " "
+                + shellQuote(TestInterpreter::qore_interpreter()) + " "
+                + TestInterpreter::quoted_child_interpreter_options(get_script_path(),
+                    ("--define=LOGGER_FIXTURE_AS_LIBRARY",)) + " "
+                + shellQuote(dir + DirSep + t.key) + " "
+                + (map "--include=" + shellQuote($1), t.value).join(" ") + " -v 2>&1";
+            int rc;
+            string out = backquote(command, \rc);
+            assertEq(0, rc, sprintf("%s with the fixture as library code: %s", t.key, out));
+            # every case that the patterns select ran, among them the check of the kind of the fixture
+            assertRegex("the module of the test fixture is loaded as library code", out,
+                t.key + ": the fixture is library code");
+            assertRegex("Ran [1-9][0-9]* test cases, ([0-9]+) succeeded", out, t.key + ": the cases ran");
+        }
+    }
+
+    #! returns the string quoted for the shell
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

@@ -29,7 +29,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires Util >= 3.1
+%requires Util >= 3.10
 # for following HTTP redirects; HttpUtil requires nothing from this module, so there is no cycle
 %requires HttpUtil
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.6";
+    version = "3.9";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,17 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 */
 /** @page filelocationhandler_relnotes Release Notes
 
+
+    @section filelocationhandler_v3_9 FileLocationHandler v3.9
+    - a destination that @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation()
+      "prepareOutputStreamForLocation()" prepares is opened, and a location that a handler of this module writes in a
+      background thread is read, with the @ref url_parse_modes "URL parse mode" of the code that prepared or opened it
+      as a floor
+
+    @section filelocationhandler_v3_7 FileLocationHandler v3.7
+    - an HTTP and a REST location take their origin, their path and their user information from one reading of the
+      URL (see @ref Util::get_http_url_reading() "get_http_url_reading()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @section filelocationhandler_v3_6 FileLocationHandler v3.6
     - added @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream", with which write providers check and

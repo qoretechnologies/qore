@@ -64,6 +64,9 @@ public:
     // the statement's lock, if it is held for an action that uses no connection
     QoreThreadLock* held_stmt_lock = nullptr;
 
+    // the connection of the action, which this thread holds until the action ends
+    Datasource* action_ds = nullptr;
+
     /** @param connect if false, no connection is made for the action: a closed datasource is not opened (its
         transaction lock is held for the action, as for an open datasource), and a pool does not give the thread a
         connection if it holds none; the helper is then invalid with no exception raised, which noConnection()
@@ -127,6 +130,7 @@ public:
         }
 
         //printd(5, "DBActionHelper::DBActionHelper() ds: %p new: %p cmd: %s nt: %d xs: %d stmt: %p\n", stmt.priv->ds, newds, DAH_TEXT(cmd), nt, (bool)*xsink, &stmt);
+        action_ds = newds;
         valid = (bool)newds;
     }
 
@@ -146,16 +150,19 @@ public:
         }
 
         // this thread set the statement's datasource, and only this thread changes it until the action ends, unless
-        // the action ran code that released the connection and closed the statement (recovery code that a mutation
-        // observer runs when the connection is lost; qore#8226): there is nothing left to release then
+        // recovery code that a mutation observer ran when the connection was lost ended a transaction, which detaches
+        // all statements (qore#8226): the action still holds the connection
         Datasource* ds = stmt.priv->ds;
         if (!ds) {
+            qore_ds_private::get(*action_ds)->endObservedAction(false, xsink);
+            stmt.dsh->helperEndAction(DAH_RELEASE, nt, xsink);
             return;
         }
+        assert(ds == action_ds);
 
-        if (close) {
+        // the statements of a connection that was lost are closed with it
+        if (close && ds->isOpen()) {
             assert(cmd == DAH_ACQUIRE);
-            assert(ds->isOpen());
             // the close after a describe() keeps the values bound to the statement, which are bound again when it is
             // prepared again (issue #6690)
             stmt.closeIntern(xsink, true);
@@ -167,7 +174,8 @@ public:
             2) the Datasource was acquired for this call, and
                 the command was NOCHANGE, meaning, leave the Datasource in the same state it was before the call
         */
-        if (ds->wasConnectionAborted() || !ds->isOpen() || (nt && (cmd == DAH_NOCHANGE)))
+        if (qore_ds_private::get(*ds)->endObservedAction(nt && cmd == DAH_NOCHANGE, xsink)
+                || ds->wasConnectionAborted() || !ds->isOpen() || (nt && (cmd == DAH_NOCHANGE)))
             cmd = DAH_RELEASE;
 
         //printd(5, "DBActionHelper::~DBActionHelper() ds: %p cmd: %s nt: %d xsink: %d stmt: %p status: %d data: %p\n", stmt.priv->ds, DAH_TEXT(cmd), nt, xsink->isEvent(), &stmt, stmt.status, stmt.priv->data);
@@ -640,8 +648,9 @@ static int stmt_mutation_pre(qore_ds_private* dsp, int stmt_class, B begin, Exce
         if (!dsp->getAutoCommit() && begin(xsink)) {
             return -1;
         }
-        if (dsp->getMutationCtx()) {
-            dsp->dispatchMutationTxBegin(xsink);
+        if (dsp->getMutationCtx() && dsp->dispatchMutationTxBegin(xsink)) {
+            // the connection was lost in the observer
+            return -1;
         }
     }
     qore_thread_clear_failed_commit(dsp->identity);
@@ -657,8 +666,7 @@ static void stmt_mutation_post(qore_ds_private* dsp, int stmt_class, int rc, Exc
         SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, stmt_class);
         if (dsp->connection_aborted) {
             ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-            // no commit was in flight, so the operation can be replayed
-            ev.replay_safe = 1;
+            ev.replay_safe = dsp->lostWorkReplaySafe();
         } else {
             ev.outcome = (rc || *xsink) ? SQL_MUTATION_OUTCOME_ERROR : SQL_MUTATION_OUTCOME_OK;
         }
@@ -693,10 +701,12 @@ int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {
 
     stmt_mutation_post(dsp, SQL_STMT_CLASS_STMT_EXEC, rc, xsink);
 
-    // recovery code run by the observer can have released the connection and closed the statement
-    if (priv->ds) {
-        priv->ds->priv->statementExecuted(rc);
+    // recovery code run by the observer can have released the connection and closed the statement, which has no result
+    // then; an exception has been raised
+    if (!priv->ds || dsp->isInterrupted()) {
+        return -1;
     }
+    dsp->statementExecuted(rc);
     return rc;
 }
 
@@ -715,12 +725,19 @@ int QoreSQLStatement::execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsi
 
     //printd(5, "QoreSQLStatement::execIntern() this: %p ds: %p: %s\n", this, priv->ds, str.getBuffer());
 
-    stmt_mutation_post(dsp, SQL_STMT_CLASS_READ, rc, xsink);
-
-    // recovery code run by the observer can have released the connection and closed the statement
-    if (priv->ds) {
-        priv->ds->priv->statementExecuted(rc);
+    {
+        // the driver has executed the statement, although it is reported as a query
+        qore_ds_private::UnrecordedWork uw(*dsp, !rc && (!dsp->getAutoCommit()
+            || qore_dbi_private::get(*priv->ds->getDriver())->commitsInLibrary()));
+        stmt_mutation_post(dsp, SQL_STMT_CLASS_READ, rc, xsink);
     }
+
+    // recovery code run by the observer can have released the connection and closed the statement, which has no result
+    // then; an exception has been raised
+    if (!priv->ds || dsp->isInterrupted()) {
+        return -1;
+    }
+    dsp->statementExecuted(rc);
     return rc;
 }
 
@@ -875,6 +892,11 @@ int QoreSQLStatement::commit(ExceptionSink* xsink) {
    DBActionHelper dba(*this, xsink, DAH_RELEASE);
    if (!dba)
       return -1;
+   if (qore_ds_private::get(*priv->ds)->checkNotInObserver("commit", xsink)) {
+      // the statement and the connection stay as they are
+      dba.cmd = DAH_NOCHANGE;
+      return -1;
+   }
 
    int rc = closeIntern(xsink);
    if (qore_ds_private::get(*priv->ds)->checkRepeatedCommit(xsink)) {
@@ -889,6 +911,11 @@ int QoreSQLStatement::rollback(ExceptionSink* xsink) {
    DBActionHelper dba(*this, xsink, DAH_RELEASE);
    if (!dba)
       return -1;
+   if (qore_ds_private::get(*priv->ds)->checkNotInObserver("rollback", xsink)) {
+      // the statement and the connection stay as they are
+      dba.cmd = DAH_NOCHANGE;
+      return -1;
+   }
 
    int rc = closeIntern(xsink);
    rc = qore_ds_private::get(*priv->ds)->rollbackIntern(xsink);
@@ -900,6 +927,11 @@ int QoreSQLStatement::beginTransaction(ExceptionSink* xsink) {
    DBActionHelper dba(*this, xsink, DAH_ACQUIRE);
    if (!dba)
       return -1;
+   if (qore_ds_private::get(*priv->ds)->checkNotInObserver("beginTransaction", xsink)) {
+      // the statement and the connection stay as they are
+      dba.cmd = DAH_NOCHANGE;
+      return -1;
+   }
 
    return priv->ds->beginTransaction(xsink);
 }

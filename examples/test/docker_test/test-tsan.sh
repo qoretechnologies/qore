@@ -38,12 +38,10 @@ fi
 export QORE_SRC_DIR
 
 export MAKE_JOBS=${MAKE_JOBS:-6}
-# libqore's single compilation unit with -fsanitize=thread needs more than 16 GiB of memory to compile (16.4 GiB on
-# batch AT, 16.2 GiB on AS, against the pod's limit: OOMKilled), so it is split into unity chunks that are compiled at
-# most TSAN_LIBQORE_JOBS at a time: 4 chunks at 2 jobs peak at about 13 GiB for the whole libqore build against 17.5
-# GiB for the single unit at 6 jobs, and build faster (262 s against 306 s on an x86_64 host)
+# The single unit exceeds the 16 GiB pod limit under TSan. Even two of the four chunks together reached
+# 15.9 GiB (14.8 GiB anonymous, qore#9850). Serialize libqore only; keep MAKE_JOBS for the remaining targets.
 TSAN_SCU_CHUNKS=${TSAN_SCU_CHUNKS:-4}
-TSAN_LIBQORE_JOBS=${TSAN_LIBQORE_JOBS:-2}
+TSAN_LIBQORE_JOBS=${TSAN_LIBQORE_JOBS:-1}
 
 ${QORE_SRC_DIR}/test/docker_test/print-ci-provenance.sh || true
 
@@ -191,6 +189,8 @@ TSAN_OPTIONS="suppressions=${QORE_SRC_DIR}/test/cpp/tsan.supp die_after_fork=0 r
 
 . "${QORE_SRC_DIR}/test/docker_test/ci-resource-report.sh"
 qore_ci_resource_report "before the tests"
+QORE_TEST_CGROUP=$(qore_ci_cgroup)
+export QORE_TEST_CGROUP
 QORE_TEST_JOBS="${QORE_TEST_JOBS:-$(qore_ci_test_jobs)}"
 echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
 echo "-- running $(echo ${TSAN_TESTS} | wc -w) tests with the TSan build --"

@@ -549,6 +549,11 @@ public:
     DLLLOCAL QoreValue selectTyped(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreColumnarResult* selectColumnar(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreValue selectRowsTyped(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
+    //! refuses a call by a mutation observer that the call that it observes cannot go on after
+    /** @return 0 if the call can be made, -1 if an exception was raised; see qore_ds_private::checkNotInObserver()
+    */
+    DLLLOCAL int checkNotInObserver(const char* call, ExceptionSink* xsink);
+
     DLLLOCAL int beginTransaction(ExceptionSink* xsink);
     DLLLOCAL QoreValue exec(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreValue execRaw(const QoreString* sql, ExceptionSink* xsink);
@@ -695,8 +700,7 @@ public:
     DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink) {
         //printd(5, "DatasourcePool::helperEndAction() cmd: %d '%s', nt: %d\n", cmd, DAH_TEXT(cmd), new_transaction);
         if (cmd == DAH_RELEASE) {
-            // a call made while the call of the statement ran (recovery code) can have released the connection
-            // already (qore#8226)
+            // the connection of a call that a mutation observer makes is released by the call that it observes
             freeDSIfHeld(nullptr, xsink);
             return 0;
         }

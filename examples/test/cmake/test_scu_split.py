@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the split of the libqore single compilation unit (cmake/QoreScuChunks.cmake, SINGLE_COMPILATION_UNIT_SPLIT,
-qore#7780): the interpreter's call path and the rest of the wrapper, compiled one after the other.
+qore#7780, #9850): the call path, the rest and (in Debug) debug builtins, compiled one after the other.
 
 - on a small wrapper: the files of the call path list go to the call path unit, all others to the rest, each in the
   order of the wrapper; a conditional group goes to the rest whole; "#undef ECHO" stays after the scanner; a file of
@@ -11,7 +11,7 @@ qore#7780): the interpreter's call path and the rest of the wrapper, compiled on
   in the call path, and every source of the wrapper that defines a function of tools/stack-usage-budgets.txt (whose
   frames are on each level of a recursion of interpreted code) in the call path unit, so that the split keeps their
   inlining (lib/QoreIRInterpreter.cpp is compiled on its own, outside the wrapper: qore#7936);
-- qore_scu_compile_after() makes the object of the second unit depend on the object of the first in a toy project,
+- qore_scu_compile_after() makes each object depend on the previous one in a toy project,
   with the Makefile generator and, when it is installed, the Ninja generator;
 - the CI build jobs (test/docker_test/build.sh) configure the split.
 
@@ -87,16 +87,17 @@ class Split:
             'qore_scu_split_call_path("${content}" ${OUT}/unit- SRCS)\n'
             'message(STATUS "SRCS=${SRCS}")\n')
 
-    def run(self, raw=None):
+    def run(self, raw=None, debug=False):
         out = self.tmp / "out"
         out.mkdir(exist_ok=True)
         cmd = ["cmake", "-DSRC=%s" % ROOT, "-DWRAPPER=%s" % (self.tmp / "wrapper.cpp"), "-DOUT=%s" % out]
+        cmd.append("-DQORE_BUILD_TYPE_LWR=" + ("debug" if debug else "release"))
         if raw is not None:
             cmd.append("-DRAW=%s" % raw)
         cmd += ["-P", str(self.tmp / "run.cmake")]
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         units = {}
-        for name in ("call-path", "rest"):
+        for name in ("call-path", "rest", "debug"):
             f = out / ("unit-%s.cpp" % name)
             if f.exists():
                 units[name] = f.read_text()
@@ -174,6 +175,23 @@ class RealWrapperTest(unittest.TestCase):
         self.assertGreater(len(call), 20)
         self.assertGreater(len(rest), 300)
 
+    def test_debug_compiles_debug_builtins_last(self):
+        split = Split(self, real_wrapper())
+        p, release = split.run()
+        self.assertEqual(0, p.returncode, p.stdout)
+        self.assertEqual({"call-path", "rest"}, set(release))
+        p, debug = split.run(debug=True)
+        self.assertEqual(0, p.returncode, p.stdout)
+        self.assertRegex(flat(p.stdout), r"SRCS=\S+/unit-call-path\.cpp;\S+/unit-rest\.cpp;\S+/unit-debug\.cpp")
+        self.assertEqual(release["call-path"], debug["call-path"])
+        self.assertEqual([str(ROOT / "lib/ql_debug.cpp")], includes(debug["debug"]))
+        self.assertEqual(sorted(includes(release["rest"])),
+                         sorted(includes(debug["rest"]) + includes(debug["debug"])))
+        # Returning to Release in the same build directory removes the obsolete wrapper.
+        p, again = split.run()
+        self.assertEqual(0, p.returncode, p.stdout)
+        self.assertEqual(release, again)
+
     def test_budgeted_functions_are_in_the_call_path(self):
         # each function of the stack-usage budgets is on each level of a recursion of interpreted code: the source
         # that defines it is in the call path unit, so that the split keeps the inlining of the single wrapper; a
@@ -211,10 +229,11 @@ class CompileAfterTest(unittest.TestCase):
             "include(%s)\n"
             "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lib/first.cpp \"int first() { return 1; }\\n\")\n"
             "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp \"int second() { return 2; }\\n\")\n"
+            "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lib/third.cpp \"int third() { return 3; }\\n\")\n"
             "add_library(toy SHARED ${CMAKE_CURRENT_BINARY_DIR}/lib/first.cpp "
-            "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp)\n"
+            "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp ${CMAKE_CURRENT_BINARY_DIR}/lib/third.cpp)\n"
             "qore_scu_compile_after(toy ${CMAKE_CURRENT_BINARY_DIR}/lib/first.cpp "
-            "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp)\n" % CHUNKS)
+            "${CMAKE_CURRENT_BINARY_DIR}/lib/second.cpp ${CMAKE_CURRENT_BINARY_DIR}/lib/third.cpp)\n" % CHUNKS)
         build = tmp / "build"
         p = subprocess.run(["cmake", "-G", generator, "-S", str(src), "-B", str(build)], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True)
@@ -225,11 +244,13 @@ class CompileAfterTest(unittest.TestCase):
         build = self.configure("Unix Makefiles")
         rules = (build / "CMakeFiles/toy.dir/build.make").read_text()
         self.assertRegex(rules, r"(?m)^CMakeFiles/toy\.dir/lib/second\.cpp\.o: \S*CMakeFiles/toy\.dir/lib/first\.cpp\.o$")
-        # the dependency is the object that the build makes: it builds, and the order is first, then second
+        self.assertRegex(rules, r"(?m)^CMakeFiles/toy\.dir/lib/third\.cpp\.o: \S*CMakeFiles/toy\.dir/lib/second\.cpp\.o$")
+        # the dependency is the object that the build makes: it builds, and the order is first, second, third
         p = subprocess.run(["make", "-C", str(build), "-j2", "VERBOSE=1"], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True)
         self.assertEqual(0, p.returncode, p.stdout)
         self.assertLess(p.stdout.index("first.cpp.o -c"), p.stdout.index("second.cpp.o -c"))
+        self.assertLess(p.stdout.index("second.cpp.o -c"), p.stdout.index("third.cpp.o -c"))
 
     def test_ninja(self):
         if not shutil.which("ninja"):
@@ -239,6 +260,10 @@ class CompileAfterTest(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         self.assertEqual(0, p.returncode, p.stdout)
         self.assertIn("CMakeFiles/toy.dir/lib/first.cpp.o", p.stdout)
+        p = subprocess.run(["ninja", "-C", str(build), "-t", "query", "CMakeFiles/toy.dir/lib/third.cpp.o"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(0, p.returncode, p.stdout)
+        self.assertIn("CMakeFiles/toy.dir/lib/second.cpp.o", p.stdout)
 
     def test_first_outside_the_binary_directory(self):
         tmp = Path(tempfile.mkdtemp(prefix="qore-scu-after-"))
@@ -253,6 +278,11 @@ class CompileAfterTest(unittest.TestCase):
 
 
 class CiTest(unittest.TestCase):
+    def test_tsan_compiles_one_chunk_at_a_time_by_default(self):
+        text = (ROOT / "test/docker_test/test-tsan.sh").read_text()
+        self.assertIn("TSAN_LIBQORE_JOBS=${TSAN_LIBQORE_JOBS:-1}", text)
+        self.assertIn("-j${TSAN_LIBQORE_JOBS} --target libqore", text)
+
     def test_build_jobs_configure_the_split(self):
         text = (ROOT / "test/docker_test/build.sh").read_text()
         self.assertRegex(text, r"-DSINGLE_COMPILATION_UNIT=1 -DSINGLE_COMPILATION_UNIT_SPLIT=ON\b")

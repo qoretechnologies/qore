@@ -612,8 +612,14 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         */
         int modernPollInterval = 250;
 
-        #! Maximum tasks per session
+        #! Maximum tasks per legacy session
         int maxTasksPerSession = 100;
+
+        #! Maximum total stored modern tasks across all callers (issue #9783)
+        int maxModernTasks = 100;
+
+        #! Maximum stored modern tasks per caller owner identity (issue #9783)
+        int maxModernTasksPerCaller = 25;
 
         #! Sampling request timeout in milliseconds (60 seconds)
         int samplingTimeout = 60000;
@@ -1888,6 +1894,82 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     #! Returns the poll interval suggested to modern clients for tasks, in milliseconds
     int getModernPollInterval() {
         return modernPollInterval;
+    }
+
+    #! Sets the maximum total number of stored modern tasks across all callers
+    /** @param max_tasks the maximum total stored modern tasks; must be positive
+
+        @throw MCP-SERVER-ARG-ERROR \a max_tasks is not positive
+
+        @see setMaxTasksPerCaller(), getMaxTasks()
+
+        @since McpServerHandler 1.4
+    */
+    setMaxTasks(int max_tasks) {
+        if (max_tasks <= 0) {
+            throw "MCP-SERVER-ARG-ERROR", "the maximum task limit must be positive";
+        }
+        AutoWriteLock al(rwl);
+        maxModernTasks = max_tasks;
+    }
+
+    #! Returns the maximum total number of stored modern tasks across all callers
+    /** @since McpServerHandler 1.4
+    */
+    int getMaxTasks() {
+        AutoReadLock al(rwl);
+        return maxModernTasks;
+    }
+
+    #! Sets the maximum number of stored modern tasks per caller (keyed by @ref getTaskOwner())
+    /** Limits how many modern tasks a single caller can hold at once so one caller cannot exhaust the shared
+        total limit (@ref getMaxTasks()) and prevent other callers from using task mode.
+
+        @param max_tasks the maximum stored modern tasks per caller; must be positive
+
+        @throw MCP-SERVER-ARG-ERROR \a max_tasks is not positive
+
+        @see setMaxTasks(), getMaxTasksPerCaller()
+
+        @since McpServerHandler 1.4
+    */
+    setMaxTasksPerCaller(int max_tasks) {
+        if (max_tasks <= 0) {
+            throw "MCP-SERVER-ARG-ERROR", "the per-caller maximum task limit must be positive";
+        }
+        AutoWriteLock al(rwl);
+        maxModernTasksPerCaller = max_tasks;
+    }
+
+    #! Returns the maximum number of stored modern tasks per caller
+    /** @since McpServerHandler 1.4
+    */
+    int getMaxTasksPerCaller() {
+        AutoReadLock al(rwl);
+        return maxModernTasksPerCaller;
+    }
+
+    #! Sets the maximum number of stored tasks per legacy MCP session
+    /** @param max_tasks the maximum stored tasks per legacy session; must be positive
+
+        @throw MCP-SERVER-ARG-ERROR \a max_tasks is not positive
+
+        @since McpServerHandler 1.4
+    */
+    setMaxTasksPerSession(int max_tasks) {
+        if (max_tasks <= 0) {
+            throw "MCP-SERVER-ARG-ERROR", "the per-session maximum task limit must be positive";
+        }
+        AutoWriteLock al(rwl);
+        maxTasksPerSession = max_tasks;
+    }
+
+    #! Returns the maximum number of stored tasks per legacy MCP session
+    /** @since McpServerHandler 1.4
+    */
+    int getMaxTasksPerSession() {
+        AutoReadLock al(rwl);
+        return maxTasksPerSession;
     }
 
     #! Cleans up expired sessions
@@ -6103,9 +6185,20 @@ hash<auto> sub myTool(*hash<auto> args) {
         };
         {
             AutoWriteLock al(rwl);
-            if (mtasks.size() >= maxTasksPerSession) {
+            string owner_key = owner ?? "";
+            int owner_count = 0;
+            foreach hash<McpTaskInfo> existing in (mtasks.iterator()) {
+                if ((existing.owner ?? "") == owner_key) {
+                    ++owner_count;
+                }
+            }
+            if (owner_count >= maxModernTasksPerCaller) {
+                throw "MCP-TASK-ERROR", sprintf("Maximum concurrent tasks per caller (%d) exceeded",
+                    maxModernTasksPerCaller);
+            }
+            if (mtasks.size() >= maxModernTasks) {
                 throw "MCP-TASK-ERROR", sprintf("Maximum concurrent tasks (%d) exceeded",
-                    maxTasksPerSession);
+                    maxModernTasks);
             }
             mtasks{taskId} = task;
             if (operation_id.val()) {

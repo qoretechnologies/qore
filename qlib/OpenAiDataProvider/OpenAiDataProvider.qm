@@ -40,13 +40,13 @@
 %requires json
 
 %requires yaml
-%requires Logger >= 1.5
+%requires Logger >= 1.7
 
 module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -591,6 +591,13 @@ module OpenAiDataProvider {
     - @subpage openaidataprovider_relnotes "Release Notes": the changes in each version
 */
 /** @page openaidataprovider_relnotes Release Notes
+
+    @section openaidataprovider_v1_10 OpenAiDataProvider v1.10
+    - an @ref OpenAiDataProvider::OpenAiResponseActionSession "OpenAiResponseActionSession" reads its stream provider
+      once when it starts a stream, so that the provider whose owner it checks is the one that gets the logger, the
+      conversation context store and the request, and passes its logger on to a provider only if it may give it to it
+      (see @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @section openaidataprovider_v1_9 OpenAiDataProvider v1.9
     - a REST client of an action session that sandboxed code or a tenant created or declared gets the logger of the

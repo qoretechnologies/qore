@@ -1,0 +1,727 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - native json/CBOR module parse limits and Connect/REST caller integration
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires HttpServer
+%requires RestSchemaValidator
+%requires RestHandler
+%requires Connect
+%requires Logger
+
+%exec-class CborLimitsTest
+
+class CborTestRestClass inherits AbstractRestClass {
+    public {
+        int calls = 0;
+    }
+    string name() {
+        return "echo";
+    }
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        ++calls;
+        return RestHandler::makeResponse(200, cx.body);
+    }
+}
+
+class CborLimitsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CborLimitsTest", "1.0", \ARGV) {
+        addTestCase("defaults and option validation", \defaultsAndOptionsTest());
+        addTestCase("bignum byte length limits (tags 2 and 3, indef, stringref, tag 4)", \bignumLimitsTest());
+        addTestCase("decimal exponent limits (tag 4)", \decimalExponentLimitsTest());
+        addTestCase("reference node and byte limits (tags 25 and 256) and counting rule", \referenceLimitsTest());
+        addTestCase("misplaced tags, string table parity (indef/bignum), and typed arrays over refs",
+            \tagAndStringTableLimitsTest());
+        addTestCase("random CBOR document string-table and reference count consistency",
+            \randomTableAndTagConsistencyTest());
+        addTestCase("fail-closed heads and strict tag 4/5/40/1040 forms", \failClosedAndStrictTagFormsTest());
+        addTestCase("bignum reference total conversion budget", \bignumRefBudgetTest());
+        addTestCase("visitor/parser guard holds with pre-check disabled", \visitorGuardWithoutPrecheckTest());
+        addTestCase("damaged and random CBOR documents", \damagedRandomDocumentsTest());
+        addTestCase("nesting depth limits", \depthLimitsTest());
+        addTestCase("neighbours: oversized declared length and indefinite chunks", \neighboursTest());
+        addTestCase("callers: CborConnectCodec, RestSchemaValidator, ConnectHandler return 400", \callersTest());
+        set_return_value(main());
+    }
+
+    private static binary cborHdr(int major, int val) {
+        int m = major << 5;
+        if (val < 24) {
+            return binary(chr(m | val));
+        }
+        if (val < 256) {
+            return binary(chr(m | 24)) + binary(chr(val));
+        }
+        if (val < 65536) {
+            return binary(chr(m | 25))
+                + binary(chr((val >> 8) & 0xff))
+                + binary(chr(val & 0xff));
+        }
+        return binary(chr(m | 26))
+            + binary(chr((val >> 24) & 0xff))
+            + binary(chr((val >> 16) & 0xff))
+            + binary(chr((val >> 8) & 0xff))
+            + binary(chr(val & 0xff));
+    }
+
+    private static binary makeBignum(int tag, int nbytes, int fill_byte = 0x01) {
+        return cborHdr(6, tag) + cborHdr(2, nbytes) + binary(strmul(chr(fill_byte), nbytes));
+    }
+
+    private static binary makeIndefBignum(int tag, int chunk_size, int num_chunks) {
+        binary b = cborHdr(6, tag) + binary(chr(0x5f));
+        binary chunk = cborHdr(2, chunk_size) + binary(strmul(chr(0x01), chunk_size));
+        for (int i = 0; i < num_chunks; ++i) {
+            b += chunk;
+        }
+        b += binary(chr(0xff));
+        return b;
+    }
+
+    private static binary makeStringrefArray(int str_len, int num_refs, bool use_bstr = False) {
+        int major = use_bstr ? 2 : 3;
+        binary b = cborHdr(6, 256) + cborHdr(4, num_refs + 1)
+            + cborHdr(major, str_len) + binary(strmul("a", str_len));
+        binary ref0 = cborHdr(6, 25) + cborHdr(0, 0);
+        for (int i = 0; i < num_refs; ++i) {
+            b += ref0;
+        }
+        return b;
+    }
+
+    private static binary makeNestedArrays(int depth) {
+        binary b = binary();
+        for (int i = 0; i < depth; ++i) {
+            b += binary(chr(0x81));
+        }
+        b += binary(chr(0x00));
+        return b;
+    }
+
+    private defaultsAndOptionsTest() {
+        assertEq(4096, DefaultMaxBignumBytes);
+        assertEq(10000, DefaultMaxNumberExponent);
+        assertEq(500000, DefaultMaxReferenceNodes);
+        assertEq(64 * 1024 * 1024, DefaultMaxReferenceBytes);
+        assertEq(256, DefaultMaxDepth);
+
+        binary simple = make_cbor({"ok": True, "n": 42});
+        assertEq({"ok": True, "n": 42}, parse_cbor(simple));
+        assertEq({"ok": True, "n": 42}, parse_cbor(simple, <CborParseOptions>{}));
+
+        assertThrows("CBOR-OPTION-ERROR", "max_bignum_bytes", \parse_cbor(),
+            (simple, <CborParseOptions>{"max_bignum_bytes": -1}));
+        assertThrows("CBOR-OPTION-ERROR", "max_number_exponent", \parse_cbor(),
+            (simple, <CborParseOptions>{"max_number_exponent": -1}));
+        assertThrows("CBOR-OPTION-ERROR", "max_reference_nodes", \parse_cbor(),
+            (simple, <CborParseOptions>{"max_reference_nodes": -1}));
+        assertThrows("CBOR-OPTION-ERROR", "max_reference_bytes", \parse_cbor(),
+            (simple, <CborParseOptions>{"max_reference_bytes": -1}));
+        assertThrows("CBOR-OPTION-ERROR", "max_depth", \parse_cbor(),
+            (simple, <CborParseOptions>{"max_depth": -1}));
+    }
+
+    private bignumLimitsTest() {
+        # Exact boundary with explicit limit: 15, 16, 17 bytes for both tag 2 (pos) and tag 3 (neg)
+        hash<CborParseOptions> opts = <CborParseOptions>{"max_bignum_bytes": 16};
+        foreach int tag in ((2, 3)) {
+            auto v_below = parse_cbor(makeBignum(tag, 15), opts);
+            assertEq(NT_NUMBER, v_below.typeCode());
+            auto v_at = parse_cbor(makeBignum(tag, 16), opts);
+            assertEq(NT_NUMBER, v_at.typeCode());
+            assertThrows("CBOR-LIMIT-ERROR", "max_bignum_bytes", \parse_cbor(),
+                (makeBignum(tag, 17), opts));
+        }
+
+        # Indefinite-length byte string inside tag 2: 4*4=16 allowed, 4*4+1=17 refused
+        auto v_indef_at = parse_cbor(makeIndefBignum(2, 4, 4), opts);
+        assertEq(NT_NUMBER, v_indef_at.typeCode());
+        assertThrows("CBOR-LIMIT-ERROR", "max_bignum_bytes", \parse_cbor(),
+            (makeIndefBignum(2, 1, 17), opts));
+
+        # Bignum inside tag 4 (decimal fraction [exponent, tag(2, bstr)])
+        binary tag4_ok = cborHdr(6, 4) + cborHdr(4, 2) + cborHdr(0, 0) + makeBignum(2, 16);
+        assertEq(NT_NUMBER, parse_cbor(tag4_ok, opts).typeCode());
+        binary tag4_over = cborHdr(6, 4) + cborHdr(4, 2) + cborHdr(0, 0) + makeBignum(2, 17);
+        assertThrows("CBOR-LIMIT-ERROR", "max_bignum_bytes", \parse_cbor(), (tag4_over, opts));
+
+        # Bignum referencing a byte string via tag 25 stringref: tag(256, [bstr(17), tag(2, tag(25, 0))])
+        binary strref_bignum = cborHdr(6, 256) + cborHdr(4, 2)
+            + cborHdr(2, 17) + binary(strmul(chr(0x01), 17))
+            + cborHdr(6, 2) + cborHdr(6, 25) + cborHdr(0, 0);
+        assertThrows("CBOR-LIMIT-ERROR", "max_bignum_bytes", \parse_cbor(), (strref_bignum, opts));
+
+        # Default limit applies without options: 4096 allowed, 4097 and 250KB refused before conversion
+        assertEq(NT_NUMBER, parse_cbor(makeBignum(2, DefaultMaxBignumBytes)).typeCode());
+        assertThrows("CBOR-LIMIT-ERROR", "max_bignum_bytes", \parse_cbor(),
+            (makeBignum(2, DefaultMaxBignumBytes + 1),));
+        assertThrows("CBOR-LIMIT-ERROR", "max_bignum_bytes", \parse_cbor(),
+            (makeBignum(3, 250000),));
+
+        # 0 = unlimited allows above default (5000B > 4096B)
+        auto v_unlim = parse_cbor(makeBignum(2, 5000), <CborParseOptions>{"max_bignum_bytes": 0});
+        assertEq(NT_NUMBER, v_unlim.typeCode());
+    }
+
+    private static binary makeDecimal(int exp, int mantissa = 1) {
+        binary e = exp >= 0 ? cborHdr(0, exp) : cborHdr(1, -exp - 1);
+        binary m = mantissa >= 0 ? cborHdr(0, mantissa) : cborHdr(1, -mantissa - 1);
+        return cborHdr(6, 4) + cborHdr(4, 2) + e + m;
+    }
+
+    private decimalExponentLimitsTest() {
+        # Exact boundary with explicit limit: +/-99, +/-100 allowed; +/-101 refused
+        hash<CborParseOptions> opts = <CborParseOptions>{"max_number_exponent": 100};
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(99), opts).typeCode());
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(100), opts).typeCode());
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(-99), opts).typeCode());
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(-100), opts).typeCode());
+        assertThrows("CBOR-LIMIT-ERROR", "max_number_exponent", \parse_cbor(), (makeDecimal(101), opts));
+        assertThrows("CBOR-LIMIT-ERROR", "max_number_exponent", \parse_cbor(), (makeDecimal(-101), opts));
+
+        # Default limit (10000) applies without options
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(DefaultMaxNumberExponent)).typeCode());
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(-DefaultMaxNumberExponent)).typeCode());
+        assertThrows("CBOR-LIMIT-ERROR", "max_number_exponent", \parse_cbor(),
+            (makeDecimal(DefaultMaxNumberExponent + 1),));
+        assertThrows("CBOR-LIMIT-ERROR", "max_number_exponent", \parse_cbor(),
+            (makeDecimal(-(DefaultMaxNumberExponent + 1)),));
+        assertThrows("CBOR-LIMIT-ERROR", "max_number_exponent", \parse_cbor(),
+            (makeDecimal(1000000),));
+
+        # 0 = unlimited allows above default
+        assertEq(NT_NUMBER, parse_cbor(makeDecimal(20000),
+            <CborParseOptions>{"max_number_exponent": 0}).typeCode());
+
+        # Indefinite-length tag 4 array is refused (strict definite array of 2 required)
+        binary indef_dec = cborHdr(6, 4) + binary(chr(0x9f)) + cborHdr(0, 101) + cborHdr(0, 1) + binary(chr(0xff));
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (indef_dec, opts));
+    }
+
+    private referenceLimitsTest() {
+        # max_reference_nodes: just below (4), at (5), above (6)
+        hash<CborParseOptions> node_opts = <CborParseOptions>{"max_reference_nodes": 5};
+        assertEq(5, parse_cbor(makeStringrefArray(10, 4), node_opts).size());
+        assertEq(6, parse_cbor(makeStringrefArray(10, 5), node_opts).size());
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_nodes", \parse_cbor(),
+            (makeStringrefArray(10, 6), node_opts));
+
+        # max_reference_bytes: 100-byte string referenced 4 times (400B), 5 times (500B), 6 times (600B)
+        hash<CborParseOptions> byte_opts = <CborParseOptions>{"max_reference_bytes": 500};
+        assertEq(5, parse_cbor(makeStringrefArray(100, 4), byte_opts).size());
+        assertEq(6, parse_cbor(makeStringrefArray(100, 5), byte_opts).size());
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(),
+            (makeStringrefArray(100, 6), byte_opts));
+
+        # Same for byte strings (major type 2) via tag 25
+        assertEq(6, parse_cbor(makeStringrefArray(100, 5, True), byte_opts).size());
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(),
+            (makeStringrefArray(100, 6, True), byte_opts));
+
+        # Counting rule: data WITHOUT tag 25 references is NOT counted against reference limits
+        binary no_refs = make_cbor(map strmul("z", 100), range(0, 20));
+        list<auto> parsed_no_refs = parse_cbor(no_refs,
+            <CborParseOptions>{"max_reference_nodes": 1, "max_reference_bytes": 1});
+        assertEq(20, parsed_no_refs.size());
+
+        # Default limit refuses 200KB * 1000 (~200MB > 64 MiB) without options
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(),
+            (makeStringrefArray(200000, 1000),));
+
+        # Nested tag 256 namespaces share the document-wide reference counters
+        # Outer: 100B string + 3 refs (300B); Inner: 100B string + 3 refs (300B) -> total 600B > 500B
+        binary inner = makeStringrefArray(100, 3);
+        binary outer = cborHdr(6, 256) + cborHdr(4, 5)
+            + cborHdr(3, 100) + binary(strmul("b", 100))
+            + cborHdr(6, 25) + cborHdr(0, 0)
+            + cborHdr(6, 25) + cborHdr(0, 0)
+            + cborHdr(6, 25) + cborHdr(0, 0)
+            + inner;
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(), (outer, byte_opts));
+        assertEq(5, parse_cbor(outer, <CborParseOptions>{"max_reference_bytes": 600}).size());
+    }
+
+    private tagAndStringTableLimitsTest() {
+        hash<CborParseOptions> small = <CborParseOptions>{
+            "max_reference_nodes": 5,
+            "max_reference_bytes": 500,
+            "max_bignum_bytes": 16,
+        };
+        binary ns = cborHdr(6, 256);
+        binary ref0 = cborHdr(6, 25) + cborHdr(0, 0);
+        binary ref1 = cborHdr(6, 25) + cborHdr(0, 1);
+
+        # B1 case 1: tag 25 on a string (not an unsigned integer) is refused
+        binary bad_ref_str = ns + cborHdr(4, 3) + cborHdr(3, 100) + binary(strmul("a", 100))
+            + cborHdr(6, 25) + cborHdr(3, 0) + cborHdr(0, 0);
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (bad_ref_str, small));
+
+        # Tag 25 outside any namespace, on negative int, array, or another tag is refused
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (cborHdr(6, 25) + cborHdr(0, 0),));
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (ns + cborHdr(4, 1) + cborHdr(6, 25) + cborHdr(1, 0),));
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (ns + cborHdr(4, 1) + cborHdr(6, 25) + cborHdr(4, 0),));
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (ns + cborHdr(4, 1) + cborHdr(6, 25) + cborHdr(6, 2) + cborHdr(0, 0),));
+
+        # B1 case 2: tag 256 on an integer (not an array or map) is refused
+        binary bad_ns_int = cborHdr(4, 2) + ns + cborHdr(0, 1) + cborHdr(4, 2)
+            + cborHdr(3, 100) + binary(strmul("a", 100)) + ref0;
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (bad_ns_int, small));
+        # tag 256 applies to values other than tags 25, 40, and 1040 directly underneath it, also with other tags
+        # before or after it, as encoders write it at the top of a document; the namespace ends with that value
+        assertEq("abc", parse_cbor(ns + cborHdr(3, 3) + binary("abc")));
+        assertEq(1n, parse_cbor(cborHdr(6, 4) + ns + cborHdr(4, 2) + cborHdr(0, 0) + cborHdr(0, 1)));
+        assertEq(273.15n, parse_cbor(parse_hex_string("d90100c48221196ab3")));
+        assertEq(2013-03-21T20:04:00Z, parse_cbor(parse_hex_string("d90100c074323031332d30332d32315432303a30343a30305a")));
+        map assertEq(("abc", "abc"), parse_cbor(parse_hex_string($1 + "8263616263d81900")), $1),
+            ("d9d9f7d90100", "d90100d9d9f7", "d90102d90100", "d90100d90102", "d90100d81a");
+        # tag 256 on the typed-array data of a multi-dimensional array (tag 40 / 1040), before or after the typed
+        # array tag, ends with that byte string and must NOT open a new namespace at a following array
+        foreach int mdtag in (40, 1040) {
+            foreach binary data_tags in (ns + cborHdr(6, 64), cborHdr(6, 64) + ns) {
+                binary doc = ns + cborHdr(4, 3)
+                    + cborHdr(3, 3) + binary("sss")
+                    + cborHdr(6, mdtag) + cborHdr(4, 2)
+                        + cborHdr(4, 1) + cborHdr(0, 2)
+                        + data_tags + cborHdr(2, 2) + <0102>
+                    + cborHdr(4, 3) + cborHdr(3, 20) + binary("LLLLLLLLLLLLLLLLLLLL") + ref0 + ref0;
+                auto res = parse_cbor(doc);
+                assertEq("sss", res[0], sprintf("mdtag %d outer string", mdtag));
+                assertEq(("LLLLLLLLLLLLLLLLLLLL", "sss", "sss"), res[2],
+                    sprintf("mdtag %d following array keeps outer namespace", mdtag));
+            }
+            # tag 256 directly before tag 40 or 1040 is refused
+            binary direct_md = ns + cborHdr(6, mdtag) + cborHdr(4, 2)
+                + cborHdr(4, 1) + cborHdr(0, 2)
+                + cborHdr(6, 64) + cborHdr(2, 2) + <0102>;
+            assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (direct_md,),
+                sprintf("tag 256 directly before tag %d refused", mdtag));
+        }
+        # a reference in a new and empty namespace
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (ns + cborHdr(4, 2) + cborHdr(3, 3) + binary("abc") + ns + ref0,));
+
+        # B1 case 3: indefinite-length string does NOT enter string table, so definite string after it is index 0
+        binary indef_then_long = ns + cborHdr(4, 8)
+            + binary(chr(0x7f)) + cborHdr(3, 3) + binary("abc") + binary(chr(0xff))
+            + cborHdr(3, 100) + binary(strmul("a", 100))
+            + ref0 + ref0 + ref0 + ref0 + ref0 + ref0;
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(),
+            (indef_then_long, <CborParseOptions>{"max_reference_bytes": 500}));
+
+        # S1: legitimate document — 200B indefinite string is not tabled, 3B definite string is index 0 (5 * 3B = 15B)
+        binary legit_indef = ns + cborHdr(4, 7)
+            + binary(chr(0x7f)) + cborHdr(3, 200) + binary(strmul("a", 200)) + binary(chr(0xff))
+            + cborHdr(3, 3) + binary("xyz")
+            + ref0 + ref0 + ref0 + ref0 + ref0;
+        list<auto> legit_out = parse_cbor(legit_indef, small);
+        assertEq(7, legit_out.size());
+        assertEq("xyz", legit_out[2]);
+        assertEq("xyz", legit_out[6]);
+
+        # B1 case 4: bignum bytes DO enter string table (index 0), so definite string after it is index 1
+        binary bignum_then_long = ns + cborHdr(4, 8)
+            + makeBignum(2, 3)
+            + cborHdr(3, 100) + binary(strmul("a", 100))
+            + ref1 + ref1 + ref1 + ref1 + ref1 + ref1;
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(),
+            (bignum_then_long, <CborParseOptions>{"max_reference_bytes": 500}));
+
+        # B2: tag 25 on empty string followed by tag 2 + int is refused
+        binary bad_b2 = ns + cborHdr(4, 3) + cborHdr(2, 1000) + binary(strmul(chr(1), 1000))
+            + cborHdr(6, 25) + cborHdr(3, 0) + cborHdr(6, 2) + cborHdr(0, 0);
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (bad_b2, small));
+
+        # S2: typed arrays (tags 64..87) over references count elements as nodes
+        # Tag 64 (uint8, 1 byte/elem): 100B bstr referenced once = 100 nodes
+        binary ta_u8 = ns + cborHdr(4, 2) + cborHdr(2, 100) + binary(strmul(chr(1), 100))
+            + cborHdr(6, 64) + ref0;
+        assertEq(100, parse_cbor(ta_u8, <CborParseOptions>{"max_reference_nodes": 100})[1].size());
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_nodes", \parse_cbor(),
+            (ta_u8, <CborParseOptions>{"max_reference_nodes": 99}));
+
+        # Tag 66 (uint32 BE, 4 bytes/elem): 100B bstr referenced once = 25 nodes
+        binary ta_u32 = ns + cborHdr(4, 2) + cborHdr(2, 100) + binary(strmul(chr(1), 100))
+            + cborHdr(6, 66) + ref0;
+        assertEq(25, parse_cbor(ta_u32, <CborParseOptions>{"max_reference_nodes": 25})[1].size());
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_nodes", \parse_cbor(),
+            (ta_u32, <CborParseOptions>{"max_reference_nodes": 24}));
+
+        # Default limit refuses 1MB * 60 typed uint8 array references (60M nodes > 500k)
+        binary ta_bomb = ns + cborHdr(4, 61) + cborHdr(2, 1000000) + binary(strmul(chr(1), 1000000));
+        binary ta_ref = cborHdr(6, 64) + ref0;
+        for (int i = 0; i < 60; ++i) {
+            ta_bomb += ta_ref;
+        }
+        assertThrows("CBOR-LIMIT-ERROR", "max_reference_nodes", \parse_cbor(), (ta_bomb,));
+    }
+
+    private static int minStrrefLen(int table_size) {
+        if (table_size < 24) {
+            return 3;
+        }
+        if (table_size < 256) {
+            return 4;
+        }
+        return 5;
+    }
+
+    private randomTableAndTagConsistencyTest() {
+        # Fixed seed for reproducible randomized verification; seed is reported on any failure
+        int seed = 0x51a7c0de;
+        int state = seed;
+        code<int(int)> next_rand = int sub (int bound) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            return state % bound;
+        };
+
+        for (int trial = 0; trial < 60; ++trial) {
+            int nitems = 4 + next_rand(14);
+            list<hash<auto>> table = (); # {is_bstr, len}
+            int exp_nodes = 0;
+            int exp_bytes = 0;
+            binary body = binary();
+
+            for (int i = 0; i < nitems; ++i) {
+                int kind = next_rand(8);
+                if (kind == 0) {
+                    # Definite text string (length 1..16)
+                    int len = 1 + next_rand(16);
+                    body += cborHdr(3, len) + binary(strmul("a", len));
+                    if (len >= minStrrefLen(table.size())) {
+                        table += {"is_bstr": False, "len": len};
+                    }
+                } else if (kind == 1) {
+                    # Definite byte string (length 4..20, multiple of 4 so usable for u32 typed arrays too)
+                    int len = (1 + next_rand(5)) * 4;
+                    body += cborHdr(2, len) + binary(strmul(chr(1), len));
+                    if (len >= minStrrefLen(table.size())) {
+                        table += {"is_bstr": True, "len": len};
+                    }
+                } else if (kind == 2) {
+                    # Indefinite text string (must NOT enter string table)
+                    int l1 = 3 + next_rand(8);
+                    int l2 = 3 + next_rand(8);
+                    body += binary(chr(0x7f)) + cborHdr(3, l1) + binary(strmul("b", l1))
+                        + cborHdr(3, l2) + binary(strmul("c", l2)) + binary(chr(0xff));
+                } else if (kind == 3) {
+                    # Indefinite byte string (must NOT enter string table)
+                    int l1 = 3 + next_rand(8);
+                    body += binary(chr(0x5f)) + cborHdr(2, l1) + binary(strmul(chr(2), l1)) + binary(chr(0xff));
+                } else if (kind == 4) {
+                    # Definite bignum (tag 2 or 3) — DOES enter string table as byte string
+                    int tag = next_rand(2) == 0 ? 2 : 3;
+                    int len = 1 + next_rand(12);
+                    body += makeBignum(tag, len);
+                    if (len >= minStrrefLen(table.size())) {
+                        table += {"is_bstr": True, "len": len};
+                    }
+                } else if (kind == 5 && table.size() > 0) {
+                    # Plain stringref (tag 25)
+                    int idx = next_rand(table.size());
+                    body += cborHdr(6, 25) + cborHdr(0, idx);
+                    exp_nodes += 1;
+                    exp_bytes += table[idx].len;
+                } else if (kind == 6 && table.size() > 0) {
+                    # Typed array over a byte-string reference, if one exists in the table
+                    list<int> bidxs = ();
+                    for (int j = 0; j < table.size(); ++j) {
+                        if (table[j].is_bstr && (table[j].len % 4) == 0) {
+                            bidxs += j;
+                        }
+                    }
+                    if (bidxs.size() > 0) {
+                        int idx = bidxs[next_rand(bidxs.size())];
+                        int tag = next_rand(2) == 0 ? 64 : 66;
+                        int elem_sz = tag == 64 ? 1 : 4;
+                        body += cborHdr(6, tag) + cborHdr(6, 25) + cborHdr(0, idx);
+                        exp_nodes += max(1, table[idx].len / elem_sz);
+                        exp_bytes += table[idx].len;
+                    } else {
+                        body += cborHdr(0, i);
+                    }
+                } else {
+                    # Small tag-4 decimal fraction
+                    int exp = next_rand(21) - 10;
+                    body += makeDecimal(exp, 1 + next_rand(50));
+                }
+            }
+
+            binary doc = cborHdr(6, 256) + cborHdr(4, nitems) + body;
+            string ctx = sprintf("seed=0x%x trial=%d exp_nodes=%d exp_bytes=%d", seed, trial, exp_nodes, exp_bytes);
+
+            # Exact counts must succeed
+            list<auto> res = parse_cbor(doc, <CborParseOptions>{
+                "max_reference_nodes": exp_nodes > 0 ? exp_nodes : 1,
+                "max_reference_bytes": exp_bytes > 0 ? exp_bytes : 1,
+            });
+            assertEq(nitems, res.size(), ctx + " exact limits accepted");
+
+            # One below expected node count must fail with CBOR-LIMIT-ERROR
+            if (exp_nodes > 1) {
+                assertThrows("CBOR-LIMIT-ERROR", "max_reference_nodes", \parse_cbor(),
+                    (doc, <CborParseOptions>{"max_reference_nodes": exp_nodes - 1}),
+                    ctx + " below max_reference_nodes refused");
+            }
+            # One below expected byte count must fail with CBOR-LIMIT-ERROR
+            if (exp_bytes > 1) {
+                assertThrows("CBOR-LIMIT-ERROR", "max_reference_bytes", \parse_cbor(),
+                    (doc, <CborParseOptions>{"max_reference_bytes": exp_bytes - 1}),
+                    ctx + " below max_reference_bytes refused");
+            }
+        }
+    }
+
+    private binary repBin(binary x, int n) {
+        binary r = x;
+        while (r.size() < x.size() * n) {
+            r += r;
+        }
+        return r.substr(0, x.size() * n);
+    }
+
+    private failClosedAndStrictTagFormsTest() {
+        binary refs = makeStringrefArray(50000, 3000); # ~150 MB from ~59 KB
+
+        # Reserved / invalid additional-info heads before a stringref bomb must fail closed with CBOR-PARSE-ERROR
+        foreach string hx in ("1c", "1d", "1e", "1f", "3c", "3f", "5c", "7c", "9c", "bc", "dc01", "df01", "fc", "ff") {
+            binary doc = parse_hex_string("82" + hx) + refs;
+            assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (doc,), "reserved head " + hx);
+        }
+
+        # Malformed indefinite-length string chunks before a stringref bomb
+        binary chunk_nested = parse_hex_string("827f7f6161ffff") + refs;
+        binary chunk_wrong = parse_hex_string("827f4101ff") + refs;
+        binary chunk_ai28 = parse_hex_string("827f7cff") + refs;
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (chunk_nested,), "nested indefinite chunk");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (chunk_wrong,), "wrong major type chunk");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (chunk_ai28,), "chunk with AI 28");
+
+        # Strict tag 5 (bigfloat) forms: two-byte tag (d8 58) on mantissa must be refused
+        binary hidden = repBin(parse_hex_string("00"), 86) + refs;
+        binary tag5_d858 = parse_hex_string("82c58200d8585a")
+            + parse_hex_string(sprintf("%08x", hidden.size())) + hidden + parse_hex_string("00");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (tag5_d858,), "tag 5 two-byte mantissa tag");
+
+        # Strict tag 40 / 1040 (mdarray) forms
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (parse_hex_string("82d8288181018100") + refs,), "tag 40 array(1)");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (parse_hex_string("82d904108181018100") + refs,), "tag 1040 array(1)");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (parse_hex_string("82d8288381018100") + refs,), "tag 40 array(3)");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (parse_hex_string("82d828980281018100") + refs,), "tag 40 2-byte array head");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (parse_hex_string("82d82882815801d8404100") + refs,), "tag 40 string as extent");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(),
+            (parse_hex_string("82d828828121d8404100") + refs,), "tag 40 negative extent");
+
+        # Valid tag 4/5 with c2 bignum mantissa and valid tag 40 mdarray still parse
+        binary valid_dec_bn = parse_hex_string("c48200c2410a"); # 10 * 10^0
+        assertEq(10n, parse_cbor(valid_dec_bn));
+        binary valid_bf = parse_hex_string("c5820103"); # 3 * 2^1
+        assertEq(NT_STRING, parse_cbor(valid_bf).typeCode());
+        binary valid_md = parse_hex_string("d828828102d840420102"); # extents [2], u8 [1, 2]
+        assertEq((1, 2), parse_cbor(valid_md));
+    }
+
+    private bignumRefBudgetTest() {
+        # Repeated references to a 4096-byte bignum must be stopped by the total converted bignum byte budget
+        binary bn4k = makeBignum(2, 4096);
+        assertEq(NT_NUMBER, parse_cbor(bn4k).typeCode());
+
+        # 10 literal 4096-byte bignums in line are accepted (within 4x input size budget)
+        binary lit10 = cborHdr(4, 10) + repBin(bn4k, 10);
+        assertEq(10, parse_cbor(lit10).size());
+
+        # 1000 / 4000 / 16000 references to a 4096-byte bignum (up to 68 KB input) are refused quickly
+        foreach int n in (1000, 4000, 16000) {
+            binary doc = cborHdr(6, 256) + cborHdr(4, n + 1) + bn4k + repBin(parse_hex_string("c2d81900"), n);
+            int t0 = clock_get_monotonic_us();
+            assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (doc,), sprintf("%d bignum refs refused", n));
+            int ms = (clock_get_monotonic_us() - t0) / 1000;
+            assertLt(5000, ms, sprintf("%d bignum refs stopped quickly (%d ms)", n, ms));
+        }
+    }
+
+    private visitorGuardWithoutPrecheckTest() {
+%ifdef QoreDebug
+        dbg_cbor_set_skip_precheck(True);
+        on_exit dbg_cbor_set_skip_precheck(False);
+
+        binary refs = makeStringrefArray(50000, 3000);
+        binary big = makeBignum(2, 20000);
+        binary expo = makeDecimal(1000000);
+        binary bigrefs = cborHdr(6, 256) + cborHdr(4, 16001) + makeBignum(2, 4096)
+            + repBin(parse_hex_string("c2d81900"), 16000);
+        binary deep = makeNestedArrays(DefaultMaxDepth + 20);
+        binary hidden = repBin(parse_hex_string("00"), 86) + refs;
+
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (refs,), "precheck-off: refs 150MB");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (big,), "precheck-off: bignum 20KB");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (expo,), "precheck-off: exponent 1e6");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (bigrefs,), "precheck-off: 16000 bignum refs");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (deep,), "precheck-off: depth > 256");
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (parse_hex_string("821c") + refs,),
+            "precheck-off: reserved 1c + refs");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (parse_hex_string("82d8288181018100") + refs,),
+            "precheck-off: tag 40 array(1) + refs");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (parse_hex_string("82d82882815801d8404100") + refs,),
+            "precheck-off: tag 40 str extent + refs");
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(),
+            (parse_hex_string("82c58200d8585a") + parse_hex_string(sprintf("%08x", hidden.size()))
+                + hidden + parse_hex_string("00"),),
+            "precheck-off: tag 5 d858 + refs");
+%else
+        testSkip("dbg_cbor_set_skip_precheck() requires debug build");
+%endif
+    }
+
+    private damagedRandomDocumentsTest() {
+        int seed = 0x51a7c0df;
+        int state = seed;
+        code next_rand = int sub (int bound) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            return state % bound;
+        };
+        list<int> tricky_bytes = (0x1c, 0x1d, 0x1e, 0x1f, 0x3c, 0x3f, 0x5c, 0x5f, 0x7c, 0x7f,
+            0x9c, 0x9f, 0xbc, 0xbf, 0xc2, 0xc3, 0xc4, 0xc5, 0xd8, 0xd9, 0xdc, 0xdf, 0xf8, 0xfc, 0xff);
+
+        binary base_doc = makeStringrefArray(1000, 100);
+        int checked = 0;
+        for (int trial = 0; trial < 80; ++trial) {
+            binary doc;
+            if (trial < 40) {
+                # Mutate 1..4 bytes of a structured CBOR document
+                doc = base_doc;
+                int nmut = 1 + next_rand(4);
+                for (int m = 0; m < nmut; ++m) {
+                    int off = next_rand(min(32, doc.size()));
+                    int bv = next_rand(2) == 0 ? tricky_bytes[next_rand(tricky_bytes.size())] : next_rand(256);
+                    doc = doc.substr(0, off) + binary(chr(bv)) + doc.substr(off + 1);
+                }
+            } else {
+                # Pure random byte sequence of length 1..48
+                int len = 1 + next_rand(48);
+                doc = binary();
+                for (int j = 0; j < len; ++j) {
+                    int bv = next_rand(3) == 0 ? tricky_bytes[next_rand(tricky_bytes.size())] : next_rand(256);
+                    doc += binary(chr(bv));
+                }
+            }
+
+            string ctx = sprintf("damaged seed=0x%x trial=%d", seed, trial);
+            int t0 = clock_get_monotonic_us();
+            try {
+                auto v = parse_cbor(doc);
+                assertTrue(True, ctx + " accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(ex.err == "CBOR-PARSE-ERROR" || ex.err == "CBOR-LIMIT-ERROR",
+                    sprintf("%s unexpected error %s: %s", ctx, ex.err, ex.desc));
+            }
+            assertLt(2000, (clock_get_monotonic_us() - t0) / 1000, ctx + " bounded time");
+            ++checked;
+        }
+        assertEq(80, checked);
+    }
+
+    private depthLimitsTest() {
+        # Exact boundary with explicit limit: 9, 10, 11
+        hash<CborParseOptions> opts = <CborParseOptions>{"max_depth": 10};
+        assertEq(NT_LIST, parse_cbor(makeNestedArrays(9), opts).typeCode());
+        assertEq(NT_LIST, parse_cbor(makeNestedArrays(10), opts).typeCode());
+        assertThrows("CBOR-LIMIT-ERROR", "max_depth", \parse_cbor(), (makeNestedArrays(11), opts));
+
+        # Default max_depth (256) applies without options
+        assertEq(NT_LIST, parse_cbor(makeNestedArrays(DefaultMaxDepth)).typeCode());
+        assertThrows("CBOR-LIMIT-ERROR", "max_depth", \parse_cbor(),
+            (makeNestedArrays(DefaultMaxDepth + 1),));
+
+        # 0 = unlimited allows depth > DefaultMaxDepth (test 300)
+        assertEq(NT_LIST, parse_cbor(makeNestedArrays(300), <CborParseOptions>{"max_depth": 0}).typeCode());
+    }
+
+    private neighboursTest() {
+        # Oversized declared length raises CBOR-PARSE-ERROR (not OOM / hang)
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (cborHdr(4, 1000000000),));
+        assertThrows("CBOR-PARSE-ERROR", \parse_cbor(), (cborHdr(2, 1000000000),));
+
+        # Indefinite-length string in many small chunks parses linearly
+        binary indef = binary(chr(0x7f));
+        binary chunk = binary(chr(0x61)) + binary("a");
+        for (int i = 0; i < 1000; ++i) {
+            indef += chunk;
+        }
+        indef += binary(chr(0xff));
+        assertEq(1000, parse_cbor(indef).size());
+    }
+
+    private callersTest() {
+        binary bad_bignum = makeBignum(2, DefaultMaxBignumBytes + 1);
+        binary bad_strref = makeStringrefArray(200000, 1000);
+
+        # 1. CborConnectCodec refuses over-limit bodies with CBOR-LIMIT-ERROR
+        CborConnectCodec codec();
+        assertThrows("CBOR-LIMIT-ERROR", \codec.deserialize(), (bad_bignum,));
+        assertThrows("CBOR-LIMIT-ERROR", \codec.deserialize(), (bad_strref,));
+
+        # 2. RestSchemaValidator wraps CBOR-LIMIT-ERROR in DESERIALIZATION-ERROR (maps to HTTP 400 in RestHandler)
+        NullRestSchemaValidator validator();
+        hash<auto> hdr = {"content-type": MimeTypeCbor};
+        assertThrows("DESERIALIZATION-ERROR", "CBOR-LIMIT-ERROR", \validator.parseRequest(),
+            ("POST", "/test", bad_bignum, \hdr));
+        assertThrows("DESERIALIZATION-ERROR", "CBOR-LIMIT-ERROR", \validator.parseRequest(),
+            ("POST", "/test", bad_strref, \hdr));
+
+        # 3. Real HttpServer + ConnectHandler returns HTTP 400 (NOT 500) and never invokes the RPC handler
+        Logger logger("cbor-limits-test", LoggerLevel::getLevelError());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+
+        int handler_calls = 0;
+        ConnectHandler ch();
+        ch.addCodec(new CborConnectCodec());
+        ch.registerUnary("test.Svc", "Echo", auto sub (auto req, hash<auto> meta) {
+            ++handler_calls;
+            return req;
+        });
+        server.setHandler("connect", "/test.Svc", NOTHING, ch);
+
+        CborTestRestClass rest_cls();
+        RestHandler rh();
+        rh.addClass(rest_cls);
+        server.setHandler("rest", "/api", NOTHING, rh);
+
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "error_passthru": True});
+        hash<auto> info;
+        hc.post("/test.Svc/Echo", bad_bignum, {"Content-Type": "application/cbor"}, \info);
+        assertEq(400, info."response-headers".status_code);
+        assertEq(0, handler_calls);
+
+        hc.post("/test.Svc/Echo", bad_strref, {"Content-Type": "application/cbor"}, \info);
+        assertEq(400, info."response-headers".status_code);
+        assertEq(0, handler_calls);
+
+        # Valid CBOR request succeeds with HTTP 200
+        hc.post("/test.Svc/Echo", make_cbor({"hello": "world"}), {"Content-Type": "application/cbor"}, \info);
+        assertEq(200, info."response-headers".status_code);
+        assertEq(1, handler_calls);
+
+
+        # 4. Real HttpServer + RestHandler returns HTTP 400 (NOT 500) on over-limit CBOR body
+        hc.post("/api/echo", bad_bignum, {"Content-Type": "application/cbor"}, \info);
+        assertEq(400, info."response-headers".status_code);
+        assertEq(0, rest_cls.calls);
+
+        hc.post("/api/echo", bad_strref, {"Content-Type": "application/cbor"}, \info);
+        assertEq(400, info."response-headers".status_code);
+        assertEq(0, rest_cls.calls);
+    }
+}

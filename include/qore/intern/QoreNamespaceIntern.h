@@ -517,6 +517,10 @@ public:
     */
     bool may_have_user_exports = false;
 
+    //! the root namespace whose pending function map indexed a function of this namespace while it was in no tree
+    //! (a namespace block being parsed); the namespace releases the entries when it is destroyed in no tree (qore#9784)
+    qore_root_ns_private* pend_func_root = nullptr;
+
     //! the namespace that this namespace is a copy of, if that one was not in the tree of a root namespace when it was
     //! copied (qore#8665)
     /** A binary module creates its namespaces in its initialization and adds a copy of them to each Program
@@ -1778,6 +1782,22 @@ public:
     DLLLOCAL FunctionEntryRootMap() {
     }
 
+    //! the function \a gone is released: an entry whose key is its name gets the name of the function that the
+    //! entry gives (which is another one) as its key; allocates nothing (qore#9784)
+    /** The key of an entry is the name of the function for which it was made; the entry can give another function of
+        the same name since then
+    */
+    DLLLOCAL void rekeyReleased(const FunctionEntry* gone) noexcept {
+        femap_t::iterator i = find(gone->getName());
+        if (i == end() || i->first != gone->getName()) {
+            return;
+        }
+        assert(i->second.obj != gone);
+        femap_t::node_type n = extract(i);
+        n.key() = n.mapped().obj->getName();
+        insert(std::move(n));
+    }
+
     DLLLOCAL void update(const char* name, FunctionEntry* obj) {
         // get current lookup map entry for this object
         femap_t::iterator i = find(name);
@@ -2493,7 +2513,13 @@ protected:
 
         assert(fe->getNamespace() == &ns);
 
+        // a new function is indexed when it is declared, also in a namespace block that is being parsed;
+        // parseFunctionMerged() keeps its entry up to date when the block is merged into a namespace, and the block
+        // releases it when it is destroyed without being added (qore#9784)
         if (new_func) {
+            if (!ns.getRoot()) {
+                ns.pend_func_root = this;
+            }
             fmap_t::iterator i = fmap.find(fe->getName());
             // only add to pending map if either not in the committed map or the depth is higher in the committed map
             if (i == fmap.end() || i->second.depth() > ns.depth)
@@ -2502,6 +2528,27 @@ protected:
 
         return 0;
     }
+
+    //! The function \a gone of a namespace block is merged into \a keep, the function of the same name of the
+    //! namespace that the block is merged into: the pending function map refers to \a keep from now on (qore#9784)
+    DLLLOCAL void parseFunctionMerged(const FunctionEntry* gone, FunctionEntry* keep) noexcept {
+        fmap_t::iterator i = pend_fmap.find(gone->getName());
+        if (i == pend_fmap.end()) {
+            return;
+        }
+        if (i->second.obj == gone) {
+            i->second.assign(keep);
+        }
+        // the key too, also of an entry that gives another function already
+        pend_fmap.rekeyReleased(gone);
+    }
+
+    //! The namespace tree \a ns, which is in no tree, is destroyed: each function name that the pending function map
+    //! gives to a function of \a ns is given the function of the tree of this root namespace at the lowest depth, the
+    //! one declared last of those at the same depth, if any (qore#9784)
+    /** Only removes the entries if memory cannot be allocated
+    */
+    DLLLOCAL void parseReleaseFunctions(const qore_ns_private& ns) noexcept;
 
     DLLLOCAL int addPendingVariantIntern(qore_ns_private& ns, const NamedScope& nscope,
             AbstractQoreFunctionVariant* v) {

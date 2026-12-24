@@ -229,7 +229,7 @@ class I18nFailClosedTest inherits QUnit::Test {
     }
 
     goodModule() {
-        # the fixture of Presentation.qtest's re-keying cases registers its app and actions: its extraction succeeds
+        # the fixture of Presentation-1.qtest's re-keying cases registers its app and actions: its extraction succeeds
         TmpDir dir("i18n-fail-closed-");
         string out;
         int rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(dir.path)), \out);

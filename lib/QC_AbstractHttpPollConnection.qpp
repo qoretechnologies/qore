@@ -37,11 +37,27 @@
 #include "qore/intern/QoreEventNotifier.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/ql_debug.h"
+#include <qore/HttpClientConnection.h>
+#include <qore/QoreSandboxManager.h>
+
+#include <new>
+#include <typeinfo>
 
 // Forward declaration for EventNotifier QPP type references
 extern QoreClass* QC_EVENTNOTIFIER;
 
 // --- AbstractHttpPollConnectionPriv out-of-line method implementations ---
+
+// takes the notifiers of a connection, which are released by the caller; called with the lock of the connection held
+static std::vector<std::pair<QoreEventNotifier*, QoreObject*>> takeReadyNotifiers(
+        std::vector<std::pair<QoreEventNotifier*, QoreObject*>>& ready_notifiers,
+        const std::atomic<AbstractHttpPollConnectionLink*>& link) {
+    if (!ready_notifiers.empty()) {
+        // the link exists: registerReadyNotifier() created it
+        link.load(std::memory_order_acquire)->clearReadyNotifiers();
+    }
+    return std::move(ready_notifiers);
+}
 
 void AbstractHttpPollConnectionPriv::onConnectionReady() {
     std::vector<std::pair<QoreEventNotifier*, QoreObject*>> to_notify;
@@ -53,7 +69,7 @@ void AbstractHttpPollConnectionPriv::onConnectionReady() {
             was_ready.store(true, std::memory_order_release);
             state.store(READY, std::memory_order_release);
             ready_cond.broadcast();
-            to_notify = std::move(ready_notifiers);
+            to_notify = takeReadyNotifiers(ready_notifiers, link);
         }
     }
     // Signal outside lock to avoid lock inversion; deref to release our refs
@@ -72,6 +88,35 @@ AbstractHttpPollConnectionPriv* AbstractHttpPollConnectionLink::getRef() {
         return nullptr;
     }
     return conn;
+}
+
+void AbstractHttpPollConnectionLink::getValuesForCheck(QoreListNode& values) {
+    // a leaf lock, held only to change or copy pointers, so also a check that must not wait takes it
+    AutoLocker al(lock);
+    for (QoreObject* o : ready_notifiers) {
+        values.push(o->refSelf(), nullptr);
+    }
+}
+
+QoreListNode* qore_http_poll_connection_check_values(AbstractPrivateData* pd) {
+    AbstractHttpPollConnectionPriv* conn = static_cast<AbstractHttpPollConnectionPriv*>(pd);
+    if (typeid(*conn) != typeid(AbstractHttpPollConnectionPriv) && typeid(*conn) != typeid(HttpClientConnectionBase)) {
+        return nullptr;
+    }
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    ReferenceHolder<QoreListNode> rv(&xs);
+    try {
+        rv = new QoreListNode(autoTypeInfo);
+        AbstractHttpPollConnectionLink* l = conn->getLink();
+        ON_BLOCK_EXIT_OBJ(*l, &AbstractHttpPollConnectionLink::deref);
+        l->getValuesForCheck(**rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        // the values read are released with the walk, as its caller can hold a lock
+        QoreDeclarationValuesForCheck::releaseAfterWalk(rv.release());
+        return nullptr;
+    }
 }
 
 AbstractHttpPollConnectionPriv* AbstractHttpPollConnectionLink::takeRef() {
@@ -118,7 +163,7 @@ void AbstractHttpPollConnectionPriv::setClosed() {
         AutoLocker al(lock);
         state.store(CLOSED, std::memory_order_release);
         ready_cond.broadcast();
-        to_notify = std::move(ready_notifiers);
+        to_notify = takeReadyNotifiers(ready_notifiers, link);
         // One-shot guard: fire onClosedHook on the first close transition
         // only.  Subsequent setClosed() calls (e.g., I/O thread idle timeout
         // races with app thread closeConnection) skip the hook to keep
@@ -219,7 +264,17 @@ bool AbstractHttpPollConnectionPriv::registerReadyNotifier(QoreEventNotifier* no
         QoreObject* notifier_obj) {
     AutoLocker al(lock);
     if (state.load(std::memory_order_acquire) == CONNECTING) {
+        // the link has the objects as well, for the registration checks; nothing is registered if memory runs out
+        AbstractHttpPollConnectionLink* l = getLink();
+        // the connection keeps its own reference to the link
+        l->deref();
         ready_notifiers.push_back({notifier, notifier_obj});
+        try {
+            l->addReadyNotifier(notifier_obj);
+        } catch (...) {
+            ready_notifiers.pop_back();
+            throw;
+        }
         return true;
     }
     // Already decided — caller takes back the refs we were given
@@ -248,7 +303,8 @@ bool AbstractHttpPollConnectionPriv::registerReadyNotifier(QoreEventNotifier* no
 */
 qclass AbstractHttpPollConnection [
     ns=Qore;
-    arg=AbstractHttpPollConnectionPriv* priv
+    arg=AbstractHttpPollConnectionPriv* priv;
+    values_visitor=qore_http_poll_connection_check_values
 ];
 
 //! Creates the connection state object in CONNECTING state

@@ -27,6 +27,9 @@ class FakeOpenSearchRestClientIo inherits RestClientIo::RestClientIo {
         *hash<auto> last_headers;
         bool throw_on_search = False;
 
+        #! When set, each bulk request fails after its body is recorded
+        bool throw_on_bulk = False;
+
         #! Each bulk request pushes its body here, so tests can wait for a flush deterministically
         Queue bulk_requests();
 
@@ -103,6 +106,9 @@ class FakeOpenSearchRestClientIo inherits RestClientIo::RestClientIo {
             }
             addEvent("flush-end");
             bulk_requests.push(body.toString());
+            if (throw_on_bulk) {
+                throw "BULK-REQUEST-ERROR", "the bulk request failed";
+            }
         }
         return <RestClient::RestResponseInfo>{
             "body": {"errors": False, "items": ()},
@@ -136,6 +142,79 @@ class FakeOpenSearchRestClientIo inherits RestClientIo::RestClientIo {
     }
 }
 
+#! an object with a private member, as an exception argument
+class SecretBox {
+    private {
+        string secret;
+    }
+
+    constructor(string secret) {
+        self.secret = secret;
+    }
+}
+
+#! an object whose class has a method that the appender must never call, as an exception argument
+class FullTypeBox {
+    public {
+        #! set when a method of this object runs
+        bool ran = False;
+    }
+
+    string fullType() {
+        ran = True;
+        return "ran";
+    }
+
+    string className() {
+        ran = True;
+        return "ran";
+    }
+
+    int typeCode() {
+        ran = True;
+        return NT_STRING;
+    }
+
+    int size() {
+        ran = True;
+        return 1;
+    }
+
+    string type() {
+        ran = True;
+        return "string";
+    }
+}
+
+#! an object whose destructor raises an exception, as an exception argument
+class ThrowingDestructorBox {
+    destructor() {
+        throw "BOX-DESTRUCTOR-ERROR", "the destructor of the exception's argument";
+    }
+}
+
+#! an appender that records the reports of lost events, as handleError() writes them
+class OpenSearchRecordingAppender inherits OpenSearchLoggerAppender::OpenSearchLoggerAppender {
+    public {
+        #! the reports: the error, its description and the number of events lost
+        list<string> reports = ();
+
+        #! when set, each report raises an exception after it is recorded
+        bool raise_in_report = False;
+    }
+
+    constructor(string name, LoggerLayout layout, RestClientIo::RestClientIo rest, hash<auto> opts)
+            : OpenSearchLoggerAppender::OpenSearchLoggerAppender(name, layout, rest, opts) {
+    }
+
+    private handleError(hash<ExceptionInfo> ex, int lost) {
+        push reports, sprintf("%s: %s (%d events lost)", ex.err, ex.desc, lost);
+        if (raise_in_report) {
+            throw "REPORT-ERROR", "the report failed";
+        }
+    }
+}
+
 public class OpenSearchLoggerAppenderTest inherits QUnit::Test {
     private {
         RestClientIo::RestClientIo rest;
@@ -163,6 +242,8 @@ public class OpenSearchLoggerAppenderTest inherits QUnit::Test {
     constructor() : Test("OpenSearchLoggerAppender Test", "1.0") {
         addTestCase("constructorTest", \constructorTest());
         addTestCase("documentCreationTest", \documentCreationTest());
+        addTestCase("documentExceptionArgTest", \documentExceptionArgTest());
+        addTestCase("exceptionArgBatchTest", \exceptionArgBatchTest());
         addTestCase("documentFieldsTest", \documentFieldsTest());
         addTestCase("documentFieldsNegativeTest", \documentFieldsNegativeTest());
         addTestCase("searchCapabilityTest", \searchCapabilityTest());
@@ -264,6 +345,209 @@ public class OpenSearchLoggerAppenderTest inherits QUnit::Test {
         assertEq(gettid(), doc.thread_id);
         assertTrue(doc.hasKey("host"));
         assertTrue(doc.host.hasKey("name"));
+    }
+
+    #! The document of an event with an exception has the exception's argument, whatever its type, masked
+    private documentExceptionArgTest() {
+        checkModule(self);
+        OpenSearchLoggerAppender::OpenSearchLoggerAppender appender("test", new LoggerLayoutPattern("%m%n"), {
+            "url": "http://localhost:9200",
+            "index": "test-logs",
+        });
+        # an argument of each type and the value that the document has for it: masked (the value of a key that may
+        # hold a secret), the rest as it is
+        list<list<auto>> args = (
+            ({"code": 7, "detail": {"field": "id"}}, {"code": "<masked>", "detail": {"field": "id"}}),
+            (42, 42),
+            (("a", 1), ("a", 1)),
+            ("text", "text"),
+        );
+        foreach list<auto> row in (args) {
+            auto arg = row[0];
+            hash<ExceptionInfo> ex = cast<hash<ExceptionInfo>>({"err": "TEST-ERROR", "desc": "failed", "arg": arg});
+            LoggerEvent event("test.fqcn", "TestLogger", LoggerLevel::getLevelError(), "error", NOTHING, NOTHING,
+                gettid(), now_us(), ex);
+            hash<auto> doc = appender.serializeImpl(event);
+            assertEq("TEST-ERROR", doc.exception.type, sprintf("type with arg %y", arg));
+            assertEq("failed", doc.exception.message, sprintf("message with arg %y", arg));
+            assertEq(row[1], doc.exception.arg, sprintf("arg %y", arg));
+        }
+        # an exception without an argument has none in the document
+        hash<ExceptionInfo> ex = cast<hash<ExceptionInfo>>({"err": "TEST-ERROR", "desc": "failed"});
+        LoggerEvent event("test.fqcn", "TestLogger", LoggerLevel::getLevelError(), "error", NOTHING, NOTHING, gettid(),
+            now_us(), ex);
+        hash<auto> doc = appender.serializeImpl(event);
+        assertEq({"type": "TEST-ERROR", "message": "failed"}, doc.exception);
+    }
+
+    #! Logs an error event with the given exception through the logger, as the code that logs does
+    private logError(Logger logger, string message, hash<ExceptionInfo> ex, *string category) {
+        logger.callAppenders(new LoggerEvent("test.fqcn", category ?? logger.getName(), LoggerLevel::getLevelError(),
+            message, NOTHING, NOTHING, gettid(), now_us(), ex));
+    }
+
+    #! An event that cannot be written as JSON changes or is dropped alone; the other events of its batch arrive
+    private exceptionArgBatchTest() {
+        checkModule(self);
+        string secret = "s3cr3t-value-of-a-private-member";
+        string bad = binary_to_string(<c328ff41>, "UTF-8");
+        bool hash_ran = False;
+        FullTypeBox ftbox();
+        code hostile = string sub () { hash_ran = True; return "ran"; };
+        # the exception argument of the event in the middle, and the value that the document has for it: an object is
+        # replaced by the name of its class, and an argument that cannot be written as JSON is masked as a whole
+        list<hash<auto>> rows = (
+            {"name": "object with a private member", "arg": new SecretBox(secret), "value": "SecretBox object"},
+            {"name": "closure", "arg": sub () {}, "value": "<masked>"},
+            {"name": "call reference", "arg": \exceptionArgBatchTest(), "value": "<masked>"},
+            {"name": "list with an object", "arg": (1, new SecretBox(secret)),
+                "value": (1, "SecretBox object")},
+            {"name": "nested hash with an object", "arg": {"a": {"b": (new SecretBox(secret),)}},
+                "value": {"a": {"b": ("SecretBox object",)}}},
+            {"name": "hash with keys of pseudo-methods", "arg": {"fullType": hostile, "typeCode": hostile,
+                "className": hostile, "size": hostile}, "value": "<masked>"},
+            {"name": "object with methods of pseudo-methods", "arg": ftbox, "value": "FullTypeBox object"},
+            {"name": "hash with an object with methods of pseudo-methods", "arg": {"box": ftbox, "list": (ftbox,)},
+                "value": {"box": "FullTypeBox object", "list": ("FullTypeBox object",)}},
+        );
+        FakeOpenSearchRestClientIo fake();
+        OpenSearchRecordingAppender appender("batch-test", new LoggerLayoutPattern("%m%n"), fake, {
+            "index": "batch-test-logs",
+            "batch_size": 3,
+            "flush_interval_ms": 3600000,
+        });
+        appender.open();
+        on_exit appender.close();
+        Logger logger("BatchTest", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        int i = 0;
+        foreach hash<auto> row in (rows) {
+            ++i;
+            logger.info("before %d", i);
+            logError(logger, sprintf("error %d", i), cast<hash<ExceptionInfo>>({"err": "ROW-ERROR",
+                "desc": row.name, "arg": row.arg}));
+            logger.info("after %d", i);
+            # the full batch is sent by the code that logged its last event
+            string body = fake.bulk_requests.get(TimerWaitMs);
+            assertTrue(body.find(sprintf("before %d", i)) >= 0, row.name + ": the event before");
+            assertTrue(body.find(sprintf("after %d", i)) >= 0, row.name + ": the event after");
+            assertTrue(body.find(sprintf("error %d", i)) >= 0, row.name + ": the event itself");
+            assertTrue(body.find(make_json(row.value)) >= 0, row.name + ": the argument's value");
+            assertEq(-1, body.find(secret), row.name + ": no private member");
+        }
+        # an object whose destructor raises: the document does not keep it, so its destructor runs where the code that
+        # raised the exception releases it, never in the call that sends the batch
+        ++i;
+        logger.info("before %d", i);
+        {
+            hash<ExceptionInfo> ex = cast<hash<ExceptionInfo>>({"err": "ROW-ERROR", "desc": "destructor",
+                "arg": new ThrowingDestructorBox()});
+            logError(logger, sprintf("error %d", i), ex);
+            assertThrows("BOX-DESTRUCTOR-ERROR", sub () { remove ex; }, NOTHING,
+                "the destructor runs where the exception is released");
+        }
+        # the event that fills the batch sends it and gets no exception
+        logger.info("after %d", i);
+        {
+            string body = fake.bulk_requests.get(TimerWaitMs);
+            assertTrue(body.find(sprintf("before %d", i)) >= 0, "destructor: the event before");
+            assertTrue(body.find(sprintf("after %d", i)) >= 0, "destructor: the event after");
+            assertTrue(body.find(make_json("ThrowingDestructorBox object")) >= 0, "destructor: the argument's value");
+        }
+
+        assertFalse(hash_ran, "no closure of the argument ran");
+        assertFalse(ftbox.ran, "no method of the argument ran");
+        assertEq((), appender.reports, "no event is lost");
+
+        # text that is not valid UTF-8 in the message or the logger's name: that event alone is dropped and reported,
+        # and the code that logs gets no exception; the exception's text is masked, so its event is sent
+        list<hash<auto>> drops = (
+            {"name": "message", "message": "error " + bad},
+            {"name": "logger name", "category": "BatchTest" + bad},
+            {"name": "exception text", "desc": "failed " + bad, "sent": True},
+            {"name": "exception text with an argument", "desc": "failed " + bad, "arg": new SecretBox(secret),
+                "sent": True},
+        );
+        foreach hash<auto> row in (drops) {
+            ++i;
+            logger.info("before %d", i);
+            logError(logger, row.message ?? sprintf("error %d", i), cast<hash<ExceptionInfo>>({"err": "ROW-ERROR",
+                "desc": row.desc ?? "failed", "arg": row.arg}), row.category);
+            logger.info("after %d", i);
+            string body = fake.bulk_requests.get(TimerWaitMs);
+            assertTrue(body.find(sprintf("before %d", i)) >= 0, row.name + ": the event before");
+            assertTrue(body.find(sprintf("after %d", i)) >= 0, row.name + ": the event after");
+            assertEq(-1, body.find(secret), row.name + ": no private member");
+            if (row.sent) {
+                assertTrue(body.find(sprintf("error %d", i)) >= 0, row.name + ": the event itself");
+                assertEq((), appender.reports, row.name + ": no event is lost");
+                continue;
+            }
+            assertEq(1, appender.reports.size(), row.name + ": the dropped event is reported");
+            string report = shift appender.reports;
+            assertRegex("\\(1 events lost\\)$", report, row.name + ": one event");
+            assertEq(-1, report.find(secret), row.name + ": no private member in the report");
+        }
+
+        # a batch whose request fails after one of its events was dropped: the dropped event is reported once, as
+        # dropped, and the request's error reports only the events that the request had
+        fake.throw_on_bulk = True;
+        ++i;
+        logger.info("before %d", i);
+        logError(logger, "error " + bad, cast<hash<ExceptionInfo>>({"err": "ROW-ERROR", "desc": "failed"}));
+        logger.info("after %d", i);
+        {
+            string body = fake.bulk_requests.get(TimerWaitMs);
+            assertTrue(body.find(sprintf("before %d", i)) >= 0, "failed request: the event before was in it");
+            assertEq(2, appender.reports.size(), "failed request: two reports");
+            assertRegex("\\(1 events lost\\)$", appender.reports[0], "failed request: the dropped event");
+            assertRegex("^BULK-REQUEST-ERROR: .*\\(2 events lost\\)$", appender.reports[1],
+                "failed request: the events of the request");
+        }
+        fake.throw_on_bulk = False;
+        appender.reports = ();
+
+        # a report of a dropped event that raises: the other events of the batch are sent, and the event is reported
+        # once
+        appender.raise_in_report = True;
+        ++i;
+        logger.info("before %d", i);
+        logError(logger, "error " + bad, cast<hash<ExceptionInfo>>({"err": "ROW-ERROR", "desc": "failed"}));
+        logger.info("after %d", i);
+        {
+            string body = fake.bulk_requests.get(TimerWaitMs);
+            assertTrue(body.find(sprintf("before %d", i)) >= 0, "raising report: the event before");
+            assertTrue(body.find(sprintf("after %d", i)) >= 0, "raising report: the event after");
+            assertEq(1, appender.reports.size(), "raising report: one report");
+        }
+        appender.raise_in_report = False;
+        appender.reports = ();
+
+        # the periodic flush: the same for a batch that the timer sends
+        FakeOpenSearchRestClientIo tfake();
+        OpenSearchRecordingAppender tappender("timer-batch-test", new LoggerLayoutPattern("%m%n"), tfake, {
+            "index": "timer-batch-test-logs",
+            "batch_size": 100,
+            "flush_interval_ms": 100,
+        });
+        tappender.open();
+        on_exit tappender.close();
+        Logger tlogger("TimerBatchTest", LoggerLevel::getLevelInfo());
+        tlogger.addAppender(tappender);
+        tlogger.info("timer before");
+        logError(tlogger, "timer error", cast<hash<ExceptionInfo>>({"err": "ROW-ERROR", "desc": "timer",
+            "arg": {"box": new SecretBox(secret)}}));
+        logError(tlogger, "timer error " + bad, cast<hash<ExceptionInfo>>({"err": "ROW-ERROR", "desc": "timer"}));
+        tlogger.info("timer after");
+        string body = tfake.bulk_requests.get(TimerWaitMs);
+        assertTrue(body.find("timer before") >= 0, "timer: the event before");
+        assertTrue(body.find("timer after") >= 0, "timer: the event after");
+        assertTrue(body.find("timer error") >= 0, "timer: the event with the object");
+        assertTrue(body.find(make_json({"box": "SecretBox object"})) >= 0, "timer: the argument's value");
+        assertEq(-1, body.find(secret), "timer: no private member");
+        tappender.close();
+        assertEq(1, tappender.reports.size(), "timer: the dropped event is reported");
+        assertEq(-1, tappender.reports[0].find(secret), "timer: no private member in the report");
     }
 
     #! Test the constant document fields option

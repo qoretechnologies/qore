@@ -28,31 +28,44 @@ the expression.
   (`lowerBackgroundHelper()`); it returns the expression's value, which the new thread releases.
 - `helper_params` are the helper's parameters, local variables that the new thread instantiates on its own local
   variable stack before calling the helper, as a call instantiates its parameters
-  (`LocalVar::instantiate()`); they are pre-instantiated locals of the helper.
+  (`LocalVar::instantiateIntern()`); they are pre-instantiated locals of the helper. A parameter whose value is
+  NOTHING is instantiated unassigned: the unboxed storage of an `int`, `float` or `bool` variable would take NOTHING
+  as 0, and a variable without a value must have none in the new thread either.
 - the operands are the parameters' values, evaluated by the starting code.
 
-A parameter is either:
+There is one rule for all values that the expression takes when the thread starts: each occurrence of a variable that is
+not global, a member, an implicit argument or element of the starting code, a closure, a reference or a find expression
+is a parameter of its own, and the starting code evaluates each one, once, in the order in which the AST interpreter does
+(issue #9669). A find expression, or an index in a reference (`\l[f()]`), can change a value that is read before or after
+it, so neither the order nor the number of evaluations can be left to the lowering of the helper.
 
-- a local variable of the starting code that the expression uses: the helper refers to the same `LocalVar`, so every
-  lowering path of the helper, including the fused local-variable paths that do not go through `lowerExpression()`,
-  reads the value the new thread instantiated; the starting code loads it (`load.local`, or `load.closure` for a
-  closure-bound variable), so the variable stays an ordinary frame local of the starting code and is never made
-  closure-bound by the background expression;
-- or a synthetic local owned by the instruction (`owned_params`, named `%background_<helper>_<n>`, which is not a
-  Qore identifier and so never collides with a variable of the code) holding any other value the expression takes
-  when the thread starts (type `auto`; a thread-local variable's value is its value in the starting thread). While the helper is lowered, `lowerBackgroundLeaf()`, called first by
-  `lowerExpression()`, replaces such an expression with a load of its parameter and records it; the starting code
-  then lowers the recorded expression itself (a closure is created there, so its object-scope capture is checked
-  then, an implicit argument is read there, and so on). The same implicit argument or member read used twice is one
-  parameter. An implicit argument is such a value only while `virtual_implicit.active` is false: every per-element
-  operand of an iterating operator is lowered with it set, and a fresh helper lowering starts with it clear.
-- A reference (`\lvalue`) is taken by the starting code and held by a parameter of the reference's type; the helper
-  uses a reference to that parameter (a `ParseReferenceNode` over a `VarRefNode` to it, made thread-safe as the parser
-  makes a referenced local), which refers to the same lvalue, as a reference to a reference parameter does. The
-  parameter is closure-bound, so a reference that the called code keeps outlives the helper's frame.
+- The helper is lowered from a copy of the expression, made by `copy_background_with_params()`
+  (`lib/AbstractQoreNode.cpp`): the copy that the AST interpreter makes, with nothing evaluated, in which each of these
+  values is a reference to its parameter. The order in which the copy is made is the order of the parameters. The copy
+  keeps the types and the parse analysis of the expression, so the helper is compiled with the same typed operations. The
+  instruction owns it (`helper_expr`), as the helper's instructions refer to its nodes.
+- The parameters are synthetic locals owned by the instruction (`owned_params`, named `%background_<helper>_<n>`, which is
+  not a Qore identifier and so never collides with a variable of the code). A variable's parameter has the variable's
+  type, and is marked as one that can have no value unless the parser knows that the variable has one; the others have
+  the type `auto` (a thread-local variable's value is its value in the starting thread).
+- The starting code evaluates the values with its own lowering: a variable stays an ordinary frame local of it (never made
+  closure-bound by the background expression), a closure is created there, so its object-scope capture is checked then,
+  and a captured or referenced variable is shared.
+- As no lowering path of the helper, fused or not, can name a variable of the starting code, no function called in the
+  new thread sees a value of a top-level local variable: every function can name such a variable, and each thread has
+  its own, without a value until the thread assigns it.
+- `self` (the signature's `selfid`) is its own parameter: it is always the same object, and the code compiled for it
+  differs from the code for another object.
+- A reference (`\lvalue`) is held by a parameter of the reference's type; the helper uses a reference to that parameter (a
+  `ParseReferenceNode` over a `VarRefNode` to it, made thread-safe as the parser makes a referenced local), which refers
+  to the same lvalue, as a reference to a reference parameter does. The parameter is closure-bound, so a reference that
+  the called code keeps outlives the helper's frame.
+- An implicit argument of an operator in the expression that binds its own is not such a value: the copy counts the
+  operands that such an operator evaluates (`copy_value_and_resolve_lvar_refs_bound_implicit()`), and keeps the implicit
+  arguments in them.
 
-The helper's parameters are the locals in its `local_var_slots` (the starting code's locals, in slot order), followed
-by the synthetic ones in the order recorded. A background expression declares no local variables of its own. An
+The helper's parameters are `self`, if the expression uses it, followed by the synthetic ones in the order in which the
+values are evaluated. A background expression declares no local variables of its own. An
 instruction that evaluates an AST expression with its node (`new hash<K, V>()`, `new list<T>()`, ...) reads a local of
 that expression from the thread's local variable stack, so the slot walk (`collectLocalSlotsFromExpr()`,
 `lib/QoreIRVerifier.cpp`) must give every such local a slot: a local it misses is not a parameter, and the new thread
@@ -70,7 +83,7 @@ releasing thread's exception sink.
 If the expression calls a method of the starting code's object (`SelfFunctionCallNode` with a non-static or
 unresolved method, see `lowerSelfCall()`), `helper_uses_self` is set: the new thread runs with that object as its
 context object and holds it with a real reference for the thread's duration, as a background call of the method
-does. `self` itself is an ordinary local (the signature's `selfid`) and so a parameter.
+does.
 
 A background expression nested in a helper is lowered by the helper's lowering: its values are taken from the
 helper's frame, so the outer thread's start captures them, and its use of the object makes the outer helper use it.
@@ -157,5 +170,14 @@ swaps its values out), so each evaluation uses a copy of the list (`getEvalTmpAr
   of an argument and of the target are exceptions of the new thread (call stack checked); with `--ir-dump`, a local
   used in a hot loop and a background call stays `store.local` and `add.assign.local.int`, the helper evaluates the
   argument expression, and a closure capturing the local is the control (`store.closure`).
+- `examples/test/qore/operators/background-top-level-locals/background-top-level-locals.qtest`: 145 expressions, each
+  started from the top-level code and from a function, print the same in each execution mode and in a compiled program as
+  with the AST interpreter; no function called in the new thread sees a top-level local that the thread did not
+  assign, a captured or referenced one is shared, and a variable without a value has none in the new thread.
+- `examples/test/qore/operators/background-evaluation-order/background-evaluation-order.qtest`: a value that a find
+  expression or an index in a reference changes is the one before or after the change, as the order of the expression
+  says, for members, local variables of a function, top-level local variables, thread-local variables and implicit
+  arguments, in each execution mode and in a compiled
+  program.
 - The existing background tests in `examples/test/qore/{operators,threads,classes,closures}` and
   `examples/test/ir/BackgroundOperator.qtest` in each execution mode.

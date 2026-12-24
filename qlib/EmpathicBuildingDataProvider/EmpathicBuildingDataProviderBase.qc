@@ -129,7 +129,7 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
     }
 
     #! Update any connection used by the data provider
@@ -145,10 +145,13 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires an \"AbstractRestClient\" "
                 "object; got %y instead", self.className(), connobj.className());
         }
-        rest = EmpathicBuildingDataProviderBase::getAsyncClient(cast<RestClient::AbstractRestClient>(connobj));
-        # the logger is passed on only to a client that the caller may change (issue 6842)
-        if (SandboxManager::isObjectOwnedByCaller(rest)) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        # the client is read once, so that the client that is checked is the one that gets the logger (qore#9623)
+        RestClientIo::RestClientIo r = rest
+            = EmpathicBuildingDataProviderBase::getAsyncClient(cast<RestClient::AbstractRestClient>(connobj));
+        # the logger, read once, is passed on only to a client that the caller may change (issue 6842)
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
         }
     }
 

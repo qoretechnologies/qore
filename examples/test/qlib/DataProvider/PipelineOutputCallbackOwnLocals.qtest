@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class PipelineOutputCallbackOwnLocalsTest
+
+#! A method whose pipeline has an output callback that runs the method again with a nested pipeline keeps its own locals
+/** The callback captures locals of the method and calls a second method, which calls the first one again; every record
+    must be reported with the values of the call whose pipeline gave it (pipeline-output-callback-own-locals.q).
+*/
+class PipelineOutputCallbackOwnLocalsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("own locals of a method with nested pipelines", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        # the module can be loaded as native code, which leaves only the script to compile
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \executableTest());
+        set_return_value(main());
+    }
+
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected(), lines(ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s", env, qore_bin,
+                mode, scriptPath()))), mode);
+        }
+    }
+
+    private executableTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("pipeline-output-callback-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/pipeline%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe,
+                scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, exe));
+            assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", opt, r.stderr));
+            assertEq(expected(), lines(r.stdout), "executable " + opt);
+        }
+    }
+
+    #! the lines of the script, sorted
+    private static list<string> expected() {
+        list<string> rv();
+        for (int round = 0; round < 3; ++round) {
+            push rv, "root: records [1, 2, 3]";
+            foreach int i in (1, 2, 3) {
+                push rv, sprintf("root: record %d of root/state", i);
+                push rv, sprintf("root/%d: records [1, 2, 3]", i);
+                foreach int j in (1, 2, 3) {
+                    push rv, sprintf("root/%d: record %d of root/%d/state", i, j, i);
+                    push rv, sprintf("root/%d/%d: records []", i, j);
+                }
+            }
+        }
+        return cast<list<string>>(sort(rv));
+    }
+
+    private static list<string> lines(string out) {
+        return cast<list<string>>(sort(select out.split("\n"), $1 != ""));
+    }
+
+    private static string scriptPath() {
+        return get_script_dir() + "/pipeline-output-callback-own-locals.q";
+    }
+}

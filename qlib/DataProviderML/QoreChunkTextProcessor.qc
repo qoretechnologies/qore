@@ -201,6 +201,14 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    private:internal {
+        #! The URL parse mode of the code that created or deserialized the processor
+        /** The locations of the options, read when the first record is processed, are read in at least this
+            mode; it is not serialized, and a derived class cannot set it
+        */
+        transient UrlParseMode creator_url_mode = get_url_parse_mode();
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -363,8 +371,15 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
         return AbstractDataProviderMLProcessor::convertBulkOutputShape(bulk, shape);
     }
 
-    #! Ensures the DocumentChunker is initialized (lazy creation to avoid file I/O in constructor)
+    #! Ensures that the object is initialized, reading its locations in at least the URL parse mode of its creator
     private ensureChunker() {
+        if (!chunker) {
+            call_with_url_parse_mode_floor(creator_url_mode, \ensureChunkerIntern());
+        }
+    }
+
+    #! Ensures the DocumentChunker is initialized (lazy creation to avoid file I/O in constructor)
+    private:internal ensureChunkerIntern() {
         if (!chunker) {
             hash<auto> tokenizer_config;
             *hash<auto> tokenizer_runtime_config;

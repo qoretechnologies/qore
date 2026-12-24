@@ -123,6 +123,8 @@ public namespace Ot {
 
         addTestCase("deterministic waiter handoff does not skip same-thread merge",
             \deterministicWaiterHandoffTest());
+        addTestCase("same-thread retry after failed load with concurrent waiter (source X1)",
+            \sameThreadRetryAfterFailedLoadTest());
         addTestCase("concurrent loads of Ot and X2 sharing X1 across modes and opt levels",
             \concurrentSharedDependencyTest());
 
@@ -233,6 +235,87 @@ printf(\"OK:20\\n\");
         }
     }
 
+    private sameThreadRetryAfterFailedLoadTest() {
+        TmpDir td("qore-9823-retry-");
+        string d = td.path;
+        write(d + "/R0.qm", R0Source);
+        write(d + "/X1.qm", X1Source);
+
+        string script = d + "/retry.qr";
+        write(script, "%modern
+%requires R0
+
+class RR inherits R0::R0;
+Counter entered(1);
+Counter release(1);
+Counter done(2);
+RR::entered = entered;
+RR::release = release;
+RR::fail = {\"x1\": True};
+*string owner_err;
+*string waiter_err;
+bool saw_waiter = False;
+
+background sub () {
+    on_exit done.dec();
+    Program p(PO_NEW_STYLE);
+    p.parse(\"auto sub go() { load_module('X1'); return 'ok'; }\", \"owner\");
+    try {
+        p.callFunction(\"go\");
+        owner_err = \"NONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        owner_err = ex.err;
+    }
+}();
+entered.waitForZero();
+bool released = False;
+on_exit if (!released) {
+    released = True;
+    release.dec();
+}
+
+background sub () {
+    on_exit done.dec();
+    Program p(PO_NEW_STYLE);
+    p.parse(\"auto sub go() { load_module('X1'); return 'ok'; }\", \"waiter\");
+    try {
+        p.callFunction(\"go\");
+        waiter_err = \"NONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        waiter_err = ex.err;
+    }
+}();
+%ifdef QoreDebug
+saw_waiter = dbg_module_load_waiters(\"X1\", 1, 5000);
+if (!saw_waiter) {
+    throw \"WAIT-TIMEOUT\", \"waiter did not enter module_load_map for source X1\";
+}
+%else
+saw_waiter = True;
+usleep(20000);
+%endif
+released = True;
+release.dec();
+done.waitForZero();
+
+# Clear failure and retry in a fresh Program
+RR::fail = {};
+load_module(\"X1\");
+Program r(PO_NEW_STYLE);
+r.parse(\"%requires X1\\nauto sub v() { return X1::K + ':' + X1::K2; }\", \"r\");
+printf(\"saw_waiter=%y owner=%s waiter=%s retry=%s\\n\", saw_waiter, owner_err, waiter_err, r.callFunction(\"v\"));
+");
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=%s %s",
+                baseEnv(d), qore_bin, mode, script));
+            assertEq(0, r.rc, sprintf("sameThreadRetry mode=%s failed: %s", mode, r.out));
+            assertRegex("saw_waiter=True", r.stdout, sprintf("mode=%s saw waiter", mode));
+            assertRegex("owner=R0-FAIL", r.stdout, sprintf("mode=%s owner failed", mode));
+            assertRegex("waiter=R0-FAIL", r.stdout, sprintf("mode=%s waiter got failure", mode));
+            assertRegex("retry=x1:x1b", r.stdout, sprintf("mode=%s retry succeeded", mode));
+        }
+    }
+
     private concurrentSharedDependencyTest() {
         if (!qcc_bin) {
             testSkip("qcc not available");
@@ -313,7 +396,7 @@ exit(bad ? 1 : 0);
             string out_dir = d + "/aot" + opt;
             compileModules(d, out_dir, ("R0", "X1", "X2", "Ot"), opt);
             foreach string mode in (("ast", "ir", "jit", "tiered")) {
-                foreach string scenario in (("none",)) {
+                foreach string scenario in (("none", "fail")) {
                     hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
                         baseEnv(out_dir), qore_bin, mode, script, scenario));
                     assertEq(0, r.rc, sprintf("opt=%s mode=%s scenario=%s failed: %s",

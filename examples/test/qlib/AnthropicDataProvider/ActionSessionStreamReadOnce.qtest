@@ -1,0 +1,217 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The action sessions of the Anthropic and OpenAI data providers read their stream provider once when they start a
+# stream (qore#9623): the owner checks before the conversation context store and the logger are given to the stream
+# provider, the calls that give them, and the request use the provider that was read once, so that the provider
+# that was checked is the one that gets the store, the logger and the request.  Here the stream provider replaces the
+# session's stream provider when it is given the store, as another thread can do between the reads.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RestClientIo
+%requires AnthropicDataProvider
+%requires OpenAiDataProvider
+%requires reflection
+
+%exec-class ActionSessionStreamReadOnceTest
+
+#! records the calls that a session makes on a stream provider
+class Calls {
+    public {
+        list<string> calls = ();
+        #! called when the stream provider is given the store
+        *code on_store;
+    }
+}
+
+#! an Anthropic stream provider that records the calls of the session
+class AnthropicHookStream inherits AnthropicMessageStreamDataProvider {
+    public {
+        Calls c();
+    }
+
+    constructor(RestClientIo rest) : AnthropicMessageStreamDataProvider(rest) {
+    }
+
+    setConversationContextStore(*AnthropicConversationContextStore store) {
+        push c.calls, "store";
+        if (c.on_store) {
+            c.on_store();
+        }
+        AnthropicMessageStreamDataProvider::setConversationContextStore(store);
+    }
+
+    setLogger(*LoggerInterface logger) {
+        push c.calls, "logger";
+        AnthropicMessageStreamDataProvider::setLogger(logger);
+    }
+
+    registerObserver(Observer observer, ...) {
+        push c.calls, "observer";
+    }
+
+    observersReady() {
+        push c.calls, "ready";
+    }
+
+    auto doRequest(auto req, *hash<auto> request_options) {
+        push c.calls, "request";
+        return {};
+    }
+}
+
+#! an Anthropic messages provider whose stream provider is given by the test
+class AnthropicHookMessages inherits AnthropicMessagesDataProvider {
+    public {
+        *AnthropicHookStream next;
+    }
+
+    constructor(RestClientIo rest) : AnthropicMessagesDataProvider(rest) {
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        return name == "stream" ? next : AnthropicMessagesDataProvider::getChildProviderImpl(name);
+    }
+}
+
+#! an Anthropic action session whose messages provider and stream provider the test sets
+class AnthropicTestSession inherits AnthropicMessageActionSession {
+    constructor(hash<auto> opts, AnthropicHookMessages m) : AnthropicMessageActionSession(opts) {
+        messages = m;
+    }
+
+    #! replaces the stream provider of the session
+    replaceStream(AnthropicHookStream s) {
+        stream = s;
+    }
+}
+
+#! an OpenAI stream provider that records the calls of the session
+class OpenAiHookStream inherits OpenAiResponseStreamDataProvider {
+    public {
+        Calls c();
+    }
+
+    constructor(RestClientIo rest) : OpenAiResponseStreamDataProvider(rest) {
+    }
+
+    setConversationContextStore(*OpenAiConversationContextStore store) {
+        push c.calls, "store";
+        if (c.on_store) {
+            c.on_store();
+        }
+        OpenAiResponseStreamDataProvider::setConversationContextStore(store);
+    }
+
+    setLogger(*LoggerInterface logger) {
+        push c.calls, "logger";
+        OpenAiResponseStreamDataProvider::setLogger(logger);
+    }
+
+    registerObserver(Observer observer, ...) {
+        push c.calls, "observer";
+    }
+
+    observersReady() {
+        push c.calls, "ready";
+    }
+
+    auto doRequest(auto req, *hash<auto> request_options) {
+        push c.calls, "request";
+        return {};
+    }
+}
+
+#! an OpenAI responses provider whose stream provider is given by the test
+class OpenAiHookResponses inherits OpenAiResponsesDataProvider {
+    public {
+        *OpenAiHookStream next;
+    }
+
+    constructor(RestClientIo rest) : OpenAiResponsesDataProvider(rest) {
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        return name == "stream" ? next : OpenAiResponsesDataProvider::getChildProviderImpl(name);
+    }
+}
+
+#! an OpenAI action session whose responses provider and stream provider the test sets
+class OpenAiTestSession inherits OpenAiResponseActionSession {
+    constructor(hash<auto> opts, OpenAiHookResponses r) : OpenAiResponseActionSession(opts) {
+        responses = r;
+    }
+
+    #! replaces the stream provider of the session
+    replaceStream(OpenAiHookStream s) {
+        stream = s;
+    }
+}
+
+public class ActionSessionStreamReadOnceTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+    }
+
+    constructor() : QUnit::Test("ActionSessionStreamReadOnce", "1.0", \ARGV) {
+        addTestCase("Anthropic action session", \anthropicTest());
+        addTestCase("OpenAI action session", \openAiTest());
+        set_return_value(main());
+    }
+
+    #! the logger of a provider
+    private static auto loggerOf(object o) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::LoggerWrapper").getMember("logger"))
+            .getValue(o);
+    }
+
+    anthropicTest() {
+        RestClientIo rest({"url": "http://127.0.0.1:1"});
+        AnthropicHookMessages m(rest);
+        AnthropicHookStream checked(rest);
+        AnthropicHookStream other(rest);
+        m.next = checked;
+        AnthropicConversationContextStoreCallbacks store(*hash<auto> sub (string key) {}, sub (string key,
+            hash<auto> ctxt) {});
+        AnthropicTestSession session({"apikey": "k", "restclient_options": {"url": "http://127.0.0.1:1"},
+            "logger": logger, "conversation_context_store": store}, m);
+        # the stream provider replaces the session's stream provider when it is given the store
+        checked.c.on_store = sub () { session.replaceStream(other); };
+        session.handleAction("anthropic-message-start", {"model": "m", "max_tokens": 1,
+            "messages": ({"role": "user", "content": "x"},)});
+        assertEq(("store", "logger", "observer", "ready", "request"), checked.c.calls,
+            "the stream provider that was checked gets the logger, the observer and the request");
+        assertTrue(loggerOf(checked) === logger, "the stream provider that was checked has the logger");
+        assertEq((), other.c.calls, "the replacing stream provider gets nothing");
+        assertEq(NOTHING, loggerOf(other), "the replacing stream provider has no logger");
+    }
+
+    openAiTest() {
+        RestClientIo rest({"url": "http://127.0.0.1:1"});
+        OpenAiHookResponses r(rest);
+        OpenAiHookStream checked(rest);
+        OpenAiHookStream other(rest);
+        r.next = checked;
+        OpenAiConversationContextStoreCallbacks store(*hash<auto> sub (string key) {}, sub (string key,
+            hash<auto> ctxt) {});
+        OpenAiTestSession session({"api_key": "k", "restclient_options": {"url": "http://127.0.0.1:1"},
+            "logger": logger, "conversation_context_store": store}, r);
+        # the stream provider replaces the session's stream provider when it is given the store
+        checked.c.on_store = sub () { session.replaceStream(other); };
+        session.handleAction("openai-response-start", {"model": "m", "input": "x"});
+        assertEq(("store", "logger", "observer", "ready", "request"), checked.c.calls,
+            "the stream provider that was checked gets the logger, the observer and the request");
+        assertTrue(loggerOf(checked) === logger, "the stream provider that was checked has the logger");
+        assertEq((), other.c.calls, "the replacing stream provider gets nothing");
+        assertEq(NOTHING, loggerOf(other), "the replacing stream provider has no logger");
+    }
+}

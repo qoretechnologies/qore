@@ -84,7 +84,7 @@ endif ()
 # qore#7780: the single compilation unit of a debug build needs about 16 GB of memory to compile; split, each part
 # needs about 9 GB, and the parts compile one after the other, so that a parallel build needs no more
 option(SINGLE_COMPILATION_UNIT_SPLIT
-       "With SINGLE_COMPILATION_UNIT and one chunk: compile libqore as two units, the interpreter's call path and the rest, one after the other, which halves the memory of the compile (see cmake/QoreScuChunks.cmake)"
+       "With SINGLE_COMPILATION_UNIT and one chunk: compile the call path, the rest and (in Debug) debug builtins one after the other to limit peak memory (see cmake/QoreScuChunks.cmake)"
        OFF)
 if (SINGLE_COMPILATION_UNIT_SPLIT AND (NOT SINGLE_COMPILATION_UNIT OR SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1))
     message(WARNING "SINGLE_COMPILATION_UNIT_SPLIT is ignored without SINGLE_COMPILATION_UNIT or with SINGLE_COMPILATION_UNIT_CHUNKS > 1")
@@ -555,6 +555,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/229_debugging.dox.tmpl
     doxygen/lang/230_signal_handling.dox.tmpl
     doxygen/lang/232_tls_verification_migration.dox.tmpl
+    doxygen/lang/233_url_parse_modes.dox.tmpl
     doxygen/lang/235_event_handling.dox.tmpl
     doxygen/lang/240_command_line_processing.dox.tmpl
     doxygen/lang/245_parse_directives.dox.tmpl
@@ -2801,13 +2802,13 @@ if (SINGLE_COMPILATION_UNIT)
         # a stale single wrapper or split from an earlier configure must not be picked up by anything
         file(GLOB _scu_old ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp
             ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-call-path.cpp*
-            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-rest.cpp*)
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-rest.cpp*
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-debug.cpp*)
         if (_scu_old)
             file(REMOVE ${_scu_old})
         endif ()
     elseif (SINGLE_COMPILATION_UNIT_SPLIT)
-        # the interpreter's call path and the rest, compiled one after the other (see below and
-        # cmake/QoreScuChunks.cmake)
+        # compile the split units one after the other (see below and cmake/QoreScuChunks.cmake)
         include(cmake/QoreScuChunks.cmake)
         qore_scu_split_call_path("${_scu_content}" ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-
             LIBQORE_SCU_SRC)
@@ -2828,7 +2829,8 @@ if (SINGLE_COMPILATION_UNIT)
         # chunk and split files of an earlier configure of this build directory are not used any more
         file(GLOB _scu_old_chunks ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-chunk*
             ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-call-path.cpp*
-            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-rest.cpp*)
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-rest.cpp*
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-debug.cpp*)
         if (_scu_old_chunks)
             file(REMOVE ${_scu_old_chunks})
         endif ()
@@ -2893,10 +2895,8 @@ if (SINGLE_COMPILATION_UNIT)
         set_source_files_properties(${_scu_file} PROPERTIES OBJECT_DEPENDS "${_scu_object_deps}")
     endforeach ()
     if (SINGLE_COMPILATION_UNIT_SPLIT)
-        # the rest compiles after the call path, never at the same time (qore#7780)
-        list(GET LIBQORE_SCU_SRC 0 _scu_call_path)
-        list(GET LIBQORE_SCU_SRC 1 _scu_rest)
-        qore_scu_compile_after(libqore ${_scu_call_path} ${_scu_rest})
+        # Serialize just these large objects, including the Debug-only unit (qore#7780, #9850).
+        qore_scu_compile_after(libqore ${LIBQORE_SCU_SRC})
     endif ()
 
     add_library(libqore SHARED ${LIBQORE_SCU_SRC} ${LIBQORE_EXTRA_SRC} ${LIBQORE_SOURCE_HEADERS})

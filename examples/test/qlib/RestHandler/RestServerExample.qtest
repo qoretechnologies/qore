@@ -1,0 +1,177 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../TestSocketDir.qm
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class RestServerExampleTest
+
+#! Runs the example program examples/restserver.qr and the requests that its description gives
+/** The program listens on a UNIX socket, serves a temporary directory, and runs in a third one, so that a file that it
+    would write to its working directory instead of the directory that it serves is found.
+*/
+class RestServerExampleTest inherits QUnit::Test {
+    private {
+        #! The socket, the directory that is served and the working directory of the program
+        TestSocketDir tmp;
+        string data;
+        string cwd;
+        string url;
+    }
+
+    constructor() : QUnit::Test("RestServerExampleTest", "1.0", \ARGV) {
+        addTestCase("the documented requests", \testRequests());
+        set_return_value(main());
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        f.write(text);
+    }
+
+    #! Makes a request with a new connection; returns the status code and the decoded body
+    private list<auto> call(string method, string path, *hash<auto> body) {
+%ifndef NoJson
+        # "%2F" in a path is sent as it is
+        HTTPClient client({"url": url, "timeout": 20s, "pre_encoded_urls": True});
+        # error replies are returned like the others
+        client.setErrorPassthru(True);
+        hash<auto> h = client.send(body ? make_json(body) : NOTHING, method, path, {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Connection": "close",
+        }, True);
+        return (h.status_code, h.body ? parse_json(h.body) : NOTHING);
+%endif
+    }
+
+    #! Requests a list of names; the program gives them in the order of the file system, so they are sorted here
+    private list<auto> callNames(string path) {
+        list<auto> rv = call("GET", path);
+        return (rv[0], rv[1].typeCode() == NT_LIST ? sort(rv[1]) : rv[1]);
+    }
+
+    testRequests() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%else
+        string root = get_script_dir() + "/../../../..";
+        string example = realpath(root + "/examples/restserver.qr");
+        if (!is_file(example)) {
+            testSkip("the example program is not available");
+            return;
+        }
+        tmp = new TestSocketDir();
+        data = tmp.path + "/data";
+        cwd = tmp.path + "/cwd";
+        mkdir(data);
+        mkdir(cwd);
+        mkdir(data + "/sub");
+        write(data + "/temp.txt", "hello");
+        write(tmp.path + "/secret.txt", "secret");
+        string socket = tmp.path + "/s";
+        url = "http://socket=" + encode_url(socket, True);
+
+        # the example uses the modules of this source tree, and the binary modules that the test run was given
+        string module_dir = realpath(root + "/qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        code quote = string sub (string s) { return "'" + replace(s, "'", "'\\''") + "'"; };
+        # the program's output comes through a FIFO, which ends when the program does
+        string fifo = tmp.path + "/output";
+        assertEq(0, mkfifo(fifo));
+        string cmd = sprintf("cd %s && echo $$ > ../pid && QORE_MODULE_DIR=%s exec %s %s --bind=%s --dir=%s > %s 2>&1", quote(cwd),
+            quote(module_dir), quote(realpath(TestInterpreter::qore_interpreter())), quote(example),
+            quote(socket), quote(data), quote(fifo));
+        Queue ended();
+        background sub () { ended.push(system(cmd)); }();
+        # the output is read until it ends, so that the program never waits to write it; the queue gets the output up to
+        # the line that says that the program listens, or all of it if it ends before that, and then the rest
+        Queue output();
+        background sub () {
+            File f();
+            f.open2(fifo, O_RDONLY);
+            string text;
+            while (*string line = f.readLine()) {
+                text += line;
+                if (line =~ /HTTP listener .* started on/ && line !~ /INFO/) {
+                    output.push(text);
+                    text = "";
+                }
+            }
+            output.push(text);
+        }();
+        # the program is ended and waited for in any case; SIGTERM ends it like the request does
+        bool running;
+        on_exit {
+            if (running) {
+                kill(File::readTextFile(tmp.path + "/pid").toInt(), SIGTERM);
+            }
+            assertEq(0, ended.get(), "the program's exit code");
+        }
+        string start = output.get();
+        running = start =~ /HTTP listener .* started on/;
+        assertTrue(running, start);
+        if (!running) {
+            return;
+        }
+
+        assertEq((200, ("temp.txt",)), callNames("/files"));
+        assertEq((200, ("sub",)), callNames("/dirs"));
+        list<auto> l = call("GET", "/files/temp.txt");
+        assertEq(200, l[0]);
+        assertEq(5, l[1].size);
+        assertEq((200, "OK"), call("PUT", "/files/temp.txt", {"action": "chmod", "mode": 0600}));
+        assertEq(0600, hstat(data + "/temp.txt").mode & 0777);
+
+        # files are renamed, created and removed in the directory that is served
+        assertEq((200, "OK"), call("PUT", "/files/temp.txt", {"action": "rename", "newPath": "temp1.txt"}));
+        assertEq((200, ("temp1.txt",)), callNames("/files"));
+        assertEq((200, "OK"), call("POST", "/files/",
+            {"name": "newfile.txt", "mode": 0644, "contents": "text for the new file"}));
+        assertEq("text for the new file", File::readTextFile(data + "/newfile.txt"));
+        assertEq((200, "OK"), call("POST", "/files", {"name": "empty.txt"}));
+        assertEq(0, hstat(data + "/empty.txt").size);
+        assertEq((200, "OK"), call("DELETE", "/files/temp1.txt"));
+        assertEq((200, ("empty.txt", "newfile.txt")), callNames("/files"));
+
+        # and so are directories
+        assertEq((200, "OK"), call("POST", "/dirs/", {"name": "subdir", "mode": 0755}));
+        assertEq((200, ("sub", "subdir")), callNames("/dirs"));
+        assertEq((200, "OK"), call("DELETE", "/dirs/subdir"));
+        assertEq((200, ("sub",)), callNames("/dirs"));
+
+        # a name cannot lead out of the directory
+        foreach string name in ("../out.txt", "/out.txt", "..", ".", "a/b") {
+            assertEq(400, call("POST", "/files", {"name": name, "contents": "x"})[0], name);
+            assertEq(400, call("POST", "/dirs", {"name": name})[0], name);
+            assertEq(400, call("PUT", "/files/newfile.txt", {"action": "rename", "newPath": name})[0], name);
+        }
+        assertEq(409, call("GET", "/files/..%2Fsecret.txt")[0]);
+        assertEq(409, call("DELETE", "/files/..%2Fsecret.txt")[0]);
+        assertTrue(is_file(tmp.path + "/secret.txt"));
+        assertEq((200, ("empty.txt", "newfile.txt")), callNames("/files"));
+
+        # what is not there, or is of the other kind
+        assertEq(404, call("GET", "/files/none")[0]);
+        assertEq(409, call("GET", "/files/sub")[0]);
+        assertEq(409, call("GET", "/dirs/newfile.txt")[0]);
+
+        running = False;
+        assertEq((200, "OK"), call("PUT", "/system?action=shutdown"));
+        assertRegex("shutting down now", output.get());
+        Dir d();
+        d.chdir(cwd);
+        assertEq((), d.list(), "nothing is written to the working directory");
+%endif
+    }
+}

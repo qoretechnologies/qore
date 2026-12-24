@@ -32,12 +32,12 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
-%requires Util >= 3.0
+%requires Util >= 3.10
 %requires json
 %requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -135,7 +135,9 @@ module UnstructuredRestClient {
     Both parse and extract wait for accepted jobs. After a timeout, use the exception argument's
     <tt>job_id</tt> with <tt>getJob()</tt> for one status check or <tt>waitJob()</tt> to resume polling.
     <tt>deleteJob()</tt> requests asynchronous deletion of a terminal job and <tt>deleteUpload()</tt>
-    removes an uploaded source. Both return the HTTP status. A nonterminal job raises
+    removes an uploaded source. Both return the HTTP status. These methods act with the client's API key on any job
+    or upload of its account whose ID the caller has, also on those of other users of the key: lend a client only to
+    code that may do this, or use a key of its own for that code. A nonterminal job raises
     <tt>UNSTRUCTURED-JOB-CONFLICT</tt>. Expired parses and results raise <tt>UNSTRUCTURED-PARSE-EXPIRED</tt>
     and <tt>UNSTRUCTURED-EXTRACT-RESULT-EXPIRED</tt> respectively. HTTP 413 raises
     <tt>UNSTRUCTURED-FILE-TOO-LARGE</tt>. HTTP 422 distinguishes <tt>UNSTRUCTURED-COULD-NOT-PARSE</tt>,
@@ -195,6 +197,11 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_5 UnstructuredRestClient v1.5
+    - the origin of the Transform API URL is the origin of the reading of @ref Qore::parse_url() "parse_url()", which
+      names the server
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection UnstructuredRestClientv1_4 UnstructuredRestClient v1.4
     - hosted deployments parse documents with the Transform API, also in the \c partition methods, and the ping of a
@@ -1208,6 +1215,19 @@ printf("%y\n", result.extracted_data[0].data);
     */
     private static string getUrlOrigin(string url) {
         string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        # the origin of the reading of parse_url(), which gives the server: the text before the path is not the
+        # authority where the reading takes user information past it (ex: a raw '/' in a password) (qore#9640); a URL
+        # without a scheme has no origin
+        if (norm =~ /^[a-zA-Z][-a-zA-Z0-9+.]*:\/\//) {
+            try {
+                *hash<HttpUrlReading> r = get_http_url_reading(norm);
+                if (r) {
+                    norm = r.origin;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a URL that parse_url() refuses is refused when it is used
+            }
+        }
         *list<*string> parts = (norm =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
         if (!parts) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",

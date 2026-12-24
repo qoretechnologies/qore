@@ -11078,10 +11078,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         // the list is grown before it takes the element, which memory that cannot be allocated leaves to be released
         // here (qore#7466)
         if (!*xsink && !qore_list_private::get(*l)->reserve(static_cast<size_t>(index) + 1, xsink)) {
-            l->setEntry(index, entry, xsink);
-            // the value of the assignment is the value stored, which the element type can convert (qore#7589)
-            if (res && !*xsink) {
-                *res = l->retrieveEntry(index).refSelf();
+            // the value of the assignment is the value stored, which the element type can convert (qore#7589); it is
+            // read before the value replaced is released, whose destructor can change the list
+            if (res) {
+                qore_list_private::setEntry(*l, index, entry, xsink, *res);
+            } else {
+                l->setEntry(index, entry, xsink);
             }
         } else {
             entry.discard(xsink);
@@ -11214,10 +11216,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
         // the list is grown before it takes the element, which memory that cannot be allocated leaves to be released
         // here (qore#7466)
         if (!*xsink && !qore_list_private::get(*l)->reserve(static_cast<size_t>(index) + 1, xsink)) {
-            l->setEntry(index, entry, xsink);
-            // the value of the assignment is the value stored, which the element type can convert (qore#7589)
-            if (res && !*xsink) {
-                *res = l->retrieveEntry(index).refSelf();
+            // the value of the assignment is the value stored, which the element type can convert (qore#7589); it is
+            // read before the value replaced is released, whose destructor can change the list
+            if (res) {
+                qore_list_private::setEntry(*l, index, entry, xsink, *res);
+            } else {
+                l->setEntry(index, entry, xsink);
             }
         } else {
             entry.discard(xsink);
@@ -20912,7 +20916,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
     }
     // Push frame boundary so that get_local_vars()/set_local_var_value() can correctly
     // determine call-stack depth for debugger introspection.
-    ThreadFrameBoundaryHelper tfbh(true);
+    // This is a method call, not a closure invocation: a calling closure's captured variables do not take the place of
+    // the method's own locals (qore#9887).
+    ThreadCallFrameHelper tfbh;
 
     // Push self object onto the method call stack (for runtime_get_stack_object()).
     // Use the variant's class as the runtime class context (not method->getClass()):
@@ -28619,7 +28625,9 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     }
     // This fast dot-eval path bypasses CodeEvaluationHelper/UserVariantExecHelper,
     // so it must establish the callee frame itself, like qore_rt_call_method_fast().
-    ThreadFrameBoundaryHelper tfbh(true);
+    // This is a method call, not a closure invocation: a calling closure's captured variables do not take the place of
+    // the method's own locals (qore#9887).
+    ThreadCallFrameHelper tfbh;
 
     // Inherited methods can be synthesized on a derived class to satisfy an
     // abstract sibling slot. Use the class where the executable variant body
@@ -31512,7 +31520,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
     }
     // Push frame boundary so that get_local_vars()/set_local_var_value() can correctly
     // determine call-stack depth for debugger introspection.
-    ThreadFrameBoundaryHelper tfbh(true);
+    // This is a method call, not a closure invocation: a calling closure's captured variables do not take the place of
+    // the method's own locals (qore#9887).
+    ThreadCallFrameHelper tfbh;
 
     // Instantiate parameter locals directly from NaN-boxed args
     // a parameter that took the argument and could not be instantiated fails the call (qore#8470)
@@ -33677,7 +33687,10 @@ QoreValue qore_run_background_helper(const QoreBackgroundHelperCode& code, Excep
 
     assert(code.ir);
     QoreValue rv;
-    QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr, &code.ir->pre_instantiated_cache);
+    // the expression runs with the current Program, as in native code and with the AST interpreter (qore#9827); without
+    // the block of a function, the frame makes no debugger events
+    QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr, &code.ir->pre_instantiated_cache,
+        nullptr, nullptr, getProgram());
     return rv;
 }
 

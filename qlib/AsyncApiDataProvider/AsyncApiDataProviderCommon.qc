@@ -47,7 +47,7 @@ public class AsyncApiDataProviderCommon inherits DataProvider::AbstractDataProvi
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (transport) {
-            Logger::LoggerWrapper::setLoggerOf(transport, logger);
+            Logger::LoggerWrapper::setLoggerOf(transport, logger, self);
         }
     }
 

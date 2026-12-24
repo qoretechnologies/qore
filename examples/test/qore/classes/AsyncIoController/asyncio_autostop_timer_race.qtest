@@ -1,0 +1,468 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - AsyncIoController idle autostop timer and command queue synchronization
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Regression tests for qore#9851:
+    - Timers added via addTimerDelay() or addTimer() right as an idle I/O thread
+      commits to autostop must not be lost.
+    - Commands queued via submit() or getInfo(), and setAutostop(False), in the
+      same autostop window must be observed atomically under the controller lock.
+    - Stale autostop_idle_since must be reset whenever a timer or non-idle work
+      keeps the I/O thread alive during the grace window.
+    - In multi-thread mode, an exiting I/O thread must only clean up timers owned
+      by its own thread shard, never wiping live timers added to another I/O thread.
+    - A concurrent stop() while addTimerDelay() waits in startIntern() for an
+      exiting I/O thread must not spawn a thread during shutdown or deadlock stop().
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoAutostopTimerRaceTest
+
+class ImmediatePollOp inherits AbstractPollOperation<auto> {
+    private {
+        bool done = False;
+        string tag;
+    }
+
+    constructor(string t) {
+        tag = t;
+    }
+
+    string getGoal() {
+        return "done";
+    }
+
+    string getState() {
+        return done ? "done" : "pending";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        # runs on the I/O thread before it can become idle again: it does not stop after the operation, however late
+        # the test's thread runs
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_async_io_set_autostop_grace", 60000000);
+        }
+        done = True;
+        return NOTHING;
+    }
+
+    auto getOutput() {
+        return tag;
+    }
+}
+
+class AsyncIoAutostopTimerRaceTest inherits QUnit::Test {
+    public {
+        const HangGuard = 30s;
+        const BeforeExitDrain = 4;
+        const BeforeAutostopDecision = 9;
+    }
+
+    constructor() : Test("AsyncIoAutostopTimerRaceTest", "1.0") {
+        addTestCase("addTimerDelay() during idle autostop decision is not lost",
+            \testAddTimerDelayAtAutostop());
+        addTestCase("addTimer() during idle autostop decision is not lost",
+            \testAddTimerAbsAtAutostop());
+        addTestCase("submit() command during idle autostop decision completes",
+            \testSubmitAtAutostop());
+        addTestCase("setAutostop(False) during idle autostop decision keeps thread alive",
+            \testDisableAutostopAtDecision());
+        addTestCase("timer arriving during grace window resets stale autostop_idle_since",
+            \testGraceResetOnTimer());
+        addTestCase("multi-thread exit cleanup preserves live peer thread timers",
+            \testMultiThreadExitPreservesPeerTimer());
+        addTestCase("concurrent stop() while addTimerDelay() waits for exiting thread does not hang",
+            \testStopDuringAddTimerRestart());
+        addTestCase("short-grace idle autostop timer stress loses zero timers",
+            \testShortGraceTimerStress());
+        addTestCase("basic timer add/cancel burst without debug hooks",
+            \testBasicTimerBurst());
+        set_return_value(main());
+    }
+
+    private pausePoint(int point, bool on) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        call_function("dbg_async_io_pause_cancel_point", point, on);
+    }
+
+    private bool waitPoint(int point) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return False;
+        }
+        return call_function("dbg_async_io_wait_cancel_point", point, HangGuard.durationMilliseconds());
+    }
+
+    private startAndPauseAtAutostop(int num_threads, int grace_us = 5000) {
+        call_function("dbg_async_io_stop");
+        AsyncIoController::setMaxIoThreads(num_threads);
+        AsyncIoController::setAutostop(True);
+        # Use a long grace while starting so threads cannot exit before the pause point is armed
+        call_function("dbg_async_io_set_autostop_grace", 5000000);
+        Queue start_q();
+        AsyncIoController::addTimerDelay(1ms, sub () { start_q.push("started"); });
+        assertEq("started", start_q.get(HangGuard), "initial timer started controller");
+        pausePoint(BeforeAutostopDecision, True);
+        call_function("dbg_async_io_set_autostop_grace", grace_us);
+        # Wake all I/O threads so they pick up the short grace immediately
+        AsyncIoController::getInfo();
+        assertTrue(waitPoint(BeforeAutostopDecision), "I/O thread paused before autostop decision");
+    }
+
+    private testAddTimerDelayAtAutostop() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeAutostopDecision, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        startAndPauseAtAutostop(1);
+
+        # Add both a long-lived cancelable timer and a short-lived firing timer while the
+        # I/O thread is paused right before its atomic autostop decision lock
+        Queue q();
+        int long_id = AsyncIoController::addTimerDelay(1D, True);
+        int fire_id = AsyncIoController::addTimerDelay(10ms, sub () { q.push("delay-fired"); });
+        assertGt(0, long_id, "long addTimerDelay() returned valid ID");
+        assertGt(0, fire_id, "short addTimerDelay() returned valid ID");
+
+        pausePoint(BeforeAutostopDecision, False);
+
+        assertEq("delay-fired", q.get(HangGuard), "short timer added at autostop fired");
+        assertTrue(AsyncIoController::cancelTimer(long_id), "long timer added at autostop was not lost");
+        assertFalse(AsyncIoController::cancelTimer(long_id), "second cancel returns False");
+    }
+
+    private testAddTimerAbsAtAutostop() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeAutostopDecision, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        startAndPauseAtAutostop(1);
+
+        Queue q();
+        int long_id = AsyncIoController::addTimer(now_us() + 1D, True);
+        int fire_id = AsyncIoController::addTimer(now_us() + 10ms, sub () { q.push("abs-fired"); });
+        assertGt(0, long_id, "long addTimer() returned valid ID");
+        assertGt(0, fire_id, "short addTimer() returned valid ID");
+
+        pausePoint(BeforeAutostopDecision, False);
+
+        assertEq("abs-fired", q.get(HangGuard), "absolute timer added at autostop fired");
+        assertTrue(AsyncIoController::cancelTimer(long_id), "long absolute timer added at autostop was not lost");
+    }
+
+    private testSubmitAtAutostop() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeExitDrain, False);
+            pausePoint(BeforeAutostopDecision, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        startAndPauseAtAutostop(1);
+
+        EventNotifier notifier();
+        Queue rq = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": notifier,
+            "spop": new ImmediatePollOp("autostop-submit-ok"),
+            "owner": "autostop-submit-test",
+            "to": 10s,
+        });
+
+        # Arm BeforeExitDrain: the thread must see the queued SubmitOp in cmdq under m and NOT exit
+        pausePoint(BeforeExitDrain, True);
+        pausePoint(BeforeAutostopDecision, False);
+
+        hash<SocketPollResultInfo> res;
+        try {
+            res = rq.get(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            pausePoint(BeforeExitDrain, False);
+            rethrow;
+        }
+        bool exited = call_function("dbg_async_io_pause_cancel_point", BeforeExitDrain, False);
+        assertFalse(exited, "I/O thread did not exit while SubmitOp was queued in cmdq");
+        assertNothing(res.ex, "submitted op completed without error");
+        assertEq("autostop-submit-ok", res.spop.getOutput(), "submitted op produced expected output");
+    }
+
+    private testDisableAutostopAtDecision() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeAutostopDecision, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        startAndPauseAtAutostop(1, 5000);
+
+        # Disable autostop while the I/O thread is paused right before its decision lock
+        AsyncIoController::setAutostop(False);
+        pausePoint(BeforeAutostopDecision, False);
+
+        # Give it several grace periods; thread must remain running
+        usleep(40000);
+        assertTrue(AsyncIoController::running(), "thread stayed alive after setAutostop(False) at decision point");
+        # Verify getInfo() still completes cleanly on the live thread
+        hash<auto> info = AsyncIoController::getInfo();
+        assertTrue(info.running, "getInfo() reports running");
+        assertFalse(info.autostop, "getInfo() reports autostop=False");
+    }
+
+    private testGraceResetOnTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeAutostopDecision, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        call_function("dbg_async_io_stop");
+        AsyncIoController::setMaxIoThreads(1);
+        AsyncIoController::setAutostop(True);
+        call_function("dbg_async_io_set_autostop_grace", 250000);
+
+        Queue q();
+        AsyncIoController::addTimerDelay(1ms, sub () { q.push("t1"); });
+        assertEq("t1", q.get(HangGuard), "t1 fired");
+
+        # Wait partway through the 250ms grace window so autostop_idle_since is recorded
+        usleep(80000);
+        assertTrue(AsyncIoController::running(), "thread running during first grace window");
+
+        # Add a 300ms timer (past the original 250ms deadline); this must reset autostop_idle_since
+        AsyncIoController::addTimerDelay(300ms, sub () { q.push("t2"); });
+        assertEq("t2", q.get(HangGuard), "t2 fired");
+
+        # Immediately after t2 fires, the thread must still be running for a fresh grace window
+        assertTrue(AsyncIoController::running(), "thread did not exit immediately on stale autostop_idle_since");
+    }
+
+    private testMultiThreadExitPreservesPeerTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeExitDrain, False);
+            pausePoint(BeforeAutostopDecision, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        call_function("dbg_async_io_stop");
+        AsyncIoController::setMaxIoThreads(2);
+        AsyncIoController::setAutostop(True);
+        call_function("dbg_async_io_set_autostop_grace", 5000000);
+
+        Queue start_q();
+        AsyncIoController::addTimerDelay(1ms, sub () { start_q.push("started"); });
+        assertEq("started", start_q.get(HangGuard), "2-thread controller started");
+
+        # Arm both pause points:
+        # - Thread A takes BeforeAutostopDecision (still alive, !exiting)
+        # - Thread B misses BeforeAutostopDecision, commits exiting=True, and takes BeforeExitDrain
+        pausePoint(BeforeAutostopDecision, True);
+        pausePoint(BeforeExitDrain, True);
+        call_function("dbg_async_io_set_autostop_grace", 5000);
+        AsyncIoController::getInfo();
+
+        assertTrue(waitPoint(BeforeAutostopDecision), "thread A paused before autostop decision");
+        assertTrue(waitPoint(BeforeExitDrain), "thread B paused before exit cleanup");
+
+        # Add two timers with consecutive IDs (one routes to live thread A, one to exiting thread B).
+        # The one routed to live thread A returns immediately while thread B is still paused before
+        # exit cleanup; the one routed to exiting thread B blocks in startIntern() until thread B exits.
+        Queue added_q();
+        Counter done(2);
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                on_exit done.dec();
+                int tid = AsyncIoController::addTimerDelay(1D, True);
+                added_q.push(tid);
+            }();
+        }
+
+        # First ID is guaranteed to be the timer added to live thread A while thread B is paused at BeforeExitDrain
+        int id_live = added_q.get(HangGuard);
+        assertGt(0, id_live, "live peer timer added while exiting thread paused before exit cleanup");
+
+        # Release thread B first: its exit cleanup MUST NOT wipe thread A's timer from timer_info_map
+        pausePoint(BeforeExitDrain, False);
+
+        # Second ID returns once thread B has finished exit cleanup and restarted
+        int id_restarted = added_q.get(HangGuard);
+        assertGt(0, id_restarted, "second timer added after exiting thread finished cleanup and restarted");
+
+        # Now release thread A; it re-checks timer_info_map under m, sees id_live, and stays alive
+        pausePoint(BeforeAutostopDecision, False);
+        assertEq(0, done.waitForZero(HangGuard), "both addTimerDelay threads finished");
+
+        assertTrue(AsyncIoController::cancelTimer(id_live),
+            "live peer timer survived exiting thread's exit cleanup");
+        assertTrue(AsyncIoController::cancelTimer(id_restarted),
+            "restarted thread timer is intact");
+    }
+
+    private testStopDuringAddTimerRestart() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            pausePoint(BeforeExitDrain, False);
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        call_function("dbg_async_io_stop");
+        AsyncIoController::setMaxIoThreads(1);
+        AsyncIoController::setAutostop(True);
+        call_function("dbg_async_io_set_autostop_grace", 5000000);
+
+        Queue start_q();
+        AsyncIoController::addTimerDelay(1ms, sub () { start_q.push("started"); });
+        assertEq("started", start_q.get(HangGuard), "controller started");
+
+        pausePoint(BeforeExitDrain, True);
+        call_function("dbg_async_io_set_autostop_grace", 5000);
+        AsyncIoController::getInfo();
+        assertTrue(waitPoint(BeforeExitDrain), "thread paused at exit drain");
+
+        Queue add_q();
+        Queue stop_q();
+        # Thread 1 calls addTimerDelay() -> sees exiting=True -> waits in startIntern()
+        background sub () {
+            try {
+                int id = AsyncIoController::addTimerDelay(1D, True);
+                add_q.push({"ok": True, "id": id});
+            } catch (hash<ExceptionInfo> ex) {
+                add_q.push({"ok": False, "err": ex.err});
+            }
+        }();
+
+        # Give Thread 1 time to enter startIntern() wait, then call stop() concurrently
+        usleep(30000);
+        background sub () {
+            try {
+                call_function("dbg_async_io_stop");
+                stop_q.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                stop_q.push({"ok": False, "err": ex.err});
+            }
+        }();
+        usleep(30000);
+
+        # Release the exiting thread: neither addTimerDelay() nor stop() may deadlock
+        pausePoint(BeforeExitDrain, False);
+
+        hash<auto> stop_res = stop_q.get(HangGuard);
+        hash<auto> add_res = add_q.get(HangGuard);
+        assertTrue(stop_res.ok, "concurrent stop() completed without hanging");
+        if (add_res.ok) {
+            # the timer was added before stop(), which discards it, or after it
+            AsyncIoController::cancelTimer(add_res.id);
+        } else {
+            assertEq("ASYNC-IO-ERROR", add_res.err,
+                "timer rejected during shutdown raised ASYNC-IO-ERROR");
+        }
+        assertTrue(AsyncIoController::cancelTimer(AsyncIoController::addTimerDelay(1D, True)),
+            "the controller takes timers after stop()");
+    }
+
+    private testShortGraceTimerStress() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires library debug hooks");
+        }
+        bool orig_autostop = AsyncIoController::getAutostop();
+        on_exit {
+            call_function("dbg_async_io_set_autostop_grace", -1);
+            AsyncIoController::setAutostop(orig_autostop);
+        }
+
+        foreach int threads in ((1, 2)) {
+            call_function("dbg_async_io_stop");
+            AsyncIoController::setMaxIoThreads(threads);
+            AsyncIoController::setAutostop(True);
+            call_function("dbg_async_io_set_autostop_grace", 100);
+
+            int lost = 0;
+            int n = 0;
+            date end = now_us() + 1s;
+            while (now_us() < end) {
+                int id = AsyncIoController::addTimerDelay(1D, True);
+                if (!AsyncIoController::cancelTimer(id)) {
+                    ++lost;
+                }
+                ++n;
+                if (!(n % 50)) {
+                    usleep(rand() % 200);
+                }
+            }
+            assertGt(0, n, sprintf("ran timer stress iterations with %d threads", threads));
+            assertEq(0, lost, sprintf("zero timers lost with %d threads under 100us autostop grace", threads));
+        }
+    }
+
+    private testBasicTimerBurst() {
+        int lost = 0;
+        for (int i = 0; i < 500; ++i) {
+            int id = AsyncIoController::addTimerDelay(1D, True);
+            if (!AsyncIoController::cancelTimer(id)) {
+                ++lost;
+            }
+        }
+        assertEq(0, lost, "zero timers lost in basic burst");
+    }
+}

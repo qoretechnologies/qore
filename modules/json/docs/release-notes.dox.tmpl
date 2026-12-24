@@ -6,6 +6,16 @@
 
     @section json_v3_0_0 json Module Version 3.0.0
 
+    - added limits for big numbers, decimal exponents, stringref references, and nesting depth in CBOR documents:
+      @ref Qore::Json::parse_cbor() "parse_cbor()" now accepts an optional
+      @ref Qore::Json::CborParseOptions "CborParseOptions" hash with \c max_bignum_bytes (default
+      @ref Qore::Json::DefaultMaxBignumBytes "DefaultMaxBignumBytes" = 4096), \c max_number_exponent (default
+      @ref Qore::Json::DefaultMaxNumberExponent "DefaultMaxNumberExponent" = 10,000), \c max_reference_nodes (default
+      @ref Qore::Json::DefaultMaxReferenceNodes "DefaultMaxReferenceNodes" = 500,000), \c max_reference_bytes (default
+      @ref Qore::Json::DefaultMaxReferenceBytes "DefaultMaxReferenceBytes" = 64 MiB), and \c max_depth (default
+      @ref Qore::Json::DefaultMaxDepth "DefaultMaxDepth" = 256; deeper documents up to 1024 were accepted before);
+      exceeding a limit raises \c CBOR-LIMIT-ERROR and a negative option raises \c CBOR-OPTION-ERROR
+
     - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
       length; it took time quadratic in their number, so a large string of them could exhaust the CPU
       (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)

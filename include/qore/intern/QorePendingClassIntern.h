@@ -123,8 +123,9 @@ enum QoreDbgPendingHoldPoint : int {
     //! retirement takes its own reference (qore_dbg_pending_placeholder_retiring())
     QORE_DBG_PENDING_HOLD_RETIRING = 1,
     //! in the retirement of a declaration that a pending class is bound to: the retired derived types that name it
-    //! (with the copies of the pending classes' types) are collected, and the thread has not entered its epoch yet;
-    //! the thread is quiescent while it is held, as a thread outside Qore code is (issue #6419)
+    //! (with the copies of the pending classes' types) are collected and not orphaned yet; the thread is quiescent
+    //! while it is held, as a thread outside Qore code is (issue #6419).  A wait frees retired types that no thread
+    //! reads when it ends, so no wait starts if the point is not armed (issue #9864)
     QORE_DBG_PENDING_HOLD_ORPHANING = 2,
 };
 

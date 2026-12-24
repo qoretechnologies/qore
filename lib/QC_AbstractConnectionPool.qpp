@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_AbstractConnectionPool.h"
 #include "qore/intern/ConnectionPool.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 static QoreHashNode* AbstractPoolableResource_serializer(const QoreObject& self,
         const AbstractQorePoolableResource& data, QoreSerializationContext& context,
@@ -149,7 +150,8 @@ on_exit pool.release();
 
     @since %Qore 3.0
 */
-qclass AbstractConnectionPool [dom=THREAD_CLASS; arg=ConnectionPool* cp; ns=Qore::Thread];
+qclass AbstractConnectionPool [dom=THREAD_CLASS; arg=ConnectionPool* cp; ns=Qore::Thread;
+    values_visitor=qore_connection_pool_check_values];
 
 //! Creates the pool
 /** @param options pool configuration options
@@ -328,18 +330,30 @@ nothing AbstractConnectionPool::shutdown() {
     @param argument optional argument passed to the callback
 */
 nothing AbstractConnectionPool::setWarningCallback(int warning_ms, code callback, auto argument) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#9868)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the warning callback of", xsink)) {
+        return QoreValue();
+    }
     // the callback will be destroyed when the object is destroyed
     ReferenceHolder<ResolvedCallReferenceNode> callbackHolder(xsink);
     // resolve the callback
     callbackHolder = dynamic_cast<ResolvedCallReferenceNode*>(callback->refRefSelf());
     cp->setWarningCallback(warning_ms, callbackHolder.release(), argument.refSelf(), xsink);
+    rs.end();
 }
 
 //! Clears the warning callback
 /**
 */
 nothing AbstractConnectionPool::clearWarningCallback() {
+    // a removal from a registered object is refused to code that a sandbox governs (qore#9868)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the warning callback of", xsink)) {
+        return QoreValue();
+    }
     cp->clearWarningCallback(xsink);
+    rs.end();
 }
 
 //! Blocks the calling thread until at least \a n threads are waiting for a pool resource.

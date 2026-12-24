@@ -132,8 +132,11 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     std::deque<QoreStringNode*> old_send_body_queue;
     QoreHashNode* old_send_trailers;
     QoreHandedOffEnd old_handed_off_end;
+    QoreObject* old_protocol_switched_listener;
     {
         AutoLocker al(stream_lock);
+        old_protocol_switched_listener = protocol_switched_listener;
+        protocol_switched_listener = nullptr;
         old_error_info = error_info;
         error_info = nullptr;
         has_error.store(false, std::memory_order_release);
@@ -205,9 +208,8 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         response_body->deref(xsink);
         response_body = nullptr;
     }
-    if (protocol_switched_listener) {
-        protocol_switched_listener->deref(xsink);
-        protocol_switched_listener = nullptr;
+    if (old_protocol_switched_listener) {
+        old_protocol_switched_listener->deref(xsink);
     }
     if (connection_link) {
         connection_link->deref();
@@ -223,6 +225,54 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         sock_obj->deref(xsink);
         sock_obj = nullptr;
     }
+}
+
+int Http1ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    // the last references to the operations and actions are released by a callback worker, after the locks
+    QorePollOpOffThreadRef<SocketPollOperationBase> op, sop;
+    {
+        // held by the I/O thread only to set the pointers
+        QorePollOperationValueLock ol(op_lock);
+        if (!ol) {
+            return -1;
+        }
+        if (current_op) {
+            current_op->ref();
+            op = current_op;
+        }
+        if (send_op) {
+            send_op->ref();
+            sop = send_op;
+        }
+    }
+    QoreAsyncActionCheckRefs actions;
+    {
+        // the last delivery of a request takes its action out of the containers first: the operation does not hold it
+        // then.  The trailers to send are strings
+        // (Http1ClientPollOperationBase::setTrailers()), the data to send are strings and binary data, and the response
+        // in progress, which only the I/O thread uses, is made of data received from the network
+        QorePollOperationValueLock sl(stream_lock);
+        if (!sl) {
+            return -1;
+        }
+        actions.add(stream_action);
+        actions.add(completed_channel_action);
+        actions.add(io_handed_off_end.action);
+        if (io_handed_off_end.arg) {
+            values.push(io_handed_off_end.arg.refSelf(), nullptr);
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+        if (protocol_switched_listener) {
+            values.push(protocol_switched_listener->refSelf(), nullptr);
+        }
+    }
+    if (actions.getValuesForCheck(values)
+            || (op && qore_poll_operation_add_inner_values(*op, values))) {
+        return -1;
+    }
+    return sop ? qore_poll_operation_add_inner_values(*sop, values) : 0;
 }
 
 const char* Http1ClientPollOperationPriv::getStateImpl() const {
@@ -1728,8 +1778,10 @@ int Http1ClientPollOperationPriv::checkConnectDeadline(ExceptionSink* xsink) {
         target_host.c_str(), target_port);
     QoreString desc;
     if (target_port) {
+        // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its user
+        // information for the host (qore#8827)
         desc.sprintf("connection to %s:%d was not established within the connect timeout (%lld ms)",
-            qore_msg_text(target_host.c_str()).c_str(), target_port, (long long)(connect_timeout_us / 1000));
+            qore_msg_host_text(target_host).c_str(), target_port, (long long)(connect_timeout_us / 1000));
     } else {
         desc.sprintf("connection to UNIX domain socket %s was not established within the connect timeout "
             "(%lld ms)", qore_msg_path(target_host.c_str()).c_str(), (long long)(connect_timeout_us / 1000));
@@ -4559,8 +4611,13 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (is_proxy_plain && target_form == QoreHttpTargetForm::Authority) {
         // the authority-form target of a CONNECT request names the host of the tunnel that the proxy opens, which need
         // not be the host of this connection; tunnels through a proxy are made by the connection itself (qore#9089)
+        // the host is masked if it can hold credentials, and a UNIX socket path is given as text for a message: the
+        // compatibility reading of a URL can take text of its user information for the host (qore#8827)
+        std::string host_msg = (target_port == 0 && !target_host.empty() && target_host[0] == '/')
+            ? qore_msg_path(target_host.c_str())
+            : (qore_msg_host_masked(target_host) ? std::string("<masked>") : qore_msg_text(host_str.c_str()));
         xsink->raiseException("HTTP1-REQUEST-ERROR", "a CONNECT request cannot be sent on a connection to %s through "
-            "a plain HTTP proxy; the request was not sent", host_str.c_str());
+            "a plain HTTP proxy; the request was not sent", host_msg.c_str());
         return -1;
     }
     if (is_proxy_plain) {
@@ -4927,7 +4984,8 @@ qclass Http1ClientPollOperationBase [
     ns=Qore;
     dom=NETWORK;
     arg=Http1ClientPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<auto>
+    vparent=SocketPollOperationBase<auto>;
+    values_visitor=qore_poll_operation_check_values
 ];
 
 //! Creates the HTTP/1.1 client poll operation base
@@ -5284,7 +5342,7 @@ int Http1ClientPollOperationBase::submitRequest(string method, string path,
 
     // Create PromiseAction - caller creates with refcount 1,
     // priv->submitRequest takes ownership (stores or derefs on failure)
-    PromiseAction* action = new PromiseAction(*promise, promise_obj);
+    PromiseAction* action = new ObjectPromiseAction(*promise, promise_obj);
     return (int)priv->submitRequest(method->c_str(), path->c_str(), headers,
         body_ptr, body_len, false, action, (int)max_streams, false, xsink);
 }

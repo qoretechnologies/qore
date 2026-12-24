@@ -1,0 +1,50 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a library module for BackgroundCallingProgram.qc that BackgroundCallingLib calls (qore#9827)
+module BackgroundCalledLib {
+    version = "1.0";
+    desc = "test library module that another module calls";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+public namespace BackgroundCalledLib {
+#! uses a harmless function or class of the functional domain, and returns whether the code can
+public string sub use_domain(string name) {
+    try {
+        switch (name) {
+            case "process control": unsetenv("QORE_TEST_VARIABLE_NOT_SET"); break;
+            case "network": { Socket s(); break; }
+            case "external process": { string str = backquote("true"); break; }
+            case "filesystem": { bool b = is_dir("/"); break; }
+            case "thread class": { Counter c(); break; }
+            case "thread control": delete_thread_data("not-set"); break;
+            case "database": { Datasource ds("none", "", "", ""); break; }
+            case "terminal I/O": flush(); break;
+            case "external information": { string str = getusername(); break; }
+            case "environment": { *string str = getenv("PATH"); break; }
+            case "thread information": { int n = num_threads(); break; }
+            case "locale control": { *TimeZone tz = get_thread_tz(); break; }
+            case "modules": { auto h = get_module_parse_option_mask(); break; }
+            case "embedded logic": { Program p(PO_NEW_STYLE); break; }
+            default: return "no use";
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "usable";
+}
+
+#! returns whether the code can use the functional domain of external information
+public string sub external_info() {
+    try {
+        string name = getusername();
+        return "allowed";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused";
+    }
+}
+}

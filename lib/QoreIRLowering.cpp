@@ -1221,8 +1221,16 @@ static bool qoreIrGetSinglePositionalCallArgNoHoles(const FunctionCallBase* call
     return true;
 }
 
+//! Returns true if only code that names a variable can change it or the container that it holds
+/** Functions, methods and destructors can change a variable of the top-level code without a reference to it, and a weak
+    reference, on either side, shares the container (qore#9879)
+*/
+static bool qoreIrIsChangedByNameOnly(const LocalVar* local) {
+    return !local->closureUse() && !local->isTopLevel() && !local->isWeakSource() && !local->isWeakAssigned();
+}
+
 static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
-    if (!local || local->closureUse() || !local->isAssigned()) {
+    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
         return false;
     }
     const QoreTypeInfo* type_info = local->parseGetTypeInfo();
@@ -1230,7 +1238,7 @@ static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
 }
 
 static bool qoreIrIsAssignedPlainStringLocal(LocalVar* local) {
-    if (!local || local->closureUse() || !local->isAssigned()) {
+    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
         return false;
     }
     const QoreTypeInfo* type_info = local->parseGetTypeInfo();
@@ -1325,21 +1333,31 @@ static LocalVar* qoreIrGetHoistableGlobalStringLengthLocal(const QoreValue& expr
     return qoreIrIsAssignedPlainStringLocal(local) ? local : nullptr;
 }
 
-static bool qoreIrStatementBlockInvalidatesListSizeHoist(const StatementBlock* block,
-        const std::unordered_set<LocalVar*>& candidates);
-
 static bool qoreIrListSizeHoistAnalysisCancelled(size_t count) {
     return count && count % 100 == 0 && qore_check_cancel(nullptr, "IR list-size hoist analysis");
 }
 
+//! Local variables that code must not change: those that the stable selectors of a list of selectors read (see
+//! qore_ir_selector_is_stable()), or those whose sizes are read once before a loop
+typedef std::vector<const LocalVar*> qore_ir_selector_locals_t;
+
+static bool qoreIrStatementBlockInvalidatesListSizeHoist(const StatementBlock* block,
+        const qore_ir_selector_locals_t& candidates);
+static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_selector_locals_t& locals);
+static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const qore_ir_selector_locals_t& locals);
+
 static bool qoreIrIsDirectNonCandidateLocalLValue(const QoreValue& expr,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     const VarRefNode* var = qoreIrGetDirectLocalVarRef(expr);
-    return var && candidates.find(var->ref.id) == candidates.end();
+    return var && std::find(candidates.begin(), candidates.end(), var->ref.id) == candidates.end();
 }
 
+//! Returns true if evaluating \a expr can change one of \a candidates, or if it runs code that rules the hoist out
+/** Any kind of expression that is not handled here is left to qore_ir_expr_may_write_locals(), which returns true for a
+    kind that it does not know (qore#9879)
+*/
 static bool qoreIrExpressionInvalidatesListSizeHoist(const QoreValue& expr,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     if (!expr.hasNode()) {
         return false;
     }
@@ -1391,9 +1409,10 @@ static bool qoreIrExpressionInvalidatesListSizeHoist(const QoreValue& expr,
             || qoreIrExpressionInvalidatesListSizeHoist(sub->getRight(), candidates);
     }
     if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
-        return qoreIrExpressionInvalidatesListSizeHoist(hd->getLeft(), candidates);
+        return qoreIrExpressionInvalidatesListSizeHoist(hd->getLeft(), candidates)
+            || qoreIrExpressionInvalidatesListSizeHoist(hd->getRight(), candidates);
     }
-    return false;
+    return qore_ir_expr_may_write_locals(expr, candidates);
 }
 
 static void qoreIrCollectListSizeHoistCandidates(const QoreValue& expr,
@@ -1568,8 +1587,12 @@ static void qoreIrCollectListSizeHoistCandidates(const QoreValue& expr,
     }
 }
 
+//! Returns true if executing \a stmt can change one of \a candidates, or if it runs code that rules the hoist out
+/** Any kind of statement that is not handled here (a nested block, a switch or context statement, a block exit handler)
+    is left to qore_ir_stmt_may_write_locals(), which returns true for a kind that it does not know (qore#9879)
+*/
 static bool qoreIrStatementInvalidatesListSizeHoist(const AbstractStatement* stmt,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     if (!stmt) {
         return false;
     }
@@ -1593,11 +1616,11 @@ static bool qoreIrStatementInvalidatesListSizeHoist(const AbstractStatement* stm
             || dynamic_cast<const TryStatement*>(stmt)) {
         return true;
     }
-    return false;
+    return qore_ir_stmt_may_write_locals(stmt, candidates);
 }
 
 static bool qoreIrStatementBlockInvalidatesListSizeHoist(const StatementBlock* block,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     if (!block) {
         return false;
     }
@@ -1675,9 +1698,10 @@ static QoreIRLoopInvariantHoists qoreIrHoistLoopInvariantValues(QoreIRLowering& 
     if (cancelled || (list_candidates.empty() && value_candidates.empty())) {
         return {};
     }
-    if (qoreIrExpressionInvalidatesListSizeHoist(cond, invalidation_candidates)
-            || qoreIrExpressionInvalidatesListSizeHoist(iter, invalidation_candidates)
-            || qoreIrStatementBlockInvalidatesListSizeHoist(body, invalidation_candidates)) {
+    const qore_ir_selector_locals_t invalidation_locals(invalidation_candidates.begin(), invalidation_candidates.end());
+    if (qoreIrExpressionInvalidatesListSizeHoist(cond, invalidation_locals)
+            || qoreIrExpressionInvalidatesListSizeHoist(iter, invalidation_locals)
+            || qoreIrStatementBlockInvalidatesListSizeHoist(body, invalidation_locals)) {
         return {};
     }
 
@@ -7844,6 +7868,24 @@ struct ClearInlineHandlerUnwindMark {
 bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t keep_handlers, std::string& error,
         size_t barrier_depth, uint32_t scope_id, const QoreProgramLocation* scope_loc, bool set_exception_target,
         QoreIRBasicBlock* handler_exception_target, bool last_run) {
+    // the sizes and values read before a loop are those of the loop's code: a handler of a block around the loop, which
+    // is lowered here for a return in the loop, can change the variables before it reads them (qore#9879)
+    struct LoopInvariantSuspension {
+        QoreIRLowering& lowering;
+        decltype(QoreIRLowering::loop_invariant_list_sizes) list_sizes;
+        decltype(QoreIRLowering::loop_invariant_values) values;
+
+        explicit LoopInvariantSuspension(QoreIRLowering& lowering) : lowering(lowering) {
+            list_sizes.swap(lowering.loop_invariant_list_sizes);
+            values.swap(lowering.loop_invariant_values);
+        }
+
+        ~LoopInvariantSuspension() {
+            list_sizes.swap(lowering.loop_invariant_list_sizes);
+            values.swap(lowering.loop_invariant_values);
+        }
+    } loop_invariant_suspension(*this);
+
     if (scope_id) {
         // The handler and the handlers registered after it are dropped from the scope at runtime: the
         // handler's code follows inline, so a non-local exit in it cannot fire it again, and the later ones
@@ -14203,8 +14245,6 @@ QoreIRValue QoreIRLowering::lowerShiftRightEquals(const QoreValue& expr, std::st
     selector of a list of selectors, and the end of a range, only after the code before it has run without an
     exception (qore#5665).
 */
-//! The locals that the stable selectors of a list of selectors read; see qore_ir_selector_is_stable()
-typedef std::vector<const LocalVar*> qore_ir_selector_locals_t;
 
 //! Where a stable selector expression is used; see qore_ir_selector_is_stable()
 enum class qore_ir_selector_use_e {
@@ -14250,7 +14290,7 @@ static bool qore_ir_selector_is_stable(const QoreValue& expr, qore_ir_selector_u
         return !(use == qore_ir_selector_use_e::RangeBound && expr.isNothing());
     }
     if (auto* var = dynamic_cast<const VarRefNode*>(node)) {
-        if (var->getType() != VT_LOCAL || !var->ref.id || var->ref.id->closureUse()) {
+        if (var->getType() != VT_LOCAL || !var->ref.id || !qoreIrIsChangedByNameOnly(var->ref.id)) {
             return false;
         }
         const QoreTypeInfo* ti = var->ref.id->getTypeInfo();
@@ -14700,7 +14740,8 @@ QoreIRValue QoreIRLowering::lowerListSelectorSteps(const QoreSquareBracketsOpera
     return result;
 }
 
-//! Returns true if \a locals holds the root variable of the lvalue \a lvalue, or if the root is not known
+//! Returns true if \a locals holds the root variable of the lvalue \a lvalue, or if the root is not known, or if an
+//! index or key of the lvalue can write one of \a locals
 static bool qore_ir_lvalue_root_in(const QoreValue& lvalue, const qore_ir_selector_locals_t& locals) {
     QoreValue n = lvalue;
     for (unsigned depth = 0; depth < 1000; ++depth) {
@@ -14715,10 +14756,16 @@ static bool qore_ir_lvalue_root_in(const QoreValue& lvalue, const qore_ir_select
             return false;
         }
         if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            if (qore_ir_expr_may_write_locals(sb->getRight(), locals)) {
+                return true;
+            }
             n = sb->getLeft();
             continue;
         }
         if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+            if (qore_ir_expr_may_write_locals(hd->getRight(), locals)) {
+                return true;
+            }
             n = hd->getLeft();
             continue;
         }
@@ -14735,7 +14782,10 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
         return false;
     }
     const AbstractQoreNode* node = expr.getInternalNode();
-    if (node->is_value() || dynamic_cast<const VarRefNode*>(node) || dynamic_cast<const SelfVarrefNode*>(node)
+    // a declaration with arguments (ex: T x(args)) is a variable reference also, and it evaluates the arguments
+    auto* new_object = dynamic_cast<const VarRefNewObjectNode*>(node);
+    if (node->is_value() || (!new_object && dynamic_cast<const VarRefNode*>(node))
+            || dynamic_cast<const SelfVarrefNode*>(node) || dynamic_cast<const StaticClassVarRefNode*>(node)
             || dynamic_cast<const QoreImplicitArgumentNode*>(node)
             || dynamic_cast<const QoreImplicitElementNode*>(node)) {
         return false;
@@ -14761,6 +14811,14 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
         }
         return false;
     };
+    if (new_object) {
+        if (std::find(locals.begin(), locals.end(), new_object->ref.id) != locals.end()) {
+            return true;
+        }
+        // the elements of a list with a complex type are kept apart from the arguments
+        return args_may_write(new_object->getParseArgs(), new_object->getArgs())
+            || qore_ir_expr_may_write_locals(new_object->getNewArgs(), locals);
+    }
     // an operator that writes an lvalue writes one of the locals if the lvalue's root is one
     if (dynamic_cast<const LValueOperatorNode*>(node)) {
         if (auto* binop = dynamic_cast<const QoreBinaryOperatorNode<LValueOperatorNode>*>(node)) {
@@ -14791,6 +14849,9 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
     }
     if (auto* unop = dynamic_cast<const QoreSingleExpressionOperatorNode<>*>(node)) {
         return qore_ir_expr_may_write_locals(unop->getExp(), locals);
+    }
+    if (auto* ex = dynamic_cast<const QoreExistsOperatorNode*>(node)) {
+        return qore_ir_expr_may_write_locals(ex->getExp(), locals);
     }
     if (auto* top = dynamic_cast<const QoreNOperatorNodeBase<3>*>(node)) {
         for (unsigned i = 0; i < 3; ++i) {
@@ -14855,6 +14916,14 @@ static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const q
     if (dynamic_cast<const BreakStatement*>(stmt) || dynamic_cast<const ContinueStatement*>(stmt)) {
         return false;
     }
+    if (auto* s = dynamic_cast<const AssertStatement*>(stmt)) {
+        return qore_ir_expr_may_write_locals(s->getCondition(), locals)
+            || qore_ir_expr_may_write_locals(s->getMessage(), locals);
+    }
+    if (auto* s = dynamic_cast<const DebugStatement*>(stmt)) {
+        return qore_ir_expr_may_write_locals(s->getExpression(), locals)
+            || qore_ir_block_may_write_locals(s->getBlock(), locals);
+    }
     if (auto* s = dynamic_cast<const IfStatement*>(stmt)) {
         return qore_ir_expr_may_write_locals(s->getCond(), locals)
             || qore_ir_block_may_write_locals(s->getIfCode(), locals)
@@ -14873,6 +14942,20 @@ static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const q
             || qore_ir_expr_may_write_locals(s->getCond(), locals)
             || qore_ir_expr_may_write_locals(s->getIterator(), locals)
             || qore_ir_block_may_write_locals(s->getCode(), locals);
+    }
+    if (auto* s = dynamic_cast<const SwitchStatement*>(stmt)) {
+        if (qore_ir_expr_may_write_locals(s->getSwitchExp(), locals)) {
+            return true;
+        }
+        for (const CaseNode* c = s->getCases(); c; c = c->next) {
+            if (qore_ir_expr_may_write_locals(c->val, locals) || qore_ir_block_may_write_locals(c->code, locals)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (auto* s = dynamic_cast<const OnBlockExitStatement*>(stmt)) {
+        return qore_ir_block_may_write_locals(s->getCode(), locals);
     }
     if (auto* s = dynamic_cast<const ForEachStatement*>(stmt)) {
         return qore_ir_lvalue_root_in(s->getVar(), locals)
@@ -16384,133 +16467,98 @@ bool QoreIRLowering::lowerBackgroundLeaf(const QoreValue& expr, QoreIRValue& rv,
         return false;
     }
 
-    // the values that the expression takes when the thread starts, as copy_value_and_resolve_lvar_refs() does in the
-    // AST interpreter; local variables are taken as the helper's parameters themselves (see lowerBackgroundHelper())
-    std::string key;
-    const QoreProgramLocation* loc = nullptr;
-    if (auto* impl_arg = dynamic_cast<const QoreImplicitArgumentNode*>(node)) {
-        // an implicit argument of an operator in the expression that binds its own is evaluated in the new thread
-        if (virtual_implicit.active) {
-            return false;
-        }
-        key = "arg:" + std::to_string(impl_arg->getOffset());
-        loc = impl_arg->loc;
-    } else if (auto* impl_elem = dynamic_cast<const QoreImplicitElementNode*>(node)) {
-        if (virtual_implicit.active) {
-            return false;
-        }
-        key = "element";
-        loc = impl_elem->loc;
-    } else if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
-        key = std::string("member:") + self_ref->str;
-        loc = self_ref->loc;
-    } else if (auto* var = dynamic_cast<const VarRefNode*>(node);
-            var && (var->getType() == VT_THREAD_LOCAL || var->getType() == VT_IMMEDIATE)) {
-        // a variable that is not global and not a local variable of the starting code: its value in the starting
-        // thread (a thread-local variable has another value in the new thread)
-        key = "var:" + std::to_string(reinterpret_cast<uintptr_t>(var->ref.var));
-        loc = var->loc;
-    } else if (auto* parse_ref = dynamic_cast<const ParseReferenceNode*>(node)) {
-        // the reference is taken when the thread starts and held by a parameter of the reference type; the helper
-        // uses a reference to the parameter, which refers to the same lvalue, as a reference to a reference parameter
-        // does.  The parameter is closure-bound, so that the reference outlives the helper's frame if the code it calls
-        // keeps it, as for any local variable that a reference is taken to.
-        size_t index = bg_helper->leaves.size();
-        std::string name = "%background_" + std::to_string(bg_helper_index) + "_" + std::to_string(index);
-        std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> param_holder(
-            new LocalVar(name.c_str(), parse_ref->getTypeInfo()));
-        LocalVar* param = param_holder.get();
-        bg_helper->params.push_back(std::move(param_holder));
-        bg_helper->leaves.push_back(expr);
-        bg_helper->leaf_index.emplace("node:" + std::to_string(index), index);
-
-        // a local variable that a reference is taken to, as the parser makes it (ParseReferenceNode::parseInit())
-        VarRefNode* param_var = new VarRefNode(parse_ref->loc, param->getName(), param, false);
-        param_var->setThreadSafe();
-        QoreValue param_ref(new ParseReferenceNode(parse_ref->loc, param_var, parse_ref->getTypeInfo()));
-        // the reference to the parameter is not itself a value taken when the thread starts
-        BackgroundHelperLowering* saved_bg_helper = bg_helper;
-        bg_helper = nullptr;
-        rv = lowerExpression(param_ref, error);
-        bg_helper = saved_bg_helper;
-        // the instruction holds the reference node if it was lowered
-        param_ref.discard(nullptr);
-        if (!rv.isValid() && error.empty()) {
-            error = "the reference to a background helper parameter produced no IR value";
-        }
+    // the values that the expression takes when the thread starts are references to parameters in the copy that is
+    // lowered (see backgroundStartValueParam()), but for a closure that is a value of the expression
+    if (dynamic_cast<const QoreClosureBase*>(node)) {
+        rv = builder.createLoadLocal(backgroundLeafParam(expr), nullptr)->result;
         return true;
-    } else if (dynamic_cast<const FindNode*>(node) || dynamic_cast<const QoreClosureParseNode*>(node)
-            || dynamic_cast<const QoreClosureBase*>(node)) {
-        // each is a distinct value: a closure is created each time it is evaluated
-        key = "node:" + std::to_string(bg_helper->leaves.size());
-        auto* parse_node = dynamic_cast<const ParseNode*>(node);
-        loc = parse_node ? parse_node->loc : nullptr;
-    } else {
+    }
+    if (node->getType() != NT_PARSEREFERENCE) {
+        // an implicit argument or element is one of an operator in the expression that binds its own
+        assert(node->getType() != NT_SELF_VARREF && node->getType() != NT_FIND && node->getType() != NT_CLOSURE);
+        assert((node->getType() != NT_IMPLICIT_ARG && node->getType() != NT_IMPLICIT_ELEMENT)
+            || virtual_implicit.active);
         return false;
     }
 
-    rv = builder.createLoadLocal(backgroundLeafParam(std::move(key), expr), loc)->result;
+    // a reference to a parameter is used as it is
+    // the reference to the parameter is not itself a value taken when the thread starts
+    BackgroundHelperLowering* saved_bg_helper = bg_helper;
+    bg_helper = nullptr;
+    rv = lowerExpression(expr, error);
+    bg_helper = saved_bg_helper;
+    if (!rv.isValid() && error.empty()) {
+        error = "the reference to a background helper parameter produced no IR value";
+    }
     return true;
 }
 
-LocalVar* QoreIRLowering::backgroundLeafParam(std::string key, const QoreValue& expr) {
+QoreValue QoreIRLowering::backgroundReferenceParam(const QoreValue& expr) {
     assert(bg_helper);
-    size_t index;
-    auto i = bg_helper->leaf_index.find(key);
-    if (i != bg_helper->leaf_index.end()) {
-        index = i->second;
+    const ParseReferenceNode* parse_ref = expr.get<const ParseReferenceNode>();
+    // the reference is taken when the thread starts and held by a parameter of the reference type; the helper uses a
+    // reference to the parameter, which refers to the same lvalue, as a reference to a reference parameter does.  The
+    // parameter is closure-bound, so that the reference outlives the helper's frame if the code it calls keeps it, as
+    // for any local variable that a reference is taken to.
+    LocalVar* param = backgroundLeafParam(expr, parse_ref->getTypeInfo());
+    // a local variable that a reference is taken to, as the parser makes it (ParseReferenceNode::parseInit())
+    VarRefNode* param_var = new VarRefNode(parse_ref->loc, param->getName(), param, false);
+    param_var->setThreadSafe();
+    return new ParseReferenceNode(parse_ref->loc, param_var, parse_ref->getTypeInfo());
+}
+
+QoreValue QoreIRLowering::backgroundStartValueParam(const QoreValue& expr) {
+    assert(bg_helper);
+    LocalVar* lv = nullptr;
+    if (expr.getType() == NT_VARREF) {
+        const VarRefNode* var = expr.get<const VarRefNode>();
+        qore_var_t vt = var->getType();
+        if (vt == VT_LOCAL || vt == VT_CLOSURE || vt == VT_LOCAL_TS) {
+            lv = var->ref.id;
+            // the object of the starting code is its own parameter: it is always the same, and the code that the
+            // helper compiles for it differs from that for another object
+            if (lv == self_local) {
+                return expr.refSelf();
+            }
+        }
+    }
+
+    // what the parser knows of the value, as the lowering reads it for the expression itself: the parameter has the
+    // same value, so the helper is compiled with the same typed operations
+    QoreParseAnalysis analysis;
+    bool has_analysis = getAnalysis(expr, analysis);
+
+    QoreValue rv;
+    if (expr.getType() == NT_PARSEREFERENCE) {
+        rv = backgroundReferenceParam(expr);
     } else {
-        index = bg_helper->leaves.size();
-        // the parameter holds whatever value the starting code had; its name cannot be a Qore identifier, so it
-        // never shadows or is shadowed by a variable of the code
-        std::string name = "%background_" + std::to_string(bg_helper_index) + "_" + std::to_string(index);
-        std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> param(new LocalVar(name.c_str(), autoTypeInfo));
-        bg_helper->params.push_back(std::move(param));
-        bg_helper->leaves.push_back(expr);
-        bg_helper->leaf_index.emplace(std::move(key), index);
+        LocalVar* param = backgroundLeafParam(expr, lv ? lv->getTypeInfo() : nullptr);
+        // a variable can have no value despite its type: so can the parameter
+        if (lv && (!has_analysis || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned))) {
+            param->parseDeleted();
+        }
+        rv = new VarRefNode(static_cast<const ParseNode*>(expr.getInternalNode())->loc, param->getName(), param,
+            false);
     }
-    return bg_helper->params[index].get();
+    if (has_analysis) {
+        ParseNode* param_node = static_cast<ParseNode*>(rv.getInternalNode());
+        param_node->copySemanticPolicy(*static_cast<const ParseNode*>(expr.getInternalNode()));
+        param_node->setParseAnalysis(analysis);
+    }
+    return rv;
 }
 
-//! returns the root of the access path of an lvalue: the variable or member that it starts with
-static QoreValue qore_ir_lvalue_path_root(QoreValue expr) {
-    while (true) {
-        const AbstractQoreNode* node = expr.getInternalNode();
-        if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
-            expr = sb->getLeft();
-        } else if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
-            expr = hd->getLeft();
-        } else if (auto* sbr = dynamic_cast<const QoreSquareBracketsRangeOperatorNode*>(node)) {
-            expr = sbr->get(0);
-        } else if (auto* cast = dynamic_cast<const QoreCastOperatorNode*>(node)) {
-            expr = cast->getExp();
-        } else {
-            return expr;
-        }
-    }
-}
-
-bool QoreIRLowering::extractLValuePath(const QoreValue& expr, std::vector<LVPathStep>& path,
-        std::vector<QoreValue>& dynamic_operands, bool allow_slice, std::vector<bool>* slice_ranges) {
-    if (!::extractLValuePath(expr, path, dynamic_operands, allow_slice, slice_ranges)) {
-        return false;
-    }
-    if (bg_helper && !path.empty() && path[0].kind == LVPathStepKind::SelfMember) {
-        QoreValue member = qore_ir_lvalue_path_root(expr);
-        auto* self_ref = dynamic_cast<const SelfVarrefNode*>(member.getInternalNode());
-        if (!self_ref) {
-            return false;
-        }
-        // the value of the member that the thread took, held by the same parameter as when the member is read
-        LocalVar* param = backgroundLeafParam(std::string("member:") + self_ref->str, member);
-        LVPathStep step;
-        step.kind = LVPathStepKind::LocalVar;
-        step.ref_ptr = param;
-        step.name = param->getName();
-        step.type_info = param->getTypeInfo();
-        path[0] = std::move(step);
-    }
-    return true;
+LocalVar* QoreIRLowering::backgroundLeafParam(const QoreValue& expr, const QoreTypeInfo* type_info) {
+    assert(bg_helper);
+    // the parameter holds whatever value the starting code had; its name cannot be a Qore identifier, so it never
+    // shadows or is shadowed by a variable of the code
+    std::string name = "%background_" + std::to_string(bg_helper_index) + "_"
+        + std::to_string(bg_helper->leaves.size());
+    std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> param(new LocalVar(name.c_str(),
+        type_info ? type_info : autoTypeInfo));
+    bg_helper->params.push_back(std::move(param));
+    bg_helper->leaves.push_back(expr);
+    return bg_helper->params.back().get();
 }
 
 int QoreIRLowering::backgroundHelperCallee(const QoreValue& expr, const std::vector<LocalVar*>& params,
@@ -16559,30 +16607,16 @@ int QoreIRLowering::backgroundHelperCallee(const QoreValue& expr, const std::vec
                     return static_cast<int>(i);
                 }
             }
+            // the parameter that holds a value taken when the thread starts (issue #9669)
+            for (size_t i = params.size() - state.params.size(); i < params.size(); ++i) {
+                if (params[i] == var->ref.id) {
+                    return static_cast<int>(i);
+                }
+            }
             return unknown;
         }
     }
-    // a value that the thread takes when it starts (a member, an implicit argument, a thread-local variable, ...):
-    // the parameter that holds it, found by the key that lowerBackgroundLeaf() gave it, or by its node
     size_t first_leaf = params.size() - state.params.size();
-    std::string key;
-    if (auto* impl_arg = dynamic_cast<const QoreImplicitArgumentNode*>(node)) {
-        key = "arg:" + std::to_string(impl_arg->getOffset());
-    } else if (dynamic_cast<const QoreImplicitElementNode*>(node)) {
-        key = "element";
-    } else if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
-        key = std::string("member:") + self_ref->str;
-    } else if (auto* var = dynamic_cast<const VarRefNode*>(node);
-            var && (var->getType() == VT_THREAD_LOCAL || var->getType() == VT_IMMEDIATE)) {
-        key = "var:" + std::to_string(reinterpret_cast<uintptr_t>(var->ref.var));
-    }
-    if (!key.empty()) {
-        auto i = state.leaf_index.find(key);
-        if (i != state.leaf_index.end()) {
-            return static_cast<int>(first_leaf + i->second);
-        }
-        return unknown;
-    }
     for (size_t i = 0, e = state.leaves.size(); i < e; ++i) {
         if (state.leaves[i].getInternalNode() == node) {
             return static_cast<int>(first_leaf + i);
@@ -16618,7 +16652,24 @@ QoreIRValue QoreIRLowering::lowerBackgroundHelper(const QoreValue& expr, const Q
     BackgroundHelperLowering state;
     helper_lowering.bg_helper = &state;
 
-    QoreIRValue rv = helper_lowering.lowerExpression(op->getExp(), error);
+    // the helper is lowered from a copy of the expression in which each value that is taken when the thread starts is a
+    // reference to a parameter of its own.  The copy gives them in the order in which the AST interpreter evaluates
+    // them, and the starting code evaluates each one, once, in this order: a find expression or an index in a reference
+    // can change a value that is read before or after it.  No lowering path of the helper can then name a top-level
+    // local variable, which every function called in the new thread can name, and which has no value there, as each
+    // thread has its own (issue #9669).
+    ExceptionSink xsink;
+    ValueHolder helper_expr(copy_background_with_params(op->getExp(),
+        [&](const QoreValue& start_value) -> QoreValue {
+            return helper_lowering.backgroundStartValueParam(start_value);
+        }, &xsink), &xsink);
+    if (xsink) {
+        xsink.clear();
+        error = "cannot copy the background expression for its helper";
+        return QoreIRValue();
+    }
+
+    QoreIRValue rv = helper_lowering.lowerExpression(*helper_expr, error);
     if (!rv.isValid()) {
         if (error.empty()) {
             error = "background expression produced no IR value";
@@ -16675,7 +16726,16 @@ QoreIRValue QoreIRLowering::lowerBackgroundHelper(const QoreValue& expr, const Q
         setReferenceLoadExceptionTarget(load, lv->getTypeInfo());
         operands.push_back(load->result);
     }
-    for (const QoreValue& leaf : state.leaves) {
+    // the last value whose evaluation can run code, which can assign a variable that was read before it
+    size_t last_effectful = 0;
+    for (size_t i = 0; i < state.leaves.size(); ++i) {
+        const qore_type_t t = state.leaves[i].getType();
+        if (t == NT_FIND || t == NT_PARSEREFERENCE) {
+            last_effectful = i;
+        }
+    }
+    for (size_t i = 0; i < state.leaves.size(); ++i) {
+        const QoreValue& leaf = state.leaves[i];
         QoreIRValue v = lowerExpression(leaf, error);
         if (!v.isValid()) {
             if (error.empty()) {
@@ -16683,11 +16743,17 @@ QoreIRValue QoreIRLowering::lowerBackgroundHelper(const QoreValue& expr, const Q
             }
             return QoreIRValue();
         }
+        // a local variable that such code can assign is read with a reference of its own, as an argument of a call is
+        // (see lowerCallArgs())
+        if (i < last_effectful && leaf.getType() == NT_VARREF && leaf.get<const VarRefNode>()->getType() == VT_LOCAL) {
+            v = captureArgument(v, leaf.get<const VarRefNode>()->loc, false);
+        }
         operands.push_back(v);
     }
 
     auto* inst = builder.createBackground(QoreIRBackgroundKind::Helper, std::string(), expr, operands, op->loc);
-    inst->helper_callee = backgroundHelperCallee(op->getExp(), params, state);
+    inst->helper_callee = backgroundHelperCallee(*helper_expr, params, state);
+    inst->helper_expr = helper_expr.release();
     inst->helper_ir = std::move(helper);
     inst->helper_params = std::move(params);
     inst->owned_params = std::move(state.params);
@@ -17859,6 +17925,16 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
         lowerExprOpOrInvoke(opcode, expr, operands, op->loc, error));
 }
 
+QoreIRValue QoreIRLowering::captureArgument(QoreIRValue value, const QoreProgramLocation* loc, bool call) {
+    QoreIRValue arg = builder.createUnaryOp(QoreIROpcode::CopyCallArg, value, loc)->result;
+    auto* release = builder.createReleaseOwnedTemp(value, loc);
+    release->opcode = QoreIROpcode::ReleaseCallArgSource;
+    if (call) {
+        release->operands.push_back(arg);
+    }
+    return arg;
+}
+
 bool QoreIRLowering::lowerCallArgs(const QoreParseListNode* parse_args, const QoreListNode* args,
         std::vector<QoreIRValue>& lowered, std::string& error) {
     if (!parse_args && !args) {
@@ -17892,14 +17968,7 @@ bool QoreIRLowering::lowerCallArgs(const QoreParseListNode* parse_args, const Qo
         }
         // The AST argument list takes each argument before evaluating the next. Only the
         // original of a copied call temporary stays in the caller's statement scope.
-        const auto* loc = static_cast<const ParseNode*>(node)->loc;
-        QoreIRValue arg = builder.createUnaryOp(QoreIROpcode::CopyCallArg, value, loc)->result;
-        auto* release = builder.createReleaseOwnedTemp(value, loc);
-        release->opcode = QoreIROpcode::ReleaseCallArgSource;
-        if (call) {
-            release->operands.push_back(arg);
-        }
-        return arg;
+        return captureArgument(value, static_cast<const ParseNode*>(node)->loc, call);
     };
     if (parse_args) {
         for (size_t i = 0; i < parse_args->size(); ++i) {

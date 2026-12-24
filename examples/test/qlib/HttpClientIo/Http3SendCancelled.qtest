@@ -1,0 +1,395 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 QUIC client connections, drain waits and close ordering
+
+/*  Http3SendCancelled.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A send over HTTP/3 in a cancelled thread raises THREAD-CANCELLED and leaves the connection, which other requests
+    can share, open (qore#9738).  Debug hooks hold the I/O thread or the sending thread, so that the thread is cancelled
+    at a known place in the send.
+
+    A send over HTTP/2 or HTTP/3 that is stopped while it waits for a full send buffer sends nothing, so the send that
+    is made again ends the request with its trailers.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3SendCancelledTest
+
+#! larger than the staged data's limit (1 MiB)
+const Size = 3 * 1024 * 1024;
+
+#! larger than the flow-control windows of the server and the client's send buffer together
+const LargeSize = 32 * 1024 * 1024;
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The bound on the read of the state while the I/O thread is held; the hold ends by itself after 60 s
+const HeldGuard = 20s;
+
+#! Answers a request with its body once it is complete, and a GET request once the test allows it
+class BodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue gate();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "GET") {
+            gate.get(HangGuard);
+        }
+        return makeResponse(200, "got: " + (body ?? "").toString());
+    }
+}
+
+#! Takes no request body until the test allows it, so that the client's send buffer fills and stays full
+/** The server grants flow-control credit only for the data that the handler takes.  The response gives the size of the
+    body and its trailer field
+*/
+class GatedHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue gate();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> info = cx."header-info";
+        Queue body_queue(2);
+        if (!info.http3) {
+            info.register_body_queue(body_queue);
+        }
+        gate.get(HangGuard);
+        int size = 0;
+        while (True) {
+            auto chunk = info.http3
+                ? info.sock.readQuicStreamDataBlock(info.session_id, info.stream_id, HangGuard)
+                : body_queue.get(HangGuard);
+            if (!(chunk instanceof binary)) {
+                break;
+            }
+            size += chunk.size();
+        }
+        *hash<auto> trailers = info.http3
+            ? info.sock.getQuicStreamTrailers(info.session_id, info.stream_id)
+            : info.sock.getHttp2StreamTrailers(info.stream_id);
+        return makeResponse(200, sprintf("%d %s", size, trailers."x-end" ?? "no trailers"));
+    }
+}
+
+class Http3SendCancelledTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        BodyHandler handler();
+        GatedHandler gated();
+        HttpClientConnectionManager mgr;
+        string url;
+        #! the request whose response holds the I/O thread
+        *HttpClientStreamHandle held_request;
+        #! the response to that request
+        *Future held_response;
+        #! the other requests of the test case
+        list<HttpClientStreamHandle> streams = ();
+    }
+
+    constructor() : QUnit::Test("Http3SendCancelled", "1.0") {
+        addTestCase("cancelled in the first wait of a send", \firstWaitTest());
+        addTestCase("cancelled in the first wait of a send of the poll operation", \firstWaitTest(), (True,));
+        addTestCase("cancelled in the wait for a full send buffer", \drainWaitTest());
+        addTestCase("the state of the session and of a stream is read without a wait", \stateTest());
+        addTestCase("HTTP/2: the trailers of a send that is cancelled while it waits", \trailersTest(), ("h2",));
+        addTestCase("HTTP/3: the trailers of a send that is cancelled while it waits", \trailersTest(), ("h3",));
+        addTestCase("HTTP/2: cancelled while the trailers are sent", \sendingTrailersTest(), ("h2",));
+        addTestCase("HTTP/3: cancelled while the trailers are sent", \sendingTrailersTest(), ("h3",));
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        # tearDown() opens the gate also if no request waits at it
+        gated.gate = new Queue();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        server.setDefaultHandler("body", handler);
+        server.setHandler("gated", "/gated", NOTHING, gated);
+        url = sprintf("https://127.0.0.1:%d/", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port);
+        server.waitForAsyncIo();
+        mgr = getManager("h3");
+    }
+
+    private static HttpClientConnectionManager getManager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    tearDown() {
+        if (server) {
+            call_function("dbg_http_hold_clear");
+            call_function("dbg_quic_release_stream_data");
+            remove held_request;
+            remove held_response;
+            # a request that a failed case left open would delay the stop of the server
+            gated.gate.push(True);
+            map $1.cancel(), streams;
+            streams = ();
+            delete mgr;
+            server.stop();
+            remove server;
+        }
+    }
+
+    #! Starts a request whose body is sent by the caller
+    private HttpClientStreamHandle start(string path = "/") {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        streams += stream;
+        stream.startStreaming("POST", path, {"Content-Type": "text/plain"}, True);
+        return stream;
+    }
+
+    #! Ends the request with the given data and returns the body of the response
+    private static string finish(HttpClientStreamHandle stream, string body) {
+        stream.sendData(body, True);
+        return receive(stream);
+    }
+
+    #! Returns the body of the response
+    private static string receive(HttpClientStreamHandle stream) {
+        binary rv = binary();
+        while (*auto data = stream.readData(HangGuard)) {
+            if (data.typeCode() == NT_HASH) {
+                if (data.error) {
+                    return sprintf("%y", data.error);
+                }
+                if (data.end_stream) {
+                    break;
+                }
+                continue;
+            }
+            rv += binary(data);
+        }
+        return rv.toString();
+    }
+
+    #! Holds the I/O thread of the connection while it delivers the response of a request
+    private Counter holdIoThread() {
+        Counter held(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "h3-io-dispatch", held, release);
+        held_request = mgr.acquireStream(url);
+        held_response = held_request.submitAsync("GET", "/").future;
+        # the request is registered, so that the I/O thread delivers its response
+        handler.gate.push(True);
+        assertEq(0, held.waitForZero(HangGuard), "the I/O thread is held");
+        return release;
+    }
+
+    #! Ends the hold of the I/O thread and waits until the thread has left it
+    /** The thread delivers the response that it was held with after it left the hold.  The Counter must outlive the
+        wait of the thread: its destructor raises an exception while a thread waits for it
+    */
+    private releaseIoThread(Counter release) {
+        release.dec();
+        held_response.get(HangGuard);
+    }
+
+    #! Makes the call in a thread of its own; returns its thread ID; the queue gets its result or its exception
+    private static int run(Queue results, code<auto()> call) {
+        return background sub () {
+            try {
+                results.push({"value": call()});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+    }
+
+    #! Checks that the send reported the cancellation and that the connection still serves its requests
+    private checkCancelled(hash<auto> result, HttpClientStreamHandle stream, HttpClientStreamHandle other) {
+        HttpClientConnection conn = other.getConnection();
+        assertEq("THREAD-CANCELLED", result.err, sprintf("%y", result));
+        assertFalse(conn.isClosed());
+        assertTrue(conn.isReady());
+        stream.cancel();
+        # the request in progress on the connection, and a new one
+        assertEq("got: other", finish(other, "other"));
+        HttpClientStreamHandle next = start();
+        assertEq(conn.uniqueHash(), next.getConnection().uniqueHash());
+        assertEq("got: next", finish(next, "next"));
+    }
+
+    #! Cancels a send in its first wait for the I/O thread
+    /** @param direct if True, the send of the connection's poll operation is called, which takes no lock after its
+        check of the session.  Otherwise a lock that the send takes after the check reports the cancellation in any
+        case, so this is a guard only: the connection stays open
+    */
+    firstWaitTest(bool direct = False) {
+        HttpClientStreamHandle other = start();
+        HttpClientStreamHandle stream = start();
+        assertEq(other.getConnection().uniqueHash(), stream.getConnection().uniqueHash());
+        Counter release = holdIoThread();
+        Queue results();
+        {
+            on_exit releaseIoThread(release);
+            int tid = run(results, auto sub () {
+                if (direct) {
+                    cast<Http3ClientPollOperation>(stream.getConnection().getPollOperation()).sendStreamData(
+                        stream.getStreamId(), "data", False);
+                } else {
+                    stream.sendData("data");
+                }
+            });
+            # the send waits for the I/O thread
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test",
+                HangGuard.durationMilliseconds()));
+        }
+        checkCancelled(results.get(HangGuard), stream, other);
+    }
+
+    drainWaitTest() {
+        HttpClientStreamHandle other = start();
+        HttpClientStreamHandle stream = start();
+        call_function("dbg_quic_hold_stream_data", cast<Http3ClientConnection>(stream.getConnection()).getSessionId(),
+            stream.getStreamId());
+        # the first data is staged; the second finds the staged data over its limit and waits for it to drain
+        stream.sendData(strmul("a", Size));
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "quic-client-drain-wait", reached, release);
+        Queue results();
+        int tid = run(results, auto sub () { stream.sendData(strmul("b", Size)); });
+        hash<auto> result;
+        {
+            # the result shows that the thread has left the hold, so that the Counter can be deleted
+            on_exit {
+                release.dec();
+                result = results.get(HangGuard);
+            }
+            assertEq(0, reached.waitForZero(HangGuard), "the send waits for the buffer to drain");
+            cancel_thread(tid, "test");
+        }
+        checkCancelled(result, stream, other);
+    }
+
+    stateTest() {
+        HttpClientStreamHandle stream = start();
+        Http3ClientConnection conn = cast<Http3ClientConnection>(stream.getConnection());
+        Socket sock = conn.getSocket();
+        int session_id = conn.getSessionId();
+        int stream_id = stream.getStreamId();
+        Counter release = holdIoThread();
+        on_exit releaseIoThread(release);
+        Queue results();
+        # the I/O thread is held until the end of the test
+        int tid = run(results, auto sub () {
+            return (sock.isQuicSessionClosed(), sock.isQuicStreamComplete(session_id, stream_id),
+                sock.isQuicStreamComplete(session_id, stream_id + 4000));
+        });
+        on_error {
+            cancel_thread(tid, "test");
+        }
+        assertEq((False, False, True), results.get(HeldGuard).value);
+    }
+
+    trailersTest(string protocol) {
+        delete mgr;
+        mgr = getManager(protocol);
+        HttpClientStreamHandle stream = start("/gated");
+        assertEq(protocol, stream.getConnection().getProtocol());
+        stream.setTrailers({"x-end": "trailers"});
+        assertEq(0, gated.gate.size(), "the server takes no data");
+        if (protocol == "h3") {
+            # data that is sent leaves the send buffer, also if the server does not take it
+            call_function("dbg_quic_hold_stream_data",
+                cast<Http3ClientConnection>(stream.getConnection()).getSessionId(), stream.getStreamId());
+        }
+        # the first data fills the send buffer, so that the second is not taken, wherever its send is cancelled
+        stream.sendData(strmul("a", LargeSize));
+        Queue results();
+        int tid = run(results, auto sub () { stream.sendData(strmul("b", Size), True); });
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test", HangGuard.durationMilliseconds()));
+        hash<auto> result = results.get(HangGuard);
+        assertEq("THREAD-CANCELLED", result.err, sprintf("%y", result));
+        call_function("dbg_quic_release_stream_data");
+        gated.gate.push(True);
+        assertEq(sprintf("%d trailers", LargeSize + 4), finish(stream, "last"));
+    }
+
+    #! The trailers are sent once, also if the thread is cancelled while it sends them
+    sendingTrailersTest(string protocol) {
+        delete mgr;
+        mgr = getManager(protocol);
+        HttpClientStreamHandle stream = start("/gated");
+        stream.setTrailers({"x-end": "trailers"});
+        assertEq(0, gated.gate.size(), "the server takes no data");
+        # the server takes no more than its windows; over HTTP/2, the data is still buffered when the trailers are sent
+        stream.sendData(strmul("a", LargeSize));
+        Counter reached(1);
+        Counter release(1);
+        Socket sock = stream.getConnection().getPollOperation().getSocket();
+        call_function("dbg_http_hold_at", "sync-exec-submitted", reached, release, sock);
+        Queue results();
+        int tid = run(results, auto sub () { stream.sendData("", True); });
+        hash<auto> result;
+        {
+            # the result shows that the thread has left the hold, so that the Counter can be deleted
+            on_exit {
+                release.dec();
+                result = results.get(HangGuard);
+            }
+            assertEq(0, reached.waitForZero(HangGuard), "the trailers are handed to the I/O thread");
+            # the I/O thread serves this call after the one that hands the trailers over
+            if (protocol == "h2") {
+                sock.getHttp2StreamTakenBytes(stream.getStreamId());
+            } else {
+                sock.getQuicClientStreamAckedBytes(stream.getStreamId());
+            }
+            cancel_thread(tid, "test");
+        }
+        gated.gate.push(True);
+        # a send that reported the cancellation is made again
+        assertEq(sprintf("%d trailers", LargeSize), result.err ? finish(stream, "") : receive(stream));
+        assertEq(NOTHING, result.err, sprintf("%y", result));
+    }
+}

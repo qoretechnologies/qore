@@ -12213,6 +12213,17 @@ bool QoreIRToLLVM::readsTopLevelFromRuntime(const LocalVar* local) const {
     return qore_ir_top_level_local_reads_from_runtime(local);
 }
 
+bool QoreIRToLLVM::hasCachedTopLevelLocal() const {
+    for (const auto& [key, alloca] : local_allocas) {
+        (void)alloca;
+        const LocalVar* local = reinterpret_cast<const LocalVar*>(key);
+        if (local && local->isTopLevel() && canReloadLocalFromRuntime(key)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool QoreIRToLLVM::canReloadLocalFromRuntime(const void* key, bool honor_reload_exempt) const {
     if (local_allocas.find(key) == local_allocas.end()) {
         return false;
@@ -24182,6 +24193,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     qore_ir_find_open_implicit_contexts(func, open_implicit_contexts);
     landingpad_blocks.clear();
     has_on_block_exit_handlers = false;
+    has_ast_expressions = false;
     bool track_on_block_exit_scope = true;
     const bool disable_obe_free_fast_path = q_env_is_set(aot_mode
         ? "QORE_DISABLE_AOT_OBE_FREE_FAST_PATH"
@@ -24201,6 +24213,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 if (inst->opcode == QoreIROpcode::OnBlockExit) {
                     has_on_block_exit_handlers = true;
                     break;
+                }
+                if (inst->opcode == QoreIROpcode::Find || inst->opcode == QoreIROpcode::Context) {
+                    has_ast_expressions = true;
                 }
             }
             if (has_on_block_exit_handlers) {
@@ -24354,7 +24369,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         // name with set_local_var_value(), also before a read that is lowered before the first call that would
         // create the epoch (the read of a receiver at the top of a loop body): the epoch exists from the entry
         // (qore#7646)
-        if (has_on_block_exit_handlers || func.reflective_frame) {
+        // The same applies to a variable of the top-level code with a cached value: a function, a method or a
+        // destructor can change it without a reference to it, so a call in the body of a loop makes the value stale
+        // that the condition of the loop, lowered before the call, reads (qore#9901); and to any local variable that an
+        // expression of a find expression or of a context statement changes (qore#9905)
+        if (has_on_block_exit_handlers || has_ast_expressions || func.reflective_frame || hasCachedTopLevelLocal()) {
             getOrCreateLocalReloadEpoch(llvm_func);
         }
         // an outlined helper with in-region returns of a value or with handlers that can return a value hands the
@@ -48962,6 +48981,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto helper = module.getOrInsertFunction("qore_rt_context_destroy",
                     llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
             builder->CreateCall(helper, {state_val, xsink_arg});
+            // the release of the data can run a destructor that changes a variable (qore#9905)
+            reloadAllLocalsFromRuntime(module, llvm_func);
             // Void result — OPCODE_REGISTRY produces_result=false, no SSA value.
             return true;
         }

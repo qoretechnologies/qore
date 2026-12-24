@@ -1582,10 +1582,13 @@ static QORE_INTERN_ALWAYS_INLINE int qore_hash_set_key_value_canonical(QoreHashN
     hash_assignment_priv ha(*hp, om, created);
     // report the outcome of THIS assignment; deriving it from the sink state would report a spurious failure
     // whenever the caller's sink already held an unrelated exception
-    int rc = ha.assign(value, xsink);
+    QoreValue old;
+    int rc = ha.assignTakeOld(value, old, xsink);
     if (!rc && res) {
         *res = (*ha).refSelf();
     }
+    // last, also a value that was not assigned: a destructor that this runs can remove the member
+    old.discard(xsink);
     return rc;
 }
 
@@ -1604,10 +1607,13 @@ int qore_hash_private::setKeyValueCanonicalBorrowed(QoreHashNode& hash, const ch
     // the caller, and assign() takes the reference into a holder first, which releases it on any later failure
     // (qore#7466)
     hash_assignment_priv ha(*hp, key);
-    int rc = ha.assign(value.refSelf(), xsink);
+    QoreValue old;
+    int rc = ha.assignTakeOld(value.refSelf(), old, xsink);
     if (!rc && res) {
         *res = (*ha).refSelf();
     }
+    // last, also a value that was not assigned: a destructor that this runs can remove the member
+    old.discard(xsink);
     return rc;
 }
 
@@ -2418,7 +2424,8 @@ void hash_assignment_priv::removeMemberCreatedForAssignment() {
 }
 
 template <bool Native>
-QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignNativeImpl(QoreValue v, ExceptionSink* xsink) {
+QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignTakeOldImpl(QoreValue v, QoreValue& old,
+        ExceptionSink* xsink) {
     ValueHolder val(v, xsink);
     if (h.hashdecl) {
         auto* hd = typed_hash_decl_private::get(*h.hashdecl);
@@ -2427,6 +2434,7 @@ QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignNativeImpl(QoreValue v
         else rc = hd->runtimeAssignKey(om->key.c_str(), val, xsink);
         if (rc) {
             removeMemberCreatedForAssignment();
+            old = val.release();
             return -1;
         }
     } else if (h.complexTypeInfo) {
@@ -2447,6 +2455,7 @@ QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignNativeImpl(QoreValue v
         }
         if (ts.raised()) {
             removeMemberCreatedForAssignment();
+            old = val.release();
             return -1;
         }
     } else {
@@ -2455,8 +2464,21 @@ QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignNativeImpl(QoreValue v
         val = copy_strip_complex_types(*v);
     }
 
-    swapImpl(val.release()).discard(xsink);
+    old = swapImpl(val.release());
     return 0;
+}
+
+template <bool Native>
+QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignNativeImpl(QoreValue v, ExceptionSink* xsink) {
+    QoreValue old;
+    int rc = assignTakeOldImpl<Native>(v, old, xsink);
+    // last, also a value that was not assigned: a destructor that this runs can remove the member
+    old.discard(xsink);
+    return rc;
+}
+
+int hash_assignment_priv::assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink) {
+    return assignTakeOldImpl<false>(v, old, xsink);
 }
 
 int hash_assignment_priv::assign(QoreValue v, ExceptionSink* xsink) {

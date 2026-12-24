@@ -850,6 +850,18 @@ DLLLOCAL bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx);
 */
 DLLLOCAL bool qore_provenance_is_sandbox_made(const QoreSandboxContext& ctx);
 
+//! Returns true if a publication of code that no sandbox governs refuses an object that records the provenance \a ctx
+//! for its creator: \a ctx names a sandbox, and not only trusted ones under no isolation domain (qore#6948, qore#9647)
+/** Allocates nothing
+*/
+DLLLOCAL bool qore_provenance_refuses_host_publication(const QoreSandboxContext& ctx);
+
+//! Returns qore_object_private::isCreatorRefusedByHostPublication() for \a cls and the current code without the
+//! provenance frame \a frame, the innermost of the thread if it is in effect (qore#9647)
+/** @throw std::bad_alloc
+*/
+DLLLOCAL bool qore_creator_refused_without_frame(const QoreSandboxProvenanceHelper& frame, const QoreClass& cls);
+
 //! Returns why the calling code may not run ThreadCapabilityScope::call(), or nullptr if it may (qore#6737)
 /** The call is bound to the frame of the code that makes it, so only that code is judged: it must be Qore code that
     calls the builtin directly (not a call reference to the builtin, which runs it for the reference's caller, nor
@@ -1901,7 +1913,7 @@ struct QoreLentProgramRecord {
     lent call refuses (qore_lent_call_check_program_control()) would fail in its callbacks, as would the DEBUGGER domain
     of the code of the Program of the call.  The records are restored when it is destroyed; the lent calls that the
     code makes meanwhile have their own records.  Nothing is allocated: it cannot fail.  In the debugger callbacks it is
-    declared after the reference to the debugger (qore_debug_program_private::CallbackRef), so the records are restored
+    declared after the reference to the debugger (qore_debug_program_private::CallbackGuard), so the records are restored
     before that reference is released: if the release is the last one, the destructor of the debugger's class runs in
     the context of the lent call, which refuses no destructor
 */
@@ -3336,6 +3348,45 @@ DLLLOCAL std::string qore_msg_text(const char* text);
 //! Returns \a text for a message, converted from its encoding to QCS_DEFAULT when possible, then as
 //! qore_msg_text(const char*) gives it
 DLLLOCAL std::string qore_msg_text(const QoreString& text);
+
+//! Returns the host or connection target \a host for a connection or name resolution error, as qore_msg_text() gives
+//! it, or \c "<masked>" if it can hold credentials (qore#8827)
+/** A host with an '@', with a ':' that is not in an IPv6 address (with or without brackets), or with a '[' or a ']'
+    that does not enclose an IPv6 address is masked: the compatibility reading of a URL (UrlParseMode::Compat) can take
+    text of its user information, with a password, for the host (ex: \c "http://user:password:3128/" has the host
+    \c "user:password", and \c "http://[user:x@password]:1/" the host \c "password]"); the client still connects to
+    it, and only the message is masked.  A UNIX socket path (starting with \c "/") is given unchanged, unless it has an
+    '@' or a ':' (ex: the host \c "/user:password" of \c "http:///user:password:80/p@x"), which is masked; the socket
+    is still used (qore#9640).
+
+    A host with a NUL character is masked too: a decoded \c "socket=" host can hold one, and a message or a check that
+    reads the host as a C string would see only the text before it
+
+    @note a caller that holds the host as a \c std::string or a QoreString passes it as one, never its \c c_str(),
+    which ends at the first NUL character, so that the whole host is checked (qore#9640); the runner check
+    \c examples/test/runner/test_msg_host_length.py enforces it
+*/
+DLLLOCAL std::string qore_msg_host_text(const char* host);
+
+//! Returns the host \a host for a connection or name resolution error, as qore_msg_host_text(const char*) gives it,
+//! with all of its \c size() bytes checked
+DLLLOCAL std::string qore_msg_host_text(const std::string& host);
+
+//! Returns the host \a host for a connection or name resolution error, as qore_msg_host_text(const char*) gives it,
+//! with all of its \c size() bytes checked, converted from its encoding as qore_msg_text(const QoreString&) converts it
+DLLLOCAL std::string qore_msg_host_text(const QoreString& host);
+
+//! Returns true if qore_msg_host_text() masks the \a len bytes of \a host (qore#8827, qore#9640)
+/** There is no form for a C string alone: a caller passes the length of the host that it holds (see
+    qore_msg_host_text(const char*))
+*/
+DLLLOCAL bool qore_msg_host_masked(const char* host, size_t len);
+
+//! Returns true if qore_msg_host_text() masks \a host, with all of its \c size() bytes (qore#9640)
+DLLLOCAL bool qore_msg_host_masked(const std::string& host);
+
+//! Returns true if qore_msg_host_text() masks \a host, with all of its \c size() bytes (qore#9640)
+DLLLOCAL bool qore_msg_host_masked(const QoreString& host);
 
 //! Returns a new string with \a path for a message, as qore_msg_path() gives it (unchanged if valid in QCS_DEFAULT)
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
@@ -6589,6 +6640,11 @@ private:
 
 DLLLOCAL void thread_push_frame_boundary();
 DLLLOCAL void thread_pop_frame_boundary();
+//! Pushes the frame boundaries of a call and takes the captured variables of the calling closure out of effect; returns
+//! the closure for thread_leave_call_frame(); see ThreadCallFrameHelper
+DLLLOCAL const QoreClosureBase* thread_enter_call_frame();
+//! Pops the frame boundaries of a call and puts the captured variables of \a closure_env into effect again
+DLLLOCAL void thread_leave_call_frame(const QoreClosureBase* closure_env);
 
 //! Add a declaration whose value lives in a native frame to the result of get_local_vars().
 DLLLOCAL void qore_add_unavailable_local(QoreHashNode& h, const LocalVar& lv, ExceptionSink* xsink);
@@ -6889,6 +6945,8 @@ private:
     const qore_class_private* old_class;
     const qore_class_private* old_caller_class;
     QoreObject* old_caller_obj;
+    //! the closure whose captured variables were in effect when the frame was entered; see init()
+    const QoreClosureBase* old_closure_env;
     QoreProgram* old_call_program_context;
     QoreObject* old_rc_obj;
     const qore_class_private* old_rc_class;
@@ -9067,6 +9125,28 @@ public:
 
 private:
     bool doit;
+};
+
+//! The frame of a call of a function or a method (not of a closure) made by a fast call path
+/** As ThreadFrameBoundaryHelper, and the captured variables of a closure that makes the call are not in effect in the
+    frame: the callee has its own locals.  A method that a closure created in the same method calls again would
+    otherwise find its captured local there and use the variable of the call that created the closure instead of
+    instantiating its own (see qore_rt_instantiate_local(), qore#9887).
+*/
+class ThreadCallFrameHelper {
+public:
+    DLLLOCAL ThreadCallFrameHelper() : old_closure_env(thread_enter_call_frame()) {
+    }
+
+    DLLLOCAL ~ThreadCallFrameHelper() {
+        thread_leave_call_frame(old_closure_env);
+    }
+
+    ThreadCallFrameHelper(const ThreadCallFrameHelper&) = delete;
+    ThreadCallFrameHelper& operator=(const ThreadCallFrameHelper&) = delete;
+
+private:
+    const QoreClosureBase* old_closure_env;
 };
 
 //! the attributes of a recursive lock (PTHREAD_MUTEX_RECURSIVE); use qore_recursive_mutex_attr() where the library

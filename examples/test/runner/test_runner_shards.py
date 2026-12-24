@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the two CI halves of runner discovery against the unsharded unittest command.
+"""Check parallel and split runner discovery against the unsharded unittest command.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -50,6 +50,7 @@ class RunnerShardsTest(unittest.TestCase):
         all_tests = outcomes(None)
         first = outcomes("runner-1")
         second = outcomes("runner-2")
+        self.assertCountEqual(all_tests, outcomes("runner-parallel"))
         self.assertEqual(7, len(all_tests))
         self.assertEqual(all_tests, first + second)
         self.assertIn("test_call_allocations", first[-1])
@@ -65,6 +66,10 @@ class RunnerShardsTest(unittest.TestCase):
         (package / "__init__.py").write_text("")
         (package / "test_a.py").write_text(
             "import unittest\nclass Case(unittest.TestCase):\n    def test_child(self): pass\n")
+        parallel = self.invoke("runner-parallel")
+        self.assertEqual(0, parallel.returncode, parallel.stdout)
+        self.assertIn("package skip", parallel.stdout)
+        self.assertIn("test_child", parallel.stdout)
         for shard, expected, other in (("runner-1", "package skip", "test_child"),
                                        ("runner-2", "test_child", "package skip")):
             run = self.invoke(shard)
@@ -85,19 +90,40 @@ class RunnerShardsTest(unittest.TestCase):
         script = ('set -e\n. examples/test/docker_test/ci-suites.sh\n'
                   'gosu() { shift; "$@"; }\nqore_ci_end_job_processes() { :; }\n'
                   'set -- "${QORE_CI_CMAKE_SUITE' + dispatcher)
-        for suite, status in (("runner-1", 0), ("runner-2", 1), ("runner", 1)):
+        for suite, status in (("runner-1", 0), ("runner-2", 1), ("runner-parallel", 1), ("runner", 1)):
             run = subprocess.run(["sh", "-c", script], cwd=self.root, env=dict(os.environ, QORE_CI_CMAKE_SUITE=suite),
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
             self.assertEqual(status, run.returncode, run.stdout)
             self.assertIn("1 failed" if status else "0 failed", run.stdout)
 
+    def test_combined_job_attempts_both_suites_and_reports_either_failure(self):
+        dispatcher = (DOCKER / "test-cmake.sh").read_text().split('set -- "${QORE_CI_CMAKE_SUITE', 1)[1]
+        script = (f'set -e\n. "{DOCKER}/ci-suites.sh"\n'
+                  'BUILD_DIR=.\nvalgrind() { :; }\nqore_ci_end_job_processes() { :; }\n'
+                  'gosu() { case "$*" in *test_call_allocations.py*) echo ALLOC_RAN; test "$FAIL" != alloc ;; '
+                  '*examples/test/cmake*) echo CMAKE_RAN; test "$FAIL" != cmake ;; *) return 2 ;; esac; }\n'
+                  'set -- "${QORE_CI_CMAKE_SUITE' + dispatcher)
+        (self.root / "qore").touch(mode=0o755)
+        for failure in ("cmake", "alloc", ""):
+            with self.subTest(failure=failure):
+                run = subprocess.run(["sh", "-c", script], cwd=self.root,
+                                     env=dict(os.environ, QORE_CI_CMAKE_SUITE="cmake-allocations", FAIL=failure),
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                self.assertEqual(int(bool(failure)), run.returncode, run.stdout)
+                self.assertEqual(1, run.stdout.count("ALLOC_RAN"), run.stdout)
+                self.assertEqual(1, run.stdout.count("CMAKE_RAN"), run.stdout)
+
     def test_empty_and_unknown_shards_fail(self):
-        for shard in ("runner-1", "runner-2", "runner-3"):
+        for shard in ("runner-1", "runner-2", "runner-3", "runner-parallel"):
             self.assertNotEqual(0, self.invoke(shard).returncode)
 
     def test_errors_reach_only_the_owning_shard(self):
         (self.tests / "test_a.py").write_text("import warnings\nwarnings.warn('fixture warning')\n")
         (self.tests / "test_z.py").write_text("raise ImportError('fixture import')\n")
+        run = self.invoke("runner-parallel")
+        self.assertEqual(1, run.returncode, run.stdout)
+        self.assertIn("fixture warning", run.stdout)
+        self.assertIn("fixture import", run.stdout)
         for shard, expected, other in (("runner-1", "fixture warning", "fixture import"),
                                        ("runner-2", "fixture import", "fixture warning")):
             run = self.invoke(shard)

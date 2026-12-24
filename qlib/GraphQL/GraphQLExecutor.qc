@@ -62,7 +62,7 @@ public class GraphQLExecutor {
         hash<auto> scalar_coercers;
         #! whether to validate documents before execution
         bool validate_documents = True;
-        #! the maximum query complexity (total field count); @ref NOTHING uses the validator default
+        #! the maximum query complexity (total selected fields and argument values); @ref NOTHING uses the validator default
         *int max_complexity;
         #! the resolvers that the executor was given, which get the context value (see runsRestrictedCode())
         list<code> resolver_code = ();
@@ -201,8 +201,8 @@ public class GraphQLExecutor {
 
     #! enables or disables pre-execution document validation and sets the complexity budget
     /** @param enable if @ref True (the default), documents are validated before execution
-        @param n_max_complexity the maximum query complexity (total field count); @ref NOTHING uses
-        the validator default
+        @param n_max_complexity the maximum query complexity (total selected fields and argument
+        values); @ref NOTHING uses the validator default
     */
     setValidation(bool enable = True, *int n_max_complexity) {
         validate_documents = enable;
@@ -250,7 +250,8 @@ public class GraphQLExecutor {
         # validate the document before execution; on any validation error, return all errors
         # together without executing (a fresh validator per call -- it holds per-call state)
         if (validate_documents) {
-            list<auto> verrs = (new GraphQLValidator(schema, all_types, max_complexity)).validate(doc);
+            list<auto> verrs = (new GraphQLValidator(schema, all_types, max_complexity)).validate(doc,
+                variable_values);
             if (verrs) {
                 return {"errors": verrs};
             }
@@ -362,7 +363,8 @@ public class GraphQLExecutor {
             rethrow;
         }
         if (validate_documents) {
-            list<auto> verrs = (new GraphQLValidator(schema, all_types, max_complexity)).validate(doc);
+            list<auto> verrs = (new GraphQLValidator(schema, all_types, max_complexity)).validate(doc,
+                variable_values);
             if (verrs) {
                 return {"errors": verrs};
             }
@@ -551,6 +553,12 @@ class ExecutionState {
         auto ctx;
         #! the coerced variable values
         hash<auto> variables();
+        #! memoized coerced argument values (or coercion error) per field invocation path in this operation
+        hash<string, hash<auto>> coerced_args_cache();
+        #! a short ID for each field position (concrete types and response keys) in this operation
+        hash<auto> position_ids();
+        #! the last ID in @ref position_ids
+        int last_position = 0;
         #! the accumulated execution errors
         list<auto> errors();
     }
@@ -748,7 +756,8 @@ class ExecutionState {
         @throw GRAPHQL-NULL-BUBBLE a non-null field error propagated out of this selection set
     */
     hash<auto> executeSelectionSet(hash<GraphQLTypeDef> objectType,
-            hash<GraphQLSelectionSet> selectionSet, auto objectValue, list<auto> path) {
+            hash<GraphQLSelectionSet> selectionSet, auto objectValue, list<auto> path,
+            string type_key = "") {
         # bound nesting depth to guard against stack exhaustion from deeply nested queries
         if (++selection_depth > MaxDepth) {
             --selection_depth;
@@ -756,6 +765,7 @@ class ExecutionState {
                 MaxDepth);
         }
         on_exit --selection_depth;
+        string cur_type_key = type_key.val() ? (type_key + "/" + objectType.name) : objectType.name;
         hash<auto> grouped = collectFields(objectType, selectionSet, {});
         hash<auto> resultMap();
         foreach string responseKey in (keys grouped) {
@@ -780,7 +790,7 @@ class ExecutionState {
 
             try {
                 resultMap{responseKey} = executeField(objectType, fieldDef, fieldGroup,
-                    objectValue, fieldPath);
+                    objectValue, fieldPath, getPositionId(cur_type_key, responseKey));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == GRAPHQL_NULL_BUBBLE) {
                     # a non-null violation occurred below this field
@@ -831,20 +841,33 @@ class ExecutionState {
                 (responseKey,));
             return {};
         }
-        return {responseKey: completeValue(fieldDef.type, (field,), value, (responseKey,))};
+        return {responseKey: completeValue(fieldDef.type, (field,), value, (responseKey,),
+            getPositionId(rootType.name, responseKey))};
+    }
+
+    #! returns a short ID for the field with the given response key in the given parent position
+    /** The response key is not a part of the ID, as it can be long, and it would be repeated for every field below it
+    */
+    private string getPositionId(string parent, string responseKey) {
+        *string id = position_ids{parent}{responseKey};
+        if (!exists id) {
+            id = position_ids{parent}{responseKey} = (++last_position).toString();
+        }
+        return id;
     }
 
     #! executes a single field, returning its completed value
     private auto executeField(hash<GraphQLTypeDef> objectType, hash<GraphQLFieldDef> fieldDef,
-            list<hash<GraphQLField>> fieldGroup, auto objectValue, list<auto> path) {
+            list<hash<GraphQLField>> fieldGroup, auto objectValue, list<auto> path,
+            string field_cache_key) {
         hash<GraphQLField> field = fieldGroup[0];
 
         try {
             # argument coercion, the resolver, and value completion can all raise; any such error
             # becomes a field error rather than aborting the whole operation
-            hash<auto> args = coerceArgumentValues(fieldDef, field, path);
+            hash<auto> args = coerceArgumentValues(fieldDef, field, path, field_cache_key);
             auto resolved = resolveFieldValue(objectType, fieldDef, field.name, objectValue, args);
-            return completeValue(fieldDef.type, fieldGroup, resolved, path);
+            return completeValue(fieldDef.type, fieldGroup, resolved, path, field_cache_key);
         } catch (hash<ExceptionInfo> ex) {
             # a non-null violation below this field must keep propagating untouched (the error was
             # already recorded at its origin)
@@ -883,10 +906,10 @@ class ExecutionState {
     /** @throw GRAPHQL-NULL-BUBBLE the value is null in a non-null position
     */
     private auto completeValue(hash<GraphQLNode> typeref, list<hash<GraphQLField>> fieldGroup,
-            auto result, list<auto> path) {
+            auto result, list<auto> path, string type_key) {
         if (typeref.kind == NK_NON_NULL_TYPE) {
             auto completed = completeValue(cast<hash<GraphQLNonNullType>>(typeref).type, fieldGroup,
-                result, path);
+                result, path, type_key);
             if (!exists completed) {
                 # if no error was already recorded for this position, record one now
                 recordError(sprintf("cannot return null for non-nullable field at path %s",
@@ -910,7 +933,7 @@ class ExecutionState {
             foreach auto item in (result) {
                 list<auto> itemPath = path + i++;
                 try {
-                    push out, completeValue(inner, fieldGroup, item, itemPath);
+                    push out, completeValue(inner, fieldGroup, item, itemPath, type_key);
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err != GRAPHQL_NULL_BUBBLE) {
                         # an unexpected error completing the item becomes an error at the item path
@@ -939,11 +962,11 @@ class ExecutionState {
             case TYPE_ENUM:
                 return result.toString();
             case TYPE_OBJECT:
-                return executeSelectionSet(td, mergeSelectionSets(fieldGroup), result, path);
+                return executeSelectionSet(td, mergeSelectionSets(fieldGroup), result, path, type_key);
             case TYPE_INTERFACE:
             case TYPE_UNION: {
                 hash<GraphQLTypeDef> concrete = resolveConcreteType(td, result, path);
-                return executeSelectionSet(concrete, mergeSelectionSets(fieldGroup), result, path);
+                return executeSelectionSet(concrete, mergeSelectionSets(fieldGroup), result, path, type_key);
             }
             default:
                 recordError(sprintf("cannot complete value of type %y", tname), path);
@@ -1022,14 +1045,30 @@ class ExecutionState {
     #! collects and groups the fields of a selection set by response key, expanding fragments
     /** @param objectType the concrete type
         @param selectionSet the selection set
-        @param visited fragment names already visited (cycle guard)
+        @param initial_visited optional fragment names already visited
 
         @return an (insertion-ordered) hash of response key -> list of @ref GraphQLField nodes
     */
     private hash<auto> collectFields(hash<GraphQLTypeDef> objectType,
-            hash<GraphQLSelectionSet> selectionSet, hash<auto> visited) {
+            hash<GraphQLSelectionSet> selectionSet, hash<auto> initial_visited) {
         hash<auto> grouped();
-        foreach hash<GraphQLNode> sel in (selectionSet.selections) {
+        hash<string, bool> visited = {};
+        foreach string k in (keys initial_visited) {
+            if (initial_visited{k}) {
+                visited{k} = True;
+            }
+        }
+        # iterative: a reference that is passed on at each level is resolved through all levels at each access
+        list<hash<auto>> stack = ({"sel": selectionSet.selections, "i": 0},);
+        while (stack) {
+            int top = stack.size() - 1;
+            int i = stack[top].i;
+            if (i >= stack[top].sel.size()) {
+                pop stack;
+                continue;
+            }
+            hash<GraphQLNode> sel = stack[top].sel[i];
+            stack[top].i = i + 1;
             if (!shouldInclude(sel)) {
                 continue;
             }
@@ -1037,7 +1076,7 @@ class ExecutionState {
                 case NK_FIELD: {
                     hash<GraphQLField> f = cast<hash<GraphQLField>>(sel);
                     string responseKey = f.alias ?? f.name;
-                    grouped{responseKey} = (grouped{responseKey} ?? ()) + f;
+                    push grouped{responseKey}, f;
                     break;
                 }
                 case NK_INLINE_FRAGMENT: {
@@ -1045,9 +1084,7 @@ class ExecutionState {
                     if (exists inf.typeCondition && !doesTypeApply(inf.typeCondition, objectType)) {
                         break;
                     }
-                    hash<auto> subGrouped = collectFields(objectType,
-                        cast<hash<GraphQLSelectionSet>>(inf.selectionSet), visited);
-                    grouped = mergeGrouped(grouped, subGrouped);
+                    push stack, {"sel": cast<hash<GraphQLSelectionSet>>(inf.selectionSet).selections, "i": 0};
                     break;
                 }
                 case NK_FRAGMENT_SPREAD: {
@@ -1055,6 +1092,7 @@ class ExecutionState {
                     if (visited{fs.name}) {
                         break;
                     }
+                    visited{fs.name} = True;
                     *hash<GraphQLFragmentDefinition> frag = fragments{fs.name};
                     if (!frag) {
                         recordError(sprintf("unknown fragment %y", fs.name), ());
@@ -1063,22 +1101,12 @@ class ExecutionState {
                     if (!doesTypeApply(frag.typeCondition, objectType)) {
                         break;
                     }
-                    hash<auto> subGrouped = collectFields(objectType,
-                        cast<hash<GraphQLSelectionSet>>(frag.selectionSet), visited + {fs.name: True});
-                    grouped = mergeGrouped(grouped, subGrouped);
+                    push stack, {"sel": cast<hash<GraphQLSelectionSet>>(frag.selectionSet).selections, "i": 0};
                     break;
                 }
             }
         }
         return grouped;
-    }
-
-    #! merges two grouped-field maps, preserving order and concatenating field lists
-    private hash<auto> mergeGrouped(hash<auto> a, hash<auto> b) {
-        foreach string k in (keys b) {
-            a{k} = (a{k} ?? ()) + b{k};
-        }
-        return a;
     }
 
     #! returns @ref True if the selection's \@skip/\@include directives allow it to be included
@@ -1153,44 +1181,69 @@ class ExecutionState {
         return objectType.fields{fieldName};
     }
 
-    #! coerces the argument values for a field invocation
+    #! coerces the argument values for a field invocation, memoizing per field node in this operation
+    /** Argument values depend only on the document and the operation's coerced variables, not on the
+        list item being resolved. Returning the cached hash relies on %Qore copy-on-write semantics
+        so a resolver modifying its \c args parameter cannot affect subsequent calls; coercion errors
+        are cached and rethrown so each item records its own path-scoped field error.
+    */
     private hash<auto> coerceArgumentValues(hash<GraphQLFieldDef> fieldDef, hash<GraphQLField> field,
-            list<auto> path) {
-        hash<auto> coerced();
-        # index the provided arguments by name
-        hash<auto> provided();
-        foreach hash<GraphQLNode> an in (field.arguments) {
-            hash<GraphQLArgument> a = cast<hash<GraphQLArgument>>(an);
-            provided{a.name} = a.value;
+            list<auto> path, *string cache_key) {
+        if (!field.arguments && !fieldDef.args) {
+            return {};
         }
-        foreach hash<GraphQLInputValueDef> argDef in (fieldDef.args.iterator()) {
-            if (exists provided{argDef.name}) {
-                hash<GraphQLNode> valueNode = provided{argDef.name};
-                if (valueNode.kind == NK_VARIABLE) {
-                    string vname = cast<hash<GraphQLVariable>>(valueNode).name;
-                    if (exists variables{vname}) {
-                        coerced{argDef.name} = variables{vname};
-                    } else if (exists argDef.defaultValue) {
-                        coerced{argDef.name} = GraphQLValue::valueFromAst(argDef.defaultValue, {});
-                    } else if (argDef.type.kind == NK_NON_NULL_TYPE) {
-                        # the argument is bound to a variable that was not provided (or was null)
-                        # and the argument is non-null with no default
-                        throw GRAPHQL_EXECUTION_ERROR, sprintf("required argument %y of field %y was "
-                            "supplied the unset variable %y", argDef.name, fieldDef.name, vname);
-                    }
-                } else {
-                    auto raw = GraphQLValue::valueFromAst(valueNode, variables);
-                    coerced{argDef.name} = coerceInputValue(raw, argDef.type,
-                        sprintf("argument %y", argDef.name));
-                }
-            } else if (exists argDef.defaultValue) {
-                coerced{argDef.name} = GraphQLValue::valueFromAst(argDef.defaultValue, {});
-            } else if (argDef.type.kind == NK_NON_NULL_TYPE) {
-                throw GRAPHQL_EXECUTION_ERROR, sprintf("required argument %y of field %y is missing",
-                    argDef.name, fieldDef.name);
+        if (exists cache_key && exists coerced_args_cache{cache_key}) {
+            hash<auto> entry = coerced_args_cache{cache_key};
+            if (!entry.ok) {
+                throw entry.err, entry.desc;
             }
+            return entry.args;
         }
-        return coerced;
+        try {
+            hash<auto> coerced();
+            # index the provided arguments by name
+            hash<auto> provided();
+            foreach hash<GraphQLNode> an in (field.arguments) {
+                hash<GraphQLArgument> a = cast<hash<GraphQLArgument>>(an);
+                provided{a.name} = a.value;
+            }
+            foreach hash<GraphQLInputValueDef> argDef in (fieldDef.args.iterator()) {
+                if (exists provided{argDef.name}) {
+                    hash<GraphQLNode> valueNode = provided{argDef.name};
+                    if (valueNode.kind == NK_VARIABLE) {
+                        string vname = cast<hash<GraphQLVariable>>(valueNode).name;
+                        if (exists variables{vname}) {
+                            coerced{argDef.name} = variables{vname};
+                        } else if (exists argDef.defaultValue) {
+                            coerced{argDef.name} = GraphQLValue::valueFromAst(argDef.defaultValue, {});
+                        } else if (argDef.type.kind == NK_NON_NULL_TYPE) {
+                            # the argument is bound to a variable that was not provided (or was null)
+                            # and the argument is non-null with no default
+                            throw GRAPHQL_EXECUTION_ERROR, sprintf("required argument %y of field %y was "
+                                "supplied the unset variable %y", argDef.name, fieldDef.name, vname);
+                        }
+                    } else {
+                        auto raw = GraphQLValue::valueFromAst(valueNode, variables);
+                        coerced{argDef.name} = coerceInputValue(raw, argDef.type,
+                            sprintf("argument %y", argDef.name));
+                    }
+                } else if (exists argDef.defaultValue) {
+                    coerced{argDef.name} = GraphQLValue::valueFromAst(argDef.defaultValue, {});
+                } else if (argDef.type.kind == NK_NON_NULL_TYPE) {
+                    throw GRAPHQL_EXECUTION_ERROR, sprintf("required argument %y of field %y is missing",
+                        argDef.name, fieldDef.name);
+                }
+            }
+            if (exists cache_key) {
+                coerced_args_cache{cache_key} = {"ok": True, "args": coerced};
+            }
+            return coerced;
+        } catch (hash<ExceptionInfo> ex) {
+            if (exists cache_key) {
+                coerced_args_cache{cache_key} = {"ok": False, "err": ex.err, "desc": ex.desc};
+            }
+            rethrow;
+        }
     }
 
     #! records an execution error with the given message and path

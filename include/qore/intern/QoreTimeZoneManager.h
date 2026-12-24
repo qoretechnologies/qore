@@ -687,7 +687,7 @@ private:
 #endif
 
     // to set the local time zone information from a file
-    DLLLOCAL int setLocalTZ(QoreString fname);
+    DLLLOCAL int setLocalTZ(QoreString fname, bool quiet = false);
 
     DLLLOCAL int setLocalTZ(std::string fname, AbstractQoreZoneInfo* tzi);
 

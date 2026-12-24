@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a user module for url-parse-mode-floor.qtest: its code follows the Program that calls it
+
+%modern
+
+module UrlParseModeFloorModule {
+    version = "1.0";
+    desc = "a user module that reads the URL parse mode of its caller (tests of call_with_url_parse_mode_floor())";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace UrlParseModeFloorModule {
+#! returns the URL parse mode in effect for the code of the module
+public UrlParseMode sub url_parse_mode_floor_module_mode() {
+    return get_url_parse_mode();
+}
+}

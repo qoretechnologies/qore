@@ -6,8 +6,8 @@ Verifies:
 2. The early-checks job runs on build-perf's Release build, once, in the default execution mode,
    extends .not-nightly, uses the resolved Ubuntu amd64 digest image, and is
    gated into pipeline-passed.
-3. Every non-nightly test job in the test stage depends on early-checks via
-   needs (with artifacts: false), while nightly-security does not.
+3. Jobs in the test stage have explicit needs so they can start before early-checks finishes.
+   Only pipeline-passed waits for early-checks.
 4. examples/test/docker_test/whole-tree-checks.txt contains valid, unique repo
    paths including all initial required checks.
 5. examples/test/docker_test/test-early-checks.sh runs .qtest (default execution mode), .py,
@@ -28,7 +28,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS, WARNING_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, needs, NOT_JOBS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCKER = ROOT / "examples" / "test" / "docker_test"
@@ -87,32 +87,50 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
         self.assertRegex(block, r"(?m)^  image: \$QORE_TEST_BASE_UBUNTU_AMD64_IMAGE$")
         self.assertRegex(block, r"(?m)^  services: \[\]$")
         self.assertRegex(block, r"(?m)^    QORE_EARLY_CHECKS_TEST_OPTS: '-penable-debug'$")
+        self.assertIn("  timeout: 35 minutes\n", block)
+        self.assertIn('    TEST_TIMEOUT: "900"\n', block)
+        self.assertIn('    KUBERNETES_CPU_REQUEST: "4"\n', block)
+        self.assertIn('    KUBERNETES_CPU_LIMIT: "8"\n', block)
+        self.assertIn('    QORE_CI_MAX_TEST_JOBS: "8"\n', block)
         self.assertIn("test/docker_test/test-early-checks.sh", block)
         job_needs = needs(block)
         self.assertIn("resolve-qore-test-base-images", job_needs)
         self.assertIn("build-perf", job_needs)
+        self.assertTrue(job_needs["build-perf"]["artifacts"])
+        self.assertNotIn("build-ubuntu-amd64", job_needs)
+        perf_needs = needs(self.blocks["test-perf"])
+        self.assertIn("build-perf", perf_needs)
+        self.assertTrue(perf_needs["build-perf"]["artifacts"])
         self.assertIn("tree-already-tested", job_needs)
         self.assertTrue(job_needs["tree-already-tested"]["optional"])
 
-    def test_later_test_stage_jobs_depend_on_early_checks(self):
-        non_nightly_test_jobs = []
-        for name, body in self.blocks.items():
-            if name.startswith(".") or name in NOT_JOBS:
-                continue
-            if name in NIGHTLY_JOBS or name in WARNING_JOBS:
-                continue
-            match = re.search(r"(?m)^  stage:\s*(\S+)$", body)
-            if match and match.group(1) == "test":
-                non_nightly_test_jobs.append(name)
-        self.assertGreaterEqual(len(non_nightly_test_jobs), 13)
-        for job in non_nightly_test_jobs:
+    def test_macos_shards_build_independently(self):
+        block = self.blocks["test-macos"]
+        self.assertRegex(block, r"(?m)^  parallel: 2$")
+        self.assertEqual({"tree-already-tested": {"optional": True, "artifacts": True}}, needs(block))
+        self.assertNotIn("allow_failure", block)
+        # Each shard posts its own status, so the last shard cannot overwrite a failure of the first.
+        self.assertEqual(3, block.count("${REPO_NAME}-macos-${CI_NODE_INDEX}"))
+        for job in ("check-build-warnings", "pipeline-passed"):
             with self.subTest(job=job):
-                job_needs = needs(self.blocks[job])
-                self.assertIn("early-checks", job_needs, f"{job} must depend on early-checks via needs")
-                self.assertFalse(job_needs["early-checks"]["artifacts"],
-                                 f"{job} should not download artifacts from early-checks")
-        # nightly-security runs when early-checks is excluded and must not depend on it
-        self.assertNotIn("early-checks", needs(self.blocks["nightly-security"]))
+                # A need on the entire parallel job waits for both shards. Fetch logs by job ID.
+                self.assertNotRegex(self.blocks[job], r"(?m)^    - job: test-macos\n(?:      .*\n)*?      parallel:")
+                self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks[job])["test-macos"])
+
+    def test_test_stage_does_not_wait_for_early_checks(self):
+        jobs = [name for name, body in self.blocks.items() if not name.startswith(".") and name not in NOT_JOBS
+                and re.search(r"(?m)^  stage:\s*test$", body)]
+        self.assertGreaterEqual(len(jobs), 15)
+        for job in jobs:
+            with self.subTest(job=job):
+                # Without needs, GitLab waits for all earlier stages, including early-checks.
+                self.assertRegex(self.blocks[job], r"(?m)^  needs:")
+                self.assertNotIn("early-checks", needs(self.blocks[job]))
+
+    def test_pipeline_passed_waits_for_early_checks_and_arm64(self):
+        for distro in ("ubuntu", "alpine"):
+            job = f"test-{distro}-arm64"
+            self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks["pipeline-passed"])[job])
         # pipeline-passed must gate on early-checks
         passed_needs = needs(self.blocks["pipeline-passed"])
         self.assertIn("early-checks", passed_needs)
@@ -145,7 +163,8 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
         (root / "build" / "qore-ci-build-artifact-info").write_text("qore_ci_build_artifact_info_version=1\n")
 
         # copy real script and ci-suites.sh / ci-job-processes.sh / ci-core-capture.sh
-        for name in ("test-early-checks.sh", "ci-suites.sh", "ci-job-processes.sh", "ci-core-capture.sh"):
+        for name in ("test-early-checks.sh", "ci-suites.sh", "ci-job-processes.sh", "ci-core-capture.sh",
+                     "ci-resource-report.sh", "run-early-suites.py"):
             dst = root / "examples" / "test" / "docker_test" / name
             shutil.copy2(DOCKER / name, dst)
         make_executable(root / "examples" / "test" / "docker_test" / "print-ci-provenance.sh", "#!/bin/sh\nexit 0\n")
@@ -181,7 +200,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
         checks_file.write_text(checks_text)
         return root, log_file
 
-    def _run_script(self, root):
+    def _run_script(self, root, **extra):
         env = {
             "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
             "QORE_SRC_DIR": str(root),
@@ -191,6 +210,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
             "QORE_EXCLUDE_PERF_TESTS": "1",
             "TMPDIR": str(root),
         }
+        env.update(extra)
         return subprocess.run(
             ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
             cwd=root,
@@ -227,7 +247,7 @@ exec "$@"
             res = self._run_script(root)
             self.assertEqual(0, res.returncode, res.stdout + "\n" + res.stderr)
             lines = log_file.read_text().splitlines()
-            self.assertTrue(any(line == "run_tests:-penable-debug:-t examples/test/a.qtest"
+            self.assertTrue(any(line == "run_tests:-penable-debug:examples/test/a.qtest"
                                 for line in lines), lines)
             self.assertIn(f"py:{root / 'build'}", lines)
             self.assertTrue(any("--check-source-tree" in line and "--enable-debug" in line
@@ -252,6 +272,72 @@ exec "$@"
             self.assertFalse(any("--exec-mode" in line for line in lines), lines)
             self.assertIn("release_notes", lines)
             self.assertIn("module_api_headers", lines)
+
+    def test_overlap_and_output(self):
+        # Both commands must reach the barrier before either can finish. No timing comparison.
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, _ = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n")
+            (root / "test/docker_test/ci-resource-report.sh").write_text("qore_ci_test_jobs() { echo 4; }\n")
+            make_executable(root / "run_tests.sh", """#!/bin/sh
+[ "$QORE_TEST_JOBS" = 2 ] || exit 5
+echo qore-start
+touch qore-ready
+for i in $(seq 1 100); do
+    if test -f python-ready; then echo qore-end; exit 0; fi
+    sleep 0.05
+done
+exit 6
+""")
+            (root / "test/b.py").write_text("""from pathlib import Path
+import time
+print("python-start", flush=True)
+Path("python-ready").touch()
+for _ in range(100):
+    if Path("qore-ready").exists():
+        break
+    time.sleep(0.05)
+else:
+    raise SystemExit(7)
+print("python-end")
+""")
+            res = self._run_script(root)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            for name in ("qore", "python"):
+                self.assertIn(f"{name}-start\n{name}-end", res.stdout)
+
+    def test_deadline_keeps_partial_output_and_fails_queued_checks(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n")
+            make_executable(root / "run_tests.sh", """#!/bin/sh
+echo "FAIL prior-test"
+echo "starting stuck-test" >&2
+echo $$ > runner.pid
+exec sleep 5
+""")
+            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="1")
+            self.assertNotEqual(0, res.returncode)
+            self.assertIn("FAIL prior-test\nstarting stuck-test\n", res.stdout)
+            self.assertIn("whole-tree Qore checks (run_tests.sh) FAILED (deadline reached while running)", res.stdout)
+            self.assertIn("whole-tree Python check (examples/test/b.py) FAILED (deadline reached before start)",
+                          res.stdout)
+            self.assertIn("5 suites, 5 failed", res.stdout)
+            self.assertNotIn("module_api_headers", log.read_text() if log.exists() else "")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "runner.pid").read_text()), 0)
+
+    def test_signal_timeout_and_other_failures(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n",
+                                           rn_rc=3)
+            make_executable(root / "run_tests.sh", "#!/bin/sh\nkill -TERM $$\n")
+            (root / "test/b.py").write_text("import time\ntime.sleep(10)\n")
+            res = self._run_script(root, TEST_TIMEOUT="1", QORE_CI_MAX_TEST_JOBS="1")
+            self.assertNotEqual(0, res.returncode)
+            self.assertIn("1 slots, 1 for Qore", res.stdout)
+            self.assertIn("signal 15", res.stdout)
+            self.assertIn("TIMEOUT after 1s", res.stdout)
+            self.assertIn("5 suites, 3 failed", res.stdout)
+            self.assertIn("module_api_headers", log.read_text())
 
     def test_missing_check_entry_fails_fast(self):
         with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:

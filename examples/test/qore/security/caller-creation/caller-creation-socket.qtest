@@ -161,11 +161,9 @@ object sub accept_output(object op, hash<auto> ctx) {
             on_exit done.dec();
             for (int i = 0; i < 3; ++i) {
                 try {
-                    *Socket c = tls_listener.acceptSSL(10s);
-                    if (!c) {
-                        break;
-                    }
-                    accepted += c;
+                    # without a time limit: the cases before the one that connects can take any time, and closing the
+                    # listener ends the wait
+                    accepted += tls_listener.acceptSSL();
                 } catch (hash<ExceptionInfo> ex) {
                     # a failed handshake fails its case, which reports its own error; a closed listener ends the
                     # thread

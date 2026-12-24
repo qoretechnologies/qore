@@ -89,6 +89,10 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("user module URL scheme refusal test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("HttpConnection", \httpConnectionTest());
         addTestCase("FtpConnection", \ftpConnectionTest());
         addTestCase("SmtpConnection", \smtpConnectionTest());
@@ -557,6 +561,10 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         string url = "ftp" + Sep + user + ":" + secret + "@" + host + "9/" + path;
         checkWrappedNoPath("splitUrl() port", "HTTP-CLIENT-URL-ERROR", "URL \"<masked>\" has unsupported scheme "
             "\"ftp\"; expecting \"http\" or \"https\"", \HttpClientIoPollOperation::splitUrl(), url);
+        # a port that is too large, without user information: the scheme is checked first
+        checkWrappedNoPath("splitUrl() port too large", "HTTP-CLIENT-URL-ERROR", "URL \"<masked>\" has unsupported "
+            "scheme \"ftp\"; expecting \"http\" or \"https\"", \HttpClientIoPollOperation::splitUrl(),
+            "ftp" + Sep + "h:99999/" + path);
     }
 
     #! the URL is parsed before the file name is checked

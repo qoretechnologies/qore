@@ -47,7 +47,7 @@ public class RestSchemaDataProviderCommon inherits DataProvider::AbstractDataPro
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger);
+            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
         }
     }
 

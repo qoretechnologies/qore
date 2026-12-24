@@ -37,6 +37,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreListNodeEvalOptionalRefHolder.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/VarRefNode.h"
@@ -738,15 +739,18 @@ int QoreListNode::merge(const QoreListNode* list, ExceptionSink* xsink) {
     return priv->mergeNative(list, xsink);
 }
 
-int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
-    assert(reference_count() == 1 || priv->weakChangeAllowed());
+// no value whose release can run a destructor is released here (the declaration names the exception): the caller
+// releases the value replaced or refused, if it owns a reference (QoreValue::needsRef(), a test of the tags: a store
+// over a scalar makes no call for the old value)
+QORE_INTERN_ALWAYS_INLINE int qore_list_private::setEntryTakeOldImpl(size_t index, QoreValue val, QoreValue& old,
+        ExceptionSink* xsink) {
     // a negative index cast to size_t arrives here as SIZE_MAX; "index + 1" would then wrap to 0, resize(0) would
     // be a no-op, and "priv->entry[index]" would address memory before the start of the entry array.  Callers must
     // resolve negative indices themselves (see PO_NEGATIVE_OFFSETS handling in the lvalue, JIT, AOT, and IR paths),
     // so reaching this with SIZE_MAX is a caller bug, but never corrupt the heap because of one
     assert(index != std::numeric_limits<size_t>::max());
     if (index == std::numeric_limits<size_t>::max()) {
-        val.discard(xsink);
+        old = val;
         if (xsink) {
             xsink->raiseException("LIST-INDEX-ERROR", "cannot set a list entry at an index equal to the maximum "
                 "value of the index type; the list cannot be resized to hold it");
@@ -755,25 +759,25 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
     }
     // a list whose last reference was released can still be reached through a weak reference, but not changed: the
     // AST checks this when it takes the lvalue (qore_list_private::getLValue()), and the compiled stores come here
-    if (priv->checkValid(xsink)) {
-        val.discard(xsink);
+    if (checkValid(xsink)) {
+        old = val;
         return -1;
     }
-    if (index >= priv->length) {
+    if (index >= length) {
         // an assignment past the end of a list whose element type does not take NOTHING would leave a gap: the
         // compiled stores reach it here (qore#6435)
-        if (priv->checkAssignmentGap(index, xsink)) {
-            val.discard(xsink);
+        if (checkAssignmentGap(index, xsink)) {
+            old = val;
             return -1;
         }
-        if (priv->reserve(index + 1, xsink)) {
-            val.discard(xsink);
+        if (reserve(index + 1, xsink)) {
+            old = val;
             return -1;
         }
     }
     // a list whose element type does not take NOTHING holds no NOTHING element (qore#6435): the callers check the
     // value
-    assert(val || !priv->elementTypeRejectsNothing());
+    assert(val || !elementTypeRejectsNothing());
     // a weakly shared container is stored as a copy of its own (qore#7342); perform the copy BEFORE resizing or
     // discarding the existing slot so an allocation failure leaves the list completely unchanged (qore#9538)
     bool scan;
@@ -784,21 +788,51 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
             throw;
         }
         qore_raise_allocation_failure(xsink, "the growth of a list");
+        // the value was released with its copy that could not be made (qore_weak_share_copy()): none is given back
         return -1;
     }
-    if (index >= priv->length) {
-        priv->resize(index + 1);
+    if (index >= length) {
+        resize(index + 1);
     }
-    if (needs_scan(priv->entry[index])) {
-        priv->incScanCount(-1);
+    old = entry[index];
+    entry[index] = val;
+    if (old.needsRef() && needs_scan(old)) {
+        incScanCount(-1);
     }
-    priv->entry[index].discard(xsink);
-    priv->entry[index] = val;
-
     if (scan) {
-        priv->incScanCount(1);
+        incScanCount(1);
     }
-    return xsink && *xsink ? -1 : 0;
+    return 0;
+}
+
+int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
+    QoreValue old;
+    int rc = priv->setEntryTakeOldImpl(index, val, old, xsink);
+    // last, also a value that was not stored: a destructor that this runs can change the list
+    if (old.needsRef()) {
+        old.discard(xsink);
+    }
+    return rc || (xsink && *xsink) ? -1 : 0;
+}
+
+int qore_list_private::setEntry(QoreListNode& list, size_t index, QoreValue val, ExceptionSink* xsink,
+        QoreValue& res) {
+    assert(list.reference_count() == 1 || list.priv->weakChangeAllowed());
+    QoreValue old;
+    int rc = list.priv->setEntryTakeOldImpl(index, val, old, xsink);
+    if (!rc) {
+        res = list.priv->entry[index].refSelf();
+    }
+    // last, as in QoreListNode::setEntry()
+    if (old.needsRef()) {
+        old.discard(xsink);
+    }
+    return rc || (xsink && *xsink) ? -1 : 0;
+}
+
+int qore_list_private::setEntryTakeOld(size_t index, QoreValue val, QoreValue& old, ExceptionSink* xsink) {
+    return setEntryTakeOldImpl(index, val, old, xsink);
 }
 
 int QoreListNode::push(QoreValue val, ExceptionSink* xsink) {
@@ -1416,19 +1450,19 @@ constinit thread_local unsigned qore_container_free_depth = 0;
 
 namespace {
 
-// a list or hash whose entries are freed by free_nested_containers()
+// a list, a hash or a reference to a pseudo-method whose entries are freed by free_nested_containers()
 struct ContainerFreeFrame {
     AbstractQoreNode* container;
-    // the index of the next entry of a list
+    // the index of the next entry of a list, or 1 after the value of a reference to a pseudo-method was freed
     size_t next;
 };
 
 // the stack of the innermost free_nested_containers() call in this thread, if any
 thread_local std::vector<ContainerFreeFrame>* container_free_stack = nullptr;
-// the list or hash entry that the innermost free_nested_containers() call is freeing, if any
+// the entry that the innermost free_nested_containers() call is freeing, if it is one that the loop can free
 thread_local const AbstractQoreNode* container_free_entry = nullptr;
 
-// frees the entries of a list or hash and of its nested lists and hashes in depth-first order without recursion
+// frees the entries of a container and of its nested containers in depth-first order without recursion
 void free_nested_containers(AbstractQoreNode* container, ExceptionSink* xsink) {
     std::vector<ContainerFreeFrame> stack;
     stack.push_back({container, 0});
@@ -1454,12 +1488,18 @@ void free_nested_containers(AbstractQoreNode* container, ExceptionSink* xsink) {
                 stack.pop_back();
                 qore_list_private::finishFree(*l);
             }
-        } else {
-            assert(c->getType() == NT_HASH);
+        } else if (c->getType() == NT_HASH) {
             QoreHashNode* h = static_cast<QoreHashNode*>(c);
             if (!qore_hash_private::freeNextMember(*h, xsink)) {
                 stack.pop_back();
                 qore_hash_private::finishFree(*h);
+            }
+        } else {
+            assert(RunTimePseudoMethodReferenceNode::isInstance(c));
+            RunTimePseudoMethodReferenceNode* r = static_cast<RunTimePseudoMethodReferenceNode*>(c);
+            if (!RunTimePseudoMethodReferenceNode::freeValue(*r, frame.next, xsink)) {
+                stack.pop_back();
+                RunTimePseudoMethodReferenceNode::finishFree(*r, xsink);
             }
         }
     }
@@ -1467,7 +1507,8 @@ void free_nested_containers(AbstractQoreNode* container, ExceptionSink* xsink) {
 }
 
 qore_container_free_helper::qore_container_free_helper(AbstractQoreNode* container, ExceptionSink* xsink) {
-    assert(container->getType() == NT_LIST || container->getType() == NT_HASH);
+    assert(container->getType() == NT_LIST || container->getType() == NT_HASH
+        || RunTimePseudoMethodReferenceNode::isInstance(container));
     if (container_free_entry == container) {
         // the entry is freed by the loop that is freeing its container
         container_free_entry = nullptr;
@@ -1491,7 +1532,8 @@ qore_container_free_helper::~qore_container_free_helper() {
 
 void qore_container_free_helper::freeEntry(QoreValue& entry, ExceptionSink* xsink) {
     qore_type_t t = entry.getType();
-    if (t == NT_LIST || t == NT_HASH) {
+    if (t == NT_LIST || t == NT_HASH
+            || (t == NT_FUNCREF && RunTimePseudoMethodReferenceNode::isInstance(entry.getInternalNode()))) {
         container_free_entry = entry.getInternalNode();
         entry.discard(xsink);
         container_free_entry = nullptr;

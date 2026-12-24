@@ -265,7 +265,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         @param shared_mgr an optional shared connection manager
 
         @throw RESTCLIENTIO-ERROR the \c url option is missing
-        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed, or has an ambiguous authority in the strict reading
+        (see @ref url_parse_modes)
         @throw REST-RESPONSE-ERROR the login request returned an error response; the exception argument is the
         response
         @throw EMPATHICBUILDING-LOGIN-ERROR the login response has no token
@@ -303,7 +304,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
 
         @return the options for the @ref RestClientIo::RestClientIo "RestClientIo" constructor
 
-        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed, or has an ambiguous authority in the strict reading
+        (see @ref url_parse_modes)
     */
     static hash<auto> getOptions(hash<auto> opts) {
         # the defaults have string values, so the hash must not take their narrow type

@@ -1,0 +1,132 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class SandboxCopyPublicationTest
+
+#! A publication of code that no sandbox governs judges a copy by the code that makes it too (qore#9647)
+/** A copy has the creation provenance of its source, so the code of a sandbox that a publication refuses as the
+    creator of an object could copy an object of the host or of a trusted sandbox, change the copy and give the host an
+    object that passed as the host's.  The checks run in sandbox-copy-publication/sandbox-copy-publication-worker.q, in
+    each execution mode.
+*/
+class SandboxCopyPublicationTest inherits QUnit::Test {
+    public {
+        #! the ways to copy, in the code of the sandbox or called by it, or to use such a copy
+        const Copies = (
+            "copy() holder", "copy() copier", "copy() deep", "copy() type", "copy_changed", "copy_by_host",
+            "copy_thread", "copy_nested", "detached", "copy_reflection", "closure called by the host",
+            "host's copy of the copy", "trusted's copy of the copy", "trusted's detached copy of the copy",
+            "held by a host object", "source",
+        );
+
+        #! the ways to create an object
+        const Creations = ("created by a host function", "created type", "created holder", "deserialized");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "sandbox-copy-publication" + DirSep
+            + "sandbox-copy-publication-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("SandboxCopyPublicationTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " QORE_DATA_PROVIDERS= ";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("copies in mode " + mode, \testMode(), mode);
+        }
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! what a publication does with what the code of the tenant makes
+    private static string expected(string tenant, string what) {
+        switch (tenant) {
+            case "isolated":
+            case "untrusted":
+                # refused however the copy is made, but not the object that was copied
+                return what == "source" ? "accepted" : "refused";
+            case "restricted":
+            case "restricted, same manager":
+                # the parse options restrict the code that creates or copies an object of a library class itself; what
+                # the host's code creates or copies for it, and an object of a class of the host, are the host's
+                return inlist(what, ("created type", "copy() type")) ? "refused" : "accepted";
+        }
+        return "accepted";
+    }
+
+    testMode(string mode) {
+        hash<auto> output = parse_json(ExecModeHarness::run_stdout(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=" + mode + " " + quote(worker)));
+        checkPairs(output.pairs);
+        hash<string, hash<string, string>> results = cast<hash<string, hash<string, string>>>(output.results);
+        int count;
+        foreach string tenant in (("trusted", "isolated", "restricted", "restricted, same manager", "untrusted",
+            "no sandbox")) {
+            hash<string, string> paths = map {$1: $1}, Creations;
+            foreach string creator in (("host", "trusted")) {
+                paths += map {creator + " object: " + $1: $1}, Copies;
+            }
+            foreach hash<auto> path in (paths.pairIterator()) {
+                string key = tenant + ": " + path.key;
+                ++count;
+                if (path.value == "detached" && inlist(tenant, ("isolated", "untrusted"))) {
+                    assertRegex("^SANDBOX-CAPABILITY-ERROR: ", results{key}.none, key + ": no detached call");
+                    continue;
+                }
+                string exp = expected(tenant, path.value);
+                assertEq({"check": exp, "freeze": exp, "strict": exp}, results{key}, key);
+            }
+        }
+        assertEq(count, results.size(), "every result is checked");
+    }
+
+    #! every pair of a creator and a copier, with the copying code called in different ways
+    /** A copy is refused if an object that the same code creates in the same way is refused, or if the host's copy of
+        the source is refused (for the origin of the source, which each copy keeps); it is accepted otherwise: trusted
+        code's copy of an object of a restricted or isolated sandbox is judged as the host's copy.
+    */
+    private checkPairs(hash<auto> pairs) {
+        # 2 classes, 7 creators of sources, 6 copiers, 2 ways alone and 3 with each of 6 callers
+        assertEq(2 * 7 * 6 * (2 + 3 * 6), pairs.size(), "every pair of a creator and a copier");
+        list<string> wrong = ();
+        hash<string, int> count;
+        foreach hash<auto> p in (pairs.pairIterator()) {
+            hash<auto> v = p.value;
+            if (v.created.none || v.copied.none) {
+                # no detached call by the code of a sandbox with an isolation domain or that is not trusted
+                if (v.created.none !~ /^SANDBOX-CAPABILITY-ERROR: / || v.copied.none != v.created.none) {
+                    wrong += sprintf("%s: %y", p.key, v);
+                }
+                ++count.none;
+                continue;
+            }
+            foreach string method in (("check", "freeze", "strict")) {
+                string exp = (v.created{method} == "refused" || v.by_host{method} == "refused") ? "refused"
+                    : "accepted";
+                if (v.copied{method} != exp) {
+                    wrong += sprintf("%s: %s: expected %s, got %y", p.key, method, exp, v);
+                }
+                ++count{exp};
+            }
+        }
+        assertEq((), wrong, "a copy is judged as an object that the same code creates");
+        # the comparison means something only if both results and the refused detached calls occur
+        assertTrue(count.accepted > 0 && count.refused > 0 && count.none > 0, sprintf("%y", count));
+    }
+}

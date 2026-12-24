@@ -461,7 +461,11 @@ struct DbiTypedColumnInfo {
 
 void qore_ds_private::statementExecuted(int rc) {
     // we always assume we are in a transaction after executing a transaction-relevant statement
-    // unless the connection was aborted
+    // unless the connection was aborted; a connection that recovery code opened again is not in the transaction of the
+    // call that lost it
+    if (isInterrupted()) {
+        return;
+    }
     if (!inTransaction()) {
         if (!connection_aborted) {
             assert(!active_transaction);
@@ -2146,6 +2150,7 @@ void qore_ds_private::abandon() {
     tx_seq = 0;
     stream_declared_bytes = -1;
     stream_rejected = false;
+    stream_completed = false;
     clearTypedResultHashDeclCache();
 }
 
@@ -2518,7 +2523,8 @@ static void ds_mutation_read_post(qore_ds_private* priv, ExceptionSink* xsink) {
         SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, SQL_STMT_CLASS_READ);
         if (priv->connection_aborted) {
             ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-            ev.replay_safe = 1;
+            // SQL text given to a select method can also change data
+            ev.replay_safe = priv->lostWorkReplaySafe();
         } else {
             ev.outcome = *xsink ? SQL_MUTATION_OUTCOME_ERROR : SQL_MUTATION_OUTCOME_OK;
         }
@@ -2713,14 +2719,19 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
         return QoreValue();
     qore_thread_clear_failed_commit(b->priv->identity);
 
-    if (tx_begin && b->priv->getMutationCtx()) {
-        b->priv->dispatchMutationTxBegin(xsink);
+    if (tx_begin && b->priv->getMutationCtx() && b->priv->dispatchMutationTxBegin(xsink)) {
+        // the connection was lost in the observer
+        return QoreValue();
     }
 
     assert(b->priv->isopen && b->priv->private_data);
 
+    b->priv->stream_completed = false;
     QoreValue rv = doBind ? qore_dbi_private::get(*b->priv->dsl)->execSQL(b, query_str, args, xsink)
-        : qore_dbi_private::get(*b->priv->dsl)->execRawSQL(b, query_str, xsink);;
+        : qore_dbi_private::get(*b->priv->dsl)->execRawSQL(b, query_str, xsink);
+    // the driver has executed the statement, also if an exception was raised afterwards
+    const bool completed = b->priv->stream_completed;
+    b->priv->stream_completed = false;
     //printd(5, "Datasource::exec_internal() this=%p, autocommit=%d, in_transaction=%d, xsink=%d\n", this,
     //    priv->getAutoCommit(), priv->inTransaction(), xsink->isException());
 
@@ -2735,13 +2746,13 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
 
     if (b->priv->connection_aborted) {
         assert(*xsink);
-        assert(!rv);
+        // an observer of the statement can have lost the connection after the driver had returned a result
+        rv.discard(xsink);
         if (b->priv->getMutationCtx()) {
             if (b->priv->observes(SQL_MUTATION_MASK_EXEC)) {
                 SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, SQL_STMT_CLASS_EXEC);
                 ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-                // no commit was in flight, so the operation can be replayed
-                ev.replay_safe = 1;
+                ev.replay_safe = b->priv->lostWorkReplaySafe();
                 ev.driver_xsink = xsink;
                 b->priv->dispatchMutationEvent(ev, xsink);
             }
@@ -2763,18 +2774,21 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
         if (b->priv->getMutationCtx()) {
             b->priv->commit_in_progress = true;
         }
-        b->priv->autoCommit(xsink);
+        if (!b->priv->isInterrupted()) {
+            b->priv->autoCommit(xsink);
+        }
         if (b->priv->getMutationCtx()) {
             b->priv->commit_in_progress = false;
             int outcome;
             int replay_safe;
-            if (!stmt_ok) {
+            if (!stmt_ok && !completed) {
                 // the statement itself failed, so in autocommit mode nothing can have been
                 // committed; this is structural, not derived from the error
                 outcome = SQL_MUTATION_OUTCOME_ROLLBACK;
                 replay_safe = 1;
             } else if (*xsink || b->priv->connection_aborted) {
-                // the commit did not demonstrably succeed; the server may still have applied it
+                // the commit did not demonstrably succeed; the server may still have applied it.  This is also the
+                // outcome if an exception was raised after the driver had completed the stream of the statement
                 outcome = SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS;
                 replay_safe = 0;
             } else {
@@ -2845,8 +2859,9 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
         return -1;
     }
     qore_thread_clear_failed_commit(priv->identity);
-    if (tx_begin && priv->getMutationCtx()) {
-        priv->dispatchMutationTxBegin(xsink);
+    if (tx_begin && priv->getMutationCtx() && priv->dispatchMutationTxBegin(xsink)) {
+        // the connection was lost in the observer
+        return -1;
     }
 
     int rc = qore_dbi_private::get(*priv->dsl)->bulkLoadBegin(this, table, columns, options, xsink);
@@ -2863,7 +2878,9 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
     // If an explicit transaction was started, record it even when the native mechanism is
     // dynamically unavailable; an automatic caller immediately continues with the ordinary insert
     // fallback in that same transaction.
-    if (tx_begin) {
+    // The rows are work of a transaction that beginTransaction() started as well, so that a driver
+    // that finds the connection lost does not go on without them.
+    if (tx_begin || (!rc && !priv->getAutoCommit())) {
         priv->statementExecuted(rc < 0 ? -1 : 0);
     } else if (rc < 0 && priv->getAutoCommit()) {
         // the driver can have started a transaction before it failed
@@ -2977,11 +2994,56 @@ int Datasource::beginTransaction(ExceptionSink* xsink) {
         qore_thread_clear_failed_commit(priv->identity);
         priv->setInTransaction(true);
         assert(!priv->active_transaction);
-        if (priv->getMutationCtx()) {
-            priv->dispatchMutationTxBegin(xsink);
+        if (priv->getMutationCtx() && priv->dispatchMutationTxBegin(xsink)) {
+            // the connection was lost in the observer
+            rc = -1;
         }
     }
     return rc;
+}
+
+//! the events that this thread is reporting to mutation observers, the innermost first
+static thread_local QoreDsObserverCall* qore_ds_observer_calls = nullptr;
+
+QoreDsObserverCall::QoreDsObserverCall(const qore_ds_private* ds) : ds(ds), prev(qore_ds_observer_calls),
+        conn_seq(ds->conn_seq), lost(!ds->isopen || ds->connection_aborted || ds->mutation_conn_lost) {
+    // an event reported in the scope of another one of the same connection
+    for (const QoreDsObserverCall* c = prev; c && !lost; c = c->prev) {
+        lost = c->ds == ds && c->isLost();
+    }
+    qore_ds_observer_calls = this;
+}
+
+QoreDsObserverCall::~QoreDsObserverCall() {
+    assert(qore_ds_observer_calls == this);
+    qore_ds_observer_calls = prev;
+}
+
+bool QoreDsObserverCall::isLostInCall() const {
+    return conn_seq != ds->conn_seq;
+}
+
+bool QoreDsObserverCall::isLost() const {
+    return lost || isLostInCall();
+}
+
+bool QoreDsObserverCall::isNested(const qore_ds_private* ds) {
+    for (const QoreDsObserverCall* c = qore_ds_observer_calls; c; c = c->prev) {
+        if (c->ds == ds) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreDsObserverCall::isLive(const qore_ds_private* ds) {
+    // the innermost record of the connection knows the state of the others
+    for (const QoreDsObserverCall* c = qore_ds_observer_calls; c; c = c->prev) {
+        if (c->ds == ds) {
+            return !c->isLost();
+        }
+    }
+    return false;
 }
 
 int Datasource::commit(ExceptionSink* xsink) {
@@ -3490,6 +3552,8 @@ int Datasource::reportMutationStreamEnd(int64 consumed_bytes, bool ok, Exception
     ev.driver_xsink = xsink;
     // stream end is a notification: it cannot reject anything that has already been streamed
     priv->dispatchMutationEvent(ev, xsink);
+    // set after the event, in which the observer can have executed a statement of its own
+    priv->stream_completed = ok;
     return 0;
 }
 

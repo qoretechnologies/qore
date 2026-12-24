@@ -23,6 +23,10 @@ class GetMaskedUrlSchemeTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("get_masked_url_scheme", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("valid schemes", \validTest());
         addTestCase("invalid schemes", \invalidTest());
         addTestCase("no scheme", \noSchemeTest());

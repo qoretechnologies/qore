@@ -24,7 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 2.0
-%requires Logger >= 1.5
+%requires Logger >= 1.7
 # assume local scope for variables, do not use "$" signs
 %modern
 
@@ -41,7 +41,7 @@
 module DiscordDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "user module providing a data provider API for Discord messaging services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +156,13 @@ module DiscordDataProvider {
     @endverbatim
 
     @section Discorddataprovider_relnotes Release Notes
+
+    @subsection Discorddataprovider_v2_6 DiscordDataProvider v2.6
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection Discorddataprovider_v2_5 DiscordDataProvider v2.5
     - a REST or WebSocket client that sandboxed code or a tenant created or declared gets the logger of the data

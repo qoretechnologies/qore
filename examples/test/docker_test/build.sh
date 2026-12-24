@@ -78,7 +78,7 @@ STACK_CHECK_ARG=
 if [ "${QORE_CI_STACK_CHECK}" = "1" ]; then
     STACK_CHECK_ARG=-DQORE_STACK_USAGE_REPORT=ON
 fi
-# libqore as two units compiled one after the other (SINGLE_COMPILATION_UNIT_SPLIT): the single unit needs about
+# libqore as split units compiled one after the other (SINGLE_COMPILATION_UNIT_SPLIT): the single unit needs about
 # 16 GB to compile in a debug build, the memory limit of a build container (qore#7780)
 cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:-debug} ${STACK_CHECK_ARG} \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DSINGLE_COMPILATION_UNIT_SPLIT=ON -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \

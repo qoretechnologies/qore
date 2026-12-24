@@ -33,6 +33,7 @@
 #define _QORE_QOREOPERATORNODE_H
 
 
+#include <functional>
 #include <memory>
 #include <vector>
 #include <cstdarg>
@@ -42,7 +43,9 @@
 #include "qore/intern/qore_string_private.h"
 
 class RuntimeConfig;
+class LocalVar;
 class QoreObject;
+class VarRefNode;
 
 class BackgroundClosureCaptureHelper {
 private:
@@ -120,6 +123,25 @@ DLLLOCAL QoreValue copy_value_and_resolve_lvar_refs_not_lvalue(const QoreValue& 
     new thread when the operator runs.
 */
 DLLLOCAL QoreValue copy_value_and_resolve_lvar_refs_bound_implicit(const QoreValue& n, ExceptionSink* xsink);
+
+//! Returns the expression that stands for a value taken when the thread starts in a copy of a background expression
+typedef std::function<QoreValue(const QoreValue& start_value)> background_start_value_param_t;
+
+//! Copies a background expression with the values taken when the thread starts replaced, for its helper function
+/** The copy is the one that copy_value_and_resolve_lvar_refs() makes, but nothing is evaluated: each expression that is
+    taken when the thread starts (a variable that is not global, a member of the object, an implicit argument or
+    element, a closure, a reference (\c \\lvalue) and a find expression) is replaced with the expression that
+    \a get_param returns.  \a get_param is called in the order in which the AST interpreter evaluates these expressions
+    (issue #9669).
+
+    @param n the expression
+    @param get_param called for each expression to replace; the copy owns the expression returned
+    @param xsink if an exception is raised, nothing is returned
+
+    @return the copy, owned by the caller
+*/
+DLLLOCAL QoreValue copy_background_with_params(const QoreValue& n,
+    const background_start_value_param_t& get_param, ExceptionSink* xsink);
 
 //! The element scope flags of a functional operator (qore#6288)
 /** A bit for each operand, by index, that the operator evaluates for each element as a statement of its own (see

@@ -118,7 +118,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
     }
 
     #! Sleeps on the calling thread for the given interval

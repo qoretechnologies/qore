@@ -412,6 +412,9 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
         io_counter.add();
         OutputStreamWrapper rv(pipe.getOutputStream(), io_counter);
 
+        # the location is read in the background thread as the caller reads it: a floor of the URL parse mode does not
+        # pass to a new thread
+        UrlParseMode url_mode = get_url_parse_mode();
         background sub () {
             # NOTE: done() must fire after the catch block records the error, so that waitForIo() observes the
             # error before the wait group drops to zero
@@ -419,7 +422,9 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             try {
                 StreamReader reader(pipe.getInputStream());
                 *binary content = reader.readBinary();
-                writeFileImpl(scheme, location, content ?? binary(), opts);
+                call_with_url_parse_mode_floor(url_mode, sub () {
+                    writeFileImpl(scheme, location, content ?? binary(), opts);
+                });
             } catch (hash<ExceptionInfo> ex) {
                 rv.setIoError(ex);
             }
@@ -486,11 +491,16 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             throw "LOCATION-ERROR", sprintf("REST location %y missing URI path",
                 AbstractFileLocationHandler::removeUserInfo(url));
         }
-        # the request path is everything after the authority, including any query
-        *list<*string> parts = (url =~ x/^([a-z]+:\/\/[^\/?#]*)([^#]*)/);
-        string path = HttpIoSupport::encodeRequestTarget(parts[1]);
+        # the request path is everything after the authority, including any query; the origin, the path and the user
+        # information come from one reading of the URL (qore#8827)
+        *hash<HttpUrlReading> r = get_http_url_reading(url);
+        if (!r) {
+            throw "LOCATION-ERROR", sprintf("REST location %y has no host",
+                AbstractFileLocationHandler::removeUserInfo(url));
+        }
+        string path = HttpIoSupport::encodeRequestTarget(r.target);
         hash<auto> client_opts = opts - ("method", "error_passthru", "encoding_errors") + {
-            "url": parts[0],
+            "url": r.userinfo_origin,
             # the client follows redirects; the handler checks the response status itself
             "error_passthru": True,
             "allow_any_response": True,
@@ -558,8 +568,21 @@ class RestIoSupport {
 
     #! Returns the origin (scheme, host, and port) of a URL, without user information
     static string getOrigin(string url) {
-        *list<*string> parts = (url =~ x/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:[^@\/?#]*@)?([^\/?#]*)/s);
-        return parts ? parts[0].lwr() + parts[1] : url;
+        # the origin of the reading of parse_url(), which gives the server: the text before the path is not the
+        # authority where the reading takes user information past it (ex: a raw '/' in a password) (qore#9640)
+        # a URL that the reading refuses or that has no host (ex: the client was made in a less strict URL parse mode
+        # than the one in effect here) gives no text of it: the text before the path can hold a password that
+        # another reading takes for user information (qore#9640); a URL without a scheme gives no origin either
+        if (url =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
+            try {
+                *hash<HttpUrlReading> r = get_http_url_reading(url);
+                if (r) {
+                    return r.origin;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        return "<masked>";
     }
 
     #! Raises \c HTTP-CLIENT-RECEIVE-ERROR if a REST response has an error status

@@ -224,19 +224,44 @@ public class RestSchemaHostRouter {
         @return the URL to address the host at
 
         @throw REST-SCHEMA-HOST-ERROR the host is empty, unparseable, carries credentials, uses a scheme
-        other than the declared one, or does not match any declared host suffix
+        other than the declared one, is not a plain host name or IP address (see
+        @ref Util::is_plain_url_host() "is_plain_url_host()") given as it is, has a port that is not a number from 1
+        to 65535, a path that is not plain (see below), a query or a fragment, or does not match any declared host
+        suffix
+
+        A host source must give a plain host name or an IP address: the host is checked as it is used.  An absolute
+        URL can have a path of segments of letters, digits and \c "-._~!$&'()*+,;=", with no empty segment except a
+        final \c "/" and no \c "." or \c ".." segment; the URL is made of the checked parts, and it must give the same
+        scheme, host, port and path when it is parsed again in the strict mode (which every URL parse mode reads such
+        a URL with: a URL that the strict reading accepts is read as it reads it).
 
         @note Everything here fails closed.  The value came from a response, and the request that follows
         carries the connection's credentials, so a value that is not obviously safe is not used.
     */
     static string checkResolvedHost(hash<RestSchemaHostSourceInfo> src, string host) {
-        string raw = trim(host);
-        if (!raw.val()) {
+        # printable ASCII characters only; a string that is not valid in its encoding is refused too
+        string raw;
+        bool printable;
+        try {
+            raw = trim(host);
+            printable = raw !~ /[^\x21-\x7e]/;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        if (printable && !raw.val()) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to an empty host", src.name);
         }
+        if (!printable) {
+            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that is not a plain host "
+                "name or IP address with an optional port and path; a host source must give a plain host name or an "
+                "IP address", src.name);
+        }
         # a bare host is the common answer; an absolute URL is accepted as well, and its scheme is
-        # checked rather than trusted
-        string url = raw =~ /^[a-zA-Z][-a-zA-Z0-9+.]*:\/\// ? raw : (src.scheme + "://" + raw);
+        # checked rather than trusted; a bare IPv6 address is given in brackets
+        bool has_scheme = raw =~ /^[a-zA-Z][-a-zA-Z0-9+.]*:\/\//;
+        if (!has_scheme && raw.find(":") != raw.rfind(":") && raw !~ /^\[/ && is_plain_url_host(raw)) {
+            raw = "[" + raw + "]";
+        }
+        string url = has_scheme ? raw : (src.scheme + "://" + raw);
         hash<UrlInfo> info;
         try {
             info = parse_url(url);
@@ -244,21 +269,36 @@ public class RestSchemaHostRouter {
             # the host that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that is not a usable host or "
-                "URL: %s: %s", src.name, ex.err, ex.desc);
+                "URL: %s", src.name, ex.err);
         }
         if (info.protocol.lwr() != src.scheme.lwr()) {
-            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to %y, which uses scheme %y "
+            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a URL that uses scheme %y "
                 "where the declaration requires %y; the scheme is never taken from the response, so that a "
                 "credentialed request cannot be moved onto cleartext by the service that answers the "
-                "lookup", src.name, get_masked_url(url), get_masked_url_scheme(info.protocol), src.scheme);
+                "lookup", src.name, get_masked_url_scheme(info.protocol), src.scheme);
         }
-        if (info.username.val() || info.password.val()) {
+        if (exists info.username || exists info.password) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a URL carrying credentials, "
                 "which is never valid for a host the connection's own credentials are sent to", src.name);
         }
         if (!info.host.val()) {
-            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to %y, which names no host",
-                src.name, get_masked_url(url));
+            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that names no host",
+                src.name);
+        }
+        # the host must be a plain host name or an IP address, written as it is in the text of the value, with any
+        # port as a number from 1 to 65535, and the rest a plain path
+        *list<*string> parts = url =~ x/^[^:]+:\/\/([^\/?#\\]*)(.*)$/s;
+        bool plain = is_plain_url_host(info.host);
+        string authority = plain ? format_url_host(info.host) : "";
+        if (exists info.port) {
+            authority += ":" + info.port;
+        }
+        if (!plain || !parts || parts[0].lwr() != authority.lwr()
+                || (exists info.port && (info.port < 1 || info.port > 65535))
+                || (parts[1] ?? "") !== (info.path ?? "") || !RestSchemaHostRouter::isPlainPath(parts[1] ?? "")) {
+            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that is not a plain host "
+                "name or IP address with an optional port and path; a host source must give a plain host name or an "
+                "IP address", src.name);
         }
         if (!RestSchemaHostRouter::hostMatchesSuffix(info.host, src.allowed_host_suffixes)) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to host %y, which is not any of "
@@ -266,9 +306,35 @@ public class RestSchemaHostRouter {
                 "host outside the declared suffixes is refused rather than tried", src.name, info.host,
                 src.allowed_host_suffixes);
         }
-        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-        return sprintf("%s://%s%s%s", src.scheme.lwr(), format_url_host(info.host),
-            info.port ? ":" + info.port : "", info.path ?? "");
+        # the URL is made of the checked parts; read again, it must give the same parts: in the strict reading, which
+        # the other URL parse modes take for a URL that it accepts, so that it gives the reading of every mode
+        string rv = sprintf("%s://%s%s", src.scheme.lwr(), authority, parts[1] ?? "");
+        *hash<UrlInfo> again;
+        try {
+            again = parse_url(rv, QURL_MODE_STRICT);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        if (!again || again.protocol.lwr() != src.scheme.lwr() || again.host !== info.host
+                || again.port !== info.port || (again.path ?? "") !== (parts[1] ?? "") || exists again.username
+                || exists again.password) {
+            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that is not read the "
+                "same way again; a host source must give a plain host name or an IP address", src.name);
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if a path of a resolved URL is plain
+    /** @return @ref True if the path is empty or made of \c "/" segments of letters, digits and
+        \c "-._~!$&'()*+,;=", with no empty segment except a final \c "/" and no \c "." or \c ".." segment
+    */
+    private static bool isPlainPath(string path) {
+        if (!path.val()) {
+            return True;
+        }
+        if (path[0] != "/" || path.find("//") >= 0 || path =~ /[^-A-Za-z0-9._~!$&'()*+,;=\/]/) {
+            return False;
+        }
+        return path !~ /(?:^|\/)\.\.?(?:\/|\z)/;
     }
 
     #! Returns @ref True if the host equals one of the suffixes or is a subdomain of one
@@ -276,16 +342,24 @@ public class RestSchemaHostRouter {
         \c "pinecone.io" - which is exactly the check a naive string suffix test gets wrong.
 
         @param host the host to check
-        @param suffixes the permitted suffixes, with or without a leading \c "."
+        @param suffixes the permitted suffixes, with or without a leading \c "." and with or without one trailing
+        \c "." (a fully qualified name is the same name)
 
         @return @ref True if the host is permitted
     */
     static bool hostMatchesSuffix(string host, softlist<string> suffixes) {
         string h = host.lwr();
+        # a fully qualified name with a trailing dot is the same name
+        if (h[-1] == ".") {
+            h = h.substr(0, -1);
+        }
         foreach string suffix in (suffixes) {
             string s = trim(suffix).lwr();
             if (s[0] == ".") {
                 s = s.substr(1);
+            }
+            if (s[-1] == ".") {
+                s = s.substr(0, -1);
             }
             if (!s.val()) {
                 continue;

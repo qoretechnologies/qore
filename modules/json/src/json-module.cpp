@@ -68,6 +68,7 @@ void json_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
    hashdeclJwtDecodeResult = init_hashdecl_JwtDecodeResult(JNS);
    hashdeclJsonSchemaValidationError = init_hashdecl_JsonSchemaValidationError(JNS);
    hashdeclJsonSchemaValidationResult = init_hashdecl_JsonSchemaValidationResult(JNS);
+   hashdeclCborParseOptions = init_hashdecl_CborParseOptions(JNS);
    JNS.addSystemClass(initJsonRpcClientClass(JNS));
    JNS.addSystemClass(initJsonSaxParserClass(JNS));
    JNS.addSystemClass(initJsonSchemaClass(JNS));
@@ -75,6 +76,16 @@ void json_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
    init_json_functions(JNS);
    init_json_constants(JNS);
    init_cbor_functions(JNS);
+   init_cbor_constants(JNS);
+#ifdef DEBUG
+   JNS.addBuiltinVariant("dbg_cbor_set_skip_precheck",
+       +[](const QoreListNode* args, RuntimeConfig&, ExceptionSink*) -> QoreValue {
+           qore_cbor_dbg_set_skip_precheck(get_param_value(args, 0).getAsBool());
+           return QoreValue();
+       },
+       QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+       boolTypeInfo, QORE_PARAM_NO_ARG, "skip");
+#endif
    init_toon_functions(JNS);
 }
 

@@ -21,7 +21,7 @@
 %requires qore >= 2.3
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.9
 %requires yaml
 
 %modern
@@ -29,7 +29,7 @@
 module YamlDocumentDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "User module providing YAML document stream data providers";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -232,6 +232,11 @@ while (iter.next()) {
 - @ref YamlDocumentDataProvider::YamlDocumentWriteDataProviderFactory "YamlDocumentWriteDataProviderFactory"
 
 @section yamldocumentdataprovider_relnotes Release Notes
+
+@subsection yamldocumentdataprovider_v1_3 YamlDocumentDataProvider v1.3
+    - the \c path of a write provider that was deserialized or whose path a derived class changed is read when it is
+      written with the @ref url_parse_modes "URL parse mode" of the code that created or deserialized the provider as
+      a floor
 
 @subsection yamldocumentdataprovider_v1_2 YamlDocumentDataProvider v1.2
     - The write provider resolves a relative output path when it is created, so that a later change of the current

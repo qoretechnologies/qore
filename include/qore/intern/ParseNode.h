@@ -107,6 +107,11 @@ public:
         return parse_analysis;
     }
 
+    //! Returns true if the node was parse-initialized or given its analysis (see setParseAnalysis())
+    DLLLOCAL bool isParseInitialized() const {
+        return parse_init;
+    }
+
     //! The operation's immutable compatibility semantics; zero never requests a Program lookup.
     DLLLOCAL LexicalSemanticPolicy getSemanticPolicy() const {
         return semantic_policy;

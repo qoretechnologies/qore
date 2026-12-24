@@ -59,7 +59,7 @@ its overlay, not by module code).
 ### Registration
 - [ ] Factory registered in `qlib/DataProvider/DataProvider.qc` -> `FactoryMap`
 - [ ] **Presentation catalog committed** at `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json`.
-      Every app that registers presentation strings owns one, and `examples/test/qlib/DataProvider/Presentation.qtest`
+      Every app that registers presentation strings owns one, and `examples/test/qlib/DataProvider/Presentation-3.qtest`
       fails with `MISSING: owner module "<Module>" catalog domain "data-provider.<b64>"` without it. Generate
       it - never hand-write it - with the **repo's** tool, which is byte-reproducible:
       ```

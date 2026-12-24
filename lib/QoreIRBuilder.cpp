@@ -1368,6 +1368,12 @@ void QoreIROwnedLocalVarDeleter::operator()(LocalVar* lv) const {
     delete lv;
 }
 
+QoreIRBackgroundInstruction::~QoreIRBackgroundInstruction() {
+    // the helper's instructions refer to the nodes of the expression that it was lowered from
+    helper_ir.reset();
+    helper_expr.discard(nullptr);
+}
+
 static bool checkRefArgs(const AbstractQoreFunctionVariant* variant) {
     if (!variant) return false;
     // Get the UserVariantBase to access parameter type information
