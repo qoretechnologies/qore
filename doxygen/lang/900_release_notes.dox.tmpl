@@ -5179,6 +5179,8 @@
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)
+    - @ref summarize now groups rows with equal keys and @ref subcontext visits each row in the group
+      (<a href="https://github.com/qoretechnologies/qore/issues/9923">issue 9923</a>)
     - an object in a cycle of references is destroyed also after a module replaced one of its members through the C++
       API, when the member held an object before; such an object was never destroyed (see @ref garbage_collection)
       (<a href="https://github.com/qoretechnologies/qore/issues/9920">issue 9920</a>)

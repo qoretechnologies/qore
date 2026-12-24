@@ -4351,7 +4351,7 @@ statement:
         $$->setColumns(@1.first_col, @2.last_col);
     }
     | TOK_SUB_CONTEXT context_mods statement_or_block {
-        $$ = new ContextStatement(@1.first_line, @3.last_line, 0, 0, $2, $3);
+        $$ = new ContextStatement(@1.first_line, @3.last_line, nullptr, QoreValue(), $2, $3);
         $$->setColumns(@1.first_col, @3.last_col);
     }
     | TOK_SUMMARIZE optname '(' exp ')' TOK_BY '(' exp ')' context_mods statement_or_block {

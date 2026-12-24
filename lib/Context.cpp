@@ -52,25 +52,28 @@ struct node_row_list_s {
 #define ROW_BLOCK 40
 
 static int in_list(QoreValue val, node_row_list_s* nlist, int max, int row, ExceptionSink* xsink) {
-    int i;
-
-    for (i = 0; i < max; i++) {
-        if (!val.isEqualSoft(nlist[i].val, xsink)) {
-            if (*xsink)
-                return 0;
-            // resize array if necessary
-            if (nlist[i].num_rows == nlist[i].allocated) {
-                printd(5, "%d: old row_list: %p\n", i, nlist[i].row_list);
-                int d = nlist[i].allocated >> 2;
-                nlist[i].allocated += (d > ROW_BLOCK ? d : ROW_BLOCK);
-                nlist[i].row_list = (int*)
-                realloc(nlist[i].row_list, sizeof(int) * nlist[i].allocated);
-                printd(5, "%d: new row_list: %p\n", i, nlist[i].row_list);
-            }
-            printd(5, "in_list() row %d added to list for unique value %d (%d)\n", row, i, nlist[i].num_rows);
-            nlist[i].row_list[nlist[i].num_rows++] = row;
-            return 1;
+    for (int i = 0; i < max; ++i) {
+        bool equal = val.isEqualSoft(nlist[i].val, xsink);
+        if (*xsink) {
+            return 0;
         }
+        if (!equal) {
+            continue;
+        }
+        if (nlist[i].num_rows == nlist[i].allocated) {
+            int d = nlist[i].allocated >> 2;
+            int capacity = nlist[i].allocated + (d > ROW_BLOCK ? d : ROW_BLOCK);
+            int* rows = static_cast<int*>(realloc(nlist[i].row_list, sizeof(int) * capacity));
+            if (!rows) {
+                xsink->outOfMemory();
+                return 0;
+            }
+            nlist[i].row_list = rows;
+            nlist[i].allocated = capacity;
+        }
+        printd(5, "in_list() row %d added to list for unique value %d (%d)\n", row, i, nlist[i].num_rows);
+        nlist[i].row_list[nlist[i].num_rows++] = row;
+        return 1;
     }
     return 0;
 }
