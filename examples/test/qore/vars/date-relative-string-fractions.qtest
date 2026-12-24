@@ -1,0 +1,267 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class DateRelativeStringFractionsTest
+
+class DateHolder {
+    public {
+        date val = 0s;
+    }
+}
+
+our date global_rel_date;
+
+#! Relative dates parsed from strings with fractional seconds (qore#9938)
+class DateRelativeStringFractionsTest inherits QUnit::Test {
+    public {
+        #! Map of string -> expected relative date for elapsed-time strings (no Y/M/D components)
+        const ElapsedCases = {
+            # 1 to 6 fraction digits
+            "1.5": 1s + 500ms,
+            "1.12": 1s + 120ms,
+            "1.123": 1s + 123ms,
+            "1.1234": 1s + microseconds(123400),
+            "1.12345": 1s + microseconds(123450),
+            "1.123456": 1s + microseconds(123456),
+            # 7, 12, and 30 fraction digits (first 6 digits give microseconds; truncated, not rounded)
+            "1.1234567": 1s + microseconds(123456),
+            "1.123456789012": 1s + microseconds(123456),
+            "1.123456789012345678901234567890": 1s + microseconds(123456),
+            "1.999999999999999999999999999999": 1s + microseconds(999999),
+            # leading zeros in fraction
+            "1.05": 1s + 50ms,
+            "1.000001": 1s + microseconds(1),
+            "1.0000019": 1s + microseconds(1),
+            "1.0000001": 1s,
+            "1.000000000000000000000000000001": 1s,
+            "0.0000001": 0s,
+            # multi-component elapsed (HHmmSS)
+            "100.5": 1m + 500ms,
+            "100.1234567": 1m + microseconds(123456),
+            "10203.1234567": 1h + 2m + 3s + microseconds(123456),
+            # text after the digits
+            "100.5,102.0": 1m + 500ms,
+            "1.5abc": 1s + 500ms,
+            "1.5,2": 1s + 500ms,
+            "1.1234567,trailing": 1s + microseconds(123456),
+            "1.1234567.890": 1s + microseconds(123456),
+            "1.5.6": 1s + 500ms,
+            # text before a dot (the later dot is not a fraction of the parsed number)
+            "100,102.5": 1m,
+            "100,102.0123456": 1m,
+            # no digit after the dot
+            "1.": 1s,
+            "1.abc": 1s,
+            "1. 5": 1s,
+            "1.-5": 1s,
+            "1.+5": 1s,
+            "1..5": 1s,
+            "100.": 1m,
+            "100.xyz": 1m,
+            ".": 0s,
+            "-.": 0s,
+            # leading dot, whitespace, and plus sign
+            ".5": 500ms,
+            ".1234567": microseconds(123456),
+            " .5": 500ms,
+            " 1.1234567": 1s + microseconds(123456),
+            "+1.1234567": 1s + microseconds(123456),
+            "abc.5": 0s,
+            "": 0s,
+            # negative values (fraction takes the sign of the number)
+            "-1.5": -1s - 500ms,
+            "-1.123456": -1s - microseconds(123456),
+            "-1.1234567": -1s - microseconds(123456),
+            "-1.123456789012": -1s - microseconds(123456),
+            "-1.123456789012345678901234567890": -1s - microseconds(123456),
+            "-1.0000001": -1s,
+            "-0.5": -500ms,
+            "-0.1234567": -microseconds(123456),
+            "-0.0000001": 0s,
+            "-100.5": -1m - 500ms,
+            "-100.5,102.0": -1m - 500ms,
+            "-1.": -1s,
+            "-1.abc": -1s,
+            "-.5": -500ms,
+            " -1.1234567": -1s - microseconds(123456),
+        };
+
+        #! Map of string -> expected relative date for calendar-component strings (YYYYMMDD / YYYYMMDDHHmmSS)
+        const CalendarCases = {
+            "00010203": 1Y + 2M + 3D,
+            "00010203.5": 1Y + 2M + 3D + 500ms,
+            "00010203.1234567": 1Y + 2M + 3D + microseconds(123456),
+            "00010203.5,foo": 1Y + 2M + 3D + 500ms,
+            "00010203040506.1234567": 1Y + 2M + 3D + 4h + 5m + 6s + microseconds(123456),
+            "-00010203040506.1234567": -1Y - 2M - 3D - 4h - 5m - 6s - microseconds(123456),
+        };
+    }
+
+    constructor() : QUnit::Test("Relative date string fractions", "1.0") {
+        addTestCase("relative date += string", \plusEqualsRelative());
+        addTestCase("relative date -= string", \minusEqualsRelative());
+        addTestCase("absolute date += and -= string", \compoundAbsolute());
+        addTestCase("lvalue forms and non-UTF-8 encodings", \lvalueAndEncodingForms());
+        addTestCase("agreement with ISO 8601 duration fractions", \iso8601Agreement());
+        set_return_value(main());
+    }
+
+    private assertDateEq(date expected, date actual, string label) {
+        assertTrue(actual.relative(), label + ": relative");
+        assertEq(expected, actual, label);
+        assertEq(expected.years(), actual.years(), label + ": years");
+        assertEq(expected.months(), actual.months(), label + ": months");
+        assertEq(expected.days(), actual.days(), label + ": days");
+        assertEq(expected.hours(), actual.hours(), label + ": hours");
+        assertEq(expected.minutes(), actual.minutes(), label + ": minutes");
+        assertEq(expected.seconds(), actual.seconds(), label + ": seconds");
+        assertEq(expected.microseconds(), actual.microseconds(), label + ": microseconds");
+    }
+
+    private plusEqualsRelative() {
+        foreach hash<auto> i in (ElapsedCases.pairIterator()) {
+            date d = 0s;
+            d += i.key;
+            assertDateEq(i.value, d, sprintf("elapsed += %y", i.key));
+        }
+        foreach hash<auto> i in (CalendarCases.pairIterator()) {
+            date d = 0s;
+            d += i.key;
+            assertDateEq(i.value, d, sprintf("calendar += %y", i.key));
+        }
+    }
+
+    private minusEqualsRelative() {
+        foreach hash<auto> i in (ElapsedCases.pairIterator()) {
+            date d = 0s;
+            d -= i.key;
+            assertDateEq(-i.value, d, sprintf("elapsed -= %y", i.key));
+
+            date cancel = i.value;
+            cancel -= i.key;
+            assertDateEq(0s, cancel, sprintf("elapsed cancel -= %y", i.key));
+        }
+        foreach hash<auto> i in (CalendarCases.pairIterator()) {
+            date d = 0s;
+            d -= i.key;
+            assertDateEq(-i.value, d, sprintf("calendar -= %y", i.key));
+
+            date cancel = i.value;
+            cancel -= i.key;
+            assertDateEq(0s, cancel, sprintf("calendar cancel -= %y", i.key));
+        }
+    }
+
+    private compoundAbsolute() {
+        date base = 2026-06-15T12:00:00Z;
+        foreach hash<auto> i in (ElapsedCases.pairIterator()) {
+            date a = base;
+            a += i.key;
+            assertFalse(a.relative(), sprintf("abs += %y stays absolute", i.key));
+            assertEq(base + i.value, a, sprintf("abs += %y", i.key));
+            assertEq(i.value, a - base, sprintf("abs += diff %y", i.key));
+
+            date b = base;
+            b -= i.key;
+            assertFalse(b.relative(), sprintf("abs -= %y stays absolute", i.key));
+            assertEq(base - i.value, b, sprintf("abs -= %y", i.key));
+            assertEq(i.value, base - b, sprintf("abs -= diff %y", i.key));
+        }
+        foreach hash<auto> i in (CalendarCases.pairIterator()) {
+            date a = base;
+            a += i.key;
+            assertEq(base + i.value, a, sprintf("abs calendar += %y", i.key));
+
+            date b = base;
+            b -= i.key;
+            assertEq(base - i.value, b, sprintf("abs calendar -= %y", i.key));
+        }
+    }
+
+    private lvalueAndEncodingForms() {
+        list<list<auto>> samples = (
+            ("1.1234567", 1s + microseconds(123456)),
+            ("1.123456789012345678901234567890", 1s + microseconds(123456)),
+            ("1.0000001", 1s),
+            ("100.5,102.0", 1m + 500ms),
+            ("1.", 1s),
+            ("-1.1234567", -1s - microseconds(123456)),
+            ("-0.5", -500ms),
+        );
+        foreach list<auto> row in (samples) {
+            string s = row[0];
+            date expected = row[1];
+
+            # *date, softdate, auto
+            *date od = 0s;
+            od += s;
+            assertDateEq(expected, od, "*date += " + s);
+
+            softdate sd = 0s;
+            sd += s;
+            assertDateEq(expected, sd, "softdate += " + s);
+
+            auto ad = 0s;
+            ad += s;
+            assertDateEq(expected, ad, "auto += " + s);
+
+            # global, object member, hash element, list element, reference
+            global_rel_date = 0s;
+            global_rel_date += s;
+            assertDateEq(expected, global_rel_date, "global += " + s);
+
+            DateHolder holder();
+            holder.val += s;
+            assertDateEq(expected, holder.val, "member += " + s);
+
+            hash<string, date> h = {"k": 0s};
+            h.k += s;
+            assertDateEq(expected, h.k, "hash += " + s);
+
+            list<date> l = (0s,);
+            l[0] += s;
+            assertDateEq(expected, l[0], "list += " + s);
+
+            date target = 0s;
+            reference<date> ref = \target;
+            ref += s;
+            assertDateEq(expected, target, "ref += " + s);
+
+            # non-ASCII-compatible encoding (UTF-16BE)
+            string u16 = convert_encoding(s, "UTF-16BE");
+            date du = 0s;
+            du += u16;
+            assertDateEq(expected, du, "utf16 += " + s);
+
+            date du2 = 0s;
+            du2 -= u16;
+            assertDateEq(-expected, du2, "utf16 -= " + s);
+        }
+    }
+
+    private iso8601Agreement() {
+        # For plain second fractions, += string agrees with ISO 8601 duration strings (PT...S and alternative format)
+        list<string> fracs = (
+            "5", "12", "123", "1234", "12345", "123456",
+            "1234567", "123456789012", "123456789012345678901234567890",
+            "0000001", "0000019", "999999999999999999999999999999",
+        );
+        foreach string frac in (fracs) {
+            string pos = "1." + frac;
+            date d_plus = 0s;
+            d_plus += pos;
+            assertEq(date("PT" + pos + "S"), d_plus, "PT pos " + frac);
+            assertEq(date("P0000-00-00T00:00:01." + frac), d_plus, "alt pos " + frac);
+
+            string neg = "-1." + frac;
+            date d_neg = 0s;
+            d_neg += neg;
+            assertEq(date("PT" + neg + "S"), d_neg, "PT neg " + frac);
+            assertEq(-d_plus, d_neg, "neg == -pos " + frac);
+        }
+    }
+}

@@ -5176,6 +5176,10 @@
     - an object in a cycle of references is destroyed also after a module replaced one of its members through the C++
       API, when the member held an object before; such an object was never destroyed (see @ref garbage_collection)
       (<a href="https://github.com/qoretechnologies/qore/issues/9920">issue 9920</a>)
+    - converting a string to a @ref relative_date_string_conversion "relative date" (e.g. <tt>+=</tt>) now reads up
+      to six fraction digits without asserting in Debug builds, ignores trailing text, and applies a leading sign to
+      the fraction (<tt>"1.1234567"</tt>, <tt>"-1.5"</tt> is now -1s -500ms, <tt>"-0.5"</tt>, <tt>"1.5abc"</tt>;
+      <a href="https://github.com/qoretechnologies/qore/issues/9938">issue 9938</a>)
     - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
       host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
       @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly
