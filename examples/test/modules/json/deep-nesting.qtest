@@ -80,7 +80,10 @@ class DeepNestingTest inherits QUnit::Test {
 
         # the encoder limits nesting to 1024 levels; beyond that, it throws a C++ exception
         assertThrows("CBOR-SERIALIZATION-ERROR", \make_cbor(), (nestedList(2000),));
-        assertEq(nestedList(1000), parse_cbor(make_cbor(nestedList(1000))));
+        # the parser accepts 256 levels by default (see CborLimits.qtest); without that limit it reads what the encoder
+        # writes
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (make_cbor(nestedList(1000)),));
+        assertEq(nestedList(1000), parse_cbor(make_cbor(nestedList(1000)), <CborParseOptions>{"max_depth": 0}));
     }
 
     toon() {
