@@ -144,6 +144,7 @@
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreIRToLLVM.h"
 #include "qore/intern/QoreAOT.h"
+#include "qore/intern/QoreCastOperatorNode.h"
 #include "qore/intern/QoreAOTBatchMemory.h"
 #include "qore/intern/QoreMinusOperatorNode.h"
 #include "qore/intern/QorePlusOperatorNode.h"
@@ -46649,12 +46650,36 @@ static void ut_aot_timeout_flag_readers(UnitTestCounters& c) {
     }
 }
 
+extern "C" uint64_t qore_rt_cast_by_type_path(uint64_t inner_bits, const char* type_path, int64_t or_nothing,
+    ExceptionSink* xsink);
+
+// A linked program normally has every class. Exercise the unresolved state directly (qore#10014).
+static void ut_aot_deferred_cast(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const auto* ti = qore_get_aot_deferred_type_info(&loc_builtin, "UtMissingCastTarget", false, false);
+    ReferenceHolder<QoreClassCastOperatorNode> node(
+        new QoreClassCastOperatorNode(&loc_builtin, nullptr, QoreValue(), false, ti), &xsink);
+    ReferenceHolder<QoreClassCastOperatorNode> copy(
+        static_cast<QoreClassCastOperatorNode*>(node->copyBackground(&xsink)), &xsink);
+    UT_ASSERT(c, !xsink && copy && copy->getTypeInfo() == ti, "background copy retains the unresolved class");
+    xsink.clear();
+
+    ValueHolder list(new QoreListNode(autoTypeInfo), &xsink);
+    QoreSimpleValue raw;
+    raw.setRawBits(qore_rt_cast_by_type_path(list->rawBits(), "list<object<UtMissingCastTarget>>", 0, &xsink));
+    ValueHolder result(QoreValue(raw), &xsink);
+    QoreValue err = xsink.isException() ? xsink.getExceptionErr() : QoreValue();
+    UT_ASSERT(c, QoreStringDataHelper(err) == "IR-CAST-ERROR", "a missing list element class prevents a cast");
+    xsink.clear();
+}
+
 //! Debug-only: runs the unit tests of the AOT value reader with crafted payloads (qore#5848)
 static QoreValue f_dbg_run_aot_value_reader_tests(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_aot_value_reader_bounds(c);
     ut_aot_timeout_flag_readers(c);
+    ut_aot_deferred_cast(c);
     return make_unit_test_result(c, xsink);
 }
 

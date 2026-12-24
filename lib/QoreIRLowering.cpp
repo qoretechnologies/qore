@@ -19517,7 +19517,9 @@ const AbstractQoreFunctionVariant* QoreIRLowering::nothingGuardedSingleVariant(c
                 arg_ti = analysis.known_type;
             }
         }
-        if (!arg_ti) {
+        // The placeholder accepts any object or hash. Only the linked signature can select this variant.
+        if (!arg_ti || qore_type_info_contains_aot_deferred(param_ti)
+                || qore_type_info_contains_aot_deferred(arg_ti)) {
             return nullptr;
         }
         if (QoreTypeInfo::parseAccepts(param_ti, arg_ti) == QTI_IDENT) {

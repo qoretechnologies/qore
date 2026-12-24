@@ -68,6 +68,8 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             \testStandaloneHashdeclImpliedConstructorImport());
         addPartCase(2, "standalone constructor import resolves at link time", \testStandaloneConstructorImport());
         addPartCase(2, "per-file class signatures match a fresh parse", \testPerFileClassSignature());
+        addPartCase(2, "linked returns check deferred classes", \testDeferredClassReturn());
+        addPartCase(2, "compound types with deferred declarations", \testDeferredCompoundTypes());
         addPartCase(2, "standalone cast import resolves at link time", \testStandaloneCastImport());
         addPartCase(2, "standalone implied constructor import resolves at link time",
             \testStandaloneImpliedConstructorImport());
@@ -3115,6 +3117,136 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             obj, obj, obj));
         assertTrue(is_file(app), "objects link: " + out);
         assertEq("accepted\n", runProgram(env + " " + app + " -b", "the linked executable"));
+    }
+
+    testDeferredClassReturn() {
+        TmpDir tmp = initDirs();
+        string obj = tmp_dir + "/obj";
+        mkdir(obj);
+        write(tmp_dir + "/first.qc", "%modern
+public Later sub required(object o) { return o; }
+public *Later sub optional(object o) { return o; }
+public *Later sub absent(*object o) { return o; }
+public class Maker { Later give(object o) { return o; } }
+public object sub viaClosure(object o) {
+    code f = Later sub (object a) { return a; };
+    return f(o);
+}
+");
+        write(tmp_dir + "/later.qc", "%modern
+public class Later { int get() { return 41; } }
+public class Child inherits Later { int get() { return 42; } }
+public class Other { int get() { return 73; } }
+");
+        write(tmp_dir + "/main.qc", "%modern
+int sub main() {
+    Maker m();
+    foreach object o in (new Later(), new Child(), new Other()) {
+        try { printf(\"%d\\n\", required(o).get()); } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }
+        try { printf(\"%d\\n\", optional(o).get()); } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }
+        try { printf(\"%d\\n\", m.give(o).get()); } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }
+        try { printf(\"%d\\n\", viaClosure(o).get()); } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }
+    }
+    printf(\"nothing %d\\n\", absent(NOTHING) === NOTHING);
+    return 0;
+}
+main();
+");
+        string manifest = tmp_dir + "/manifest";
+        write(manifest, "format=1\nclass\tLater\t" + tmp_dir + "/later.qc\n");
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string stem in ("first", "later", "main") {
+            string path = obj + "/" + stem + ".qo";
+            string out = run(sprintf("%s %s -c -L %s %s -o %s %s/%s.qc", env, qcc, obj,
+                stem == "first" ? "--source-symbol-manifest=" + manifest : "", path, tmp_dir, stem));
+            assertTrue(is_file(path), stem + " compiles: " + out);
+        }
+        string app = tmp_dir + "/linked";
+        string out = run(sprintf("%s %s -o %s %s/first.qo %s/later.qo %s/main.qo", env, qcc, app, obj, obj, obj));
+        assertTrue(is_file(app), "objects link: " + out);
+        assertEq("41\n41\n41\n41\n42\n42\n42\n42\nRUNTIME-TYPE-ERROR\nRUNTIME-TYPE-ERROR\n"
+            "RUNTIME-TYPE-ERROR\nRUNTIME-TYPE-ERROR\nnothing 1\n",
+            runProgram(env + " " + app + " -b", "the linked executable"));
+    }
+
+    testDeferredCompoundTypes() {
+        TmpDir tmp = initDirs();
+        string obj = tmp_dir + "/obj";
+        mkdir(obj);
+        string first_src = "%modern
+public union<Later, int> sub unionRet(object o) { return o; }
+public *union<Later, int> sub optRet(object o) { return o; }
+public list<union<Later, int>> sub nestedRet(list<object> o) { return o; }
+public bool sub instConst() { return {} instanceof hash<LaterHD>; }
+public list<Later> sub castList(list<object> o) { return cast<list<Later>>(o); }
+public int sub acceptLater(Later o) { return o.get(); }
+public int sub dispatchLater(*object o) { return acceptLater(o); }
+public class Peer { int get() { return 93; } }
+public object sub defaultCast(object o = cast<Later>(new Peer())) { return o; }
+";
+        write(tmp_dir + "/first.qc", first_src);
+        string later_src = "%modern
+public class Later { int get() { return 41; } }
+public class Child inherits Later { int get() { return 42; } }
+public class Other { int get() { return 73; } }
+public hashdecl LaterHD { int val = 17; }
+";
+        write(tmp_dir + "/later.qc", later_src);
+        string main_src = "%modern
+int sub main() {
+    printf(\"instance %y\\n\", instConst());
+    try { printf(\"default %d\\n\", defaultCast().get()); }
+    catch (hash<ExceptionInfo> ex) { printf(\"default %s\\n\", ex.err); }
+    foreach object o in (new Later(), new Child(), new Other()) {
+        try { printf(\"union %d\\n\", unionRet(o).get()); }
+        catch (hash<ExceptionInfo> ex) { printf(\"union %s\\n\", ex.err); }
+        try { printf(\"opt %d\\n\", optRet(o).get()); }
+        catch (hash<ExceptionInfo> ex) { printf(\"opt %s\\n\", ex.err); }
+        try { printf(\"nested %d\\n\", nestedRet((o,))[0].get()); }
+        catch (hash<ExceptionInfo> ex) { printf(\"nested %s\\n\", ex.err); }
+        try { printf(\"list %d\\n\", castList((o,))[0].get()); }
+        catch (hash<ExceptionInfo> ex) { printf(\"list %s\\n\", ex.err); }
+        try { printf(\"dispatch %d\\n\", dispatchLater(o)); }
+        catch (hash<ExceptionInfo> ex) { printf(\"dispatch %s\\n\", ex.err); }
+    }
+    return 0;
+}
+main();
+";
+        write(tmp_dir + "/main.qc", main_src);
+        string manifest = tmp_dir + "/manifest";
+        write(manifest, "format=1\nclass\tLater\t" + tmp_dir + "/later.qc\n"
+            "hashdecl\tLaterHD\t" + tmp_dir + "/later.qc\n");
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string stem in ("first", "later", "main") {
+            string path = obj + "/" + stem + ".qo";
+            string out = run(sprintf("%s %s -c -L %s %s -o %s %s/%s.qc", env, qcc, obj,
+                stem == "first" ? "--source-symbol-manifest=" + manifest : "", path, tmp_dir, stem));
+            assertTrue(is_file(path), stem + " compiles: " + out);
+        }
+        string app = tmp_dir + "/linked";
+        string out = run(sprintf("%s %s -o %s %s/first.qo %s/later.qo %s/main.qo", env, qcc, app, obj, obj, obj));
+        assertTrue(is_file(app), "objects link: " + out);
+        write(tmp_dir + "/all.q", later_src + first_src + main_src);
+        string expected = runProgram(env + " " + qore_bin + " -b --exec-mode=ast " + tmp_dir + "/all.q",
+            "source with all declarations");
+        assertEq(expected, runProgram(env + " " + app + " -b", "the linked executable"));
+
+        # The AST rejects this return at parse time. A separately compiled unit that does not yet know
+        # the hashdecl must not publish the empty hash as a substitute for the checked call.
+        write(tmp_dir + "/empty.qc", "%modern\npublic hash<LaterHD> sub makeHD() { return {}; }\n");
+        string qo = obj + "/empty.qo";
+        out = run(sprintf("%s %s -c --source-symbol-manifest=%s -o %s %s/empty.qc", env, qcc, manifest, qo, tmp_dir));
+        assertTrue(is_file(qo), "empty hash provider compiles: " + out);
+        string index = run(sprintf("%s %s --dump-index-json %s", env, qcc, qo));
+        bool found = False;
+        foreach string line in (index.split("\n")) {
+            if (line.find("\"qore_path\": \"makeHD()\"") >= 0 && line.find("\"abi_kind\": \"qore_fast_v1\"") >= 0) {
+                found = True;
+                assertTrue(line.find("\"aggregate_return_kind\": 0") >= 0, line);
+            }
+        }
+        assertTrue(found, "makeHD fast entry appears in the index");
     }
 
     testStandaloneCastImport() {

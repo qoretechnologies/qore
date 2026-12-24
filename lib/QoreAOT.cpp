@@ -10921,6 +10921,10 @@ static bool qore_aot_get_conditional_aggregate_shape(
 
 static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
         const UserSignature& sig, AOTAggregateReturnInfo& result) {
+    // Even an empty hash may require the linked hashdecl's initialization and validation.
+    if (qore_type_info_contains_aot_deferred(func.specializeType(sig.getReturnTypeInfo()))) {
+        return false;
+    }
     // the code without the paths of a debugger's flow requests (#6201)
     const QoreIRCodeBlocks code_blocks(func);
     if (QORE_ENV_IS_SET("QORE_DISABLE_AOT_AGGREGATE_RETURN_PROJECTION")

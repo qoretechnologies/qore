@@ -2105,6 +2105,12 @@ bool qore_ir_return_value_needs_conversion(
         return false;
     }
 
+    // A deferred class accepts any object at parse time. Only the linked Program can check
+    // the declared class, so neither the return nor its exported summary can assume a match.
+    if (qore_type_info_contains_aot_deferred(return_type)) {
+        return true;
+    }
+
     const QoreTypeInfo* value_type = value_facts
         ? value_facts->type_info : nullptr;
     if (return_type == anyTypeInfo) {
