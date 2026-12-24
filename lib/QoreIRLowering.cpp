@@ -15245,6 +15245,9 @@ QoreIRValue QoreIRLowering::lowerSourceIterator(const QoreValue& expr, const Laz
             return QoreIRValue();
         }
         int64_t flags = selectorIteratorFlags(src);
+        if (iterate) {
+            flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Elements);
+        }
         if (useSelectorSegmentLoop(src)) {
             flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Segment);
         }
@@ -28207,9 +28210,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     bool use_typed_list_sink = build_result_list && functional_stages_only
         && QoreTypeInfo::getUniqueReturnComplexList(base_source_type)
         && (result_is_int || result_is_float);
+    // take, drop, takewhile and takeuntil give a list, also in a chain that begins with a map or select over a single value
+    // (qore#9904)
     bool needs_runtime_unwrap_check = root.kind == LazyPipelineRoot::List
         && need_result
-        && !source_uses_iterate
+        && functional_stages_only
         && !base_source_known_collection;
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
@@ -28218,6 +28223,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     QoreIRIteratorCreateInstruction* iter_inst;
     if (selector_source) {
         int64_t flags = selectorIteratorFlags(selector_source);
+        // a streaming operator that uses the source itself processes the elements of a selected value (qore#9904)
+        if (source_uses_iterate || (root_streaming && stages.empty())) {
+            flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Elements);
+        }
         if (useSelectorSegmentLoop(selector_source)) {
             flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Segment);
         }
@@ -29865,10 +29874,14 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     getLazySelectorSource(base_source, selector_source);
     // keys, a slice or a list of indices is iterated with the AST interpreter's iterator of the operator, which keeps
     // the hash or the sequence (qore#5770); the source then has no value of its own.  A streaming operator iterates
-    // such a source with its iterator too (QoreStreamingOperatorNode), not with the semantics of iterate
+    // such a source with its iterator too (QoreStreamingOperatorNode), but processes the elements of a selected value
+    // (qore#9904)
     ForeachSourceOperator source_op;
     if (!selector_source) {
         getForeachSource(base_source, source_op);
+        if (source_op && source_uses_iterate) {
+            source_op.flags |= static_cast<int64_t>(QoreIRListSelectorFlag::Elements);
+        }
     }
     QoreIRValue source;
     QoreIRValue iter_val = source_op

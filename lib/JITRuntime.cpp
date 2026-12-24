@@ -47,6 +47,7 @@
 #include "qore/intern/QoreTransliteration.h"
 #include "qore/intern/QoreTransliterationOperatorNode.h"
 #include "qore/intern/QoreIterateOperatorNode.h"
+#include "qore/intern/QoreStreamingOperatorNode.h"
 #include "qore/intern/QoreInstanceOfOperatorNode.h"
 #include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreHashKeyHelper.h"
@@ -5194,6 +5195,11 @@ public:
         setMode();
     }
 
+    //! The result of a string or binary sequence is not one value: its elements are the values (qore#9904)
+    void iterateResult() {
+        iterate_result = true;
+    }
+
     //! Sets the mode from the type of the sequence
     void setMode() {
         switch (seq->getType()) {
@@ -5291,7 +5297,13 @@ public:
             case None:
                 return true;
             case Eager:
-                if (result_given || next_selector < count) {
+                if (next_selector < count) {
+                    return true;
+                }
+                if (iterate_result) {
+                    return getNextElement(val, xs);
+                }
+                if (result_given) {
                     return true;
                 }
                 result_given = true;
@@ -5327,12 +5339,28 @@ public:
         switch (seq->getType()) {
             case NT_LIST: return seq->get<const QoreListNode>()->getValueTypeInfo();
             case NT_STRING: return string_index_char ? charTypeInfo : stringTypeInfo;
-            case NT_BINARY: return binaryTypeInfo;
+            case NT_BINARY: return iterate_result ? bigIntTypeInfo : binaryTypeInfo;
         }
         return nothingTypeInfo;
     }
 
 private:
+    //! Gives the next element of the result of a string or binary sequence; returns true if there is none
+    QORE_INTERN_NOINLINE bool getNextElement(ValueOptionalRefHolder& val, ExceptionSink* xs) {
+        if (!result_given) {
+            result_given = true;
+            ValueHolder value(result, xs);
+            result = QoreValue();
+            FunctionalOperator::FunctionalValueType value_type;
+            elements.reset(QoreIterateOperatorNode::getFunctionalIterator(value_type, *value, nullptr,
+                "streaming operator expression", xs));
+            if (*xs) {
+                return true;
+            }
+        }
+        return !elements || elements->getNext(val, xs);
+    }
+
     enum Mode {
         //! a list: each selector is evaluated when the values of the previous ones have been used
         Lazy,
@@ -5346,6 +5374,8 @@ private:
     ValueHolder seq;
     //! the result of a string or binary sequence
     QoreValue result;
+    //! the iterator of the elements of the result; see iterateResult()
+    std::unique_ptr<FunctionalOperatorInterface> elements;
     //! the index of a single selector of a lazy sequence, while its value has not been given
     QoreValue pending_index;
     //! the number of selectors
@@ -5361,8 +5391,18 @@ private:
     bool has_pending = false;
     bool in_range = false;
     bool result_given = false;
+    bool iterate_result = false;
     ExceptionSink* xsink;
 };
+
+//! Makes the iterator of a list of selectors with the flags of QoreIROpcode::IteratorCreateSelectors
+void* qore_rt_new_selector_iterator(const QoreValue& seq, int64_t flags, int64_t count, ExceptionSink* xsink) {
+    QoreRtSelectorIterator* rv = new QoreRtSelectorIterator(seq, flags, count, xsink);
+    if (flags & static_cast<int64_t>(QoreIRListSelectorFlag::Elements)) {
+        rv->iterateResult();
+    }
+    return rv;
+}
 }
 
 // the IR interpreter keeps the iterator in a value slot (see QoreIRPointerSlot.h)
@@ -5379,7 +5419,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void* qore_rt_iterator_create_selec
         case NT_LIST:
         case NT_STRING:
         case NT_BINARY:
-            return new QoreRtSelectorIterator(*value, flags, count, xsink);
+            return qore_rt_new_selector_iterator(*value, flags, count, xsink);
         default:
             return nullptr;
     }
@@ -5400,7 +5440,7 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_selectors(uint64_t seq_bits, 
         default:
             return nullptr;
     }
-    return new QoreRtSelectorIterator(fromBits(seq_bits), flags, count, xsink);
+    return qore_rt_new_selector_iterator(fromBits(seq_bits), flags, count, xsink);
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_pending(void* iter_ptr) {
@@ -27654,6 +27694,12 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
                 xsink);
             break;
         }
+    }
+    // a streaming operator processes the elements of a selected value (qore#9904)
+    if (value_type == FunctionalOperator::single && !(xsink && *xsink)
+            && (flags & static_cast<int64_t>(QoreIRListSelectorFlag::Elements))) {
+        iter = QoreStreamingOperatorNode::getResultElements(std::unique_ptr<FunctionalOperatorInterface>(iter),
+            value_type, nullptr, "streaming operator expression", xsink);
     }
     if ((xsink && *xsink) || value_type == FunctionalOperator::nothing) {
         delete iter;

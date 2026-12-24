@@ -1,0 +1,1500 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class StreamingOperatorChainsTest
+
+#! qore#9904: take, drop, takewhile and takeuntil between two other operators give a list, also over a single value
+/** Each row must give what the same operator gives for the list in a variable; a row that does not says so in its
+    output.  A closure is called 101 times, as it is compiled after 100 calls, and must give the same in every call.
+*/
+class StreamingOperatorChainsTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+string sub str(auto v) {
+    switch (v.typeCode()) {
+        case NT_OBJECT: return "<" + v.className() + ">";
+        case NT_LIST: return "[" + (foldl $1 + " " + $2, (map str($1), v)) + "]";
+        case NT_HASH: return "{" + (foldl $1 + " " + $2, (map $1.key + "=" + str($1.value), v.pairIterator())) + "}";
+    }
+    return sprintf("%y", v);
+}
+string sub run(code c, auto v) {
+    try {
+        return str(c(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the direct form must give what the form with a variable gives, also in a closure, which is compiled after 100 calls
+sub show(string name, code direct, code variable, code closure, code make) {
+    string d = run(direct, make());
+    string v = run(variable, make());
+    list<int> other = ();
+    for (int i = 1; i <= 101; ++i) {
+        string r = run(closure, make());
+        if (r != d) {
+            other += i;
+        }
+    }
+    printf("%s: %s%s%s\n", name, d, d == v ? "" : " BUT " + v + " from a variable",
+        other
+            ? sprintf(" BUT ANOTHER RESULT in %d calls of a closure, up to call %d", other.size(), other.last())
+            : "");
+}
+
+# a streaming operator between two other operators gives a list, also over a single value
+auto sub cd0(auto x) {
+    return map $1, (take 1, (map $1, x));
+}
+auto sub cv0(auto x) {
+    auto t = take 1, (map $1, x); return map $1, t;
+}
+auto sub cd1(auto x) {
+    return map $1, (take 1, (select x, True));
+}
+auto sub cv1(auto x) {
+    auto t = take 1, (select x, True); return map $1, t;
+}
+auto sub cd2(auto x) {
+    return map $1, (take 1, (map $1, x, False));
+}
+auto sub cv2(auto x) {
+    auto t = take 1, (map $1, x, False); return map $1, t;
+}
+auto sub cd3(auto x) {
+    return map $1, (take 0, (map $1, x));
+}
+auto sub cv3(auto x) {
+    auto t = take 0, (map $1, x); return map $1, t;
+}
+auto sub cd4(auto x) {
+    return map $1, (take 0, (select x, True));
+}
+auto sub cv4(auto x) {
+    auto t = take 0, (select x, True); return map $1, t;
+}
+auto sub cd5(auto x) {
+    return map $1, (take 0, (map $1, x, False));
+}
+auto sub cv5(auto x) {
+    auto t = take 0, (map $1, x, False); return map $1, t;
+}
+auto sub cd6(auto x) {
+    return map $1, (drop 0, (map $1, x));
+}
+auto sub cv6(auto x) {
+    auto t = drop 0, (map $1, x); return map $1, t;
+}
+auto sub cd7(auto x) {
+    return map $1, (drop 0, (select x, True));
+}
+auto sub cv7(auto x) {
+    auto t = drop 0, (select x, True); return map $1, t;
+}
+auto sub cd8(auto x) {
+    return map $1, (drop 0, (map $1, x, False));
+}
+auto sub cv8(auto x) {
+    auto t = drop 0, (map $1, x, False); return map $1, t;
+}
+auto sub cd9(auto x) {
+    return map $1, (takewhile True, (map $1, x));
+}
+auto sub cv9(auto x) {
+    auto t = takewhile True, (map $1, x); return map $1, t;
+}
+auto sub cd10(auto x) {
+    return map $1, (takewhile True, (select x, True));
+}
+auto sub cv10(auto x) {
+    auto t = takewhile True, (select x, True); return map $1, t;
+}
+auto sub cd11(auto x) {
+    return map $1, (takewhile True, (map $1, x, False));
+}
+auto sub cv11(auto x) {
+    auto t = takewhile True, (map $1, x, False); return map $1, t;
+}
+auto sub cd12(auto x) {
+    return map $1, (takeuntil False, (map $1, x));
+}
+auto sub cv12(auto x) {
+    auto t = takeuntil False, (map $1, x); return map $1, t;
+}
+auto sub cd13(auto x) {
+    return map $1, (takeuntil False, (select x, True));
+}
+auto sub cv13(auto x) {
+    auto t = takeuntil False, (select x, True); return map $1, t;
+}
+auto sub cd14(auto x) {
+    return map $1, (takeuntil False, (map $1, x, False));
+}
+auto sub cv14(auto x) {
+    auto t = takeuntil False, (map $1, x, False); return map $1, t;
+}
+auto sub cd15(auto x) {
+    return map $1, (take 1, (map $1, x)), exists $1;
+}
+auto sub cv15(auto x) {
+    auto t = take 1, (map $1, x); return map $1, t, exists $1;
+}
+auto sub cd16(auto x) {
+    return map $1, (take 1, (select x, True)), exists $1;
+}
+auto sub cv16(auto x) {
+    auto t = take 1, (select x, True); return map $1, t, exists $1;
+}
+auto sub cd17(auto x) {
+    return map $1, (take 1, (map $1, x, False)), exists $1;
+}
+auto sub cv17(auto x) {
+    auto t = take 1, (map $1, x, False); return map $1, t, exists $1;
+}
+auto sub cd18(auto x) {
+    return map $1, (take 0, (map $1, x)), exists $1;
+}
+auto sub cv18(auto x) {
+    auto t = take 0, (map $1, x); return map $1, t, exists $1;
+}
+auto sub cd19(auto x) {
+    return map $1, (take 0, (select x, True)), exists $1;
+}
+auto sub cv19(auto x) {
+    auto t = take 0, (select x, True); return map $1, t, exists $1;
+}
+auto sub cd20(auto x) {
+    return map $1, (take 0, (map $1, x, False)), exists $1;
+}
+auto sub cv20(auto x) {
+    auto t = take 0, (map $1, x, False); return map $1, t, exists $1;
+}
+auto sub cd21(auto x) {
+    return map $1, (drop 0, (map $1, x)), exists $1;
+}
+auto sub cv21(auto x) {
+    auto t = drop 0, (map $1, x); return map $1, t, exists $1;
+}
+auto sub cd22(auto x) {
+    return map $1, (drop 0, (select x, True)), exists $1;
+}
+auto sub cv22(auto x) {
+    auto t = drop 0, (select x, True); return map $1, t, exists $1;
+}
+auto sub cd23(auto x) {
+    return map $1, (drop 0, (map $1, x, False)), exists $1;
+}
+auto sub cv23(auto x) {
+    auto t = drop 0, (map $1, x, False); return map $1, t, exists $1;
+}
+auto sub cd24(auto x) {
+    return map $1, (takewhile True, (map $1, x)), exists $1;
+}
+auto sub cv24(auto x) {
+    auto t = takewhile True, (map $1, x); return map $1, t, exists $1;
+}
+auto sub cd25(auto x) {
+    return map $1, (takewhile True, (select x, True)), exists $1;
+}
+auto sub cv25(auto x) {
+    auto t = takewhile True, (select x, True); return map $1, t, exists $1;
+}
+auto sub cd26(auto x) {
+    return map $1, (takewhile True, (map $1, x, False)), exists $1;
+}
+auto sub cv26(auto x) {
+    auto t = takewhile True, (map $1, x, False); return map $1, t, exists $1;
+}
+auto sub cd27(auto x) {
+    return map $1, (takeuntil False, (map $1, x)), exists $1;
+}
+auto sub cv27(auto x) {
+    auto t = takeuntil False, (map $1, x); return map $1, t, exists $1;
+}
+auto sub cd28(auto x) {
+    return map $1, (takeuntil False, (select x, True)), exists $1;
+}
+auto sub cv28(auto x) {
+    auto t = takeuntil False, (select x, True); return map $1, t, exists $1;
+}
+auto sub cd29(auto x) {
+    return map $1, (takeuntil False, (map $1, x, False)), exists $1;
+}
+auto sub cv29(auto x) {
+    auto t = takeuntil False, (map $1, x, False); return map $1, t, exists $1;
+}
+auto sub cd30(auto x) {
+    return select (take 1, (map $1, x)), exists $1;
+}
+auto sub cv30(auto x) {
+    auto t = take 1, (map $1, x); return select t, exists $1;
+}
+auto sub cd31(auto x) {
+    return select (take 1, (select x, True)), exists $1;
+}
+auto sub cv31(auto x) {
+    auto t = take 1, (select x, True); return select t, exists $1;
+}
+auto sub cd32(auto x) {
+    return select (take 1, (map $1, x, False)), exists $1;
+}
+auto sub cv32(auto x) {
+    auto t = take 1, (map $1, x, False); return select t, exists $1;
+}
+auto sub cd33(auto x) {
+    return select (take 0, (map $1, x)), exists $1;
+}
+auto sub cv33(auto x) {
+    auto t = take 0, (map $1, x); return select t, exists $1;
+}
+auto sub cd34(auto x) {
+    return select (take 0, (select x, True)), exists $1;
+}
+auto sub cv34(auto x) {
+    auto t = take 0, (select x, True); return select t, exists $1;
+}
+auto sub cd35(auto x) {
+    return select (take 0, (map $1, x, False)), exists $1;
+}
+auto sub cv35(auto x) {
+    auto t = take 0, (map $1, x, False); return select t, exists $1;
+}
+auto sub cd36(auto x) {
+    return select (drop 0, (map $1, x)), exists $1;
+}
+auto sub cv36(auto x) {
+    auto t = drop 0, (map $1, x); return select t, exists $1;
+}
+auto sub cd37(auto x) {
+    return select (drop 0, (select x, True)), exists $1;
+}
+auto sub cv37(auto x) {
+    auto t = drop 0, (select x, True); return select t, exists $1;
+}
+auto sub cd38(auto x) {
+    return select (drop 0, (map $1, x, False)), exists $1;
+}
+auto sub cv38(auto x) {
+    auto t = drop 0, (map $1, x, False); return select t, exists $1;
+}
+auto sub cd39(auto x) {
+    return select (takewhile True, (map $1, x)), exists $1;
+}
+auto sub cv39(auto x) {
+    auto t = takewhile True, (map $1, x); return select t, exists $1;
+}
+auto sub cd40(auto x) {
+    return select (takewhile True, (select x, True)), exists $1;
+}
+auto sub cv40(auto x) {
+    auto t = takewhile True, (select x, True); return select t, exists $1;
+}
+auto sub cd41(auto x) {
+    return select (takewhile True, (map $1, x, False)), exists $1;
+}
+auto sub cv41(auto x) {
+    auto t = takewhile True, (map $1, x, False); return select t, exists $1;
+}
+auto sub cd42(auto x) {
+    return select (takeuntil False, (map $1, x)), exists $1;
+}
+auto sub cv42(auto x) {
+    auto t = takeuntil False, (map $1, x); return select t, exists $1;
+}
+auto sub cd43(auto x) {
+    return select (takeuntil False, (select x, True)), exists $1;
+}
+auto sub cv43(auto x) {
+    auto t = takeuntil False, (select x, True); return select t, exists $1;
+}
+auto sub cd44(auto x) {
+    return select (takeuntil False, (map $1, x, False)), exists $1;
+}
+auto sub cv44(auto x) {
+    auto t = takeuntil False, (map $1, x, False); return select t, exists $1;
+}
+auto sub cd45(auto x) {
+    return count (take 1, (map $1, x));
+}
+auto sub cv45(auto x) {
+    auto t = take 1, (map $1, x); return count t;
+}
+auto sub cd46(auto x) {
+    return count (take 1, (select x, True));
+}
+auto sub cv46(auto x) {
+    auto t = take 1, (select x, True); return count t;
+}
+auto sub cd47(auto x) {
+    return count (take 1, (map $1, x, False));
+}
+auto sub cv47(auto x) {
+    auto t = take 1, (map $1, x, False); return count t;
+}
+auto sub cd48(auto x) {
+    return count (takewhile True, (map $1, x));
+}
+auto sub cv48(auto x) {
+    auto t = takewhile True, (map $1, x); return count t;
+}
+auto sub cd49(auto x) {
+    return count (takewhile True, (select x, True));
+}
+auto sub cv49(auto x) {
+    auto t = takewhile True, (select x, True); return count t;
+}
+auto sub cd50(auto x) {
+    return count (takewhile True, (map $1, x, False));
+}
+auto sub cv50(auto x) {
+    auto t = takewhile True, (map $1, x, False); return count t;
+}
+auto sub cd51(auto x) {
+    list<auto> r = (); foreach auto y in (take 1, (map $1, x)) { r += str(y); } return r;
+}
+auto sub cv51(auto x) {
+    auto t = take 1, (map $1, x); list<auto> r = (); foreach auto y in (t) { r += str(y); } return r;
+}
+auto sub cd52(auto x) {
+    list<auto> r = (); foreach auto y in (take 1, (select x, True)) { r += str(y); } return r;
+}
+auto sub cv52(auto x) {
+    auto t = take 1, (select x, True); list<auto> r = (); foreach auto y in (t) { r += str(y); } return r;
+}
+auto sub cd53(auto x) {
+    list<auto> r = (); foreach auto y in (take 1, (map $1, x, False)) { r += str(y); } return r;
+}
+auto sub cv53(auto x) {
+    auto t = take 1, (map $1, x, False); list<auto> r = (); foreach auto y in (t) { r += str(y); } return r;
+}
+auto sub cd54(auto x) {
+    list<auto> r = (); foreach auto y in (takewhile True, (map $1, x)) { r += str(y); } return r;
+}
+auto sub cv54(auto x) {
+    auto t = takewhile True, (map $1, x); list<auto> r = (); foreach auto y in (t) { r += str(y); } return r;
+}
+auto sub cd55(auto x) {
+    list<auto> r = (); foreach auto y in (takewhile True, (select x, True)) { r += str(y); } return r;
+}
+auto sub cv55(auto x) {
+    auto t = takewhile True, (select x, True); list<auto> r = (); foreach auto y in (t) { r += str(y); } return r;
+}
+auto sub cd56(auto x) {
+    list<auto> r = (); foreach auto y in (takewhile True, (map $1, x, False)) { r += str(y); } return r;
+}
+auto sub cv56(auto x) {
+    auto t = takewhile True, (map $1, x, False); list<auto> r = (); foreach auto y in (t) { r += str(y); } return r;
+}
+auto sub cd57(auto x) {
+    return take 1, (map $1, x);
+}
+auto sub cv57(auto x) {
+    auto t = take 1, (map $1, x); return t;
+}
+auto sub cd58(auto x) {
+    return take 1, (select x, True);
+}
+auto sub cv58(auto x) {
+    auto t = take 1, (select x, True); return t;
+}
+auto sub cd59(auto x) {
+    return take 1, (map $1, x, False);
+}
+auto sub cv59(auto x) {
+    auto t = take 1, (map $1, x, False); return t;
+}
+auto sub cd60(auto x) {
+    return takewhile True, (map $1, x);
+}
+auto sub cv60(auto x) {
+    auto t = takewhile True, (map $1, x); return t;
+}
+auto sub cd61(auto x) {
+    return takewhile True, (select x, True);
+}
+auto sub cv61(auto x) {
+    auto t = takewhile True, (select x, True); return t;
+}
+auto sub cd62(auto x) {
+    return takewhile True, (map $1, x, False);
+}
+auto sub cv62(auto x) {
+    auto t = takewhile True, (map $1, x, False); return t;
+}
+sub run_chains() {
+    show("map of take 1 of map over a float", \cd0(), \cv0(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("map of take 1 of map over a string", \cd0(), \cv0(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("map of take 1 of map over no value", \cd0(), \cv0(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("map of take 1 of map over a list", \cd0(), \cv0(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("map of take 1 of select over a float", \cd1(), \cv1(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("map of take 1 of select over a string", \cd1(), \cv1(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("map of take 1 of select over no value", \cd1(), \cv1(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("map of take 1 of select over a list", \cd1(), \cv1(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("map of take 1 of map if not over a float", \cd2(), \cv2(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("map of take 1 of map if not over a string", \cd2(), \cv2(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("map of take 1 of map if not over no value", \cd2(), \cv2(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("map of take 1 of map if not over a list", \cd2(), \cv2(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("map of take 0 of map over a float", \cd3(), \cv3(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("map of take 0 of map over a string", \cd3(), \cv3(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("map of take 0 of map over no value", \cd3(), \cv3(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("map of take 0 of map over a list", \cd3(), \cv3(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("map of take 0 of select over a float", \cd4(), \cv4(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("map of take 0 of select over a string", \cd4(), \cv4(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("map of take 0 of select over no value", \cd4(), \cv4(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("map of take 0 of select over a list", \cd4(), \cv4(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("map of take 0 of map if not over a float", \cd5(), \cv5(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("map of take 0 of map if not over a string", \cd5(), \cv5(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("map of take 0 of map if not over no value", \cd5(), \cv5(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("map of take 0 of map if not over a list", \cd5(), \cv5(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("map of drop 0 of map over a float", \cd6(), \cv6(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("map of drop 0 of map over a string", \cd6(), \cv6(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("map of drop 0 of map over no value", \cd6(), \cv6(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("map of drop 0 of map over a list", \cd6(), \cv6(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("map of drop 0 of select over a float", \cd7(), \cv7(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("map of drop 0 of select over a string", \cd7(), \cv7(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("map of drop 0 of select over no value", \cd7(), \cv7(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("map of drop 0 of select over a list", \cd7(), \cv7(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("map of drop 0 of map if not over a float", \cd8(), \cv8(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("map of drop 0 of map if not over a string", \cd8(), \cv8(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("map of drop 0 of map if not over no value", \cd8(), \cv8(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("map of drop 0 of map if not over a list", \cd8(), \cv8(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("map of takewhile of map over a float", \cd9(), \cv9(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("map of takewhile of map over a string", \cd9(), \cv9(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("map of takewhile of map over no value", \cd9(), \cv9(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("map of takewhile of map over a list", \cd9(), \cv9(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("map of takewhile of select over a float", \cd10(), \cv10(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("map of takewhile of select over a string", \cd10(), \cv10(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("map of takewhile of select over no value", \cd10(), \cv10(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("map of takewhile of select over a list", \cd10(), \cv10(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("map of takewhile of map if not over a float", \cd11(), \cv11(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("map of takewhile of map if not over a string", \cd11(), \cv11(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("map of takewhile of map if not over no value", \cd11(), \cv11(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("map of takewhile of map if not over a list", \cd11(), \cv11(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("map of takeuntil of map over a float", \cd12(), \cv12(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("map of takeuntil of map over a string", \cd12(), \cv12(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("map of takeuntil of map over no value", \cd12(), \cv12(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("map of takeuntil of map over a list", \cd12(), \cv12(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("map of takeuntil of select over a float", \cd13(), \cv13(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("map of takeuntil of select over a string", \cd13(), \cv13(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("map of takeuntil of select over no value", \cd13(), \cv13(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("map of takeuntil of select over a list", \cd13(), \cv13(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("map of takeuntil of map if not over a float", \cd14(), \cv14(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("map of takeuntil of map if not over a string", \cd14(), \cv14(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("map of takeuntil of map if not over no value", \cd14(), \cv14(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("map of takeuntil of map if not over a list", \cd14(), \cv14(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("map if of take 1 of map over a float", \cd15(), \cv15(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of take 1 of map over a string", \cd15(), \cv15(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of take 1 of map over no value", \cd15(), \cv15(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of take 1 of map over a list", \cd15(), \cv15(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of take 1 of select over a float", \cd16(), \cv16(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of take 1 of select over a string", \cd16(), \cv16(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of take 1 of select over no value", \cd16(), \cv16(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of take 1 of select over a list", \cd16(), \cv16(), auto sub (auto x) {
+        return map $1, (take 1, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of take 1 of map if not over a float", \cd17(), \cv17(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of take 1 of map if not over a string", \cd17(), \cv17(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of take 1 of map if not over no value", \cd17(), \cv17(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of take 1 of map if not over a list", \cd17(), \cv17(), auto sub (auto x) {
+        return map $1, (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of take 0 of map over a float", \cd18(), \cv18(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of take 0 of map over a string", \cd18(), \cv18(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of take 0 of map over no value", \cd18(), \cv18(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of take 0 of map over a list", \cd18(), \cv18(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of take 0 of select over a float", \cd19(), \cv19(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of take 0 of select over a string", \cd19(), \cv19(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of take 0 of select over no value", \cd19(), \cv19(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of take 0 of select over a list", \cd19(), \cv19(), auto sub (auto x) {
+        return map $1, (take 0, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of take 0 of map if not over a float", \cd20(), \cv20(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of take 0 of map if not over a string", \cd20(), \cv20(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of take 0 of map if not over no value", \cd20(), \cv20(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of take 0 of map if not over a list", \cd20(), \cv20(), auto sub (auto x) {
+        return map $1, (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of drop 0 of map over a float", \cd21(), \cv21(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of drop 0 of map over a string", \cd21(), \cv21(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of drop 0 of map over no value", \cd21(), \cv21(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of drop 0 of map over a list", \cd21(), \cv21(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of drop 0 of select over a float", \cd22(), \cv22(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of drop 0 of select over a string", \cd22(), \cv22(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of drop 0 of select over no value", \cd22(), \cv22(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of drop 0 of select over a list", \cd22(), \cv22(), auto sub (auto x) {
+        return map $1, (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of drop 0 of map if not over a float", \cd23(), \cv23(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of drop 0 of map if not over a string", \cd23(), \cv23(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of drop 0 of map if not over no value", \cd23(), \cv23(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of drop 0 of map if not over a list", \cd23(), \cv23(), auto sub (auto x) {
+        return map $1, (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of takewhile of map over a float", \cd24(), \cv24(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of takewhile of map over a string", \cd24(), \cv24(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of takewhile of map over no value", \cd24(), \cv24(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of takewhile of map over a list", \cd24(), \cv24(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of takewhile of select over a float", \cd25(), \cv25(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of takewhile of select over a string", \cd25(), \cv25(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of takewhile of select over no value", \cd25(), \cv25(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of takewhile of select over a list", \cd25(), \cv25(), auto sub (auto x) {
+        return map $1, (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of takewhile of map if not over a float", \cd26(), \cv26(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of takewhile of map if not over a string", \cd26(), \cv26(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of takewhile of map if not over no value", \cd26(), \cv26(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of takewhile of map if not over a list", \cd26(), \cv26(), auto sub (auto x) {
+        return map $1, (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of takeuntil of map over a float", \cd27(), \cv27(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of takeuntil of map over a string", \cd27(), \cv27(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of takeuntil of map over no value", \cd27(), \cv27(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of takeuntil of map over a list", \cd27(), \cv27(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of takeuntil of select over a float", \cd28(), \cv28(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of takeuntil of select over a string", \cd28(), \cv28(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of takeuntil of select over no value", \cd28(), \cv28(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of takeuntil of select over a list", \cd28(), \cv28(), auto sub (auto x) {
+        return map $1, (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("map if of takeuntil of map if not over a float", \cd29(), \cv29(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("map if of takeuntil of map if not over a string", \cd29(), \cv29(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("map if of takeuntil of map if not over no value", \cd29(), \cv29(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("map if of takeuntil of map if not over a list", \cd29(), \cv29(), auto sub (auto x) {
+        return map $1, (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of take 1 of map over a float", \cd30(), \cv30(), auto sub (auto x) {
+        return select (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of take 1 of map over a string", \cd30(), \cv30(), auto sub (auto x) {
+        return select (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of take 1 of map over no value", \cd30(), \cv30(), auto sub (auto x) {
+        return select (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of take 1 of map over a list", \cd30(), \cv30(), auto sub (auto x) {
+        return select (take 1, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of take 1 of select over a float", \cd31(), \cv31(), auto sub (auto x) {
+        return select (take 1, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of take 1 of select over a string", \cd31(), \cv31(), auto sub (auto x) {
+        return select (take 1, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of take 1 of select over no value", \cd31(), \cv31(), auto sub (auto x) {
+        return select (take 1, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of take 1 of select over a list", \cd31(), \cv31(), auto sub (auto x) {
+        return select (take 1, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of take 1 of map if not over a float", \cd32(), \cv32(), auto sub (auto x) {
+        return select (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of take 1 of map if not over a string", \cd32(), \cv32(), auto sub (auto x) {
+        return select (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of take 1 of map if not over no value", \cd32(), \cv32(), auto sub (auto x) {
+        return select (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of take 1 of map if not over a list", \cd32(), \cv32(), auto sub (auto x) {
+        return select (take 1, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of take 0 of map over a float", \cd33(), \cv33(), auto sub (auto x) {
+        return select (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of take 0 of map over a string", \cd33(), \cv33(), auto sub (auto x) {
+        return select (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of take 0 of map over no value", \cd33(), \cv33(), auto sub (auto x) {
+        return select (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of take 0 of map over a list", \cd33(), \cv33(), auto sub (auto x) {
+        return select (take 0, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of take 0 of select over a float", \cd34(), \cv34(), auto sub (auto x) {
+        return select (take 0, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of take 0 of select over a string", \cd34(), \cv34(), auto sub (auto x) {
+        return select (take 0, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of take 0 of select over no value", \cd34(), \cv34(), auto sub (auto x) {
+        return select (take 0, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of take 0 of select over a list", \cd34(), \cv34(), auto sub (auto x) {
+        return select (take 0, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of take 0 of map if not over a float", \cd35(), \cv35(), auto sub (auto x) {
+        return select (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of take 0 of map if not over a string", \cd35(), \cv35(), auto sub (auto x) {
+        return select (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of take 0 of map if not over no value", \cd35(), \cv35(), auto sub (auto x) {
+        return select (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of take 0 of map if not over a list", \cd35(), \cv35(), auto sub (auto x) {
+        return select (take 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of drop 0 of map over a float", \cd36(), \cv36(), auto sub (auto x) {
+        return select (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of drop 0 of map over a string", \cd36(), \cv36(), auto sub (auto x) {
+        return select (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of drop 0 of map over no value", \cd36(), \cv36(), auto sub (auto x) {
+        return select (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of drop 0 of map over a list", \cd36(), \cv36(), auto sub (auto x) {
+        return select (drop 0, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of drop 0 of select over a float", \cd37(), \cv37(), auto sub (auto x) {
+        return select (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of drop 0 of select over a string", \cd37(), \cv37(), auto sub (auto x) {
+        return select (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of drop 0 of select over no value", \cd37(), \cv37(), auto sub (auto x) {
+        return select (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of drop 0 of select over a list", \cd37(), \cv37(), auto sub (auto x) {
+        return select (drop 0, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of drop 0 of map if not over a float", \cd38(), \cv38(), auto sub (auto x) {
+        return select (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of drop 0 of map if not over a string", \cd38(), \cv38(), auto sub (auto x) {
+        return select (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of drop 0 of map if not over no value", \cd38(), \cv38(), auto sub (auto x) {
+        return select (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of drop 0 of map if not over a list", \cd38(), \cv38(), auto sub (auto x) {
+        return select (drop 0, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of takewhile of map over a float", \cd39(), \cv39(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of takewhile of map over a string", \cd39(), \cv39(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of takewhile of map over no value", \cd39(), \cv39(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of takewhile of map over a list", \cd39(), \cv39(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of takewhile of select over a float", \cd40(), \cv40(), auto sub (auto x) {
+        return select (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of takewhile of select over a string", \cd40(), \cv40(), auto sub (auto x) {
+        return select (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of takewhile of select over no value", \cd40(), \cv40(), auto sub (auto x) {
+        return select (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of takewhile of select over a list", \cd40(), \cv40(), auto sub (auto x) {
+        return select (takewhile True, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of takewhile of map if not over a float", \cd41(), \cv41(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of takewhile of map if not over a string", \cd41(), \cv41(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of takewhile of map if not over no value", \cd41(), \cv41(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of takewhile of map if not over a list", \cd41(), \cv41(), auto sub (auto x) {
+        return select (takewhile True, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of takeuntil of map over a float", \cd42(), \cv42(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of takeuntil of map over a string", \cd42(), \cv42(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of takeuntil of map over no value", \cd42(), \cv42(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of takeuntil of map over a list", \cd42(), \cv42(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of takeuntil of select over a float", \cd43(), \cv43(), auto sub (auto x) {
+        return select (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of takeuntil of select over a string", \cd43(), \cv43(), auto sub (auto x) {
+        return select (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of takeuntil of select over no value", \cd43(), \cv43(), auto sub (auto x) {
+        return select (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of takeuntil of select over a list", \cd43(), \cv43(), auto sub (auto x) {
+        return select (takeuntil False, (select x, True)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("select of takeuntil of map if not over a float", \cd44(), \cv44(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return 5.5; });
+    show("select of takeuntil of map if not over a string", \cd44(), \cv44(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return "xy"; });
+    show("select of takeuntil of map if not over no value", \cd44(), \cv44(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return NOTHING; });
+    show("select of takeuntil of map if not over a list", \cd44(), \cv44(), auto sub (auto x) {
+        return select (takeuntil False, (map $1, x, False)), exists $1;
+    }, auto sub () { return (1, 2); });
+    show("count of take 1 of map over a float", \cd45(), \cv45(), auto sub (auto x) {
+        return count (take 1, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("count of take 1 of map over a string", \cd45(), \cv45(), auto sub (auto x) {
+        return count (take 1, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("count of take 1 of map over no value", \cd45(), \cv45(), auto sub (auto x) {
+        return count (take 1, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("count of take 1 of map over a list", \cd45(), \cv45(), auto sub (auto x) {
+        return count (take 1, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("count of take 1 of select over a float", \cd46(), \cv46(), auto sub (auto x) {
+        return count (take 1, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("count of take 1 of select over a string", \cd46(), \cv46(), auto sub (auto x) {
+        return count (take 1, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("count of take 1 of select over no value", \cd46(), \cv46(), auto sub (auto x) {
+        return count (take 1, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("count of take 1 of select over a list", \cd46(), \cv46(), auto sub (auto x) {
+        return count (take 1, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("count of take 1 of map if not over a float", \cd47(), \cv47(), auto sub (auto x) {
+        return count (take 1, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("count of take 1 of map if not over a string", \cd47(), \cv47(), auto sub (auto x) {
+        return count (take 1, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("count of take 1 of map if not over no value", \cd47(), \cv47(), auto sub (auto x) {
+        return count (take 1, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("count of take 1 of map if not over a list", \cd47(), \cv47(), auto sub (auto x) {
+        return count (take 1, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("count of takewhile of map over a float", \cd48(), \cv48(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x));
+    }, auto sub () { return 5.5; });
+    show("count of takewhile of map over a string", \cd48(), \cv48(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x));
+    }, auto sub () { return "xy"; });
+    show("count of takewhile of map over no value", \cd48(), \cv48(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x));
+    }, auto sub () { return NOTHING; });
+    show("count of takewhile of map over a list", \cd48(), \cv48(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x));
+    }, auto sub () { return (1, 2); });
+    show("count of takewhile of select over a float", \cd49(), \cv49(), auto sub (auto x) {
+        return count (takewhile True, (select x, True));
+    }, auto sub () { return 5.5; });
+    show("count of takewhile of select over a string", \cd49(), \cv49(), auto sub (auto x) {
+        return count (takewhile True, (select x, True));
+    }, auto sub () { return "xy"; });
+    show("count of takewhile of select over no value", \cd49(), \cv49(), auto sub (auto x) {
+        return count (takewhile True, (select x, True));
+    }, auto sub () { return NOTHING; });
+    show("count of takewhile of select over a list", \cd49(), \cv49(), auto sub (auto x) {
+        return count (takewhile True, (select x, True));
+    }, auto sub () { return (1, 2); });
+    show("count of takewhile of map if not over a float", \cd50(), \cv50(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x, False));
+    }, auto sub () { return 5.5; });
+    show("count of takewhile of map if not over a string", \cd50(), \cv50(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x, False));
+    }, auto sub () { return "xy"; });
+    show("count of takewhile of map if not over no value", \cd50(), \cv50(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x, False));
+    }, auto sub () { return NOTHING; });
+    show("count of takewhile of map if not over a list", \cd50(), \cv50(), auto sub (auto x) {
+        return count (takewhile True, (map $1, x, False));
+    }, auto sub () { return (1, 2); });
+    show("foreach of take 1 of map over a float", \cd51(), \cv51(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return 5.5; });
+    show("foreach of take 1 of map over a string", \cd51(), \cv51(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return "xy"; });
+    show("foreach of take 1 of map over no value", \cd51(), \cv51(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return NOTHING; });
+    show("foreach of take 1 of map over a list", \cd51(), \cv51(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return (1, 2); });
+    show("foreach of take 1 of select over a float", \cd52(), \cv52(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return 5.5; });
+    show("foreach of take 1 of select over a string", \cd52(), \cv52(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return "xy"; });
+    show("foreach of take 1 of select over no value", \cd52(), \cv52(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return NOTHING; });
+    show("foreach of take 1 of select over a list", \cd52(), \cv52(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return (1, 2); });
+    show("foreach of take 1 of map if not over a float", \cd53(), \cv53(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return 5.5; });
+    show("foreach of take 1 of map if not over a string", \cd53(), \cv53(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return "xy"; });
+    show("foreach of take 1 of map if not over no value", \cd53(), \cv53(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return NOTHING; });
+    show("foreach of take 1 of map if not over a list", \cd53(), \cv53(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (take 1, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return (1, 2); });
+    show("foreach of takewhile of map over a float", \cd54(), \cv54(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return 5.5; });
+    show("foreach of takewhile of map over a string", \cd54(), \cv54(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return "xy"; });
+    show("foreach of takewhile of map over no value", \cd54(), \cv54(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return NOTHING; });
+    show("foreach of takewhile of map over a list", \cd54(), \cv54(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x)) { r += str(y); } return r;
+    }, auto sub () { return (1, 2); });
+    show("foreach of takewhile of select over a float", \cd55(), \cv55(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return 5.5; });
+    show("foreach of takewhile of select over a string", \cd55(), \cv55(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return "xy"; });
+    show("foreach of takewhile of select over no value", \cd55(), \cv55(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return NOTHING; });
+    show("foreach of takewhile of select over a list", \cd55(), \cv55(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (select x, True)) { r += str(y); } return r;
+    }, auto sub () { return (1, 2); });
+    show("foreach of takewhile of map if not over a float", \cd56(), \cv56(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return 5.5; });
+    show("foreach of takewhile of map if not over a string", \cd56(), \cv56(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return "xy"; });
+    show("foreach of takewhile of map if not over no value", \cd56(), \cv56(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return NOTHING; });
+    show("foreach of takewhile of map if not over a list", \cd56(), \cv56(), auto sub (auto x) {
+        list<auto> r = (); foreach auto y in (takewhile True, (map $1, x, False)) { r += str(y); } return r;
+    }, auto sub () { return (1, 2); });
+    show("value of take 1 of map over a float", \cd57(), \cv57(), auto sub (auto x) {
+        return take 1, (map $1, x);
+    }, auto sub () { return 5.5; });
+    show("value of take 1 of map over a string", \cd57(), \cv57(), auto sub (auto x) {
+        return take 1, (map $1, x);
+    }, auto sub () { return "xy"; });
+    show("value of take 1 of map over no value", \cd57(), \cv57(), auto sub (auto x) {
+        return take 1, (map $1, x);
+    }, auto sub () { return NOTHING; });
+    show("value of take 1 of map over a list", \cd57(), \cv57(), auto sub (auto x) {
+        return take 1, (map $1, x);
+    }, auto sub () { return (1, 2); });
+    show("value of take 1 of select over a float", \cd58(), \cv58(), auto sub (auto x) {
+        return take 1, (select x, True);
+    }, auto sub () { return 5.5; });
+    show("value of take 1 of select over a string", \cd58(), \cv58(), auto sub (auto x) {
+        return take 1, (select x, True);
+    }, auto sub () { return "xy"; });
+    show("value of take 1 of select over no value", \cd58(), \cv58(), auto sub (auto x) {
+        return take 1, (select x, True);
+    }, auto sub () { return NOTHING; });
+    show("value of take 1 of select over a list", \cd58(), \cv58(), auto sub (auto x) {
+        return take 1, (select x, True);
+    }, auto sub () { return (1, 2); });
+    show("value of take 1 of map if not over a float", \cd59(), \cv59(), auto sub (auto x) {
+        return take 1, (map $1, x, False);
+    }, auto sub () { return 5.5; });
+    show("value of take 1 of map if not over a string", \cd59(), \cv59(), auto sub (auto x) {
+        return take 1, (map $1, x, False);
+    }, auto sub () { return "xy"; });
+    show("value of take 1 of map if not over no value", \cd59(), \cv59(), auto sub (auto x) {
+        return take 1, (map $1, x, False);
+    }, auto sub () { return NOTHING; });
+    show("value of take 1 of map if not over a list", \cd59(), \cv59(), auto sub (auto x) {
+        return take 1, (map $1, x, False);
+    }, auto sub () { return (1, 2); });
+    show("value of takewhile of map over a float", \cd60(), \cv60(), auto sub (auto x) {
+        return takewhile True, (map $1, x);
+    }, auto sub () { return 5.5; });
+    show("value of takewhile of map over a string", \cd60(), \cv60(), auto sub (auto x) {
+        return takewhile True, (map $1, x);
+    }, auto sub () { return "xy"; });
+    show("value of takewhile of map over no value", \cd60(), \cv60(), auto sub (auto x) {
+        return takewhile True, (map $1, x);
+    }, auto sub () { return NOTHING; });
+    show("value of takewhile of map over a list", \cd60(), \cv60(), auto sub (auto x) {
+        return takewhile True, (map $1, x);
+    }, auto sub () { return (1, 2); });
+    show("value of takewhile of select over a float", \cd61(), \cv61(), auto sub (auto x) {
+        return takewhile True, (select x, True);
+    }, auto sub () { return 5.5; });
+    show("value of takewhile of select over a string", \cd61(), \cv61(), auto sub (auto x) {
+        return takewhile True, (select x, True);
+    }, auto sub () { return "xy"; });
+    show("value of takewhile of select over no value", \cd61(), \cv61(), auto sub (auto x) {
+        return takewhile True, (select x, True);
+    }, auto sub () { return NOTHING; });
+    show("value of takewhile of select over a list", \cd61(), \cv61(), auto sub (auto x) {
+        return takewhile True, (select x, True);
+    }, auto sub () { return (1, 2); });
+    show("value of takewhile of map if not over a float", \cd62(), \cv62(), auto sub (auto x) {
+        return takewhile True, (map $1, x, False);
+    }, auto sub () { return 5.5; });
+    show("value of takewhile of map if not over a string", \cd62(), \cv62(), auto sub (auto x) {
+        return takewhile True, (map $1, x, False);
+    }, auto sub () { return "xy"; });
+    show("value of takewhile of map if not over no value", \cd62(), \cv62(), auto sub (auto x) {
+        return takewhile True, (map $1, x, False);
+    }, auto sub () { return NOTHING; });
+    show("value of takewhile of map if not over a list", \cd62(), \cv62(), auto sub (auto x) {
+        return takewhile True, (map $1, x, False);
+    }, auto sub () { return (1, 2); });
+}
+run_chains();
+';
+
+        const Expected = "map of take 1 of map over a float: [5.5]
+map of take 1 of map over a string: [\"xy\"]
+map of take 1 of map over no value: null
+map of take 1 of map over a list: [1]
+map of take 1 of select over a float: [5.5]
+map of take 1 of select over a string: [\"xy\"]
+map of take 1 of select over no value: null
+map of take 1 of select over a list: [1]
+map of take 1 of map if not over a float: []
+map of take 1 of map if not over a string: []
+map of take 1 of map if not over no value: null
+map of take 1 of map if not over a list: []
+map of take 0 of map over a float: []
+map of take 0 of map over a string: []
+map of take 0 of map over no value: null
+map of take 0 of map over a list: []
+map of take 0 of select over a float: []
+map of take 0 of select over a string: []
+map of take 0 of select over no value: null
+map of take 0 of select over a list: []
+map of take 0 of map if not over a float: []
+map of take 0 of map if not over a string: []
+map of take 0 of map if not over no value: null
+map of take 0 of map if not over a list: []
+map of drop 0 of map over a float: [5.5]
+map of drop 0 of map over a string: [\"xy\"]
+map of drop 0 of map over no value: null
+map of drop 0 of map over a list: [1 2]
+map of drop 0 of select over a float: [5.5]
+map of drop 0 of select over a string: [\"xy\"]
+map of drop 0 of select over no value: null
+map of drop 0 of select over a list: [1 2]
+map of drop 0 of map if not over a float: []
+map of drop 0 of map if not over a string: []
+map of drop 0 of map if not over no value: null
+map of drop 0 of map if not over a list: []
+map of takewhile of map over a float: [5.5]
+map of takewhile of map over a string: [\"xy\"]
+map of takewhile of map over no value: null
+map of takewhile of map over a list: [1 2]
+map of takewhile of select over a float: [5.5]
+map of takewhile of select over a string: [\"xy\"]
+map of takewhile of select over no value: null
+map of takewhile of select over a list: [1 2]
+map of takewhile of map if not over a float: []
+map of takewhile of map if not over a string: []
+map of takewhile of map if not over no value: null
+map of takewhile of map if not over a list: []
+map of takeuntil of map over a float: [5.5]
+map of takeuntil of map over a string: [\"xy\"]
+map of takeuntil of map over no value: null
+map of takeuntil of map over a list: [1 2]
+map of takeuntil of select over a float: [5.5]
+map of takeuntil of select over a string: [\"xy\"]
+map of takeuntil of select over no value: null
+map of takeuntil of select over a list: [1 2]
+map of takeuntil of map if not over a float: []
+map of takeuntil of map if not over a string: []
+map of takeuntil of map if not over no value: null
+map of takeuntil of map if not over a list: []
+map if of take 1 of map over a float: [5.5]
+map if of take 1 of map over a string: [\"xy\"]
+map if of take 1 of map over no value: null
+map if of take 1 of map over a list: [1]
+map if of take 1 of select over a float: [5.5]
+map if of take 1 of select over a string: [\"xy\"]
+map if of take 1 of select over no value: null
+map if of take 1 of select over a list: [1]
+map if of take 1 of map if not over a float: []
+map if of take 1 of map if not over a string: []
+map if of take 1 of map if not over no value: null
+map if of take 1 of map if not over a list: []
+map if of take 0 of map over a float: []
+map if of take 0 of map over a string: []
+map if of take 0 of map over no value: null
+map if of take 0 of map over a list: []
+map if of take 0 of select over a float: []
+map if of take 0 of select over a string: []
+map if of take 0 of select over no value: null
+map if of take 0 of select over a list: []
+map if of take 0 of map if not over a float: []
+map if of take 0 of map if not over a string: []
+map if of take 0 of map if not over no value: null
+map if of take 0 of map if not over a list: []
+map if of drop 0 of map over a float: [5.5]
+map if of drop 0 of map over a string: [\"xy\"]
+map if of drop 0 of map over no value: null
+map if of drop 0 of map over a list: [1 2]
+map if of drop 0 of select over a float: [5.5]
+map if of drop 0 of select over a string: [\"xy\"]
+map if of drop 0 of select over no value: null
+map if of drop 0 of select over a list: [1 2]
+map if of drop 0 of map if not over a float: []
+map if of drop 0 of map if not over a string: []
+map if of drop 0 of map if not over no value: null
+map if of drop 0 of map if not over a list: []
+map if of takewhile of map over a float: [5.5]
+map if of takewhile of map over a string: [\"xy\"]
+map if of takewhile of map over no value: null
+map if of takewhile of map over a list: [1 2]
+map if of takewhile of select over a float: [5.5]
+map if of takewhile of select over a string: [\"xy\"]
+map if of takewhile of select over no value: null
+map if of takewhile of select over a list: [1 2]
+map if of takewhile of map if not over a float: []
+map if of takewhile of map if not over a string: []
+map if of takewhile of map if not over no value: null
+map if of takewhile of map if not over a list: []
+map if of takeuntil of map over a float: [5.5]
+map if of takeuntil of map over a string: [\"xy\"]
+map if of takeuntil of map over no value: null
+map if of takeuntil of map over a list: [1 2]
+map if of takeuntil of select over a float: [5.5]
+map if of takeuntil of select over a string: [\"xy\"]
+map if of takeuntil of select over no value: null
+map if of takeuntil of select over a list: [1 2]
+map if of takeuntil of map if not over a float: []
+map if of takeuntil of map if not over a string: []
+map if of takeuntil of map if not over no value: null
+map if of takeuntil of map if not over a list: []
+select of take 1 of map over a float: [5.5]
+select of take 1 of map over a string: [\"xy\"]
+select of take 1 of map over no value: null
+select of take 1 of map over a list: [1]
+select of take 1 of select over a float: [5.5]
+select of take 1 of select over a string: [\"xy\"]
+select of take 1 of select over no value: null
+select of take 1 of select over a list: [1]
+select of take 1 of map if not over a float: []
+select of take 1 of map if not over a string: []
+select of take 1 of map if not over no value: null
+select of take 1 of map if not over a list: []
+select of take 0 of map over a float: []
+select of take 0 of map over a string: []
+select of take 0 of map over no value: null
+select of take 0 of map over a list: []
+select of take 0 of select over a float: []
+select of take 0 of select over a string: []
+select of take 0 of select over no value: null
+select of take 0 of select over a list: []
+select of take 0 of map if not over a float: []
+select of take 0 of map if not over a string: []
+select of take 0 of map if not over no value: null
+select of take 0 of map if not over a list: []
+select of drop 0 of map over a float: [5.5]
+select of drop 0 of map over a string: [\"xy\"]
+select of drop 0 of map over no value: null
+select of drop 0 of map over a list: [1 2]
+select of drop 0 of select over a float: [5.5]
+select of drop 0 of select over a string: [\"xy\"]
+select of drop 0 of select over no value: null
+select of drop 0 of select over a list: [1 2]
+select of drop 0 of map if not over a float: []
+select of drop 0 of map if not over a string: []
+select of drop 0 of map if not over no value: null
+select of drop 0 of map if not over a list: []
+select of takewhile of map over a float: [5.5]
+select of takewhile of map over a string: [\"xy\"]
+select of takewhile of map over no value: null
+select of takewhile of map over a list: [1 2]
+select of takewhile of select over a float: [5.5]
+select of takewhile of select over a string: [\"xy\"]
+select of takewhile of select over no value: null
+select of takewhile of select over a list: [1 2]
+select of takewhile of map if not over a float: []
+select of takewhile of map if not over a string: []
+select of takewhile of map if not over no value: null
+select of takewhile of map if not over a list: []
+select of takeuntil of map over a float: [5.5]
+select of takeuntil of map over a string: [\"xy\"]
+select of takeuntil of map over no value: null
+select of takeuntil of map over a list: [1 2]
+select of takeuntil of select over a float: [5.5]
+select of takeuntil of select over a string: [\"xy\"]
+select of takeuntil of select over no value: null
+select of takeuntil of select over a list: [1 2]
+select of takeuntil of map if not over a float: []
+select of takeuntil of map if not over a string: []
+select of takeuntil of map if not over no value: null
+select of takeuntil of map if not over a list: []
+count of take 1 of map over a float: 1
+count of take 1 of map over a string: 1
+count of take 1 of map over no value: 0
+count of take 1 of map over a list: 1
+count of take 1 of select over a float: 1
+count of take 1 of select over a string: 1
+count of take 1 of select over no value: 0
+count of take 1 of select over a list: 1
+count of take 1 of map if not over a float: 0
+count of take 1 of map if not over a string: 0
+count of take 1 of map if not over no value: 0
+count of take 1 of map if not over a list: 0
+count of takewhile of map over a float: 1
+count of takewhile of map over a string: 1
+count of takewhile of map over no value: 0
+count of takewhile of map over a list: 2
+count of takewhile of select over a float: 1
+count of takewhile of select over a string: 1
+count of takewhile of select over no value: 0
+count of takewhile of select over a list: 2
+count of takewhile of map if not over a float: 0
+count of takewhile of map if not over a string: 0
+count of takewhile of map if not over no value: 0
+count of takewhile of map if not over a list: 0
+foreach of take 1 of map over a float: [\"5.5\"]
+foreach of take 1 of map over a string: [\"\\\"xy\\\"\"]
+foreach of take 1 of map over no value: []
+foreach of take 1 of map over a list: [\"1\"]
+foreach of take 1 of select over a float: [\"5.5\"]
+foreach of take 1 of select over a string: [\"\\\"xy\\\"\"]
+foreach of take 1 of select over no value: []
+foreach of take 1 of select over a list: [\"1\"]
+foreach of take 1 of map if not over a float: []
+foreach of take 1 of map if not over a string: []
+foreach of take 1 of map if not over no value: []
+foreach of take 1 of map if not over a list: []
+foreach of takewhile of map over a float: [\"5.5\"]
+foreach of takewhile of map over a string: [\"\\\"xy\\\"\"]
+foreach of takewhile of map over no value: []
+foreach of takewhile of map over a list: [\"1\" \"2\"]
+foreach of takewhile of select over a float: [\"5.5\"]
+foreach of takewhile of select over a string: [\"\\\"xy\\\"\"]
+foreach of takewhile of select over no value: []
+foreach of takewhile of select over a list: [\"1\" \"2\"]
+foreach of takewhile of map if not over a float: []
+foreach of takewhile of map if not over a string: []
+foreach of takewhile of map if not over no value: []
+foreach of takewhile of map if not over a list: []
+value of take 1 of map over a float: [5.5]
+value of take 1 of map over a string: [\"xy\"]
+value of take 1 of map over no value: null
+value of take 1 of map over a list: [1]
+value of take 1 of select over a float: [5.5]
+value of take 1 of select over a string: [\"xy\"]
+value of take 1 of select over no value: null
+value of take 1 of select over a list: [1]
+value of take 1 of map if not over a float: []
+value of take 1 of map if not over a string: []
+value of take 1 of map if not over no value: null
+value of take 1 of map if not over a list: []
+value of takewhile of map over a float: [5.5]
+value of takewhile of map over a string: [\"xy\"]
+value of takewhile of map over no value: null
+value of takewhile of map over a list: [1 2]
+value of takewhile of select over a float: [5.5]
+value of takewhile of select over a string: [\"xy\"]
+value of takewhile of select over no value: null
+value of takewhile of select over a list: [1 2]
+value of takewhile of map if not over a float: []
+value of takewhile of map if not over a string: []
+value of takewhile of map if not over no value: null
+value of takewhile of map if not over a list: []
+";
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("streaming-operator-chains-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("StreamingOperatorChainsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/streaming-operator-chains.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/streaming-operator-chains-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

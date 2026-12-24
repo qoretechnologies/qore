@@ -1141,6 +1141,8 @@ list<int> cps = map $1.ord(), iterate "café";  # (99, 97, 102, 233)
     |@ref range_operator "range<int>"|integers in the range
     |@ref Qore::AbstractIterator "AbstractIterator<T>"|delegates to the iterator and yields values of type \c T
 
+    @note A streaming operator processes a @ref map "map" or @ref select "select" expression whose source is a single value as one element: <tt>count (map h, 1)</tt> gives 1 also if \c h is a hash with several keys.
+
     @since %Qore 3.0
 
     <hr>

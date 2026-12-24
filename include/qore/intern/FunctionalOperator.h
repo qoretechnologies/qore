@@ -45,6 +45,14 @@ public:
    DLLLOCAL FunctionalOperatorInterface* getFunctionalIterator(FunctionalValueType& value_type, ExceptionSink* xsink) const;
 
    DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type, ExceptionSink* xsink) const = 0;
+
+   //! Returns true if a single value that the operator gives is its result (l[i], a slice), not a passed-on element
+   /** A streaming operator processes the elements of a result, as those of the same value from any other source
+       (qore#9904); the value that a map or select over a single value passes on is one element
+   */
+   DLLLOCAL virtual bool singleIsResult() const {
+      return false;
+   }
 };
 
 #endif

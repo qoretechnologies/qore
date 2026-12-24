@@ -195,6 +195,38 @@ int QoreStreamingOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
     return err;
 }
 
+FunctionalOperatorInterface* QoreStreamingOperatorNode::getSourceElements(FunctionalValueType& value_type,
+        ExceptionSink* xsink) const {
+    if (!iterator_func) {
+        return QoreIterateOperatorNode::getFunctionalIterator(value_type, right, elementTypeInfo, getOperatorName(),
+            xsink);
+    }
+    std::unique_ptr<FunctionalOperatorInterface> f(iterator_func->getFunctionalIterator(value_type, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    if (value_type != single || !iterator_func->singleIsResult()) {
+        return f.release();
+    }
+    return getResultElements(std::move(f), value_type, elementTypeInfo, getOperatorName(), xsink);
+}
+
+FunctionalOperatorInterface* QoreStreamingOperatorNode::getResultElements(
+        std::unique_ptr<FunctionalOperatorInterface> f, FunctionalValueType& value_type,
+        const QoreTypeInfo* element_type, const char* who, ExceptionSink* xsink) {
+    // the iterator of a single value gives the value once
+    ValueOptionalRefHolder result(xsink);
+    bool no_value = f->getNext(result, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    if (no_value) {
+        value_type = nothing;
+        return nullptr;
+    }
+    return QoreIterateOperatorNode::getFunctionalIterator(value_type, *result, element_type, who, xsink);
+}
+
 template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreStreamingOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* xsink) const {
     if (!isTerminal()) {
@@ -230,10 +262,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreStreamingOperatorNode::evalCommon(bool& 
     }
 
     FunctionalOperator::FunctionalValueType value_type;
-    std::unique_ptr<FunctionalOperatorInterface> f(iterator_func
-        ? iterator_func->getFunctionalIterator(value_type, xsink)
-        : QoreIterateOperatorNode::getFunctionalIterator(value_type, right, elementTypeInfo, getOperatorName(),
-            xsink));
+    std::unique_ptr<FunctionalOperatorInterface> f(getSourceElements(value_type, xsink));
     if (*xsink) {
         return QoreValue();
     }
@@ -345,10 +374,7 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreStreamingOperatorNode
         return nullptr;
     }
 
-    std::unique_ptr<FunctionalOperatorInterface> f(iterator_func
-        ? iterator_func->getFunctionalIterator(value_type, xsink)
-        : QoreIterateOperatorNode::getFunctionalIterator(value_type, right, elementTypeInfo, getOperatorName(),
-            xsink));
+    std::unique_ptr<FunctionalOperatorInterface> f(getSourceElements(value_type, xsink));
     if (*xsink || value_type == nothing) {
         return nullptr;
     }
@@ -367,6 +393,8 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreStreamingOperatorNode
         }
     }
 
+    // the operator gives a list of elements, also if its source is a single value
+    value_type = list;
     return new QoreFunctionalStreamingOperator<StrictBoolean>(this, f.release(), limit);
 }
 
