@@ -3059,12 +3059,9 @@ SandboxManager::checkPublishedObjects({"entry": h});
       <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>), and lazily created process-wide
       objects that do not use @ref Qore::Thread::LazySharedValue "LazySharedValue" take the first caller's sandbox
       (<a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>).
-    - \c DataProvider action catalog gaps: deferred dynamic options bypass publication
-      (<a href="https://github.com/qoretechnologies/qore/issues/8407">issue 8407</a>); host callbacks can reach
+    - \c DataProvider action catalog gaps: host callbacks can reach
       restricted readers (<a href="https://github.com/qoretechnologies/qore/issues/8882">issue 8882</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9243">issue 9243</a>); nested trusted registrations
-      inside a governed build are not handled separately
-      (<a href="https://github.com/qoretechnologies/qore/issues/8970">issue 8970</a>); the entered %Program of a
+      <a href="https://github.com/qoretechnologies/qore/issues/9243">issue 9243</a>); the entered %Program of a
       registered capability is not accounted for
       (<a href="https://github.com/qoretechnologies/qore/issues/9037">issue 9037</a>); library-created trusted builds
       record the library as creator

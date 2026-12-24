@@ -645,6 +645,14 @@ busy).
   - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
     cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
     registration stays pending for the next reader;
+  - code that may not publish what it builds and that a worker's registration or callback calls is a reader as any
+    other, although it is on the worker's thread (qore#8407, qore#8970).  It does not queue its job, which could wait
+    for this worker: `runOnWorker()` starts a host thread for this job only (`startHostThread()`), which no sandbox governs and
+    which runs it as a worker does.  The host thread's ID (`lazy_job_running`) and then the reader's wait for the job
+    (`init_waits`) are recorded after the thread started and before it gets the job, so that the cycle checks
+    (`waitReaches()`, `keyJobWaitsFor()`) never see a wait for a job that no thread runs, and find the host thread by
+    its job also when the reader ended its wait.  If the thread cannot start, the reader gets
+    `DATA-PROVIDER-LAZY-INIT-ERROR` and the registration stays pending;
   - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
     before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
     `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.52";
+    version = "3.53";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2407,6 +2407,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_53 DataProvider v3.53
+    - what trusted code registered (deferred registrations, \c get_dynamic_options callbacks and deferred output types)
+      runs with its own rights also when a sandboxed or restricted reader reaches it from inside another registration
+      or callback that the catalog runs for a reader
+      (<a href="https://github.com/qoretechnologies/qore/issues/8407">issue 8407</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8970">issue 8970</a>)
+    - such a reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR if no thread can be started for the registration, which stays
+      pending for the next reader
 
     @section dataprovider_v3_52 DataProvider v3.52
     - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",
