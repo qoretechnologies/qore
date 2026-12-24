@@ -5179,9 +5179,8 @@
       no longer fail with \c SOCKET-CONNECT-ERROR (<tt>Broken pipe</tt>) when the server accepts and closes the
       connection before the non-blocking connect confirmation runs; the connect now succeeds and the next I/O
       operation reports the closed connection (<a href="https://github.com/qoretechnologies/qore/issues/9999">issue 9999</a>)
-    - regular expressions with PCRE2 backtracking control verbs (such as <tt>(*SKIP)</tt>, <tt>(*PRUNE)</tt>,
-      <tt>(*COMMIT)</tt>, or <tt>(*THEN)</tt>) now use PCRE2's interpreter on PCRE2 older than 10.50 so matches,
-      substitutions, splits, and tokenizer pre-tokenization avoid the PCRE2 JIT single-character optimization bug
+    - regular expressions with PCRE2 backtracking control verbs, such as <tt>(*SKIP)</tt> or <tt>(*PRUNE)</tt>, always
+      use PCRE2's interpreter, as its JIT gives wrong results before 10.50 and is slow on large strings from 10.50 on
       (<a href="https://github.com/qoretechnologies/qore/issues/9660">issue 9660</a>)
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
