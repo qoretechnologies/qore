@@ -6517,7 +6517,14 @@ static ParseOptions Program::getFullParseOptions()
  */
 static *hash<auto> Program::getAllDefines()
         [flags=CONSTANT;dom=PROCESS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
-   return qore_program_private::runTimeGetAllDefines(getProgram());
+    QoreProgram* pgm = getProgram();
+    ValueHolder rv(qore_program_private::runTimeGetAllDefines(pgm), xsink);
+    // a define holding code of the host is host code fetched by name (qore#7693, qore#8690): this static method is
+    // reached with Program::callStaticMethod() / call_static_method() in a call of the host Program
+    if (*xsink || qore_program_check_fetched_code_value(pgm, *rv, "Program::getAllDefines()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Returns the LLVM optimization level used when JIT-compiling the current %Program's functions

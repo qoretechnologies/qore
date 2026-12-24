@@ -5182,6 +5182,13 @@ DLLLOCAL int qore_check_process_control(const char* what, ExceptionSink* xsink);
 */
 DLLLOCAL bool qore_calling_code_is_restricted();
 
+//! Returns true if the values of the process-wide registries that the host configures are refused to the caller
+/** The rule of get_app_registry() and get_module_option(): refused to the code of a restricted Program
+    (qore_calling_code_is_restricted()), and to the own code of a Program that is called for a sandboxed borrower
+    restricted from external information (a lent call), which would hand the value on (qore#8690)
+*/
+DLLLOCAL bool qore_host_registry_refused();
+
 //! Returns true if the code that runs is the code of a class that restricted code declared (qore#7737)
 /** The class context of the code that calls the current builtin (or of the code that runs, outside a builtin): a class
     that restricted code committed (its permanent mark, see qore_class_private::isSandboxDeclared()), or whose source

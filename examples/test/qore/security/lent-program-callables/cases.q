@@ -20,6 +20,10 @@ string sub uid_now() {
     }
 }
 sub push_uid(Queue q) { q.push(uid_now()); }
+# a timer callback without arguments: it reports to the Queue that the caller gave (qore#8690)
+our *Queue timer_q;
+sub set_timer_q(Queue q) { timer_q = q; }
+sub push_uid_timer() { timer_q.push(uid_now()); }
 class H {
     constructor() {}
     static string uid_now() { return ::uid_now(); }
@@ -87,6 +91,36 @@ auto sub call_back(code f) { return f(); }
 code sub ref_in(Program other, string name) { return other.callFunction(\"get_call_reference\", name); }
 # adds a timer that runs the given code
 sub add_timer(code f) { AsyncIoController::addTimer(now_us(), f); }
+# reflection handles to hp's functions made by name (qore#8690)
+object sub refl_func(string name) { return Function::forName(name); }
+auto sub refl_find(string re) { return Function::findAllRegex(re); }
+# hp's own state, which the host did not hand out: closures and objects in a global variable and in the data of the
+# thread, and callbacks that the host published in the process-wide registries (qore#8690)
+our code g_closure;
+our *H g_obj;
+sub setup_state() {
+    g_closure = string sub () { return uid_now(); };
+    g_obj = new H();
+    set_app_registry(\"lent-probe-key\", g_closure);
+    set_module_option(\"lent-probe\", \"cb\", g_closure);
+    set_module_option(\"lent-probe\", \"data\", \"plain\");
+}
+sub setup_td() {
+    save_thread_data({\"td_code\": string sub () { return uid_now(); }, \"td_obj\": new H(), \"td_data\": \"plain\"});
+}
+# a cleanup of hp's own: canceling the thread does not interrupt it, whoever called hp (qore#8690)
+string sub cleanup(Queue ready, Queue go) {
+    return defer_thread_cancel(string sub () {
+        ready.push(gettid());
+        try {
+            go.get();
+            return \"finished\";
+        } catch (hash<ExceptionInfo> ex) {
+            return \"interrupted: \" + ex.err;
+        }
+    });
+}
+bool sub td_has(string key) { return exists get_thread_data(key); }
 ";
 
 const CallerCode = "
@@ -135,6 +169,9 @@ auto sub try_call(code c) {
 # the references that the caller gets from hp, which trusted code calls later
 code sub by_name_ref(Program hp) { return hp.callFunction(\"get_call_reference\", \"uid_now\"); }
 code sub program_ref(Program hp) { return hp.getCallReference(\"uid_now\"); }
+
+# has hp run its cleanup
+string sub run_cleanup(Program hp, Queue ready, Queue go) { return hp.callFunction(\"cleanup\", ready, go); }
 
 # fetches a global variable of hp that holds a call reference and calls it
 auto sub fetch_ref(Program hp, string name) {
@@ -250,6 +287,90 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     # hand-out as hp's code
     hp.callStaticMethod(\"Qore::AsyncIoController\", \"addTimer\", now_us(), sub () { q.push(handout()); });
     rv.\"timer added with Program::callStaticMethod()\" = q.get(60000);
+    # a by-name reference is the callback of a timer, added with Program::callStaticMethod() or by the caller itself:
+    # the reference carries the record of the lent call that made it, so the callback runs as part of that call,
+    # whoever adds the timer (the two routes of qore#8690)
+    hp.callFunction(\"set_timer_q\", q);
+    code tmr = hp.callFunction(\"get_call_reference\", \"push_uid_timer\");
+    hp.callStaticMethod(\"Qore::AsyncIoController\", \"addTimer\", now_us(), tmr);
+    rv.\"timer added with Program::callStaticMethod(), by-name ref as the callback\" = q.get(60000);
+    AsyncIoController::addTimer(now_us(), tmr);
+    rv.\"timer added by the caller, by-name ref as the callback\" = q.get(60000);
+    # the state of hp that the host did not hand out, fetched by name through the builtins of hp in a lent call: the
+    # values that Program::getGlobalVariable() and Program::getGlobalVars() refuse are refused here too (qore#8690)
+    hp.callFunction(\"setup_td\");
+    rv.\"get_global_vars() by name in hp, a closure\" = try_call(auto sub () {
+        return hp.callFunction(\"get_global_vars\").g_closure();
+    });
+    rv.\"get_global_vars() by name in hp, an object\" = try_call(auto sub () {
+        return hp.callFunction(\"get_global_vars\").g_obj.uid();
+    });
+    rv.\"get_thread_data() by name in hp, a closure\" = try_call(auto sub () {
+        code c = hp.callFunction(\"get_thread_data\", \"td_code\");
+        return c();
+    });
+    rv.\"get_thread_data() by name in hp, data\" = try_call(auto sub () {
+        return hp.callFunction(\"get_thread_data\", \"td_data\");
+    });
+    rv.\"get_all_thread_data() by name in hp, an object\" = try_call(auto sub () {
+        return hp.callFunction(\"get_all_thread_data\").td_obj.uid();
+    });
+    # the closure is the second key: nothing is removed, so \"td_data\" is still there for the case below
+    rv.\"remove_thread_data() by name in hp, data and a closure\" = try_call(auto sub () {
+        return hp.callFunction(\"remove_thread_data\", (\"td_data\", \"td_code\")).td_data;
+    });
+    rv.\"remove_thread_data() by name in hp, a closure\" = try_call(auto sub () {
+        return hp.callFunction(\"remove_thread_data\", (\"td_code\",)).td_code();
+    });
+    rv.\"remove_thread_data() by name in hp, data\" = try_call(auto sub () {
+        return hp.callFunction(\"remove_thread_data\", (\"td_data\",)).td_data;
+    });
+    # the process-wide registries answer through hp as they answer the borrower itself: nothing for a sandboxed
+    # borrower, and what the borrower reads directly for one restricted by parse options only
+    rv.\"get_app_registry() by name in hp: as the borrower's own call\" = try_call(auto sub () {
+        return hp.callFunction(\"get_app_registry\", \"lent-probe-key\").type()
+            == get_app_registry(\"lent-probe-key\").type();
+    });
+    rv.\"get_module_option() by name in hp, a callback: as the borrower's own call\" = try_call(auto sub () {
+        return hp.callFunction(\"get_module_option\", \"lent-probe\", \"cb\").type()
+            == get_module_option(\"lent-probe\", \"cb\").type();
+    });
+    rv.\"get_module_option() by name in hp, data: as the borrower's own call\" = try_call(auto sub () {
+        return hp.callFunction(\"get_module_option\", \"lent-probe\", \"data\").type()
+            == get_module_option(\"lent-probe\", \"data\").type();
+    });
+    # a parse define of hp that holds hp's code, fetched with a static method of the Program class in hp
+    rv.\"Program::getAllDefines() by call_static_method() in hp\" = try_call(auto sub () {
+        hash<auto> d = hp.callFunctionArgs(\"call_static_method\", (\"Program\", \"getAllDefines\"));
+        return d.D_CODE();
+    });
+    # reflection handles of hp's declarations found by a pattern and used by the borrower
+    rv.\"GlobalVar::findAllRegex() by call_static_method() in hp, getValue()\" = try_call(auto sub () {
+        list<auto> l = hp.callFunctionArgs(\"call_static_method\",
+            (\"Qore::Reflection::GlobalVar\", \"findAllRegex\", \"^g_closure$\"));
+        code c = l[0].getValue();
+        return c();
+    });
+    rv.\"Class::findAllRegex() by call_static_method() in hp, a static method\" = try_call(auto sub () {
+        list<auto> l = hp.callFunctionArgs(\"call_static_method\",
+            (\"Qore::Reflection::Class\", \"findAllRegex\", \"^H$\"));
+        return l[0].getStaticMethod(\"uid_now\").call();
+    });
+    # a reflection handle to hp's code made in a lent call carries no record: refused, as an object of hp's class is
+    # (qore#8690); a handle to a builtin function is library code, which acts for its caller
+    rv.\"reflection Function::forName() of a host function by hp's code in a lent call\" = try_call(auto sub () {
+        return hp.callFunction(\"refl_func\", \"uid_now\").getName();
+    });
+    rv.\"reflection Function::forName() of a host function by call_static_method() in hp\" = try_call(auto sub () {
+        return hp.callFunction(\"call_static_method\", \"Qore::Reflection::Function\", \"forName\",
+            \"uid_now\").getName();
+    });
+    rv.\"reflection Function::findAllRegex() of a host function by hp's code in a lent call\" = try_call(auto sub () {
+        return hp.callFunction(\"refl_find\", \"^uid_now$\").size();
+    });
+    rv.\"reflection Function::forName() of a builtin function by hp's code in a lent call\" = try_call(auto sub () {
+        return hp.callFunction(\"refl_func\", \"Qore::type\").getName();
+    });
     # hp's own hand-outs run as hp's code (by design)
     rv.\"closure made by hp in a lent call\" = try_call(hp.callFunction(\"mk_closure\"));
     rv.\"\\\\ reference made by hp in a lent call\" = try_call(hp.callFunction(\"mk_ref\"));
@@ -283,6 +404,10 @@ Program hp2(PO_NEW_STYLE);
 hp2.parse(HostCode, "hp2");
 # a closure that hp hands out to the caller outside of a lent call
 code handout = hp.callFunction("mk_closure");
+# the state of hp that the host published and did not hand out (qore#8690)
+hp.callFunction("setup_state");
+# a parse define that holds code of hp
+hp.define("D_CODE", handout);
 
 Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
 SandboxManager mgr();
@@ -331,3 +456,31 @@ printf("trusted by-name ref: %s\n", tr());
 # a by-name reference to a method of an object that trusted code got in a call of hp of its own
 code tm = hp.callFunction("obj_ref");
 printf("trusted by-name ref to a method of an object: %s\n", tm());
+# the refused remove_thread_data() removed nothing: the closure is still in the data of the thread
+printf("data left by the refused remove_thread_data(): %s\n", hp.callFunction("td_has", "td_code"));
+# the builtins of hp called in a call of hp of its own (no lent call) give its state: the rule is the lent call's
+hp.callFunction("setup_td");
+printf("trusted reflection Function::forName() by name in hp: %s\n", hp.callFunction("refl_func", "uid_now").call());
+printf("trusted Program::getAllDefines() by call_static_method() in hp: %s\n",
+    hp.callFunctionArgs("call_static_method", ("Program", "getAllDefines"))."D_CODE"());
+printf("trusted get_global_vars() by name in hp: %s\n", hp.callFunction("get_global_vars").g_closure());
+printf("trusted get_thread_data() by name in hp: %s\n", hp.callFunction("get_thread_data", "td_code")());
+printf("trusted get_app_registry() by name in hp: %s\n", hp.callFunction("get_app_registry", "lent-probe-key")());
+printf("trusted get_module_option() by name in hp: %s\n", hp.callFunction("get_module_option", "lent-probe", "cb")());
+# hp's cleanup is not interrupted by a cancellation of its thread, whether trusted code or the caller called hp
+foreach string who in (("trusted code", "the caller")) {
+    Queue ready();
+    Queue go();
+    Queue res();
+    background sub () {
+        try {
+            res.push(who == "the caller" ? p.callFunction("run_cleanup", hp, ready, go)
+                : hp.callFunction("cleanup", ready, go));
+        } catch (hash<ExceptionInfo> ex) {
+            res.push(ex.err);
+        }
+    }();
+    cancel_thread(ready.get(60s));
+    go.push(True);
+    printf("cleanup of hp called by %s, canceled: %s\n", who, res.get(60s));
+}

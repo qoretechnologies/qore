@@ -202,6 +202,24 @@ static QoreHashNode* remove_thread_data_intern(const QoreListNode* args, Excepti
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
 
+    // the code that other code of the Program stored in the thread's data is not given to code restricted from
+    // external information that the Program was called for, and nothing is removed if any of it would be (qore#8690)
+    if (dh) {
+        for (unsigned i = 0; i < args->size(); i++) {
+            QoreValue p = args->retrieveEntry(i);
+            if (!p.isNothing()) {
+                QoreHashKeyHelper key(p, xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
+                if (qore_program_check_fetched_code_value(getProgram(), dh->getKeyValueIntern(key.c_str()),
+                        "remove_thread_data()", xsink)) {
+                    return nullptr;
+                }
+            }
+        }
+    }
+
     // iterate through arguments and remove each key
     for (unsigned i = 0; i < args->size(); i++) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "removing thread data")) {
@@ -726,6 +744,11 @@ auto get_thread_data(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS,OWN_PROGRAM_ST
     }
     ReferenceHolder<QoreHashNode> h(get_thread_data_ref(false), xsink);
     ValueHolder rv(h ? qore_hash_private::get(**h)->getReferencedKeyValueIntern(tmp.c_str()) : QoreValue(), xsink);
+    // the code that other code of the Program stored in the thread's data is not given to code restricted from
+    // external information that the Program was called for (qore#8690)
+    if (qore_program_check_fetched_code_value(getProgram(), *rv, "get_thread_data()", xsink)) {
+        return QoreValue();
+    }
     // the value of an enum member cannot read a call reference, a closure or an object of a user class that other code
     // stored in the thread's data (qore#9207)
     if (qore_enum_member_eval_refuses_value(xsink, *rv, "get_thread_data()")) {
@@ -755,6 +778,9 @@ hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THR
     ReferenceHolder<QoreHashNode> h(get_thread_data_ref(false), xsink);
     ReferenceHolder<QoreHashNode> rv(h ? h->copy() : new QoreHashNode(autoTypeInfo), xsink);
     // see get_thread_data()
+    if (qore_program_check_fetched_code_value(getProgram(), QoreValue(*rv), "get_all_thread_data()", xsink)) {
+        return QoreValue();
+    }
     if (qore_enum_member_eval_refuses_value(xsink, QoreValue(*rv), "get_all_thread_data()")) {
         return QoreValue();
     }

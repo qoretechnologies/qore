@@ -4342,7 +4342,14 @@ c();               # the host's user name: a closure that the host's code handed
     are not refused: it reaches them without these calls.  Neither are call references that a %Program object gave
     (which answer as the code that calls them) and call references that carry the record of a lent call of the
     borrower itself (@ref sandbox_lent_program_callables); one that carries the record of a lent call of another
-    borrower is refused.
+    borrower is refused.  The functions of the %Program that return what it stored are fetches too:
+    @ref Qore::get_global_vars() "get_global_vars()", @ref Qore::get_thread_data() "get_thread_data()",
+    @ref Qore::get_all_thread_data() "get_all_thread_data()" and
+    @ref Qore::remove_thread_data() "remove_thread_data()" (which then removes nothing) and the static method
+    @ref Qore::Program::getAllDefines() "Program::getAllDefines()", called by name with
+    @ref Qore::Program::callFunction() "Program::callFunction()", refuse the same values, and
+    @ref Qore::get_app_registry() "get_app_registry()" and @ref Qore::get_module_option() "get_module_option()" give
+    nothing, as they do to the borrower.
     Such code cannot compile code into the %Program either (@ref Qore::Expression "Expression",
     @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
     @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as

@@ -35,6 +35,26 @@ kept ref, fetched by its borrower: INVALID-FUNCTION-ACCESS
 timer added by hp's code, after the call: INVALID-FUNCTION-ACCESS
 timer added by hp's code, by-name ref: INVALID-FUNCTION-ACCESS
 timer added with Program::callStaticMethod(): uid integer
+timer added with Program::callStaticMethod(), by-name ref as the callback: INVALID-FUNCTION-ACCESS
+timer added by the caller, by-name ref as the callback: INVALID-FUNCTION-ACCESS
+get_global_vars() by name in hp, a closure: SANDBOX-ACCESS-ERROR
+get_global_vars() by name in hp, an object: SANDBOX-ACCESS-ERROR
+get_thread_data() by name in hp, a closure: SANDBOX-ACCESS-ERROR
+get_thread_data() by name in hp, data: plain
+get_all_thread_data() by name in hp, an object: SANDBOX-ACCESS-ERROR
+remove_thread_data() by name in hp, data and a closure: SANDBOX-ACCESS-ERROR
+remove_thread_data() by name in hp, a closure: SANDBOX-ACCESS-ERROR
+remove_thread_data() by name in hp, data: plain
+get_app_registry() by name in hp: as the borrower's own call: 1
+get_module_option() by name in hp, a callback: as the borrower's own call: 1
+get_module_option() by name in hp, data: as the borrower's own call: 1
+Program::getAllDefines() by call_static_method() in hp: SANDBOX-ACCESS-ERROR
+GlobalVar::findAllRegex() by call_static_method() in hp, getValue(): REFLECTION-ACCESS-ERROR
+Class::findAllRegex() by call_static_method() in hp, a static method: REFLECTION-ACCESS-ERROR
+reflection Function::forName() of a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Function::forName() of a host function by call_static_method() in hp: REFLECTION-ACCESS-ERROR
+reflection Function::findAllRegex() of a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Function::forName() of a builtin function by hp's code in a lent call: type
 closure made by hp in a lent call: uid integer
 \ reference made by hp in a lent call: uid integer
 object made with new by hp in a lent call: uid integer
@@ -48,3 +68,12 @@ Program::getCallReference() ref, called by trusted code: INVALID-FUNCTION-ACCESS
 trusted Program::getCallReference() ref, called by the caller: INVALID-FUNCTION-ACCESS
 trusted by-name ref: uid integer
 trusted by-name ref to a method of an object: uid integer
+data left by the refused remove_thread_data(): 1
+trusted reflection Function::forName() by name in hp: uid integer
+trusted Program::getAllDefines() by call_static_method() in hp: uid integer
+trusted get_global_vars() by name in hp: uid integer
+trusted get_thread_data() by name in hp: uid integer
+trusted get_app_registry() by name in hp: uid integer
+trusted get_module_option() by name in hp: uid integer
+cleanup of hp called by trusted code, canceled: finished
+cleanup of hp called by the caller, canceled: finished

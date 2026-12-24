@@ -2131,6 +2131,24 @@ DLLEXPORT int64 qore_uncontrolled_api_refused_options(int64 restrictions, int64 
 */
 DLLEXPORT bool qore_program_refuses_uncontrolled_apis(const QoreProgram* pgm, int64 enforced);
 
+//! Raises an exception and returns -1 if a handle to a function of \a fpgm may not be made by a lookup by name
+/** In a call of a Program for code restricted from external information (see Program::callFunction()), the code of
+    the Program answers for its borrower only while the call lasts.  A handle that a module makes of the Program's
+    own code (a reflection API function object) cannot carry the record of the call, so that code would run as the
+    code of the Program outside of it; the handle is refused (fails closed), as an object of a class of the Program
+    that is made by name is.  A function of a builtin or a module, which is library code and acts for its caller, is
+    not refused.
+
+    @param fpgm the Program that owns the function, or nullptr if the function is builtin
+    @param name the name of the function, for the exception text
+    @param xsink the exception sink
+
+    @return 0 if the handle may be made, -1 with a \c REFLECTION-ACCESS-ERROR exception raised if it may not
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_lent_call_check_function_by_name(const QoreProgram* fpgm, const char* name, ExceptionSink* xsink);
+
 //! Returns the restriction classes that the code running on the current thread is restricted from
 /** The bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS in the effective run-time parse options of the running
     code and in the restrictions of its calling code (the qore_caller_restricts_domain() rule).  It allocates nothing,
