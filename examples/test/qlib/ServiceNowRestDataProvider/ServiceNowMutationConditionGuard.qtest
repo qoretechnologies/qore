@@ -21,6 +21,10 @@
 %define NoJson
 %endtry
 
+%try-module xml
+%define NoXml
+%endtry
+
 %exec-class ServiceNowMutationConditionGuardTest
 
 #! Subclass with a small page limit to test the one-above-page-limit refusal without 10,001 records
@@ -52,6 +56,7 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
         list<hash<auto>> requests = ();
         hash<string, hash<auto>> records;
         string fault_mode = "normal";
+        string response_format = "json";
         *string fault_field;
         *hash<auto> fault_extra_record;
 
@@ -89,10 +94,11 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
     }
 
     resetRecords(hash<string, hash<auto>> initial_records, string mode = "normal", *string field,
-            *hash<auto> extra_rec) {
+            *hash<auto> extra_rec, string fmt = "json") {
         records = initial_records;
         requests = ();
         fault_mode = mode;
+        response_format = fmt;
         fault_field = field;
         fault_extra_record = extra_rec;
     }
@@ -207,6 +213,10 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
             remove rows[rows.size() - 1].sys_id;
         } else if (fault_mode == "extra_empty_record") {
             rows += {};
+        } else if (fault_mode == "duplicate_sys_id" && rows.size()) {
+            rows += rows[0];
+        } else if (fault_mode == "bad_sys_id" && fault_field.val() && rows.size()) {
+            rows[rows.size() - 1].sys_id = fault_field;
         }
 
         hash<auto> extra_hdr = {};
@@ -215,6 +225,9 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
             extra_hdr."Link" = "<http://127.0.0.1/api/now/table/incident?sysparm_offset=10>;rel=\"next\"";
         } else if (params.sysparm_suppress_pagination_header != "true") {
             extra_hdr."X-Total-Count" = sprintf("%d", total_count);
+        }
+        if (response_format == "xml") {
+            return makeXmlResponse(200, rows, extra_hdr);
         }
         return makeJsonResponse(200, {"response": {"result": rows}}, extra_hdr);
     }
@@ -368,6 +381,21 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
         throw "NO-JSON", "the json module is not available";
 %endif
     }
+
+    private static hash<HttpResponseInfo> makeXmlResponse(int code, list<hash<auto>> rows, *hash<auto> extra_hdr) {
+%ifndef NoXml
+        string body = rows.size()
+            ? make_xml({"response": {"result": rows}})
+            : "<response/>";
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeXml} + (extra_hdr ?? {}),
+            "body": body,
+        };
+%else
+        throw "NO-XML", "the xml module is not available";
+%endif
+    }
 }
 
 public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
@@ -396,6 +424,8 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             \testPostFetchVerificationAndPaging());
         addTestCase("search options (max_records, limit, offset, orderby, requires_result, columns, groupby)",
             \testSearchOptions());
+        addTestCase("XML responses (0, 1, 2 records, lying stand-in, limit/max_records) and sys_id checks",
+            \testXmlResponsesAndSysIdChecks());
         addTestCase("normal searchRecords stays unchanged", \testSearchUnchanged());
         set_return_value(main());
     }
@@ -514,6 +544,7 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             {"label": "== bool 'true'", "cond": expr(QUERY_OP_EQ, "active", "true"), "expected": (ID1, ID2, ID6)},
             {"label": "== bool 'false'", "cond": expr(QUERY_OP_EQ, "active", "false"), "expected": (ID3, ID4, ID5)},
             {"label": "in 1 value", "cond": expr(QUERY_OP_IN, "short_description", ("gamma%5Eactive=true",)), "expected": (ID3,)},
+            {"label": "in 1 value with comma", "cond": expr(QUERY_OP_IN, "short_description", ("Smith, John",)), "expected": (ID4,)},
             {"label": "in 1 value STANCEOFx", "cond": expr(QUERY_OP_IN, "category", ("STANCEOFx",)), "expected": ()},
             {"label": "and(==, in 1 value)", "cond": <DataProviderExpression>{
                 "exp": DP_OP_AND,
@@ -965,6 +996,142 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
                 bo.label + " delete refused");
             assertEq(0, handler.requests.size(), bo.label + " sends 0 HTTP requests");
             assertEq(all_ids, sort(keys handler.records), bo.label + " keeps all records");
+        }
+    }
+
+    testXmlResponsesAndSysIdChecks() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+%ifdef NoXml
+        testSkip("xml module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        list<string> all_ids = sort(keys makeDataset());
+
+        # --- XML responses: 0, 1 (arrives as hash!), and 2 records ---
+        # 0 records (<response/>)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(0, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "category", "nonexistent")));
+        assertEq(0, handler.mutationRequestCount(), "XML 0 records update sends 0 PATCH");
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(0, tbl.deleteRecords(expr(QUERY_OP_EQ, "category", "nonexistent")));
+        assertEq(0, handler.mutationRequestCount(), "XML 0 records delete sends 0 DELETE");
+
+        # 1 right record (<response><result>...</result></response> -> parses as single hash!)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "short_description", "plain")));
+        assertEq("changed", handler.records{ID1}.category, "XML 1 right record updated");
+        assertEq("app", handler.records{ID2}.category, "XML 1 right record leaves others intact");
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "short_description", "plain")));
+        assertEq((ID2, ID3, ID4, ID5, ID6), sort(keys handler.records), "XML 1 right record deleted");
+
+        # 2 right records (<response><result/><result/></response> -> parses as list)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(2, tbl.updateRecords({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")));
+        assertEq("changed", handler.records{ID1}.short_description);
+        assertEq("changed", handler.records{ID4}.short_description);
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(2, tbl.deleteRecords(expr(QUERY_OP_EQ, "category", "net")));
+        assertEq((ID2, ID3, ID5, ID6), sort(keys handler.records), "XML 2 right records deleted");
+
+        # XML 1 wrong record (single hash!) -> refused, 0 PATCH/DELETE
+        hash<string, hash<auto>> one_wrong_ds = {ID2: makeDataset(){ID2}};
+        handler.resetRecords(one_wrong_ds, "ignore_condition", NOTHING, NOTHING, "xml");
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+            ({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 wrong record update sends 0 PATCH");
+
+        handler.resetRecords(one_wrong_ds, "ignore_condition", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 wrong record delete sends 0 DELETE");
+
+        # XML 1 record without condition field (single hash!) -> refused, 0 PATCH/DELETE
+        handler.resetRecords(makeDataset(), "omit_field", "short_description", NOTHING, "xml");
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+            ({"category": "changed"}, expr(QUERY_OP_EQ, "short_description", "plain")));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 record missing field update sends 0 PATCH");
+
+        handler.resetRecords(makeDataset(), "omit_field", "short_description", NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "short_description", "plain"),));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 record missing field delete sends 0 DELETE");
+
+        # XML lying stand-in: ignore_condition (multi), case_insensitive, trim_blanks, multi_page_header
+        handler.resetRecords(makeDataset(), "ignore_condition", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML ignore_condition sends 0 DELETE");
+
+        handler.resetRecords(makeDataset(), "case_insensitive", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "Net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML case_insensitive sends 0 DELETE");
+
+        hash<string, hash<auto>> ds_padded = makeDataset();
+        ds_padded{ID1}.category = "net ";
+        handler.resetRecords(ds_padded, "trim_blanks", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML trim_blanks sends 0 DELETE");
+
+        handler.resetRecords(makeDataset(), "multi_page_header", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML multi_page_header sends 0 DELETE");
+
+        # XML with limit: 1 (single hash returned -> succeeds!) and max_records: 1 (1 succeeds, 2 refused)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "category", "net"), {"limit": 1, "orderby": "sys_id"}));
+        assertEq((ID2, ID3, ID4, ID5, ID6), sort(keys handler.records), "XML limit=1 deletes first matching");
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "short_description", "plain"), {"max_records": 1}));
+        assertEq((ID2, ID3, ID4, ID5, ID6), sort(keys handler.records), "XML max_records=1 with 1 match succeeds");
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertThrows("MAX-RECORDS-EXCEEDED", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"), {"max_records": 1}));
+        assertEq(0, handler.mutationRequestCount(), "XML max_records=1 with 2 matches sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "XML max_records=1 with 2 matches removes nothing");
+
+        # --- Returned sys_id validation (.., with /, duplicate) in both JSON and XML ---
+        foreach string fmt in ("json", "xml") {
+            foreach string bad_id in ("..", "a/b", "../incident/1", strmul("a", 65)) {
+                handler.resetRecords(makeDataset(), "bad_sys_id", bad_id, NOTHING, fmt);
+                assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+                    ({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")),
+                    sprintf("%s bad sys_id %y update refused", fmt, bad_id));
+                assertEq(0, handler.mutationRequestCount(),
+                    sprintf("%s bad sys_id %y update sends 0 PATCH", fmt, bad_id));
+
+                handler.resetRecords(makeDataset(), "bad_sys_id", bad_id, NOTHING, fmt);
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+                    (expr(QUERY_OP_EQ, "category", "net"),),
+                    sprintf("%s bad sys_id %y delete refused", fmt, bad_id));
+                assertEq(0, handler.mutationRequestCount(),
+                    sprintf("%s bad sys_id %y delete sends 0 DELETE", fmt, bad_id));
+                assertEq(all_ids, sort(keys handler.records),
+                    sprintf("%s bad sys_id %y removes nothing", fmt, bad_id));
+            }
+
+            # Duplicate sys_id in selection -> refused before first PATCH/DELETE
+            handler.resetRecords(makeDataset(), "duplicate_sys_id", NOTHING, NOTHING, fmt);
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+                ({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")),
+                sprintf("%s duplicate sys_id update refused", fmt));
+            assertEq(0, handler.mutationRequestCount(), sprintf("%s duplicate sys_id update sends 0 PATCH", fmt));
+
+            handler.resetRecords(makeDataset(), "duplicate_sys_id", NOTHING, NOTHING, fmt);
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+                (expr(QUERY_OP_EQ, "category", "net"),),
+                sprintf("%s duplicate sys_id delete refused", fmt));
+            assertEq(0, handler.mutationRequestCount(), sprintf("%s duplicate sys_id delete sends 0 DELETE", fmt));
+            assertEq(all_ids, sort(keys handler.records), sprintf("%s duplicate sys_id removes nothing", fmt));
         }
     }
 

@@ -409,10 +409,15 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
 
         @note Update selects matching records first (requesting \c sys_id and all condition fields with
         \c sysparm_display_value=false and \c sysparm_exclude_reference_link=true), verifies every returned record
-        against every condition, enforces \c max_records, and refuses selections spanning more than one page before
-        issuing any PATCH request. Values containing \c &, \c +, \c %, or \c # are URL-encoded so they match the
-        exact record named, and booleans are sent as \c true / \c false. A record modified by another client between
-        the verification step and its own update request is not detected.
+        against every condition (including single-record XML responses arriving as a hash and validating every
+        returned \c sys_id as 1 to 64 characters of \c [A-Za-z0-9_-] with no duplicates), enforces \c max_records,
+        and refuses selections spanning more than one page before issuing any PATCH request. Values containing \c &,
+        \c +, \c %, or \c # are URL-encoded so they match the exact record named, booleans are sent as \c true /
+        \c false, single-element \c in is sent as \c = (so a single text containing a comma matches that exact text),
+        and integer strings with leading zeros (such as \c "01") are normalized to integer values. The single-page
+        limit is detected when the server returns more records than the page limit or sets \c X-Total-Count or
+        \c Link (\c rel="next") headers. A record modified by another client between the verification step and its own
+        update request is not detected.
     */
     private int updateRecordsImpl(hash<auto> set, hash<DataProviderExpression> where_cond,
             *hash<auto> search_options) {
@@ -434,10 +439,15 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
 
         @note Delete selects matching records first (requesting \c sys_id and all condition fields with
         \c sysparm_display_value=false and \c sysparm_exclude_reference_link=true), verifies every returned record
-        against every condition, enforces \c max_records, and refuses selections spanning more than one page before
-        issuing any DELETE request. Values containing \c &, \c +, \c %, or \c # are URL-encoded so they match the
-        exact record named, and booleans are sent as \c true / \c false. A record modified by another client between
-        the verification step and its own delete request is not detected.
+        against every condition (including single-record XML responses arriving as a hash and validating every
+        returned \c sys_id as 1 to 64 characters of \c [A-Za-z0-9_-] with no duplicates), enforces \c max_records,
+        and refuses selections spanning more than one page before issuing any DELETE request. Values containing \c &,
+        \c +, \c %, or \c # are URL-encoded so they match the exact record named, booleans are sent as \c true /
+        \c false, single-element \c in is sent as \c = (so a single text containing a comma matches that exact text),
+        and integer strings with leading zeros (such as \c "01") are normalized to integer values. The single-page
+        limit is detected when the server returns more records than the page limit or sets \c X-Total-Count or
+        \c Link (\c rel="next") headers. A record modified by another client between the verification step and its own
+        delete request is not detected.
     */
     private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
         list<string> ids = selectRecordIdsForMutation(where_cond, search_options);
@@ -532,15 +542,25 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
 
         string uri = uri_path + "?" + filter;
         hash<RestClient::RestResponseInfo> resp = rest.restGet(uri);
-        auto raw_result = resp.body.response.result;
+        auto raw_result;
+        if (resp.body.typeCode() == NT_HASH && resp.body.response.typeCode() == NT_HASH) {
+            raw_result = resp.body.response.result;
+        } else if (exists resp.body && (resp.body.typeCode() != NT_HASH
+                || (exists resp.body.response && resp.body.response.typeCode() != NT_HASH))) {
+            throw "WHERE-ERROR", sprintf("unexpected ServiceNow response envelope of type %y; refusing to modify "
+                "any records", resp.body.fullType());
+        }
         list<auto> rows;
         if (!exists raw_result) {
             rows = ();
-        } else if (raw_result.typeCode() != NT_LIST) {
+        } else if (raw_result.typeCode() == NT_HASH) {
+            # XML responses have no list wrapper for a single <result>, so wrap it in a list and run all checks
+            rows = (raw_result,);
+        } else if (raw_result.typeCode() == NT_LIST) {
+            rows = raw_result;
+        } else {
             throw "WHERE-ERROR", sprintf("unexpected ServiceNow selection response of type %y; refusing to modify "
                 "any records", raw_result.fullType());
-        } else {
-            rows = raw_result;
         }
 
         if (has_max && rows.size() > search_options.max_records) {
@@ -572,16 +592,23 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
             }
         }
 
+        hash<string, bool> seen_ids = {};
         list<string> ids = ();
         foreach auto row in (rows) {
             if (row.typeCode() != NT_HASH) {
                 throw "WHERE-ERROR", sprintf("returned ServiceNow record has type %y instead of hash; refusing to "
                     "modify any records", row.fullType());
             }
-            if (!row.hasKey("sys_id") || row.sys_id.typeCode() != NT_STRING || !row.sys_id.val()) {
-                throw "WHERE-ERROR", "returned ServiceNow record is missing a valid 'sys_id'; refusing to modify any "
-                    "records";
+            if (!row.hasKey("sys_id") || row.sys_id.typeCode() != NT_STRING
+                    || row.sys_id !~ /\A[A-Za-z0-9_-]{1,64}\z/) {
+                throw "WHERE-ERROR", "returned ServiceNow record is missing or has an invalid 'sys_id'; refusing to "
+                    "modify any records";
             }
+            if (seen_ids{row.sys_id}) {
+                throw "WHERE-ERROR", "returned ServiceNow selection contains a duplicate 'sys_id'; refusing to "
+                    "modify any records";
+            }
+            seen_ids{row.sys_id} = True;
             foreach hash<auto> p in (preds) {
                 verifyReturnedRecordField(row, p.col, p.ftype, p.norm_val);
             }
