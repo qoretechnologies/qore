@@ -415,6 +415,7 @@ static QoreValue qore_eval_member_default(const QoreMemberInfoBase* mi, const qo
     ObjectSubstitutionHelper osh(nullptr, cls_ctx);
     // the expression is evaluated as a statement of its own, as when an object is created (see
     // qore_class_private::initMember())
+    ++q_user_code_runs;
     QoreScopedEvalHolder val(mi->exp, true, xsink);
     return *xsink ? QoreValue() : val.takeReferencedValue();
 }
@@ -477,6 +478,7 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, const Qo
     }
     ObjectSubstitutionHelper osh(nullptr, eval_cls);
     QoreRtReceiverTypeInfoGuard guard(receiver);
+    ++q_user_code_runs;
     QoreScopedEvalHolder val(mi->exp, true, xsink);
     if (*xsink) {
         return QoreValue();

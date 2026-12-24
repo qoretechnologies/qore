@@ -4644,6 +4644,7 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
         if (decl_cls && decl_cls->hasTypeParams() && info.initIsCode()) {
             receiver.emplace(qore_get_object_receiver_type_info(&o));
         }
+        ++q_user_code_runs;
         QoreScopedEvalHolder val(info.exp, true, xsink);
         receiver.reset();
         init_cls_ctx.reset();
@@ -22184,6 +22185,7 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
             init_rc_po.emplace(rc_get_tls_ref(), decl_pwo.parse_options);
         }
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md)
+        ++q_user_code_runs;
         QoreScopedEvalHolder val(exp, true, &init_xsink);
         if (!init_xsink) {
             assignInitFiltered(name, val.takeReferencedValue(), &init_xsink, true);

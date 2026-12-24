@@ -2504,6 +2504,10 @@ struct IRCallFrame {
     //! reflective frame (and on an exception branch), and not reset for a call: a value left by an earlier call of the
     //! pooled frame only makes a reflective frame invalidate its caches once more, so that other frames pay nothing
     bool reflective_release_pending = false;
+    //! q_user_code_runs when the frame last checked the cached value of a local on the runtime stack: user code can
+    //! change a top-level local without a reference to it, and it does not run only in calls (qore#9912); not set for a
+    //! call: a value left by an earlier call of the pooled frame only makes the frame read the locals once more
+    uint64_t user_code_runs = 0;
     //! the objects that the weak-reference loads in weak_load_temp_slots borrow, each pinned with QoreObject::tRef()
     //! until the slot of its load is released (qore#9249)
     /** The slot of such a load borrows the object from the weak reference that the variable holds, and a later
@@ -5548,6 +5552,8 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     // QoreIRFunction::real_reference_locals)
     std::vector<uint8_t> real_slots;
     bool has_non_ir_only_locals = false;
+    // if the function has a local of the top level, which any user code can change (qore#9912)
+    bool has_top_level_local = false;
     size_t local_slot_count = func.local_var_slots.empty()
         ? 0 : static_cast<size_t>(func.max_local_slot_id) + 1;
     // a parameter with IR storage that takes its argument over: a frame bound from the runtime stack moves the value
@@ -5585,6 +5591,7 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
                     }
                 } else {
                     has_non_ir_only_locals = true;
+                    has_top_level_local |= lvar->isTopLevel();
                 }
             }
         }
@@ -6179,6 +6186,7 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     func.interpreter_direct_calls = std::move(direct_calls);
     func.interpreter_needs_slot_cache_tls = needs_slot_cache_tls;
     func.interpreter_has_non_ir_only_locals = has_non_ir_only_locals;
+    func.interpreter_checks_user_code = has_top_level_local && qore_ir_function_may_run_user_code(func);
     func.interpreter_local_may_invalidate_external_caches = may_invalidate_external_caches;
     func.interpreter_may_invalidate_external_caches.store(
         may_invalidate_external_caches || !func.interpreter_direct_calls.empty(), std::memory_order_release);
@@ -14766,6 +14774,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // allows inner functions to access outer locals).  IR-only locals exist only in
     // the slot cache and cannot be accessed through TLS, so they stay valid.
     bool has_non_ir_only_locals = func.interpreter_has_non_ir_only_locals;
+    // the thread's count of user code runs, or nullptr if no user code can change a local that this frame caches (see
+    // checkCachedLocal())
+    const uint64_t* const user_code_runs_ptr = func.interpreter_checks_user_code ? &q_user_code_runs : nullptr;
     if (!func.interpreter_locals_ir_only.empty()) {
         assert(func.interpreter_locals_ir_only.size() <= locals_ir_only.size());
         std::copy(func.interpreter_locals_ir_only.begin(), func.interpreter_locals_ir_only.end(),
@@ -15101,6 +15112,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (!has_non_ir_only_locals) {
             return;
         }
+        // before the values are released, which can run a destructor (see checkCachedLocal())
+        if (user_code_runs_ptr) {
+            frame.user_code_runs = *user_code_runs_ptr;
+        }
         // Invalidate non-IR-only local slots: callees can modify these through TLS
         if (has_non_ir_only_locals) {
             for (size_t i = 0; i < locals_ir_only.size(); ++i) {
@@ -15112,6 +15127,26 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                     locals_slot_cache.set(i, QoreValue());
                 }
             }
+        }
+    };
+
+    // Called before a slot is read that can hold the cached value of a local that is not IR-only: drops the cached
+    // values if user code has run in the thread since the last check.  A function, a method or a destructor can change
+    // a top-level local without a reference to it, and it does not run only in calls, but also in a member gate, a
+    // user iterator, the initializer of a member or a release (qore#9912).  A slot without a value needs no check, as
+    // the local is then read from the runtime stack
+    auto dropCachedLocals = [&](size_t slot_id) QORE_IR_LAMBDA_NOINLINE {
+        if (slot_id < locals_ir_only.size() && !locals_ir_only[slot_id]
+                // raw slot: only whether it holds a value matters
+                && !locals_slot_cache.storage(slot_id).isNothing()) {
+            invalidateExternalCaches();
+        }
+    };
+    // only the comparison is in the code of the reads: the rest, inlined there, made each of them slower also in the
+    // functions that need no check
+    auto checkCachedLocal = [&](size_t slot_id) QORE_IR_LAMBDA_INLINE {
+        if (__builtin_expect(user_code_runs_ptr != nullptr, 0) && frame.user_code_runs != *user_code_runs_ptr) {
+            dropCachedLocals(slot_id);
         }
     };
 
@@ -17971,6 +18006,9 @@ dbg_dismissed_exit:
                     bool is_ir_only_local = sid < locals_ir_only.size()
                         && locals_ir_only[sid];
                     if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
+                        if (!is_ir_only_local) {
+                            checkCachedLocal(sid);
+                        }
                         // raw slot: the weak reference of a foreach variable is read below
                         QoreValue cached_val = locals_slot_cache.storage(sid);
                         qore_type_t cached_node_type = qore_ir_value_node_type(cached_val);
@@ -19278,44 +19316,15 @@ load_local_done:
             case QoreIROpcode::AddAssignLocalInt: {
                 QORE_IR_DISPATCH_FOLDED_DEBUG_STEP();
                 auto* fused_inst = static_cast<QoreIRAddAssignLocalIntInstruction*>(inst);
-                // Read target from slot cache (fast path) or eval (cold path)
-                int64_t target_val = 0;
-                // raw slot: the target of a fused int addition has the parse type int, so it holds an int, never a
-                // weak reference
-                if (fused_inst->target_slot_id < locals_slot_cache.size()
-                        && !locals_slot_cache.storage(fused_inst->target_slot_id).isNothing()) {
-                    // raw slot: as above
-                    target_val = locals_slot_cache.storage(fused_inst->target_slot_id).getAsBigInt();
-                } else {
-                    ensureLocalInstantiated(fused_inst->target, instantiated_locals, instantiated_locals_ordered,
-                        pre_instantiated, function_own_locals, &locally_uninstantiated);
-                    if (fused_inst->target_slot_id < locals_instantiated.size()) {
-                        locals_instantiated[fused_inst->target_slot_id] = true;
-                    }
-                    bool nd = true;
-                    QoreValue tv = fused_inst->target->eval(nd, xsink);
-                    if (xsink && *xsink) {
-                        if (branchToExceptionTarget(inst)) {
-                            break;
-                        }
-                        unwindForException();
-                        cleanupLocalCaches();
-                        return exitAfterUnwind();
-                    }
-                    target_val = tv.getAsBigInt();
-                    // the slot is set to the result below; until then it may only hold what the variable holds
-                    // the slot takes a reference of its own: the value read is released below, and an int outside the
-                    // immediate range is a node (qore#7637)
-                    if (tv.getType() == NT_INT && fused_inst->target_slot_id < locals_slot_cache.size()) {
-                        locals_slot_cache.set(fused_inst->target_slot_id, tv.needsRef() ? tv.refSelf() : tv);
-                    }
-                    if (nd && tv.needsRef()) {
-                        tv.discard(xsink);
-                    }
-                }
+                // the source is read first, as in native code and in the AST: if it holds a reference, its read can run
+                // user code that changes the target
+                checkCachedLocal(fused_inst->source_slot_id);
                 // Read source from slot cache (fast path) or eval (cold path)
                 // a char that a local of no type holds is added as its one-character string is
                 int64_t source_val = 0;
+                // the value read, if it is owned: it is released after the store, as in the AST, as its release can run
+                // a destructor that reads the target or raises an exception (qore#9912)
+                QoreValue source_release;
                 // the value added can be that of any local, such as the variable of a foreach loop that holds a
                 // weak reference, which is read as its target
                 QoreValue source_cached = fused_inst->source_slot_id < locals_slot_cache.size()
@@ -19339,7 +19348,7 @@ load_local_done:
                     }
                     source_val = qore_plus_equals_int_operand(rv);
                     if (ref_needs_deref) {
-                        rv.discard(xsink);
+                        source_release = rv;
                     }
                 } else if (!source_cached.isNothing()) {
                     source_val = qore_plus_equals_int_operand(source_cached);
@@ -19390,7 +19399,44 @@ load_local_done:
                             : (sv.needsRef() ? sv.refSelf() : sv));
                     }
                     if (nd && sv.needsRef()) {
-                        sv.discard(xsink);
+                        source_release = sv;
+                    }
+                }
+                checkCachedLocal(fused_inst->target_slot_id);
+                // Read target from slot cache (fast path) or eval (cold path)
+                int64_t target_val = 0;
+                // raw slot: the target of a fused int addition has the parse type int, so it holds an int, never a
+                // weak reference
+                if (fused_inst->target_slot_id < locals_slot_cache.size()
+                        && !locals_slot_cache.storage(fused_inst->target_slot_id).isNothing()) {
+                    // raw slot: as above
+                    target_val = locals_slot_cache.storage(fused_inst->target_slot_id).getAsBigInt();
+                } else {
+                    ensureLocalInstantiated(fused_inst->target, instantiated_locals, instantiated_locals_ordered,
+                        pre_instantiated, function_own_locals, &locally_uninstantiated);
+                    if (fused_inst->target_slot_id < locals_instantiated.size()) {
+                        locals_instantiated[fused_inst->target_slot_id] = true;
+                    }
+                    bool nd = true;
+                    QoreValue tv = fused_inst->target->eval(nd, xsink);
+                    if (xsink && *xsink) {
+                        source_release.discard(xsink);
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    target_val = tv.getAsBigInt();
+                    // the slot is set to the result below; until then it may only hold what the variable holds
+                    // the slot takes a reference of its own: the value read is released below, and an int outside the
+                    // immediate range is a node (qore#7637)
+                    if (tv.getType() == NT_INT && fused_inst->target_slot_id < locals_slot_cache.size()) {
+                        locals_slot_cache.set(fused_inst->target_slot_id, tv.needsRef() ? tv.refSelf() : tv);
+                    }
+                    if (nd && tv.needsRef()) {
+                        tv.discard(xsink);
                     }
                 }
                 int64 result_val = qore_int_add(target_val, source_val);
@@ -19406,6 +19452,7 @@ load_local_done:
                         // Closure-use variable: write through cvstack, not lvstack
                         assignClosureVarValueTransfer(fused_inst->target, QoreValue(result_val), xsink);
                         if (xsink && *xsink) {
+                            source_release.discard(xsink);
                             // the slot cache holds the result, which the variable refused: the next load reads the
                             // variable
                             if (fused_inst->target_slot_id < locals_slot_cache.size()) {
@@ -19438,6 +19485,17 @@ load_local_done:
                 // Set result value
                 if (fused_inst->result.isValid()) {
                     setOwnedValueSlot(values, cleanup, fused_inst->result.id, QoreValue(result_val), xsink);
+                }
+                if (source_release.needsRef()) {
+                    source_release.discard(xsink);
+                    if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
                 }
                 ++ip;
                 break;
@@ -19481,6 +19539,7 @@ load_local_done:
                     ++ip;
                     break;
                 }
+                checkCachedLocal(fused_inst->slot_id);
                 // Read local from slot cache (fast path) or eval (cold path)
                 int64_t local_val = 0;
                 // raw slot: the locals of a fused int operation have the parse type int, so they hold an int,
@@ -19550,6 +19609,8 @@ load_local_done:
 
             case QoreIROpcode::BranchIfLtLocalInt: {
                 auto* fused_inst = static_cast<QoreIRBranchIfLtLocalIntInstruction*>(inst);
+                checkCachedLocal(fused_inst->lhs_slot_id);
+                checkCachedLocal(fused_inst->rhs_slot_id);
                 // Read both locals from slot cache (fast path) or eval (cold path)
                 int64_t lhs_val = 0;
                 // raw slot: the locals of a fused int operation have the parse type int, so they hold an int,

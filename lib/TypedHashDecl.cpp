@@ -1570,6 +1570,7 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             // temporary of the statement that creates the hash (see design/temporary-lifetime.md); in an
             // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
             HashDeclDefaultReceiverHelper receiver_helper(*i.second);
+            ++q_user_code_runs;
             QoreScopedEvalHolder val(i.second->exp, true, sink);
             if (*sink) {
                 describe_local();
@@ -1671,6 +1672,7 @@ int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* 
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md); in an
         // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
         HashDeclDefaultReceiverHelper receiver_helper(*i.second);
+        ++q_user_code_runs;
         QoreScopedEvalHolder default_val(i.second->exp, true, xsink);
         if (*xsink) {
             return -1;

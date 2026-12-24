@@ -451,13 +451,15 @@ DLLLOCAL const LocalVar* qore_ir_get_local_changed_in_place(const QoreIRInstruct
 
     A write is any instruction that qore_ir_get_written_local() gives for the variable; in a function that creates a
     reference (\c \\x), any instruction that can change state visible to its caller, and any write to a local (which can
-    hold a reference), can write a variable through it, and is a write to every variable.  The value of a guard
-    (GuardType, GuardNotNothing) and of a Phi is the value of its operand, so a use of it is a use of the values read
-    that it can be.  A write is between a read and a use in the same block when it comes after the read and before the
-    use; otherwise when a path from the read reaches the use through the write without executing the read again (a path
-    is assumed when the search exceeds its budget, or when a read used in another block needs more than a bounded number
-    of checks).  A write between a read and its uses in the read's block is found by a binary search in the writes of
-    the block, so the analysis takes about n log n steps for a function of n instructions in all but those cases.
+    hold a reference), can write a variable through it, and is a write to every variable.  Any instruction that can run
+    user code, in a call or not (qore_ir_runs_no_user_code()), is a write to every top-level local.  The value of a
+    guard (GuardType, GuardNotNothing) and of a Phi is the value of its operand, so a use of it is a use of the values
+    read that it can be.  A write is between a read and a use in the same block when it comes after the read and before
+    the use; otherwise when a path from the read reaches the use through the write without executing the read again (a
+    path is assumed when the search exceeds its budget, or when a read used in another block needs more than a bounded
+    number of checks). A write between a read and its uses in the read's block is found by a binary search in the
+    writes of the block, so the analysis takes about n log n steps for a function of n instructions in all but those
+    cases.
 
     @param func the function
     @param result the values found (LoadLocal and StoreLocal results)
@@ -485,6 +487,26 @@ DLLLOCAL bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load);
     in-place top-level string append while call-site cache invalidation keeps cross-call mutations visible).
 */
 DLLLOCAL bool qore_ir_top_level_local_reads_from_runtime(const LocalVar* local);
+
+//! Returns true if an instruction is known to run no user code and to change no variable but the one that it names
+/** User code can change every top-level local, and it does not run only in calls: the release of an object runs its
+    destructor, a member read (also through a reference that a variable holds) can run a member gate, an iteration a
+    user iterator, and the creation of an object or of a hashdecl the initializers of its members.  Any instruction
+    that is not known to run none, and so a new one, counts as running user code (qore#9912).
+
+    A release of temporaries (DiscardTemps and the like) counts as running none, as the instruction that made the
+    object of a temporary, that took it out of a variable, or that read it from a variable that another thread can
+    change meanwhile, is not known to run none and is in the same statement; code that keeps a value read in the
+    statement after that instruction must check the release itself.
+*/
+DLLLOCAL bool qore_ir_runs_no_user_code(const QoreIRFunction& func, const QoreIRInstruction& inst);
+
+//! Returns true if user code can run while a function runs, apart from the releases at its end
+/** False if every instruction is known to run none (see qore_ir_runs_no_user_code()); such a function needs no check of
+    the values of top-level locals that it caches (qore#9912).  The steps of a debugger count as running user code here,
+    as a debugger can assign variables at them
+*/
+DLLLOCAL bool qore_ir_function_may_run_user_code(const QoreIRFunction& func);
 
 //! Returns true for an operator whose value holds no reference to its operands
 /** A conversion to bool, a negation, a comparison, a type test, exists and elements; not a comparison that may

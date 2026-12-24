@@ -12122,9 +12122,11 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         // reads it (a reference that a local of no type holds as the referenced value, the target of a weak
         // reference) and adds it as an int, leaving the source unchanged, whatever it holds (ex: an int local with no
         // value, a string); a source of another type, which native code can keep unboxed as a float or a bool, takes
-        // the generic path
+        // the generic path.  So does a source of no type if the value of the operation is used: the reference that it
+        // can hold can give an object, whose destructor must run at the end of the statement, after the value is read,
+        // while the instruction releases it as soon as it has stored the sum (qore#9912)
         if (isLocalNonClosureVar(right_var) && (right_var->getTypeInfo() == bigIntTypeInfo
-                || !QoreTypeInfo::hasType(right_var->getTypeInfo()))) {
+                || (!QoreTypeInfo::hasType(right_var->getTypeInfo()) && !op->needsReturnValue()))) {
             // target += source (both typed int locals) → AddAssignLocalInt
             auto* inst = builder.createAddAssignLocalInt(
                 left_var->ref.id, right_var->ref.id, op->loc);

@@ -1442,6 +1442,7 @@ int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink
         }
         QoreProgramLocationHelper l(info.loc);
         TransientMemberInitParseOptionsHelper init_po(info);
+        ++q_user_code_runs;
         QoreScopedEvalHolder val(info.exp, true, xsink);
         if (*xsink) {
             return -1;

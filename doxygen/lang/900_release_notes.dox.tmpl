@@ -5269,6 +5269,9 @@
       six fraction digits without asserting, ignores trailing text, applies a leading sign to the fraction, and reads
       8-digit date-only strings with a sign, space, or trailing text as <tt>YYYYMMDD</tt> instead of <tt>HHmmSS</tt>
       (<tt>"1.1234567"</tt>, <tt>"-1.5"</tt> is now -1s -500ms, <tt>"-0.5"</tt>, <tt>"1.5abc"</tt>, <tt>"-00010203"</tt>; <a href="https://github.com/qoretechnologies/qore/issues/9938">issue 9938</a>)
+    - code reads the new value of a @ref local_variables "local variable" of the top-level code after a destructor, a
+      @ref memberGate_methods "memberGate() method", an iterator or an initializer changed it; it could use the old
+      value (<a href="https://github.com/qoretechnologies/qore/issues/9912">issue 9912</a>)
     - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
       host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
       @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly

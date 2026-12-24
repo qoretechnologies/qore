@@ -3236,6 +3236,7 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
             }
         }
     }
+    ++q_user_code_runs;
     QoreScopedEvalHolder dv(exp, true, xsink);
     if (*xsink) {
         return QoreValue();
@@ -3262,6 +3263,7 @@ static __attribute__((noinline)) QoreValue qore_eval_default_arg(void* td, QoreO
     if (closure) {
         return qore_eval_closure_default_arg(*closure, obj, exp, xsink);
     }
+    ++q_user_code_runs;
     QoreScopedEvalHolder dv(exp, true, xsink);
     if (*xsink) {
         return QoreValue();
@@ -3354,6 +3356,7 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                 if (!evaluated) {
                     // the value is the callee's, as a statement of its own: a value that it reads or creates is not a
                     // temporary of the caller's statement (see design/temporary-lifetime.md)
+                    ++q_user_code_runs;
                     QoreScopedEvalHolder dv(exp, true, xsink);
                     if (*xsink) {
                         return -1;
@@ -13351,6 +13354,7 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
         self = nullptr;
     }
 
+    ++q_user_code_runs;
     //QORE_TRACE("UserVariantBase::evalIntern()");
 #ifdef DEBUG
     // no Qore code runs with the lock of the changes through weak references held: the code can wait for a thread that
