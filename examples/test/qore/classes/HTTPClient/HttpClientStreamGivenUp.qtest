@@ -101,14 +101,16 @@ class PartHandler inherits AbstractHttpRequestHandler {
         Queue streams();
     }
 
-    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+    # the variant with the socket of the request: "header-info" has it only for a request whose body is streamed
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
         if (hdr.path =~ /whole/) {
             return makeResponse(200, "whole", {"Content-Type": "text/plain"});
         }
         PartStream stream();
         *hash<auto> info = cx."header-info";
         if (info.session_id) {
-            stream.reset = sub () { info.sock.cancelQuicStream(info.session_id, info.stream_id); };
+            stream.reset = sub () { s.cancelQuicStream(info.session_id, info.stream_id); };
         }
         streams.push(stream);
         return <HttpResponseInfo>{
