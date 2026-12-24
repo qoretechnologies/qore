@@ -9476,6 +9476,9 @@ int Socket::sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool 
     @throw HTTP2-ERROR if no HTTP/2 session is active or trailer submission fails, or on a server stream whose
     response has not been submitted, as the trailers would be a header block without a status
     (qoretechnologies/qore#7212)
+    @throw HTTP2-STREAM-CLOSED the stream of a client connection has ended
+    @throw HTTP2-STREAM-RESET the server reset the stream of a client connection
+    @throw HTTP2-STREAM-REFUSED the server refused the stream of a client connection without processing the request
     @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
     (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
     section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character

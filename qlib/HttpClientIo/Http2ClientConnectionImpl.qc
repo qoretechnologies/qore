@@ -316,7 +316,10 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
         @throw HTTP2-CONNECTION-CLOSED if the connection or its HTTP/2 session is closed
         @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (nor closed)
-        @throw HTTP2-ERROR if the trailers cannot be sent
+        @throw HTTP2-STREAM-CLOSED if the stream has ended, such as after a complete early response
+        @throw HTTP2-STREAM-RESET if the server reset the stream
+        @throw HTTP2-STREAM-REFUSED if the server refused the stream without processing the request
+        @throw HTTP2-ERROR if the trailers cannot be sent for another reason
 
         @since HttpClientIo 1.0
     */

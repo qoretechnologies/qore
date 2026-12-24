@@ -1539,6 +1539,26 @@ QoreHashNode* Http2ClientPollOperationPriv::clampConnectDeadline(QoreHashNode* p
     return poll_info;
 }
 
+void Http2ClientPollOperationPriv::setIdleTimeout(int64_t timeout_us) {
+    {
+        AutoLocker al(stream_lock);
+        idle_timeout_us = timeout_us;
+        if (timeout_us <= 0 || !idle_deadline_us) {
+            // the next idle period starts with the new timeout
+            return;
+        }
+        int64_t deadline_us = h2_monotonic_us() + timeout_us;
+        if (deadline_us >= idle_deadline_us) {
+            return;
+        }
+        idle_deadline_us = deadline_us;
+    }
+    // the I/O thread waits for the earlier deadline
+    ExceptionSink wake_xsink;
+    wakeIoThread(&wake_xsink);
+    wake_xsink.clear();
+}
+
 QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_info,
         ExceptionSink* xsink) {
     if (idle_timeout_us <= 0 || !h2_confirmed.load(std::memory_order_acquire)) {
@@ -1546,6 +1566,8 @@ QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_
     }
 
     int64_t now_us = h2_monotonic_us();
+    // the deadline is also changed by setIdleTimeout() in other threads
+    int64_t deadline_us;
     bool expired = false;
     bool armed_now = false;
     {
@@ -1562,6 +1584,7 @@ QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_
         } else if (now_us >= idle_deadline_us) {
             expired = true;
         }
+        deadline_us = idle_deadline_us;
     }
 
     // a request that has reserved a stream of the connection and not yet submitted is not closed under: the
@@ -1571,7 +1594,12 @@ QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_
         ASYNC_IO_TRACE("H2 handleReading: IDLE-TIMEOUT deadline reached with a reserved stream fd=%d\n",
             sock_obj ? sock_obj->getPollableDescriptor() : -1);
         AutoLocker al(stream_lock);
-        idle_deadline_us = now_us + idle_timeout_us;
+        // the shortest time to the next check: the connection of a retired manager has an idle timeout of a
+        // microsecond, and a request body can still be sent on it for a long time after the response has ended
+        // (qore#9919)
+        constexpr int64_t MinIdleRecheckUs = 100000;
+        idle_deadline_us = now_us + std::max<int64_t>(idle_timeout_us.load(), MinIdleRecheckUs);
+        deadline_us = idle_deadline_us;
         expired = false;
     }
 
@@ -1621,7 +1649,7 @@ QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_
     // Annotate poll_info so the controller wakes us at the deadline even if
     // no socket events arrive.  Mirrors the nginx keepalive timer model.
     if (poll_info) {
-        int64_t remaining_us = idle_deadline_us - now_us;
+        int64_t remaining_us = deadline_us - now_us;
         int64_t timeout_ms = (remaining_us + 999) / 1000;
         // If ping interval is shorter, use that as the wakeup deadline
         if (ping_interval_us > 0 && last_ping_sent_us > 0) {

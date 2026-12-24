@@ -662,6 +662,38 @@ static bool is_followed_redirect_status(int code) {
     return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 }
 
+// returns true if a send of a part of a request body failed because the stream or the connection has ended, so that no
+// more of the body can be sent and the result of the request is what has been received for it (qore#9919)
+/* response_complete: returns true if the whole response is there already: any failure to send the rest of the body to
+   the server ends the sending only then
+*/
+template <typename F>
+static bool is_send_end_error(const HttpClientConnectionBase* conn, ExceptionSink* xsink, F&& response_complete) {
+    // the rest of an HTTP/1.1 request body is sent also after a 101 response, which does not end it; the connection's
+    // operation handles a response that comes before the end of the body
+    HttpClientProtocol protocol = conn->getProtocol();
+    if (protocol != HttpClientProtocol::H2 && protocol != HttpClientProtocol::H3) {
+        return false;
+    }
+    // the error code can be an inline short string, which has no node
+    QoreStringDataHelper err(xsink->getExceptionErr());
+    if (err == "HTTP2-STREAM-CLOSED" || err == "HTTP2-STREAM-RESET" || err == "HTTP2-STREAM-REFUSED"
+            || err == "HTTP2-CONNECTION-CLOSED" || err == "QUIC-STREAM-CLOSED" || err == "QUIC-STREAM-RESET"
+            || (err == "HTTPCLIENT-STATE-ERROR" && conn->isClosed())) {
+        return true;
+    }
+    // a server that takes no more of the body (it stopped reading or grants no flow-control credit), or a write on a
+    // connection that the server has closed
+    if (err == "HTTPCLIENT-STATE-ERROR" || err == "QUIC-ERROR" || err == "HTTP2-FLOW-CONTROL"
+            || err == "HTTP3-FLOW-CONTROL" || err == "SOCKET-CLOSED" || err == "SOCKET-SEND-ERROR"
+            || err == "SOCKET-SSL-ERROR") {
+        return response_complete();
+    }
+    // the general error is taken only for a session that has ended with its connection
+    return err == "HTTP2-ERROR" && QoreStringDataHelper(xsink->getExceptionDesc()) == "no HTTP/2 session active"
+        && response_complete();
+}
+
 // returns a URL or request target for an error message with every value of its query and fragment parameters
 // replaced by "<masked>": a parameter value ends at the next '&', ';' or '#', an empty value is kept, and a
 // parameter without a '=' is replaced as a whole; the query can carry credentials (an access token, an OAuth code,
@@ -8939,9 +8971,48 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             } ss_guard{mgr, conn,
                 submit_result->getKeyValue("stream_id").getAsBigInt()};
 
+            // the connection is in use while the body is sent, also after the end of an early response (qore#9919)
+            HttpBodySendScope body_send(conn);
+
+            // the error of a send that the end of the stream or of the connection ended: a server can send its complete
+            // response before it has the whole request, and then ends the stream (RFC 9113 section 8.1, RFC 9114
+            // section 4.1).  The rest of the body is not sent then, and the response decides the result: this error
+            // is raised only if the response does not say how the request ended (qore#9919)
+            ExceptionSink send_end_error;
+            bool send_ended = false;
+            ON_BLOCK_EXIT([&send_end_error]() {
+                send_end_error.clear();
+            });
+            // checks the result of a send; 0: sent, 1: the stream has ended, stop sending, -1: error, raised
+            auto check_send = [&]() -> int {
+                if (!*xsink) {
+                    return 0;
+                }
+                end_incomplete_send();
+                if (is_send_end_error(conn, xsink, [&]() -> bool {
+                    return channel_raw
+                        ? channel_raw->isClosed() && !channel_raw->isCut()
+                        : q_future_has_value(submit_result->getKeyValue("future"));
+                })) {
+                    send_end_error.assimilate(*xsink);
+                    send_ended = true;
+                    return 1;
+                }
+                close_channel_raw();
+                close_and_evict_if_unusable();
+                return -1;
+            };
+            // raises the error of the send if the request has no result of its own
+            auto raise_send_end_error = [&]() {
+                if (send_ended && send_end_error) {
+                    xsink->clear();
+                    xsink->assimilate(send_end_error);
+                }
+            };
+
             // Push body chunks from send_callback or InputStream
             if (send_callback) {
-                while (true) {
+                while (!send_ended) {
                     ValueHolder res(send_callback->invoke(nullptr, xsink), xsink);
                     if (*xsink) {
                         end_incomplete_send();
@@ -8958,10 +9029,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 done = true;
                             } else {
                                 conn->pushSendData(str->c_str(), str->size(), xsink);
-                                if (*xsink) {
-                                    end_incomplete_send();
-                                    close_channel_raw();
-                                    close_and_evict_if_unusable();
+                                if (check_send() < 0) {
                                     return nullptr;
                                 }
                             }
@@ -8973,10 +9041,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 done = true;
                             } else {
                                 conn->pushSendData(b->getPtr(), b->size(), xsink);
-                                if (*xsink) {
-                                    end_incomplete_send();
-                                    close_channel_raw();
-                                    close_and_evict_if_unusable();
+                                if (check_send() < 0) {
                                     return nullptr;
                                 }
                             }
@@ -9013,7 +9078,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 size_t chunk_size = max_chunk_size > 0 ? max_chunk_size : 65536;
                 SimpleRefHolder<BinaryNode> buf(new BinaryNode);
                 buf->preallocate(chunk_size);
-                while (true) {
+                while (!send_ended) {
                     int64 r = is->read(const_cast<void*>(buf->getPtr()),
                         chunk_size, xsink);
                     if (*xsink) {
@@ -9026,17 +9091,14 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         break;
                     }
                     conn->pushSendData(buf->getPtr(), (size_t)r, xsink);
-                    if (*xsink) {
-                        end_incomplete_send();
-                        close_channel_raw();
-                        close_and_evict_if_unusable();
+                    if (check_send() < 0) {
                         return nullptr;
                     }
                 }
             }
 
             // Set trailers if trailer_callback is provided
-            if (trailer_callback) {
+            if (trailer_callback && !send_ended) {
                 ValueHolder trailer_result(trailer_callback->invoke(nullptr, xsink), xsink);
                 if (*xsink) {
                     end_incomplete_send();
@@ -9046,22 +9108,20 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 }
                 if (trailer_result->getType() == NT_HASH) {
                     conn->setTrailers(trailer_result->get<const QoreHashNode>(), xsink);
-                    if (*xsink) {
-                        end_incomplete_send();
-                        close_channel_raw();
-                        close_and_evict_if_unusable();
+                    if (check_send() < 0) {
                         return nullptr;
                     }
                 }
             }
 
             // Push end sentinel
-            conn->pushSendData(nullptr, 0, xsink);
-            if (*xsink) {
-                close_channel_raw();
-                close_and_evict_if_unusable();
-                return nullptr;
+            if (!send_ended) {
+                conn->pushSendData(nullptr, 0, xsink);
+                if (check_send() < 0) {
+                    return nullptr;
+                }
             }
+            body_send.end();
 
             if (streaming_recv) {
                 // Streaming receive: drain channel (same logic as the
@@ -9116,6 +9176,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         channel->close();
                         xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                             "timed out after %dms waiting for streaming response", timeout_ms);
+                        raise_send_end_error();
                         return nullptr;
                     }
                     if (!has_value) {
@@ -9123,7 +9184,14 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
                                 "connection closed before response received");
                             // a cancellation of this thread that closed the connection is reported as such
+                            raise_send_end_error();
                             qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+                        } else if (send_ended) {
+                            // the response is not complete
+                            channel->close();
+                            raise_send_end_error();
+                            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+                            return nullptr;
                         }
                         break;
                     }
@@ -9191,7 +9259,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 ? ans->hashRefSelf()
                                 : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
                             cb_arg->setKeyValue("info", copy_info_for_callback(info, xsink), xsink);
-                            cb_arg->setKeyValue("send_aborted", false, xsink);
+                            cb_arg->setKeyValue("send_aborted", send_ended, xsink);
                             if (obj) {
                                 cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                             }
@@ -9317,7 +9385,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             QoreValue tv = h->getKeyValue("trailers");
                             cb_arg->setKeyValue("hdr", tv.getType() == NT_HASH
                                 && !tv.get<const QoreHashNode>()->empty() ? tv.refSelf() : QoreValue(), xsink);
-                            cb_arg->setKeyValue("send_aborted", false, xsink);
+                            cb_arg->setKeyValue("send_aborted", send_ended, xsink);
                             if (obj) {
                                 cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                             }
@@ -9343,7 +9411,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 // or it was handed to the caller.  Nothing left to abandon,
                 // except for a redirect or an authentication challenge that was not read to its end: the next message
                 // of a persistent client would find its connection in use (qore#9677).
-                if (!pin || response_ended) {
+                // A request whose body was not sent to its end is given up: this side of the stream can still be open
+                // (qore#9919).
+                if ((!pin || response_ended) && !send_ended) {
                     ss_guard.disarm();
                 }
 
@@ -9392,6 +9462,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     if (event_sink && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
                         event_sink->recordTimeoutWarning(q_get_monotonic_us(), wait_start_us, req_phase.get());
                     }
+                    // the error of the send says more than a timeout of the wait
+                    if (send_ended && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
+                        raise_send_end_error();
+                    }
                     // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
                     qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
                     // the request future's timeout is this client's own "timeout" option expiring; report
@@ -9413,8 +9487,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     close_and_evict_if_unusable();
                     return nullptr;
                 }
-                // the request completed; nothing left to abandon
-                ss_guard.disarm();
+                // the request completed; nothing left to abandon, unless its body was not sent to its end: this side of
+                // the stream can still be open then (qore#9919)
+                if (!send_ended) {
+                    ss_guard.disarm();
+                }
 
                 // Transform to legacy flat format
                 ReferenceHolder<QoreHashNode> raw_resp(
