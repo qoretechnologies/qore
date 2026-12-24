@@ -237,6 +237,12 @@ public class RawHttp2Connection {
         return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, stream_id)) + payload;
     }
 
+    #! Resets the connection; the client can still read what the server sent (needs a debug build of the library)
+    reset() {
+        # debug-builtin-guard: the test cases that reset the connection skip without library debugging
+        call_function("dbg_reset_socket", sock);
+    }
+
     #! Closes the connection
     close() {
         sock.close();

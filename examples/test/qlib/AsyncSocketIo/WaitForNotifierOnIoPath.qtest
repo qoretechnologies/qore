@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - poll operations driven by the async I/O controller's I/O threads and callback workers
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that AsyncSocketIoController::waitForNotifier() raises an exception at once in the continuePoll() of a poll
+    operation of the same controller, where the wait could not end before its time limit, and works everywhere else
+    (issue #9096)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+
+%exec-class WaitForNotifierOnIoPathTest
+
+#! Calls code in its second step and in its completion callback
+class CallingOperation inherits AbstractPollOperation<auto> {
+    public {
+        #! the results of the code in continuePoll()
+        Queue polled();
+        #! the results of the code in onComplete()
+        Queue completed();
+        #! signaled at once, for the first step
+        EventNotifier ready();
+    }
+
+    private {
+        code<auto()> call;
+        int steps = 0;
+    }
+
+    constructor(code<auto()> call) {
+        self.call = call;
+        ready.notify();
+    }
+
+    string getGoal() {
+        return "call";
+    }
+
+    string getState() {
+        return steps > 1 ? "done" : "waiting";
+    }
+
+    bool goalReached() {
+        return steps > 1;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (!steps++) {
+            return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": ready};
+        }
+        polled.push(run());
+    }
+
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        completed.push(run());
+    }
+
+    #! Returns the result of the code, or its exception
+    private auto run() {
+        try {
+            return call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}
+
+class WaitForNotifierOnIoPathTest inherits QUnit::Test {
+    private {
+        #! a bound that is only reached when something fails
+        const HangGuard = 120s;
+        #! the limit of the waits: longer than HangGuard, so that a wait that is not refused fails the test
+        const WaitLimit = 600s;
+    }
+
+    constructor() : QUnit::Test("WaitForNotifierOnIoPath", "1.0") {
+        addTestCase("a wait in continuePoll() is refused at once", \refusedTest());
+        addTestCase("a wait in a callback and in a program thread works", \allowedTest());
+        addTestCase("AsyncIoController::onGlobalIoExecutionPath()", \pathTest());
+        set_return_value(main());
+    }
+
+    #! Submits an operation
+    private submit(AsyncSocketIoController ctrl, CallingOperation op) {
+        ctrl.submit(<SocketPollOperationInfo>{
+            "sock": op.ready,
+            "spop": op,
+            "owner": "wait-on-io-path",
+            "to": HangGuard,
+        });
+    }
+
+    refusedTest() {
+        AsyncSocketIoController ctrl = getGlobalAsyncIoController();
+        # already signaled: the wait is refused whether or not it would end at once elsewhere
+        foreach bool signaled in ((False, True)) {
+            EventNotifier n();
+            if (signaled) {
+                n.notify();
+            }
+            CallingOperation op(auto sub () { return ctrl.waitForNotifier(n, WaitLimit); });
+            submit(ctrl, op);
+            auto rv = op.polled.get(HangGuard);
+            assertEq("ASYNC-IO-ERROR", rv.typeCode() == NT_HASH ? rv.err : rv, sprintf("signaled: %y", signaled));
+            assertRegex("waitForNotifier", rv.desc);
+            # the completion callback, where a wait is allowed, runs the same code: its wait ends with the signal
+            n.notify();
+            assertEq(True, op.completed.get(HangGuard), sprintf("in onComplete(), signaled: %y", signaled));
+        }
+        # the controller goes on
+        EventNotifier n();
+        n.notify();
+        assertTrue(ctrl.waitForNotifier(n, HangGuard), "a wait after the refused ones");
+    }
+
+    allowedTest() {
+        AsyncSocketIoController ctrl = getGlobalAsyncIoController();
+        EventNotifier n();
+        n.notify();
+        assertTrue(ctrl.waitForNotifier(n, HangGuard), "in a program thread");
+        CallingOperation op(auto sub () { return ctrl.waitForNotifier(n, HangGuard); });
+        submit(ctrl, op);
+        assertEq(True, op.completed.get(HangGuard), "in onComplete()");
+        EventNotifier never();
+        assertFalse(ctrl.waitForNotifier(never, 1ms), "a wait that times out");
+    }
+
+    pathTest() {
+        assertFalse(AsyncIoController::onGlobalIoExecutionPath(), "in a program thread");
+        CallingOperation op(auto sub () {
+            return (AsyncIoController::onGlobalIoExecutionPath(), AsyncIoController::onIoExecutionPath());
+        });
+        submit(getGlobalAsyncIoController(), op);
+        assertEq((True, True), op.polled.get(HangGuard), "in continuePoll()");
+        assertEq((False, False), op.completed.get(HangGuard), "in onComplete()");
+    }
+}

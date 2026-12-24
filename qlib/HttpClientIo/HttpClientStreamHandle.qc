@@ -408,7 +408,7 @@ public class HttpClientStreamHandle {
         if (cancelled) {
             throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
         }
-        if (http_is_terminal_connection_error(err)) {
+        if (http_is_connection_error_raised_as_is(err)) {
             throw err.err, err.desc, err;
         }
         if (err) {

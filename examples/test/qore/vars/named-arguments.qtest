@@ -1547,7 +1547,7 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "h3.registerStreamWithQueue(stream_id: 1, queue: queue, notifier: notifier); "
             "h3.cancelStream(stream_id: 1); "
             "h3.waitStreamCapacity(timeout_ms: 10); "
-            "h3.setSubmitError(error_code: \"HTTP3-ERROR\", description: \"failure\"); "
+            "h3.setSubmitError(error_code: \"HTTP3-ERROR\", description: \"failure\", ssl_alert: 116); "
             "h3.registerStreamNotify(stream_id: 1); "
             "h3.installFrameState(stream_id: 1, message_queue: queue); "
             "h3.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING); }",

@@ -79,7 +79,9 @@ static void raise_new_connection_error(HttpClientConnectionBase* conn, Exception
     // in scope while the char pointers are used
     QoreStringDataHelper ev(err ? err->getKeyValue("err") : QoreValue());
     QoreStringDataHelper dv(err ? err->getKeyValue("desc") : QoreValue());
-    xsink->raiseException(ev ? ev.c_str() : "HTTPCLIENT-CONNECT-ERROR", "%s",
+    // the argument of the error is kept, for example the TLS alert that refuses the client's certificate (qore#9096)
+    xsink->raiseExceptionArg(ev ? ev.c_str() : "HTTPCLIENT-CONNECT-ERROR",
+        err ? err->getKeyValue("arg").refSelf() : QoreValue(), "%s",
         dv ? dv.c_str() : "the new connection closed before its first request could be sent");
 }
 

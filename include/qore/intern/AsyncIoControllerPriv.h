@@ -1577,6 +1577,13 @@ public:
     */
     DLLLOCAL bool inCallback() const;
 
+    //! Returns true if the calling thread is an I/O thread of this controller or runs a continuePoll() of it
+    /** The calling thread then keeps the poll operations of this controller that are written in Qore from making
+        progress, so it cannot wait for one of them; see SocketSyncPoll::onIoExecutionPath() for the check that is
+        not limited to one controller (qore#9096)
+    */
+    DLLLOCAL bool onOwnIoExecutionPath() const;
+
     //! Calls code during which the flushes of the callbacks made by one thread do not wait for the callback that the
     //! calling thread runs (qore#8182)
     /** In a callback of this controller (see inCallback()), flushCallbacks() and, for the callback's owner,

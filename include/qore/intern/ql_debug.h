@@ -1042,6 +1042,13 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a streamed response of an HTTPClient was given up: its channel is closed and marked, and the client still holds
     //! it (the thread that gives up the response, with the client's lock held; qore#9828)
     StreamGivenUp,
+    //! an HTTP/1 client poll operation checked its connection and is about to write a request, or an HTTP/2 client poll
+    //! operation completed the TLS handshake and is about to write the connection preface (the I/O thread, with no lock
+    //! held; qore#9096)
+    ClientFirstWrite,
+    //! a read pass of an HTTP/2 client poll operation that has output to send is about to run (the I/O thread, with the
+    //! operation's submission lock held; qore#9096)
+    Http2WritePass,
     //! the number of hold points
     Count,
 };

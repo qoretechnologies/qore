@@ -61574,6 +61574,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-session-ended": a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it
     records the error and marks the connection closed (the I/O thread, with no lock held; qore#9137);
+    \c "client-first-write": an HTTP/1 client poll operation checked its connection and is about to write a request, or
+    an HTTP/2 client poll operation completed the TLS handshake and is about to write the connection preface (the I/O
+    thread, with no lock held; qore#9096);
+    \c "h2-write-pass": a read pass of an HTTP/2 client poll operation that has output to send is about to run (the I/O
+    thread, with the operation's submission lock held: a submission to the operation waits; armed for the operation's
+    object; qore#9096);
     \c "quic-client-sent": the QUIC client poll operation of an HTTP/3 client poll operation sent datagrams of its
     batch and has not removed them from the batch yet (the thread that drives the operation, with the operation's poll
     lock and the socket's lock held; qore#9552);
@@ -61720,7 +61726,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
     \c "h2-register", \c "h2-submit", \c "h2-wake-error", \c "operation-closed", \c "h1-last-part",
     \c "h1-cancel-in-flight", \c "h1-stream-released", \c "h1-body-end-queued",
-    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
+    \c "h3-end-unclaimed", \c "h3-session-ended", \c "h2-write-pass" and \c "client-first-write" points, the HTTP/3
+    client poll operation of the
     \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
     must be one; without one, the point holds the first thread that reaches it for any operation), the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
@@ -61872,6 +61879,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted);
     } else if (!strcmp(name->c_str(), "h3-session-ended")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3SessionEnded);
+    } else if (!strcmp(name->c_str(), "client-first-write")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ClientFirstWrite);
+    } else if (!strcmp(name->c_str(), "h2-write-pass")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2WritePass);
     } else if (!strcmp(name->c_str(), "after-recv-accounting")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AfterRecvAccounting);
     } else if (!strcmp(name->c_str(), "h1-after-recv-read")) {

@@ -365,6 +365,19 @@ if (state == HttpClientConnectionState::Draining) {
     - added
       @ref HttpClientIo::HttpClientConnectionManager::hasRemoteProxy() "HttpClientConnectionManager::hasRemoteProxy()"
 
+    @subsection httpclientio_v1_24 Version 1.24
+    - a server that refuses the client certificate of the connection with a TLS alert ends the request at once
+      (\c HTTPCLIENT-CONNECT-ERROR with the error of the connection as its argument): the connection is not attempted
+      again, as each attempt would be refused as well (see
+      @ref HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError()
+      "HttpClientConnectionManager::isTerminalConnectionError()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+    - the error of a request on an HTTP/3 connection that ended before it served a request names the error of the TCP
+      connection that had failed in the race of the protocols (see
+      @ref HttpClientIo::HttpClientConnectionManager::withFailedLegError()
+      "HttpClientConnectionManager::withFailedLegError()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
+
     @subsection httpclientio_v1_23 Version 1.23
     - a client keeps the datagrams of an HTTP/3 request after its response has ended, until the stream handle releases
       them; @ref HttpClientIo::HttpClientStreamHandle::readDatagram() "HttpClientStreamHandle::readDatagram()" documents
@@ -3032,6 +3045,33 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return err.err == "SOCKET-SSL-ERROR" && err.arg.typeCode() == NT_HASH && err.arg.ssl_verify_error;
     }
 
+    #! The TLS alerts with which a server refuses the certificate of the client, or a client without one (qore#9096)
+    /** RFC 8446 section 6.2.  \c handshake_failure (40), which a TLS 1.2 server sends to a client without a
+        certificate, is not among them, as it has other causes too.
+    */
+    const ClientCertificateAlerts = {
+        "42": "bad_certificate",
+        "43": "unsupported_certificate",
+        "44": "certificate_revoked",
+        "45": "certificate_expired",
+        "46": "certificate_unknown",
+        "48": "unknown_ca",
+        "49": "access_denied",
+        "116": "certificate_required",
+    };
+
+    #! Returns True if the given connection error is a refusal of the client's certificate by the server (qore#9096)
+    /** The error has the number of the server's TLS alert in \c ssl_alert of the exception argument, over TCP and QUIC
+        alike.  It is never retried as a failed connection: the server would refuse the same certificate, or its
+        absence, again.
+
+        @param err the error of a connection (see @ref HttpClientIo::HttpClientPollOperation::getError())
+    */
+    bool sub http_is_client_certificate_refusal(*hash<auto> err) {
+        return err.arg.typeCode() == NT_HASH && err.arg.ssl_alert
+            && ClientCertificateAlerts{err.arg.ssl_alert}.val();
+    }
+
     #! Returns True if the given connection error is a denial of the sandbox
     /** A connection, or the bind of its socket, that the network or filesystem policy of the
         @ref sandboxing "sandbox" denies would be denied again; it is never retried as a failed connection.
@@ -3042,12 +3082,34 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return err.err == "NETWORK-ACCESS-DENIED" || err.err == "FILESYSTEM-ACCESS-DENIED";
     }
 
+    #! Returns True if the given connection error is raised as it is: a refused server certificate or a sandbox denial
+    /** Every other error of a connection is raised as \c HTTPCLIENT-CONNECT-ERROR with the error as the exception
+        argument, also the server's refusal of the client's certificate, which is not retried either (qore#9096)
+    */
+    bool sub http_is_connection_error_raised_as_is(*hash<auto> err) {
+        return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+    }
+
     #! Returns True if the given connection error ends a request: a refused certificate or a denial of the sandbox
-    /** Such an error is raised as it is, and the connection is not retried (see
-        @ref HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError())
+    /** The certificate is the server's, refused by the client, or the client's, refused by the server.  The connection
+        is not retried (see @ref HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError())
     */
     bool sub http_is_terminal_connection_error(*hash<auto> err) {
-        return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+        return http_is_connection_error_raised_as_is(err) || http_is_client_certificate_refusal(err);
+    }
+
+    #! Raises an error that ends a request (see http_is_terminal_connection_error())
+    /** @param err the error of a connection
+
+        @throw HTTPCLIENT-CONNECT-ERROR the server refused the client's certificate; the argument is the error of the
+        connection
+        @throw SOCKET-SSL-ERROR, NETWORK-ACCESS-DENIED, FILESYSTEM-ACCESS-DENIED the error of the connection as it is
+    */
+    nothing sub http_throw_terminal_connection_error(hash<auto> err) {
+        if (http_is_connection_error_raised_as_is(err)) {
+            throw err.err, err.desc, err;
+        }
+        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("%s: %s", err.err ?? "UNKNOWN", err.desc ?? "unknown"), err;
     }
 
     #! Returns @ref True if the error is a TCP connection refusal (\c SOCKET-CONNECT-ERROR / \c ECONNREFUSED)

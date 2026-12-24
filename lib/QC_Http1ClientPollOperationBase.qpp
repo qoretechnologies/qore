@@ -585,7 +585,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxyConnectSend(ExceptionSink
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP1-CONNECT-ERROR",
-            *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink);
+            *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
         return nullptr;
     }
@@ -1593,6 +1593,22 @@ QoreHashNode* Http1ClientPollOperationPriv::getUnsentRequestErrorInfo(ExceptionS
     return rv.release();
 }
 
+// Returns the argument of the error of a request that was not sent: it has the marker of such a request, and the members
+// of a hash argument of the socket's error, for example the TLS alert with which the server refused the client's
+// certificate (qore#9096)
+static QoreHashNode* get_unsent_request_error_arg(const QoreHashNode* unsent, ExceptionSink& sock_xsink,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(unsent->copy(), xsink);
+    QoreValue arg = sock_xsink.getExceptionArg();
+    if (arg.getType() == NT_HASH) {
+        ConstHashIterator hi(arg.get<const QoreHashNode>());
+        while (hi.next()) {
+            rv->setKeyValue(hi.getKey(), hi.get().refSelf(), xsink);
+        }
+    }
+    return rv.release();
+}
+
 QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
     // Check for pending request under stream_lock
     BinaryNode* req_data = nullptr;
@@ -1670,8 +1686,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
                         : "HTTP1-CONNECTION-CLOSED";
                     std::string desc = *desc_str ? desc_str->c_str()
                         : "server closed the keep-alive connection";
+                    ReferenceHolder<QoreHashNode> arg(get_unsent_request_error_arg(*unsent, idle_xsink, xsink), xsink);
                     idle_xsink.clear();
-                    setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*unsent));
+                    setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*arg));
                 } else {
                     setError("HTTP1-CONNECTION-CLOSED",
                         "server closed the keep-alive connection", *unsent, xsink, QoreValue(*unsent));
@@ -1716,6 +1733,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
             ASYNC_IO_TRACE("H1 handleIdle: checkIdleData ok (no data), proceeding with send fd=%d\n", fd);
         }
 
+#ifdef DEBUG
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientFirstWrite, *self);
+#endif
         // Connection is alive - start sending the request
         ASYNC_IO_TRACE("H1 handleIdle: start send (%lu bytes) fd=%d streaming_send=%d\n",
             (unsigned long)req_data->size(), sock_obj ? sock_obj->getPollableDescriptor() : -1,
@@ -1754,9 +1774,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
                 QoreStringValueHelper desc_str(send_xsink.getExceptionDesc());
                 std::string err = *err_str ? err_str->c_str() : "HTTP1-CONNECTION-CLOSED";
                 std::string desc = *desc_str ? desc_str->c_str() : "the request could not be sent";
-                send_xsink.clear();
                 ReferenceHolder<QoreHashNode> unsent(getUnsentRequestErrorInfo(xsink), xsink);
-                setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*unsent));
+                ReferenceHolder<QoreHashNode> arg(get_unsent_request_error_arg(*unsent, send_xsink, xsink), xsink);
+                send_xsink.clear();
+                setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*arg));
             }
             return nullptr;
         }
@@ -1790,8 +1811,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
                     : "HTTP1-CONNECTION-CLOSED";
                 std::string desc = *desc_str ? desc_str->c_str()
                     : "server closed the connection";
+                setError(err.c_str(), desc.c_str(), xsink, idle_xsink.getExceptionArg());
                 idle_xsink.clear();
-                setError(err.c_str(), desc.c_str(), xsink);
             } else {
                 setError("HTTP1-CONNECTION-CLOSED",
                     "server closed the connection", xsink);
@@ -2059,8 +2080,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
                             : "HTTP1-CONNECTION-CLOSED";
                         std::string desc = desc_str ? desc_str.c_str()
                             : "server closed the keep-alive connection";
+                        setError(err.c_str(), desc.c_str(), xsink, idle_xsink.getExceptionArg());
                         idle_xsink.clear();
-                        setError(err.c_str(), desc.c_str(), xsink);
                     } else {
                         setError("HTTP1-CONNECTION-CLOSED",
                             "server closed the keep-alive connection", xsink);
@@ -4476,6 +4497,12 @@ void Http1ClientPollOperationPriv::setError(const char* err, const char* desc, c
             publishError("HTTP1-CONNECTION-CLOSED", msg.c_str(), nullptr, xsink);
             return;
         }
+        // a TLS alert that the server sent before it ended the connection is the reason why the send failed, such as a
+        // refused client certificate (qore#9096)
+        if (qore_socket_error_has_tls_alert(arg)) {
+            publishError(err, desc, extra, xsink, arg);
+            return;
+        }
         // the argument and extra information belong to the error that is replaced
         publishError(saved_err.c_str(), saved_desc.c_str(), nullptr, xsink);
         return;
@@ -4590,11 +4617,12 @@ QoreHashNode* Http1ClientPollOperationPriv::getErrorInfo() const {
     return error_info;
 }
 
-bool Http1ClientPollOperationPriv::getStoredError(std::string& err, std::string& desc) const {
+bool Http1ClientPollOperationPriv::getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const {
     AutoLocker al(stream_lock);
     if (!error_info) {
         return false;
     }
+    arg = error_info->getKeyValue("arg").refSelf();
 
     QoreValue ev = error_info->getKeyValue("err");
     QoreValue dv = error_info->getKeyValue("desc");
@@ -4704,8 +4732,10 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (cur_state != H1State::READING && cur_state != H1State::WAIT_READ) {
         std::string err_str;
         std::string desc_str;
-        if (cur_state == H1State::CLOSED && getStoredError(err_str, desc_str)) {
-            xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
+        // the argument is kept, for example the TLS alert with which the server ended the connection (qore#9096)
+        ValueHolder arg(xsink);
+        if (cur_state == H1State::CLOSED && getStoredError(err_str, desc_str, arg)) {
+            xsink->raiseExceptionArg(err_str.c_str(), arg.release(), "%s", desc_str.c_str());
             return -1;
         }
         xsink->raiseException("HTTP1-STATE-ERROR",
@@ -4958,6 +4988,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     // the error that refuses the request, raised after stream_lock
     std::string refused_err;
     std::string refused_desc;
+    ValueHolder refused_arg(xsink);
     {
         // Under stream_lock: store and register
         AutoLocker al(stream_lock);
@@ -4986,6 +5017,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
                     QoreStringValueHelper dv_str(dv);
                     refused_desc = dv_str->c_str();
                 }
+                refused_arg = error_info->getKeyValue("arg").refSelf();
             }
         } else if (max_streams && active_stream_count >= max_streams) {
             // Capacity check
@@ -5015,7 +5047,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     }
 
     if (stream_id < 0) {
-        xsink->raiseException(refused_err.c_str(), "%s", refused_desc.c_str());
+        xsink->raiseExceptionArg(refused_err.c_str(), refused_arg.release(), "%s", refused_desc.c_str());
         return -1;
     }
     // released in the order of the release under the lock before: the completed request's action, then the request

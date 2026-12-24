@@ -2235,6 +2235,11 @@ public:
         dbg_outputs_held = held;
     }
 
+    //! Returns true if the next pass has output to send; I/O thread only
+    DLLLOCAL bool dbgHasOutput() const {
+        return h2_session && (h2_session->wantWrite() || h2_session->hasPendingData());
+    }
+
     //! Returns the number of streaming streams whose data the session buffers
     DLLLOCAL size_t dbgStreamingDataCount() const {
         return h2_session ? h2_session->dbgStreamingDataCount() : 0;
@@ -2281,6 +2286,14 @@ public:
     }
 
 private:
+    //! Writes the pending output; a write that the peer's close made fail gives the TLS alert that the peer sent before
+    /** @param xsink for the exception raised
+        @param preface true if the connection preface is sent
+
+        @return as Http2Session::sendPendingData()
+    */
+    DLLLOCAL int sendOutput(ExceptionSink* xsink, bool preface = false);
+
 #ifdef DEBUG
     //! true if the current pass holds the data of streaming responses (see dbgSetOutputsHeld())
     bool dbg_outputs_held = false;

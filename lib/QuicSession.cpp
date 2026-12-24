@@ -1781,8 +1781,9 @@ const char* QuicSession::raiseSettingsWaitCloseError(ExceptionSink* xsink) const
             return "HTTP3-PEER-UNRESPONSIVE";
         case CloseReason::PeerClose:
             // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
-            xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the server before its HTTP/3 "
-                "SETTINGS were received (%s); the request was not sent", describeCloseError().c_str());
+            xsink->raiseExceptionArg("HTTP3-PEER-CLOSE", getPeerTlsAlertArg(), "QUIC connection closed by the "
+                "server before its HTTP/3 SETTINGS were received (%s); the request was not sent",
+                describeCloseError().c_str());
             return "HTTP3-PEER-CLOSE";
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -3861,6 +3862,10 @@ bool QuicSession::refuseRequestOnClosedLocked(ExceptionSink* xsink) {
             return true;
         }
     }
+    return raiseRequestCloseError(xsink);
+}
+
+bool QuicSession::raiseRequestCloseError(ExceptionSink* xsink) const {
     switch (getCloseReason()) {
         case CloseReason::Open:
             return false;
@@ -3879,8 +3884,8 @@ bool QuicSession::refuseRequestOnClosedLocked(ExceptionSink* xsink) {
             break;
         case CloseReason::PeerClose:
             // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
-            xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the peer before the request was "
-                "sent (%s); the request was not sent", describeCloseError().c_str());
+            xsink->raiseExceptionArg("HTTP3-PEER-CLOSE", getPeerTlsAlertArg(), "QUIC connection closed by the "
+                "peer before the request was sent (%s); the request was not sent", describeCloseError().c_str());
             break;
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -6823,6 +6828,19 @@ ngtcp2_ccerr QuicSession::getCloseError() const {
         }
     }
     return err;
+}
+
+QoreValue QuicSession::getPeerTlsAlertArg() const {
+    if (getCloseReason() != CloseReason::PeerClose) {
+        return QoreValue();
+    }
+    ngtcp2_ccerr err = getCloseError();
+    if (err.type != NGTCP2_CCERR_TYPE_TRANSPORT || (err.error_code & ~0xffull) != NGTCP2_CRYPTO_ERROR) {
+        return QoreValue();
+    }
+    QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+    arg->setKeyValue("ssl_alert", static_cast<int64>(err.error_code & 0xff), nullptr);
+    return arg;
 }
 
 std::string QuicSession::describeCloseError() const {

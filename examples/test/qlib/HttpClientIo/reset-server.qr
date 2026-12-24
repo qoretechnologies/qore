@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The server process of ResetServerProcess.qm: it serves one connection and ends with status 0 when it has ended the
+    connection.
+
+    Arguments: <out FIFO> <in FIFO> refuse <certificate file> <key file> <ALPN protocol>
+               <out FIFO> <in FIFO> answer <requests to answer> <requests to read only> <reset|close>
+               <out FIFO> <in FIFO> answer <requests to answer> <requests to read only> alert <certificate file>
+                                    <key file>
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class ResetServer
+
+class ResetServer {
+    private {
+        File out();
+        File commands();
+        #! zero when the server may answer
+        Counter go(1);
+        const Guard = 60s;
+    }
+
+    constructor() {
+        # neither open waits for the other process
+        out.open2(ARGV[0], O_RDWR);
+        commands.open2(ARGV[1], O_RDWR);
+        background readCommands();
+        # exit() ends the thread that reads the commands as well
+        try {
+            if (ARGV[2] == "refuse") {
+                refuse(ARGV[3], ARGV[4], ARGV[5]);
+            } else if (ARGV[5] == "alert") {
+                answerAndRefuse(ARGV[3].toInt(), ARGV[4].toInt(), ARGV[6], ARGV[7]);
+            } else {
+                answer(ARGV[3].toInt(), ARGV[4].toInt(), ARGV[5] == "reset");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            tell(sprintf("error: %s: %s", ex.err, ex.desc));
+            exit(2);
+        }
+        exit(0);
+    }
+
+    private readCommands() {
+        while (True) {
+            switch (trim(commands.readLine())) {
+                case "go": go.dec(); break;
+                case "stop": exit(1);
+            }
+        }
+    }
+
+    private tell(string text) {
+        out.write(text + "\n");
+    }
+
+    private static Socket listen() {
+        Socket sock();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET);
+        sock.listen();
+        return sock;
+    }
+
+    #! Refuses a TLS client without a certificate when it is told to, and resets its connection
+    private refuse(string cert_file, string key_file, string alpn) {
+        Socket tls = listen();
+        tls.setCertificate(ReadOnlyFile::readTextFile(cert_file));
+        tls.setPrivateKey(ReadOnlyFile::readTextFile(key_file));
+        tls.setSslVerifyMode(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+        tls.setAlpnProtocols((alpn,));
+        background sub () {
+            try {
+                tls.acceptSSL(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                # the refusal, which the client reports
+            }
+            tls.close();
+        }();
+
+        # a relay ends the client's connection: a TLS server closes its own as the handshake fails
+        Socket relay = listen();
+        tell(relay.getSocketInfo().port.toString());
+        Socket client = relay.accept(Guard);
+        Socket server();
+        server.connectINET("127.0.0.1", tls.getSocketInfo().port, Guard);
+        background sub () {
+            try {
+                # the first message of the handshake; the server refuses the client after the next one, which it gets
+                # when the client is about to write
+                server.send(client.recvBinary(0, Guard));
+                go.waitForZero();
+                while (binary data = client.recvBinary(0, Guard)) {
+                    server.send(data);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection was reset
+            }
+        }();
+        try {
+            while (binary data = server.recvBinary(0, Guard)) {
+                client.send(data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the server ended the connection
+        }
+        # what the client has not read stays readable for it
+        call_function("dbg_reset_socket", client);
+    }
+
+    #! Answers the first request at once and further ones when it is told to, then ends the connection
+    private answer(int count, int read_only, bool reset) {
+        Socket listener = listen();
+        tell(listener.getSocketInfo().port.toString());
+        RawHttp2Connection conn(listener.accept(Guard));
+        conn.handshake(Guard);
+        conn.respond(conn.readRequest(Guard), "first");
+        list<int> ids = map conn.readRequest(Guard), xrange(0, count);
+        map conn.readRequest(Guard), xrange(0, read_only);
+        tell("read");
+        go.waitForZero();
+        map conn.respond($1, sprintf("body %d", $#)), ids;
+        if (reset) {
+            conn.reset();
+        } else {
+            conn.close();
+        }
+    }
+
+    #! Answers requests as answer() does, over TLS, and ends the connection with a TLS alert and a reset
+    private answerAndRefuse(int count, int read_only, string cert_file, string key_file) {
+        Socket tls = listen();
+        tls.setCertificate(ReadOnlyFile::readTextFile(cert_file));
+        tls.setPrivateKey(ReadOnlyFile::readTextFile(key_file));
+        tls.setAlpnProtocols(("h2",));
+        Socket relay = listen();
+        # zero when the server has answered the requests
+        Counter answered(1);
+        background sub () {
+            try {
+                Socket sock = tls.acceptSSL(Guard);
+                RawHttp2Connection conn(sock);
+                conn.handshake(Guard);
+                conn.respond(conn.readRequest(Guard), "first");
+                list<int> ids = map conn.readRequest(Guard), xrange(0, count);
+                map conn.readRequest(Guard), xrange(0, read_only);
+                tell("read");
+                go.waitForZero();
+                # the client receives the answers together: one pass of its I/O thread completes them all
+                list<binary> frames = ();
+                foreach int id in (ids) {
+                    # ":status: 200" is entry 8 of the HPACK static table
+                    frames += RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, id, <88>);
+                    frames += RawHttp2Connection::makeFrame(FrameData, FlagEndStream, id,
+                        binary(sprintf("body %d", $#)));
+                }
+                conn.sendFrames(frames);
+                answered.dec();
+                # the record that the relay adds is not valid: the TLS library sends the client an alert
+                while (True) {
+                    conn.readFrame(Guard);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the relay reports the end of the connection
+            }
+            tls.close();
+        }();
+
+        tell(relay.getSocketInfo().port.toString());
+        Socket client = relay.accept(Guard);
+        Socket server();
+        server.connectINET("127.0.0.1", tls.getSocketInfo().port, Guard);
+        background sub () {
+            try {
+                while (binary data = client.recvBinary(0, Guard)) {
+                    server.send(data);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection was reset
+            }
+        }();
+        background sub () {
+            answered.waitForZero();
+            # an application data record that cannot be decrypted
+            server.send(<1703030020> + binary(strmul("x", 32)));
+        }();
+        try {
+            while (binary data = server.recvBinary(0, Guard)) {
+                client.send(data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the server ended the connection
+        }
+        call_function("dbg_reset_socket", client);
+    }
+}

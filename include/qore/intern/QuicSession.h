@@ -1515,6 +1515,12 @@ public:
     */
     DLLLOCAL static std::string describeCloseError(const ngtcp2_ccerr& ccerr);
 
+    //! Returns the exception argument for a connection that the peer closed with a TLS alert (qore#9096)
+    /** @return a new hash with the number of the alert in \c ssl_alert, as for a TLS connection over TCP, or nothing if
+        the peer did not close the connection with a TLS alert; owned by the caller
+    */
+    DLLLOCAL QoreValue getPeerTlsAlertArg() const;
+
     //! Get the ngtcp2 connection handle
     /** @note Caller must hold the socket lock (priv->m) or be on the exclusive
         I/O path (e.g., during handshake or inside continuePoll).
@@ -1849,6 +1855,13 @@ public:
         releaseSettingsWaiters()), which the HTTP clients repeat on a new connection
     */
     DLLLOCAL const char* raiseSettingsWaitCloseError(ExceptionSink* xsink) const;
+
+    //! Raises the error of the close of the connection for a request that was not sent as the connection is closed
+    /** Runs on any thread, also when the socket does not have the session anymore (qore#9096)
+
+        @return true if the connection is closed and the error has been raised, false if it is open
+    */
+    DLLLOCAL bool raiseRequestCloseError(ExceptionSink* xsink) const;
 
     //! Wakes the threads in waitForRemoteSettings(), which check the SETTINGS and the connection again
     /** May be called with mtx_ held: a waiter never holds settings_wait_lock_ while it takes mtx_

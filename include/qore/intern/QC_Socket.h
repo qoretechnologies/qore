@@ -71,6 +71,13 @@ DLLLOCAL void qore_socket_raise_accept_without_connection(const QoreHashNode* re
 */
 DLLLOCAL bool qore_socket_errno_is_peer_close(int64 en);
 
+//! Returns true if \a arg is the argument of an error raised for a fatal TLS alert of the peer
+/** A hash with the number of the alert in \c ssl_alert.
+
+    @since %Qore 3.0
+*/
+DLLLOCAL bool qore_socket_error_has_tls_alert(const QoreValue& arg);
+
 class QoreSocketObject;
 
 //! Waits for the HTTP/3 SETTINGS of the server of the QUIC client connection of a socket (Socket::waitForQuicSettings())

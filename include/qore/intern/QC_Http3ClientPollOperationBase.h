@@ -226,7 +226,12 @@ public:
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
 
     //! Set error and close state (for connection death during submit)
-    DLLLOCAL void setSubmitError(const char* err, const char* desc);
+    /** @param err the error code
+        @param desc the description
+        @param arg the argument of the error, if any, for example the TLS alert of the peer (qore#9096); the caller's
+        reference is not taken over
+    */
+    DLLLOCAL void setSubmitError(const char* err, const char* desc, QoreValue arg = QoreValue());
 
     //! Submit a request to the QUIC layer with the full multi-phase protocol
     /** Handles checkCapacity, beginSubmit, inner op submit, registerStream,
@@ -331,10 +336,19 @@ public:
     */
     DLLLOCAL QoreHashNode* getErrorInfo() const;
 
-    //! Returns the code and description of the recorded error; returns false if no error was recorded
+    //! Returns the code, description and argument of the recorded error; returns false if no error was recorded
     /** Read under @c stream_lock, as getErrorInfo()
     */
-    DLLLOCAL bool getStoredError(std::string& err, std::string& desc) const;
+    DLLLOCAL bool getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const;
+
+    //! Raises the error of the end of the connection for a request that cannot be submitted because of it
+    /** The error recorded for the connection, or, if the I/O thread has not recorded it yet, the one of the close of
+        its QUIC session, with its argument, for example the TLS alert with which the server refused the client's
+        certificate (qore#9096)
+
+        @return true if the error has been raised, false if neither is known
+    */
+    DLLLOCAL bool raiseEndOnSubmit(ExceptionSink* xsink) const;
 
     //! Returns the number of active streams
     /** Read under @c stream_lock: every write happens under that lock, so an
@@ -826,7 +840,14 @@ private:
         refused certificate (\c SOCKET-SSL-ERROR with \c ssl_verify_error) can be told apart from a failed connection
     */
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
-    DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink);
+    //! Fails the requests that wait for a response with the error
+    /** @param err the error code
+        @param desc the error description
+        @param xsink for exceptions
+        @param arg the exception argument of the error, if any; not taken over
+    */
+    DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink,
+            QoreValue arg = QoreValue());
     DLLLOCAL void cleanupPendingState();
     DLLLOCAL void fireReadyCallback(ExceptionSink* xsink);
 

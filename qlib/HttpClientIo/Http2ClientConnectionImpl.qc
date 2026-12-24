@@ -436,9 +436,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             bool sse_install_eligible = False) {
         checkRequestBody(method, headers, body, streaming);
         if (!self.isReady()) {
-            # nothing was sent: the request can be sent again on another connection (qore#9143)
-            throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState()), {"request_sent": False};
+            throwNotReadyForSubmit();
         }
         *AsyncSocketIoController ctl;
         {
@@ -480,9 +478,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             Queue queue, *EventNotifier notifier) {
         checkRequestBody(method, headers, body);
         if (!self.isReady()) {
-            # nothing was sent: the request can be sent again on another connection (qore#9143)
-            throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState()), {"request_sent": False};
+            throwNotReadyForSubmit();
         }
         *AsyncSocketIoController ctl;
         {

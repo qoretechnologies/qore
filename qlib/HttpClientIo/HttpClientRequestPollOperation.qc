@@ -1290,11 +1290,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (conn.lostRace()) {
             return;
         }
-        *hash<auto> err = conn.getPollOperation().getError();
+        *hash<auto> err = HttpClientConnectionManager::addFailedLegError(conn.getPollOperation().getError(),
+            conn.getFailedLegError());
         # Certificate refusals and sandbox denials are terminal, as in HttpClientConnection::waitForReady(). A retry
         # would be refused or denied again, or replace the reason with a timeout or another connection's error.
         if (http_is_terminal_connection_error(err)) {
-            throw err.err, err.desc, err;
+            http_throw_terminal_connection_error(err);
         }
         # a proxy authentication challenge of a CONNECT request is answered once with a new connection
         if (!proxy_connect_answered

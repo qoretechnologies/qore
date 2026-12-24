@@ -1348,8 +1348,8 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
             return -1;
         }
         // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
-        xsink->raiseException("QUIC-HANDSHAKE-ERROR", "QUIC handshake failed: connection closed by peer: %s",
-            a.session->describeCloseError().c_str());
+        xsink->raiseExceptionArg("QUIC-HANDSHAKE-ERROR", a.session->getPeerTlsAlertArg(),
+            "QUIC handshake failed: connection closed by peer: %s", a.session->describeCloseError().c_str());
         return -1;
     }
     if (a.session->isHandshakeComplete()) {
@@ -2043,7 +2043,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                 if (quic_session->isClosed()) {
                     // the peer's error tells a refused client certificate (a TLS alert) from other closes
                     // (qore#8896)
-                    xsink->raiseException("QUIC-HANDSHAKE-ERROR",
+                    xsink->raiseExceptionArg("QUIC-HANDSHAKE-ERROR", quic_session->getPeerTlsAlertArg(),
                         "QUIC handshake failed: connection closed by peer: %s",
                         quic_session->describeCloseError().c_str());
                     return nullptr;

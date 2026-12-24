@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.3";
+    version = "3.4";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,11 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_4 AsyncSocketIo 3.4
+    - @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()"
+      raises \c ASYNC-IO-ERROR in a poll operation of the process-wide controller, where the wait could not end before
+      its time limit (<a href="https://github.com/qoretechnologies/qore/issues/9096">issue 9096</a>)
 
     @subsection asyncsocketio_3_3 AsyncSocketIo 3.3
     - a send on an @ref AsyncSocketIo::Http3StreamContext "Http3StreamContext" whose stream has ended raises

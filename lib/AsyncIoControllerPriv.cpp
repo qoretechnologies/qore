@@ -400,6 +400,13 @@ static thread_local std::string current_continue_poll_owner;
 */
 static thread_local bool in_async_continue_poll_worker = false;
 
+//! The controller for which this (worker) thread runs a Qore poll operation's continuePoll(), or null
+/** The thread holds that controller's qore_continue_poll_lock then, so no other Qore poll operation of the controller
+    can make progress until the call returns; only compared, never dereferenced (see
+    AsyncIoControllerPriv::onOwnIoExecutionPath())
+*/
+static thread_local const AsyncIoControllerPriv* current_continue_poll_controller = nullptr;
+
 //! True for the whole duration of a callback dispatch on this (worker) thread —
 //! i.e. while workerLoop() is running any callback (DT_CALLBACK / DT_ON_COMPLETE
 //! / DT_ABORT / stream / poll-complete) and its deref/cleanup section.  Read by
@@ -460,6 +467,10 @@ int AsyncIoControllerPriv::ownIoThreadIndex() const {
 
 bool qore_in_async_io_continue_poll_worker() {
     return in_async_continue_poll_worker;
+}
+
+bool AsyncIoControllerPriv::onOwnIoExecutionPath() const {
+    return current_io_controller == this || current_continue_poll_controller == this;
 }
 
 #ifdef DEBUG
@@ -5032,17 +5043,21 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         struct CPContextGuard {
                             std::string prev;
                             bool prev_in_worker;
-                            CPContextGuard(const std::string& o)
+                            const AsyncIoControllerPriv* prev_controller;
+                            CPContextGuard(const std::string& o, const AsyncIoControllerPriv* controller)
                                     : prev(current_continue_poll_owner),
-                                    prev_in_worker(in_async_continue_poll_worker) {
+                                    prev_in_worker(in_async_continue_poll_worker),
+                                    prev_controller(current_continue_poll_controller) {
                                 current_continue_poll_owner = o;
                                 in_async_continue_poll_worker = true;
+                                current_continue_poll_controller = controller;
                             }
                             ~CPContextGuard() {
                                 current_continue_poll_owner = prev;
                                 in_async_continue_poll_worker = prev_in_worker;
+                                current_continue_poll_controller = prev_controller;
                             }
-                        } cp_context_guard(async_item.owner);
+                        } cp_context_guard(async_item.owner, async_item.controller);
 
 #ifdef DEBUG
                         // a test holds the worker here, committed to the step, while another thread deletes the

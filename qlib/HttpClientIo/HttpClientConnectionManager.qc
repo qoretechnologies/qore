@@ -2904,7 +2904,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     attempt_headers = HttpClientConnectionManager::mergeHeaderFields(attempt_headers, extra);
                 }
-                stream.startStreaming(method, path, attempt_headers, body_streaming, body);
+                try {
+                    stream.startStreaming(method, path, attempt_headers, body_streaming, body);
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
+                    rethrow full.err, full.desc, full.arg;
+                }
                 return stream;
             } catch (hash<ExceptionInfo> ex) {
                 if (ready_cb_failed) {
@@ -3103,7 +3108,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
                 stream.setRequestDeadline(request_deadline, opts.request_timeout);
                 stream.setDecodeText(decode_text);
-                hash<auto> result = stream.submitAsync(method, path, headers, body);
+                hash<auto> result;
+                try {
+                    result = stream.submitAsync(method, path, headers, body);
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
+                    rethrow full.err, full.desc, full.arg;
+                }
                 # Wrap the Future so Set-Cookie extraction happens when
                 # the caller resolves it — no extra threads
                 if (cookie_jar) {
@@ -4146,9 +4157,15 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 stream.setDecodeText(decode_text);
                 # a request with a limit of its own receives its body as a poll operation does: limited as it arrives,
                 # without the limit of the connection, which applies to a body received whole (qore#8896)
-                hash<auto> resp = exists max_body
-                    ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
-                    : stream.request(method, path, headers, body, timeout_ms);
+                hash<auto> resp;
+                try {
+                    resp = exists max_body
+                        ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
+                        : stream.request(method, path, headers, body, timeout_ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
+                    rethrow full.err, full.desc, full.arg;
+                }
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
@@ -4788,6 +4805,100 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         rv.desc = getRetriedTimeoutDesc(ex.desc, retried_error);
         rv.arg = addRetriedError(ex.arg, retried_error);
         return rv;
+    }
+
+    #! Returns an error of an HTTP/3 connection with the error of the TCP connection that had failed before it
+    /** In a happy-eyeballs race that HTTP/3 won, the error of an HTTP/2 connection that had failed is not reported.
+        When the HTTP/3 connection then ends before it served a request, this error is the reason that no other
+        protocol was used, so the error of the request names it: the description of \a ex gets
+        <tt>"; the TCP connection of its protocol race had failed with <err>: <desc>"</tt>, and its argument
+        \c failed_leg_error with the keys \c err, \c desc and \c arg.
+
+        @param ex the error of the HTTP/3 connection, or of the request on it
+        @param leg_error the error of the TCP connection, if any; see
+        @ref HttpClientConnection::getFailedLegError()
+
+        @return \a ex with the error of the TCP connection, or \a ex as it is without one
+
+        @since HttpClientIo 1.20 (qore#9096)
+    */
+    static hash<ExceptionInfo> withFailedLegError(hash<ExceptionInfo> ex, *hash<auto> leg_error) {
+        if (!leg_error.err) {
+            return ex;
+        }
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = sprintf("%s; the TCP connection of its protocol race had failed with %s: %s", ex.desc, leg_error.err,
+            leg_error.desc ?? "unknown");
+        # an argument that is not a hash is the caller's to interpret, and stays as it is
+        if (!exists ex.arg || ex.arg.typeCode() == NT_HASH) {
+            # a copy that takes any key (the argument can be a typed hash)
+            hash<auto> arg = {};
+            if (exists ex.arg) {
+                arg += ex.arg;
+            }
+            arg.failed_leg_error = leg_error{"err", "desc", "arg"};
+            rv.arg = arg;
+        }
+        return rv;
+    }
+
+    #! Returns the error of a connection's poll operation as withFailedLegError() does
+    /** @param conn_error the error hash of the poll operation of the connection that failed, if any
+        @param leg_error the error of the TCP connection, if any
+
+        @return \a conn_error with the error of the TCP connection in its description and argument
+
+        @since HttpClientIo 1.20 (qore#9096)
+    */
+    static *hash<auto> addFailedLegError(*hash<auto> conn_error, *hash<auto> leg_error) {
+        if (!conn_error.err || !leg_error.err) {
+            return conn_error;
+        }
+        hash<ExceptionInfo> full = withFailedLegError(<ExceptionInfo>{
+            "err": conn_error.err,
+            "desc": conn_error.desc ?? "unknown",
+            "arg": conn_error.arg,
+        }, leg_error);
+        # a copy that takes any key (the error can be a typed hash)
+        hash<auto> rv = {} + conn_error;
+        rv.desc = full.desc;
+        rv.arg = full.arg;
+        return rv;
+    }
+
+    #! Internal: returns the error of a request with what its connection knows, if the connection never served one
+    /** The error is given as withFailedLegError() does.  The server's refusal of the client's certificate is
+        \c HTTPCLIENT-CONNECT-ERROR with the error of the connection as its argument, as when it arrives before the
+        connection is ready: with TLS 1.3 and QUIC it can arrive at any time after the client's handshake, also when
+        the request is sent already (qore#9096)
+    */
+    private static hash<ExceptionInfo> withStreamConnectionError(HttpClientStreamHandle stream,
+            hash<ExceptionInfo> ex) {
+        HttpClientConnection conn = HttpClientIoSocketAccess::connectionOf(stream);
+        if (stream.wasConnectionServed()
+                || (conn.getConnectionState() == HttpClientConnectionState::Ready
+                    && !conn.getPollOperation().hasError()
+                    && !http_is_client_certificate_refusal(ex))) {
+            return ex;
+        }
+        hash<ExceptionInfo> rv = ex;
+        if (ex.err != "HTTPCLIENT-CONNECT-ERROR" && ex.err != "HTTPCLIENT-TIMEOUT"
+                && (http_is_client_certificate_refusal(ex) || isConnectionErrorStatic(ex.err))) {
+            *hash<auto> refusal = http_is_client_certificate_refusal(ex)
+                ? ex{"err", "desc", "arg"}
+                : conn.getPollOperation().getError();
+            if (http_is_client_certificate_refusal(refusal)) {
+                rv.err = "HTTPCLIENT-CONNECT-ERROR";
+                rv.desc = sprintf("connection closed: %s: %s", refusal.err, refusal.desc ?? "unknown");
+                # a copy that takes any key (the error can be a typed hash)
+                hash<auto> arg = {} + refusal;
+                if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")) {
+                    arg.request_sent = ex.arg.request_sent;
+                }
+                rv.arg = arg;
+            }
+        }
+        return withFailedLegError(rv, conn.getFailedLegError());
     }
 
     #! Returns the argument of an error with the error of a retried attempt at the end of its chain of attempts
@@ -6729,6 +6840,17 @@ printf("%d connection(s) migrated\n", migrated);
         } else {
             log(LoggerLevel::DEBUG, "happy eyeballs: %s won for %s", proto, http_client_msg_key(key));
         }
+        # the race succeeded, so nothing reports the error of a TCP candidate that failed before HTTP/3 won: it is kept
+        # for the error of a request on a winner that ends before it served one (qore#9096); read before the losers
+        # are closed, which records an error as well
+        if (proto == "h3") {
+            foreach *HttpClientConnection conn in ((h1conn, h2conn)) {
+                if (conn && heSettled(conn) && (*hash<auto> leg_err = conn.getPollOperation().getError())) {
+                    HttpClientIoSocketAccess::setFailedLegError(winner, leg_err);
+                    break;
+                }
+            }
+        }
         # Close the losers before the winner is pool-inserted.  H3 is the only
         # candidate during the stagger phase, so there is no loser to close then.
         foreach *HttpClientConnection conn in ((h3conn, h2conn, h1conn)) {
@@ -6961,9 +7083,10 @@ printf("%d connection(s) migrated\n", migrated);
         one refused it; the argument is the connection's error, with \c ssl_verify_error in its \c arg key
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/1.1 or HTTP/2 was refused and no other protocol
         connected either
-        @throw HTTPCLIENT-CONNECT-ERROR no protocol connected; the argument has the \c err and \c desc of the
-        error of the HTTP/1.1 connection, else of the HTTP/2 connection, else of the HTTP/3 connection: the first one
-        that reported an error, as for a connection that is not raced
+        @throw HTTPCLIENT-CONNECT-ERROR no protocol connected, or the server refused the client's certificate (the
+        argument is the connection's error then, with \c ssl_alert in its \c arg key); otherwise, the argument has the
+        \c err and \c desc of the error of the HTTP/1.1 connection, else of the HTTP/2 connection, else of the HTTP/3
+        connection: the first one that reported an error, as for a connection that is not raced
     */
     private heThrowConnectError(Http3ClientConnection h3conn, Http2ClientConnection h2conn,
             *Http1ClientConnection h1conn, string key) {
@@ -6988,8 +7111,8 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         foreach *hash<auto> err in ((h1_err, h2_err, h3_err)) {
-            if (http_is_certificate_refusal(err)) {
-                throw err.err, err.desc, err;
+            if (http_is_certificate_refusal(err) || http_is_client_certificate_refusal(err)) {
+                http_throw_terminal_connection_error(err);
             }
         }
 
@@ -10045,11 +10168,32 @@ printf("%d connection(s) migrated\n", migrated);
         if (ex && http_is_refused_connect_error(ex)) {
             return False;
         }
+        # the server would refuse the client's certificate, or its absence, again (qore#9096)
+        if (isClientCertificateRefusal(stream, ex)) {
+            return False;
+        }
         *string err = ex.err;
         return isConnectionOnlyFailure(stream) || isIdempotentMethod(method)
             || isUnprocessedOnReusedConnection(err, stream)
             || (err.val() && isRefusedRequestErrorStatic(err))
             || (ex && isUnsentRequestErrorStatic(ex));
+    }
+
+    #! Internal: checks if a request failed because the server refused the client's certificate (qore#9096)
+    /** With TLS 1.3 and QUIC the refusal arrives after the client's handshake is complete, so it can fail a request
+        that was sent already; the error of the request does not have the argument of the connection's error then, so
+        the connection of the stream is checked too.
+
+        @param stream the failed stream handle, if any
+        @param ex the error that failed the request, if the caller has one
+    */
+    private bool isClientCertificateRefusal(*HttpClientStreamHandle stream, *hash<ExceptionInfo> ex) {
+        if (http_is_client_certificate_refusal(ex)
+            || (ex.arg.typeCode() == NT_HASH && http_is_client_certificate_refusal(ex.arg))) {
+            return True;
+        }
+        return stream && http_is_client_certificate_refusal(
+            HttpClientIoSocketAccess::connectionOf(stream).getPollOperation().getError());
     }
 
     #! Returns @ref True if the error of a request says that the request was never written
@@ -10137,9 +10281,12 @@ printf("%d connection(s) migrated\n", migrated);
     #! Returns @ref True if the given connection error ends a request instead of being retried
     /** A denial of the @ref sandboxing "sandbox" (\c NETWORK-ACCESS-DENIED, \c FILESYSTEM-ACCESS-DENIED) or a
         server certificate refused by the verification (\c SOCKET-SSL-ERROR with \c ssl_verify_error in its exception
-        argument) would be denied or refused again: HttpClientIo raises such an error as it is, with the connection's
-        error as the exception argument, and does not retry the connection.  A client that drives its own connection
-        attempts must do the same.
+        argument) would be denied or refused again, and so would a client certificate, or a client without one, that
+        the server refused with a TLS alert (the number of the alert is in \c ssl_alert of the exception argument):
+        HttpClientIo does not retry the connection.  It raises a denial and a refused server certificate as they are,
+        with the connection's error as the exception argument, and the server's refusal of the client's certificate as
+        \c HTTPCLIENT-CONNECT-ERROR with the connection's error as the exception argument.  A client that drives its
+        own connection attempts must do the same.
 
         @param err the error of a connection (see @ref HttpClientIo::HttpClientPollOperation::getError())
 

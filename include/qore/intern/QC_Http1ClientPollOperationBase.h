@@ -1305,7 +1305,7 @@ private:
         @return 0 for OK, -1 if the body is too large (the error has been set)
     */
     DLLLOCAL int checkResponseBodySize(int64_t size, const char* desc, ExceptionSink* xsink);
-    DLLLOCAL bool getStoredError(std::string& err, std::string& desc) const;
+    DLLLOCAL bool getStoredError(std::string& err, std::string& desc, ValueHolder& arg) const;
     //! fails the pending request with the given error; a non-NOTHING \a arg (borrowed) is the exception argument
     DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink,
         QoreValue arg = QoreValue());

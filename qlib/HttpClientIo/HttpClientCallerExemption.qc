@@ -134,6 +134,13 @@ class HttpClientIoSocketAccess {
         conn.setRaceOutcomeFor(token, error);
     }
 
+    #! Records the error of the TCP candidate that failed before the connection won their race
+    /** See @ref HttpClientConnection::setFailedLegErrorFor() (qore#9096)
+    */
+    static setFailedLegError(HttpClientConnection conn, hash<auto> error) {
+        conn.setFailedLegErrorFor(token, error);
+    }
+
     #! Records the close of a connection that the code of this module closes with its manager (qore#9137)
     /** @param mgr the connection manager of the connection
         @param conn the connection that is closed

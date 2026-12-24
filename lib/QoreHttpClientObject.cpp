@@ -11704,13 +11704,20 @@ public:
     }
 
     //! Constructor for deferred error mode
-    HttpClientConnMgrPollOp(const char* err, const char* desc,
+    /** @param err the error code
+        @param desc the description
+        @param arg the argument of the error, if any; the operation takes a reference of its own (qore#9096)
+        @param notifier signals that the error can be read
+        @param priv_ref the client
+        @param client_obj the object of the client
+    */
+    HttpClientConnMgrPollOp(const char* err, const char* desc, QoreValue arg,
             QoreEventNotifier* notifier,
             qore_httpclient_priv* priv_ref = nullptr,
             QoreObject* client_obj = nullptr)
         : notifier(notifier), priv_ref(priv_ref),
           connect_mode(true), client_obj(client_obj),
-          deferred_err(err), deferred_desc(desc) {
+          deferred_err(err), deferred_desc(desc), deferred_arg(arg.refSelf()) {
         if (notifier) {
             notifier->ref();
         }
@@ -11742,6 +11749,7 @@ public:
             submitted_conn->deref(&xsink);
             submitted_conn = nullptr;
         }
+        deferred_arg.discard(&xsink);
     }
 
     //! Releases pending-state refs and the stream reservation.
@@ -12042,7 +12050,7 @@ public:
         if (!deferred_err.empty()) {
             // deferred_desc is runtime-derived (it can carry a peer address or
             // strerror() text), so it must never be used as a format string
-            xsink->raiseException(deferred_err.c_str(), "%s", deferred_desc.c_str());
+            xsink->raiseExceptionArg(deferred_err.c_str(), deferred_arg.refSelf(), "%s", deferred_desc.c_str());
             done = true;
             return nullptr;
         }
@@ -12874,7 +12882,8 @@ public:
         // helpers must stay in scope while the char pointers are used
         QoreStringDataHelper ev(err_info ? err_info->getKeyValue("err") : QoreValue());
         QoreStringDataHelper dv(err_info ? err_info->getKeyValue("desc") : QoreValue());
-        xsink->raiseException(ev ? ev.c_str() : "HTTP-CLIENT-CONNECT-ERROR", "%s",
+        xsink->raiseExceptionArg(ev ? ev.c_str() : "HTTP-CLIENT-CONNECT-ERROR",
+            err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(), "%s",
             dv ? dv.c_str() : "connection closed before the redirected request could be sent");
     }
 
@@ -13382,6 +13391,8 @@ private:
     QoreObject* client_obj = nullptr;
     std::string deferred_err;
     std::string deferred_desc;
+    //! the argument of the deferred error (owned)
+    QoreValue deferred_arg;
 
     //! Phase tracks sendRecv mode progress (WAITING_CONNECT →
     //! WAITING_RESPONSE → DONE).  Unused for @ref connect_mode.
@@ -13587,7 +13598,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // request could be submitted: the error is reported through the poll operation, never raised by the start*
     // call itself, however the close and the start interleave.  Mirrors the deferred-error pattern in
     // startPollConnectConnMgr (SOCKET-CONNECT-ERROR test case).
-    auto deferred_error = [&] (const std::string& err_str, const std::string& desc_str) -> QoreObject* {
+    // the argument of the error, if any, is referenced by the operation; the caller keeps its reference (qore#9096)
+    auto deferred_error = [&] (const std::string& err_str, const std::string& desc_str,
+            QoreValue arg = QoreValue()) -> QoreObject* {
         // a connection that another thread is closing (invalidated, not closed yet) is left to that thread: a second
         // closeConnection() must not run beside it; the pool drops it once it is closed (#5814)
         // a draining connection can still have requests of other threads in progress (qore#9677)
@@ -13599,7 +13612,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         // Signal notifier so first drivePoll wakes up and sees deferred_err
         notifier_holder->notify();
 
-        poller = new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(),
+        poller = new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(), arg,
             notifier_for_op, this, self);
         poller->setDisconnectGen(disconnect_gen);
 
@@ -13645,7 +13658,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
                 desc_str = desc->c_str();
             }
         }
-        return deferred_error(err_str, desc_str);
+        return deferred_error(err_str, desc_str, err_info ? err_info->getKeyValue("arg") : QoreValue());
     };
 
     // true if the submit failed because the connection was closed meanwhile: the error is the connection's own error,
@@ -13693,10 +13706,11 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         QoreStringValueHelper desc(xsink->getExceptionDesc());
         std::string err_str(err->c_str());
         std::string desc_str(desc->c_str());
+        ValueHolder arg(xsink->getExceptionArg().refSelf(), nullptr);
         xsink->clear();
         // a connection closed by HTTPClient::disconnect() is reported as such by the operation, which checks the
         // generation before its deferred error
-        return deferred_error(err_str, desc_str);
+        return deferred_error(err_str, desc_str, *arg);
     };
 
     if (conn->isClosed()) {
@@ -13923,6 +13937,7 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
     // Extract error info for deferred raising
     std::string err_str = "SOCKET-CONNECT-ERROR";
     std::string desc_str = "connection failed";
+    ValueHolder acquire_arg(xsink);
     // (a disconnect meanwhile is reported by the operation, which checks the generation before its deferred error)
     if (acquire_xsink.isException()) {
         QoreValue err_val = acquire_xsink.getExceptionErr();
@@ -13935,6 +13950,7 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
             QoreStringValueHelper desc(desc_val);
             desc_str = desc->c_str();
         }
+        acquire_arg = acquire_xsink.getExceptionArg().refSelf();
     }
     acquire_xsink.clear();
 
@@ -13955,7 +13971,7 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
     // holder will deref its own ref on scope exit
     QoreEventNotifier* notifier_for_op = *notifier_holder;
     ReferenceHolder<HttpClientConnMgrPollOp> poller(
-        new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(),
+        new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(), *acquire_arg,
             notifier_for_op, this, self), xsink);
     poller->setDisconnectGen(disconnect_gen);
 
@@ -14189,7 +14205,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         QoreEventNotifier* err_notifier_for_op = *err_notifier_holder;
         ReferenceHolder<HttpClientConnMgrPollOp> err_poller(
             new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(),
-                err_notifier_for_op, this, self), xsink);
+                err_info ? err_info->getKeyValue("arg") : QoreValue(), err_notifier_for_op, this, self), xsink);
         err_poller->setDisconnectGen(disconnect_gen);
         SocketPollOperationBase* err_p = *err_poller;
         ReferenceHolder<QoreObject> err_rv(

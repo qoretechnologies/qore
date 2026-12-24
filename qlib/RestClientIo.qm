@@ -262,6 +262,12 @@ resp = rc.restGet("/api/data");
       logger that the client has when the method is called (or omits \c logger if it was removed) instead of the logger
       given to the constructor
       (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
+    - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
+      "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
+      "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see
+      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); any other value raises
+      \c RESTCLIENTIO-OPTION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>;
+      requires RestClient 2.32)
     - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
       another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
       it, unless a sandbox restricts the owner; requires HttpClientIo 1.26
@@ -281,12 +287,6 @@ resp = rc.restGet("/api/data");
     - compatibility: a token server without TLS on another host, also in a private network, can no longer be used, and
       no option allows it: OAuth2 token requests to it are refused with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see
       @ref restclient_token_encryption)
-    - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
-      "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
-      "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see
-      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); any other value raises
-      \c RESTCLIENTIO-OPTION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>;
-      requires RestClient 2.29)
 
     @subsection restclientio_v1_18 Version 1.18
     - a copy of a client made with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" or
@@ -9637,13 +9637,17 @@ class RestClientIoAsyncConnector {
         if (conn.lostRace()) {
             return;
         }
-        *hash<auto> err = conn.getError();
+        *hash<auto> err = HttpClientIo::HttpClientConnectionManager::addFailedLegError(conn.getError(),
+            conn.getFailedLegError());
         # Match the synchronous connection wait: a certificate refusal or a sandbox denial must reach the caller
-        # before any retry, which would be refused or denied again, or replace the reason with a timeout.
-        if (HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError(err)) {
+        # before any retry, which would be refused or denied again, or replace the reason with a timeout.  The
+        # server's refusal of the client's certificate, which has the server's TLS alert, is raised as the failure of
+        # the connection below (qore#9096)
+        bool terminal = HttpClientIo::HttpClientConnectionManager::isTerminalConnectionError(err);
+        if (terminal && !(err.arg.typeCode() == NT_HASH && err.arg.ssl_alert && !err.arg.ssl_verify_error)) {
             throw err.err, err.desc, err;
         }
-        if (++failures <= mgr.getMaxRequestRetries()) {
+        if (!terminal && ++failures <= mgr.getMaxRequestRetries()) {
             return;
         }
         throw "HTTPCLIENT-CONNECT-ERROR",

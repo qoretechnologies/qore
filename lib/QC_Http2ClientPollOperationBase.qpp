@@ -581,7 +581,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectSend(ExceptionSink
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP2-CONNECT-ERROR",
-            *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink);
+            *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
         poll_info = nullptr;
         op->deref(xsink);
@@ -632,7 +632,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP2-CONNECT-ERROR",
-            *desc_str ? desc_str->c_str() : "proxy CONNECT response read failed", xsink);
+            *desc_str ? desc_str->c_str() : "proxy CONNECT response read failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
         poll_info = nullptr;
         op->deref(xsink);
@@ -857,6 +857,9 @@ QoreHashNode* Http2ClientPollOperationPriv::handleSslUpgrade(ExceptionSink* xsin
             return nullptr;
         }
         printd(5, "Http2ClientPollOperationPriv::handleSslUpgrade() SSL done, ALPN=h2\n");
+#ifdef DEBUG
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientFirstWrite, *self);
+#endif
         startMultiplex(xsink);
         if (recordStartError("HTTP2-CONNECT-ERROR", "the connection could not be started", xsink)) {
             return nullptr;
@@ -931,6 +934,9 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     dbg_read_pass_exempt = QoreHttpClientDrainDebug::get().hold.load(std::memory_order_acquire);
     // the operation's delivery of streaming data uses the same decision
     static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->dbgSetOutputsHeld(dbg_read_pass_exempt);
+    if (static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->dbgHasOutput()) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2WritePass, *self);
+    }
 #endif
 
     ExceptionSink poll_xsink;
@@ -942,17 +948,23 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
 #ifdef DEBUG
     dbgRecordDrainReadPass(*poll_info);
 #endif
-    if (poll_xsink) {
-        QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
-        QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP2-READ-ERROR",
-            *desc_str ? desc_str->c_str() : "HTTP/2 read error", xsink);
+    // an error of the step ends the operation when the pass has delivered the responses that the peer had completed
+    // before it (qore#9096); no exception is raised for it, it is recorded with setError()
+    const bool failed = poll_xsink;
+    std::string failed_err;
+    std::string failed_desc;
+    ValueHolder failed_arg(xsink);
+    if (failed) {
+        {
+            QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
+            QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
+            failed_err = *err_str ? err_str->c_str() : "HTTP2-READ-ERROR";
+            failed_desc = *desc_str ? desc_str->c_str() : "HTTP/2 read error";
+            failed_arg = poll_xsink.getExceptionArg().refSelf();
+        }
         poll_xsink.clear();
-        // the error ends the operation (no exception is raised: it is recorded above); a poll info that the step
-        // returned with its exception is released
+        // a poll info that the step returned with its exception is released
         poll_info = nullptr;
-        op->deref(xsink);
-        return nullptr;
     }
 
     // the connection is ready once the peer's SETTINGS frame, which starts its connection preface, has been
@@ -960,7 +972,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     // can wake the operation before the peer has sent anything; the multiplex operation is the only operation
     // installed in the reading states (see startMultiplex())
     assert(dynamic_cast<SocketHttp2ClientMultiplexPollOperation*>(op));
-    if (!h2_confirmed.load(std::memory_order_acquire)
+    if (!failed && !h2_confirmed.load(std::memory_order_acquire)
             && static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->isRemoteSettingsReceived()) {
         h2_confirmed.store(true, std::memory_order_release);
         // the connect phase is over; the request budget governs from here on
@@ -980,6 +992,16 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             // tests are told here that no new request can be sent on the connection
             qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2Draining);
 #endif
+            conn->deref(xsink);
+        }
+    }
+
+    // a connection that failed takes no new request when its responses are delivered: a caller that gets one could take
+    // the connection from its pool again before setError() marks it closed below, and the new request would fail with
+    // the error of the connection, which is not always one that is retried (a TLS alert; qore#9096)
+    if (failed) {
+        if (AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr) {
+            conn->setDraining();
             conn->deref(xsink);
         }
     }
@@ -1026,8 +1048,8 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
 
 #ifdef DEBUG
     // a test can hold the completed responses, which then accumulate in the operation, and the data of streaming
-    // responses, which accumulates in the session
-    if (dbg_read_pass_exempt) {
+    // responses, which accumulates in the session, until the connection ends
+    if (dbg_read_pass_exempt && !failed && static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->isOpen()) {
         SocketHttp2ClientMultiplexPollOperation* mop = static_cast<SocketHttp2ClientMultiplexPollOperation*>(op);
         QoreHttpClientDrainDebug::get().recordHeld(mop->completedResponseCount() + mop->dbgStreamingDataCount());
         setStateUnlessClosed(H2State::WAIT_READ, "dbg-hold-outputs");
@@ -1050,8 +1072,10 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     const int drain_limit = qore_http_client_drain_limit(MAX_DRAIN_ITERATIONS);
     while (true) {
         // a response is taken from the operation only when it can be dispatched: one taken past the limit would be
-        // lost (issue #5839)
-        if (drain_count >= drain_limit) {
+        // lost (issue #5839); all responses of a connection that ended are delivered now, as its socket can be closed
+        // already, and no other pass can wait for it then (qore#9096)
+        if (drain_count >= drain_limit && !failed
+                && static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->isOpen()) {
             break;
         }
         ValueHolder output_val(op->getOutput(), xsink);
@@ -1285,10 +1309,26 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     // The drain runs after the responses of the cycle have been dispatched: the end of a stream that it reports in a
     // queue then follows the stream's last data, also when a frame state decodes that data into the same queue
     // (a stream whose last DATA frame carries END_STREAM, such as the answer to a WebSocket close frame).
-    drainStreamQueues(xsink);
-    if (*xsink) {
-        setError("HTTP2-READ-ERROR", "stream queue drain error", xsink);
-        poll_info = nullptr;
+    {
+        ExceptionSink drain_xsink;
+        drainStreamQueues(&drain_xsink);
+        if (drain_xsink) {
+            if (failed || (!poll_info && op->goalReached())) {
+                // the connection ended in this pass, and its streams cannot be read any more: they fail with the error
+                // that ended it, or with its close, below (qore#9096)
+                drain_xsink.clear();
+            } else {
+                xsink->assimilate(drain_xsink);
+                setError("HTTP2-READ-ERROR", "stream queue drain error", xsink);
+                poll_info = nullptr;
+                op->deref(xsink);
+                return nullptr;
+            }
+        }
+    }
+
+    if (failed) {
+        setError(failed_err.c_str(), failed_desc.c_str(), xsink, *failed_arg);
         op->deref(xsink);
         return nullptr;
     }
@@ -1296,16 +1336,17 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     // Check dispatched flag
     // the responses left at the drain limit are dispatched by a pass that runs at once: no socket event may come for
     // them (issue #5839)
-    const bool remaining = stream_reset
-        || static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->completedResponseCount() > 0;
+    const bool ended = !static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->isOpen();
+    const bool remaining = !ended && (stream_reset
+        || static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->completedResponseCount() > 0);
 
     bool dispatched;
     {
         AutoLocker al(stream_lock);
         dispatched = response_dispatched;
     }
-    // responses left in the operation are not an end of the connection (see goalReached() below)
-    if (dispatched || remaining) {
+    // no other pass follows the end of the connection: no event may come for its socket (qore#9096)
+    if (remaining || (dispatched && !ended)) {
         setStateUnlessClosed(H2State::WAIT_READ, dispatched ? "response-dispatched" : "responses-left");
         // Use C++ events when available — they include SOCK_POLLOUT if there
         // are pending sends (e.g., WINDOW_UPDATE after receiving data)
@@ -1792,9 +1833,12 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
     // streams that either notifies fail with the abort (issue #7699)
     std::string err_str = err;
     std::string desc_str = desc;
+    ValueHolder arg(xsink);
     {
         AutoLocker al(stream_lock);
         if (error_info) {
+            // with its argument, as over HTTP/1.1 (qore#9096)
+            arg = error_info->getKeyValue("arg").refSelf();
             QoreValue ev = error_info->getKeyValue("err");
             QoreValue dv = error_info->getKeyValue("desc");
             if (ev.getType() == NT_STRING) {
@@ -1884,7 +1928,7 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
                     }
                 }
             }
-            action->executeError(err_str.c_str(), desc_str.c_str(), xsink);
+            action->executeErrorArg(err_str.c_str(), desc_str.c_str(), arg->refSelf(), xsink);
             action->deref(xsink);
             failed_streams.push_back(sid_int);
         }
@@ -2507,15 +2551,16 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         //! the error that the action is completed with, if any
         std::string err;
         std::string desc;
+        ValueHolder arg;
         ExceptionSink* xsink;
 
-        RefusedAction(ExceptionSink* xsink) : xsink(xsink) {
+        RefusedAction(ExceptionSink* xsink) : arg(xsink), xsink(xsink) {
         }
 
         ~RefusedAction() {
             if (action) {
                 if (!err.empty()) {
-                    action->executeError(err.c_str(), desc.c_str(), xsink);
+                    action->executeErrorArg(err.c_str(), desc.c_str(), arg.release(), xsink);
                 }
                 action->deref(xsink);
             }
@@ -2573,7 +2618,9 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
                 }
             }
             refused.action = action_holder.release();
-            xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
+            // the argument is kept, for example the TLS alert with which the server ended the connection (qore#9096)
+            xsink->raiseExceptionArg(err_str.c_str(), error_info ? error_info->getKeyValue("arg").refSelf()
+                : QoreValue(), "%s", desc_str.c_str());
             return -1;
         }
 
@@ -2664,6 +2711,9 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
             refused.action = action_holder.release();
             refused.err = err_str;
             refused.desc = desc_str;
+            if (error_info) {
+                refused.arg = error_info->getKeyValue("arg").refSelf();
+            }
             // the session had the request already, and the I/O thread can have sent it with other data: the request
             // fails as one whose connection is lost while it waits for its response; an error of the submit would
             // mean that it was not sent, and it would be repeated whatever its method (qore#9677)
