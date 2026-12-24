@@ -347,6 +347,20 @@ that only loads what the host's configuration names and takes no code or object 
 objects that the module then gets from the Program are obtained by the caller's code (see the
 provider loaders of `ConnectionProvider`, `DatasourceProvider` and `DataProvider`).
 
+#### Evaluating input in a governed call
+
+In `SandboxManager::callGoverned()` and `callGovernedComposed()` the host's code keeps its own functional domains, so
+`SandboxManager::isCallerRestricted()` and a declared domain (`[dom=...]`) give the host's answer there.  Input that
+the host's code evaluates as code in the call is the governed Program's, however: a module that evaluates input as
+code (an option string with `%EVAL=`, a template, a migration script) checks it with
+`SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)`, which counts the restrictions of the governed
+Program in the call and in the threads, objects and closures created in it, as `Util`'s `eval_text()`, `WebUtil`'s
+`StaticTextTemplateBase::addIntern()` and `Schema`'s `MigrationExecutor::executeScript()` and
+`SchemaAccessCheck::effectiveAccessLevel()` do.  `examples/test/runner/test_embedded_logic_governed_checks.py`
+refuses an `isCallerRestricted()` check of `EMBEDDED_LOGIC` in the modules and an `EMBEDDED_LOGIC` declaration that
+`embedded-logic-governed-checks.txt` does not list with the reason why the host's answer is right for it (see
+`design/governed-call-embedded-logic.md`, qore#9727).
+
 #### The policy barrier: a sanctioned exception to inheritance
 
 Inheritance is correct by default, but it is wrong for trusted infrastructure that must use

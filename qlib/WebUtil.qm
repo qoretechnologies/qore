@@ -899,8 +899,9 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
             [dom=EMBEDDED_LOGIC] {
         # a template is code: code restricted from embedded logic may not have it compiled, whatever the restrictions
         # of the Program that it would run in, as for %EVAL= in Util (qore#9125); EMBEDDED_LOGIC is never lent to a
-        # borrower, so a template that a lent object compiles in a method for such code is refused as well
-        if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+        # borrower, so a template that a lent object compiles in a method for such code is refused as well; in a
+        # governed call, the template is the governed Program's input, whose restriction counts too (qore#9727)
+        if (SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)) {
             throw "PERMISSION-DENIED", sprintf("template %y cannot be compiled: the calling code is restricted from "
                 "the EMBEDDED_LOGIC functional domain", name);
         }

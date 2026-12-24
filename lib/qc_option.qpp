@@ -611,6 +611,13 @@ const HAVE_SANDBOX_NETWORK_LEASE = bool(true);
 */
 const HAVE_SANDBOX_GOVERNED_OBJECT_QUERY = bool(true);
 
+//! Indicates that @ref Qore::SandboxManager::isCallerOrGovernedRestricted() "SandboxManager::isCallerOrGovernedRestricted()" is available
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#9727)
+*/
+const HAVE_SANDBOX_CALLER_OR_GOVERNED_RESTRICTED = bool(true);
+
 //! Indicates that the @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors that take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" are available
 /** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
 

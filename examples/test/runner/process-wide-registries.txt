@@ -126,6 +126,7 @@ gate - lib/thread.cpp qore_caller_created_object
 gate - lib/thread.cpp qore_caller_is_restricted_or_untrusted
 gate - lib/thread.cpp qore_caller_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_may_receive_host_secrets
+gate - lib/thread.cpp qore_caller_or_governed_restricts_domain  # the domains given, also of the Program of a governed call (qore#9727)
 gate - lib/thread.cpp qore_caller_or_switch_target_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_restricts_lent_domain  # the lent domains of a grant (QORE_GRANT_LENT_DOMAINS)
 gate - lib/thread.cpp qore_caller_restricts_process_control
