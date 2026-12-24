@@ -605,12 +605,16 @@ static int qore_socket_send_connect_probe(int fd) {
 #if defined(DEBUG) && !defined(_Q_WINDOWS)
     if (qore_socket_dbg_connect_failure.fd >= 0 && qore_socket_dbg_connect_failure.fd == fd) {
         // as on Darwin: the connect's failure has marked the socket unable to send, which the send reports before it
-        // checks the pending error
+        // checks the pending error (or, with err == 0, the peer closed the made connection before the probe)
         errno = EPIPE;
         return -1;
     }
 #endif
+#ifdef MSG_NOSIGNAL
+    return ::send(fd, nullptr, 0, MSG_NOSIGNAL);
+#else
     return ::send(fd, nullptr, 0, 0);
+#endif
 }
 
 //! Confirms the connection of a nonblocking connect whose pending error (SO_ERROR) was read as 0
@@ -646,13 +650,20 @@ static int qore_socket_confirm_connect(int fd) {
         // The connect can fail after the caller read SO_ERROR as 0 and before this send: the send then reports the
         // state the failure left the socket in, not why the connect failed (Darwin reports EPIPE for a connection
         // that was refused or that timed out, as the failure marks the socket unable to send before the send
-        // checks the pending error), while the connect's own error is still pending in SO_ERROR
+        // checks the pending error), while the connect's own error is still pending in SO_ERROR.
+        //
+        // Conversely, when the connection was made and the peer closed it before this zero-byte send (for example,
+        // a listener that accepted and closed the connection immediately), the send fails with EPIPE while SO_ERROR
+        // is still 0 (qore#9999): report the connection as made so the caller observes the closed connection on its
+        // next I/O operation instead of SOCKET-CONNECT-ERROR: Broken pipe.
         int raw = sock_get_raw_error();
+        bool pending_read = false;
+        int val = 0;
         // a read that a signal interrupts is made again, a bounded number of times; if it cannot be made, the
         // send's error is reported
         for (unsigned rloop = 0; rloop < max_nonblock_ops; ++rloop) {
-            int val;
             if (qore_socket_read_pending_error(fd, val) != QORE_SOCKET_ERROR) {
+                pending_read = true;
                 if (val) {
                     raw = val;
                 }
@@ -661,6 +672,9 @@ static int qore_socket_confirm_connect(int fd) {
             if (sock_get_error() != EINTR) {
                 break;
             }
+        }
+        if (pending_read && !val && e == EPIPE) {
+            return 0;
         }
         qore_socket_set_raw_error(raw);
         return -1;
@@ -711,8 +725,9 @@ static int qore_socket_check_connect_ready(int fd) {
             err = qore_dbg_connect_error_after_so_error_read.load(std::memory_order_relaxed);
         }
         if (err) {
-            // the connect fails now, after its pending error was read as 0
-            qore_socket_dbg_connect_failure = {fd, err};
+            // err > 0: the connect fails now, after its pending error was read as 0, leaving err pending in SO_ERROR
+            // err < 0: the peer closed the made connection before the probe: the probe fails with EPIPE, SO_ERROR is 0
+            qore_socket_dbg_connect_failure = {fd, err > 0 ? err : 0};
         }
     }
 #endif

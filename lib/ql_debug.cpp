@@ -44812,6 +44812,9 @@ public:
         runUnix(c, false);
         runUnix(c, true);
         runUnixRealRefusal(c);
+        runUnixPeerClosedBeforeConfirm(c);
+        runInetPeerClosedBeforeConfirm(c);
+        runHappyEyeballsPeerClosedBeforeConfirm(c);
     }
 
 private:
@@ -45095,6 +45098,175 @@ private:
         rc = client.connectUNIX(path, SOCK_STREAM, 0, &xsink);
         checkError(c, "connect error: UNIX socket connect refused by the system, errno changed after the close", rc,
             client, xsink, ECONNREFUSED, {CloseErrno});
+    }
+
+    //! State for runUnixPeerClosedBeforeConfirm()'s qore_dbg_unix_connect_before_check hook
+    static inline int peer_close_listener_fd = -1;
+    static inline std::atomic<bool> peer_close_done{false};
+
+    //! Synchronously accepts and closes the peer socket right before qore_socket_check_connect_ready() runs
+    static void acceptAndCloseInUnixCheck(int) {
+        qore_dbg_unix_connect_before_check.store(nullptr, std::memory_order_release);
+        int lfd = peer_close_listener_fd;
+        if (lfd >= 0) {
+            int afd;
+            while ((afd = ::accept(lfd, nullptr, nullptr)) < 0 && errno == EINTR) {
+            }
+            if (afd >= 0) {
+                ::close(afd);
+                peer_close_done.store(true, std::memory_order_release);
+            }
+        }
+    }
+
+    //! Verifies that the next read on a connected socket whose peer closed reports EOF / closed, not connect error
+    static void checkReadReportsClosed(UnitTestCounters& c, const char* what, QoreSocket& client) {
+        std::string w(what);
+        ExceptionSink xsink;
+        SimpleRefHolder<QoreStringNode> data(client.recv(1, 5000, &xsink));
+        if (xsink.isException()) {
+            QoreStringValueHelper ex_err(xsink.getExceptionErr());
+            UT_ASSERT(c, !strcmp(ex_err->c_str(), "SOCKET-CLOSED"),
+                (w + ": next read raises SOCKET-CLOSED, not " + ex_err->c_str()).c_str());
+            xsink.clear();
+        } else {
+            UT_ASSERT(c, !data || data->empty(), (w + ": next read returns empty on closed peer").c_str());
+        }
+    }
+
+    //! A UNIX socket connection accepted and closed by the server before confirmation runs succeeds (#9999)
+    /** Exercises the real kernel SO_ERROR == 0, real zero-byte send returning EPIPE, and real second SO_ERROR == 0
+        without mocking send() or getsockopt().
+    */
+    static void runUnixPeerClosedBeforeConfirm(UnitTestCounters& c) {
+        UtSocketDir dir;
+        UT_ASSERT(c, !dir.socketPath().empty(), "peer closed: the UNIX socket directory is made");
+        if (dir.socketPath().empty()) {
+            return;
+        }
+        const char* path = dir.socketPath().c_str();
+        ExceptionSink xsink;
+        QoreSocket listener;
+        int rc = listener.bindUNIX(path, SOCK_STREAM, 0, &xsink);
+        if (!rc && !xsink) {
+            rc = listener.listen(8);
+        }
+        UT_ASSERT(c, !rc && !xsink, "peer closed: the UNIX socket listener listens");
+        if (rc || xsink) {
+            xsink.clear();
+            return;
+        }
+        struct HookReset {
+            ~HookReset() {
+                qore_dbg_unix_connect_before_check.store(nullptr, std::memory_order_release);
+                peer_close_listener_fd = -1;
+            }
+        } hook_reset;
+        peer_close_listener_fd = listener.getDescriptorForLibrary();
+        peer_close_done.store(false, std::memory_order_release);
+        qore_dbg_unix_connect_before_check.store(acceptAndCloseInUnixCheck, std::memory_order_release);
+
+        QoreSocket client;
+        rc = client.connectUNIX(path, SOCK_STREAM, 0, &xsink);
+        UT_ASSERT(c, peer_close_done.load(std::memory_order_acquire),
+            "peer closed: the UNIX listener accepted and closed before confirmation ran");
+        UT_ASSERT(c, !rc && !xsink && client.isOpen(),
+            "peer closed: UNIX connect succeeds when server closed after accept");
+        if (xsink.isException()) {
+            QoreStringValueHelper ex_err(xsink.getExceptionErr());
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            printf("  peer closed UNIX unexpected error: %s: %s\n", ex_err->c_str(), desc->c_str());
+            xsink.clear();
+            return;
+        }
+        checkReadReportsClosed(c, "peer closed: UNIX next read", client);
+    }
+
+    //! An IPv4 TCP connection whose confirming zero-byte send returns EPIPE with SO_ERROR == 0 succeeds (#9999)
+    static void runInetPeerClosedBeforeConfirm(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        QoreSocket listener;
+        int port = listenInet(listener, "127.0.0.1", AF_INET, "0", xsink);
+        UT_ASSERT(c, port > 0, "peer closed: the IPv4 listener listens");
+        if (port <= 0) {
+            return;
+        }
+        HookHelper hook(-1);
+        QoreSocket client;
+        int rc = client.connectINET("127.0.0.1", port, 30000, &xsink);
+        UT_ASSERT(c, !rc && !xsink && client.isOpen(),
+            "peer closed: IPv4 connect succeeds on EPIPE with SO_ERROR == 0");
+        if (xsink.isException()) {
+            QoreStringValueHelper ex_err(xsink.getExceptionErr());
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            printf("  peer closed IPv4 unexpected error: %s: %s\n", ex_err->c_str(), desc->c_str());
+            xsink.clear();
+            return;
+        }
+        // Accept and close on the listener so the client's next read observes the closed connection
+        int afd;
+        while ((afd = ::accept(listener.getDescriptorForLibrary(), nullptr, nullptr)) < 0 && errno == EINTR) {
+        }
+        UT_ASSERT(c, afd >= 0, "peer closed: IPv4 listener accepted the connection");
+        if (afd >= 0) {
+            ::close(afd);
+            checkReadReportsClosed(c, "peer closed: IPv4 next read", client);
+        }
+    }
+
+    //! Happy Eyeballs connection whose confirming zero-byte send returns EPIPE with SO_ERROR == 0 succeeds (#9999)
+    static void runHappyEyeballsPeerClosedBeforeConfirm(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        QoreSocket listener4, listener6;
+        bool v6;
+        int port = listenDual(listener4, listener6, v6, xsink);
+        UT_ASSERT(c, port > 0, "peer closed: the Happy Eyeballs IPv4 listener listens");
+        if (port <= 0) {
+            return;
+        }
+        std::string service = std::to_string(port);
+        const char* host = v6 ? "localhost" : "127.0.0.1";
+        HookHelper hook(-1);
+        QoreSocket client;
+        int rc = client.connectINET2(host, service.c_str(), Q_AF_UNSPEC, Q_SOCK_STREAM, 0, 30000, &xsink);
+        UT_ASSERT(c, !rc && !xsink && client.isOpen(),
+            "peer closed: Happy Eyeballs connect succeeds on EPIPE with SO_ERROR == 0");
+        if (xsink.isException()) {
+            QoreStringValueHelper ex_err(xsink.getExceptionErr());
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            printf("  peer closed Happy Eyeballs unexpected error: %s: %s\n", ex_err->c_str(), desc->c_str());
+            xsink.clear();
+            return;
+        }
+        // Poll whichever listener received the connection, accept and close it
+        struct pollfd pfds[2];
+        nfds_t nfds = 1;
+        pfds[0] = {listener4.getDescriptorForLibrary(), POLLIN, 0};
+        if (v6) {
+            pfds[1] = {listener6.getDescriptorForLibrary(), POLLIN, 0};
+            nfds = 2;
+        }
+        int prc;
+        while ((prc = ::poll(pfds, nfds, 5000)) < 0 && errno == EINTR) {
+        }
+        int lfd = -1;
+        for (nfds_t i = 0; i < nfds; ++i) {
+            if (pfds[i].revents & POLLIN) {
+                lfd = pfds[i].fd;
+                break;
+            }
+        }
+        UT_ASSERT(c, lfd >= 0, "peer closed: Happy Eyeballs listener received the connection");
+        if (lfd >= 0) {
+            int afd;
+            while ((afd = ::accept(lfd, nullptr, nullptr)) < 0 && errno == EINTR) {
+            }
+            UT_ASSERT(c, afd >= 0, "peer closed: Happy Eyeballs listener accepted the connection");
+            if (afd >= 0) {
+                ::close(afd);
+                checkReadReportsClosed(c, "peer closed: Happy Eyeballs next read", client);
+            }
+        }
     }
 };
 
