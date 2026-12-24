@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class RestClientIoGetNewTokenTest
+
+class MockTokenAndApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        int token_calls = 0;
+        list<hash<auto>> token_forms = ();
+        list<string> seen_auth = ();
+        bool reject_all_tokens = False;
+        string reject_token = "";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        if (path =~ /token/) {
+            hash<auto> form = body.val() ? mime_parse_form_urlencoded_string(body.toString()) : {};
+            int n;
+            {
+                AutoLock al(m);
+                n = ++token_calls;
+                token_forms += form;
+            }
+            string tok = sprintf("issued-token-%s-%d", form.grant_type ?? "unknown", n);
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "access_token": tok,
+                "token_type": "Bearer",
+                "refresh_token": sprintf("refresh-%d", n),
+                "expires_in": 3600,
+            }));
+        }
+
+        string auth = hdr.authorization ?? "";
+        bool reject;
+        {
+            AutoLock al(m);
+            seen_auth += auth;
+            reject = reject_all_tokens || (reject_token.val() && auth == ("Bearer " + reject_token));
+        }
+        if (reject) {
+            return makeResponse({
+                "Content-Type": MimeTypeJson,
+                "WWW-Authenticate": "Bearer",
+            }, 401, make_json({"error": "invalid_token"}));
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "ok": True,
+            "auth": auth,
+        }));
+    }
+
+    reset() {
+        AutoLock al(m);
+        token_calls = 0;
+        token_forms = ();
+        seen_auth = ();
+        reject_all_tokens = False;
+        reject_token = "";
+    }
+}
+
+public class RestClientIoGetNewTokenTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        MockTokenAndApiHandler handler;
+        string base_url;
+    }
+
+    constructor() : Test("RestClientIoGetNewTokenTest", "1.0") {
+        addTestCase("getNewToken() as first call and twice in a row for non-interactive grant types",
+            \testGetNewTokenFirstAndTwice());
+        addTestCase("getNewToken() after login by a request respects rate limit",
+            \testGetNewTokenAfterRequestLogin());
+        addTestCase("caller-supplied token without timestamp is used and refreshes once on 401",
+            \testCallerSuppliedTokenNoTimestamp());
+
+        Logger logger("test", LoggerLevel::getLevelError());
+        srv = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        handler = new MockTokenAndApiHandler();
+        srv.setHandler("oauth2-mock", "/", NOTHING, handler);
+        srv.setDefaultHandler("oauth2-mock", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+
+        set_return_value(main());
+
+        srv.stop();
+        AsyncSocketIo::getGlobalAsyncIoController().stopClear();
+    }
+
+    private hash<auto> makeGrantOpts(string gt) {
+        return {
+            "url": base_url,
+            "oauth2_grant_type": gt,
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "oauth2_token_url": base_url + "/oauth2/token",
+        } + (gt == "password" ? {"username": "alice", "password": "secret"} : {});
+    }
+
+    testGetNewTokenFirstAndTwice() {
+        foreach string gt in ("client_credentials", "password") {
+            handler.reset();
+            RestClientIo::RestClientIo rc(makeGrantOpts(gt) + {"skip_login": True});
+            on_exit rc.close();
+
+            assertNothing(rc.getToken(), sprintf("%s: no token before first login", gt));
+            assertEq(0, handler.token_calls, sprintf("%s: no login performed in constructor", gt));
+
+            # First getNewToken() call before any login must succeed (no RUNTIME-TYPE-ERROR, no rate limit)
+            hash<auto> tok_resp = rc.getNewToken();
+            string expected_tok = sprintf("issued-token-%s-1", gt);
+            assertEq(expected_tok, tok_resp.access_token, sprintf("%s: first getNewToken() returned token", gt));
+            assertEq(expected_tok, rc.getToken(), sprintf("%s: client stored token", gt));
+            assertEq(1, handler.token_calls, sprintf("%s: exactly 1 token request made", gt));
+            assertEq(gt, handler.token_forms[0].grant_type, sprintf("%s: grant_type sent", gt));
+
+            # Second getNewToken() immediately after must be rate-limited (1 minute minimum interval)
+            assertThrows("OAUTH2-ERROR", "rate limit", sub () { rc.getNewToken(); });
+            assertEq(1, handler.token_calls, sprintf("%s: rate-limited second call made no HTTP request", gt));
+
+            # Subsequent request uses the token acquired by getNewToken()
+            hash<RestClient::RestResponseInfo> resp = rc.restGet("/data");
+            assertEq(True, resp.body.ok, sprintf("%s: request succeeded with acquired token", gt));
+            assertEq("Bearer " + expected_tok, resp.body.auth, sprintf("%s: request used acquired token", gt));
+            assertEq(1, handler.token_calls, sprintf("%s: request did not re-login", gt));
+        }
+    }
+
+    testGetNewTokenAfterRequestLogin() {
+        foreach string gt in ("client_credentials", "password") {
+            handler.reset();
+            RestClientIo::RestClientIo rc(makeGrantOpts(gt) + {"skip_login": True});
+            on_exit rc.close();
+
+            # First request triggers login automatically
+            hash<RestClient::RestResponseInfo> resp = rc.restGet("/data");
+            assertEq(True, resp.body.ok, sprintf("%s: request succeeded after auto-login", gt));
+            assertEq(1, handler.token_calls, sprintf("%s: request triggered initial login", gt));
+            assertEq(sprintf("Bearer issued-token-%s-1", gt), resp.body.auth);
+
+            # Calling getNewToken() right after the request's login must hit the 1-minute rate limit
+            assertThrows("OAUTH2-ERROR", "rate limit", sub () { rc.getNewToken(); });
+            assertEq(1, handler.token_calls, sprintf("%s: getNewToken() after login made no HTTP request", gt));
+        }
+    }
+
+    testCallerSuppliedTokenNoTimestamp() {
+        # 1. Caller-supplied token (no token_timestamp) is used as-is on a normal request
+        handler.reset();
+        RestClientIo::RestClientIo rc(makeGrantOpts("client_credentials") + {
+            "token": "caller-preset-token",
+            "token_type": "Bearer",
+            "oauth2_auto_refresh": True,
+        });
+        on_exit rc.close();
+
+        hash<RestClient::RestResponseInfo> ok_resp = rc.restGet("/data");
+        assertEq(True, ok_resp.body.ok, "request with caller-supplied token succeeded");
+        assertEq("Bearer caller-preset-token", ok_resp.body.auth, "caller-supplied token was sent");
+        assertEq(0, handler.token_calls, "no login occurred while caller-supplied token was valid");
+
+        # 2. When server rejects the caller-supplied token with 401, canRetryAuth() allows refresh
+        #    (token_timestamp is unset), and a subsequent 401 within 1 minute is rate-limited
+        handler.reject_token = "caller-preset-token";
+        hash<RestClient::RestResponseInfo> refreshed_resp = rc.restGet("/data");
+        assertEq(True, refreshed_resp.body.ok, "401 on caller-supplied token refreshed and succeeded");
+        assertEq(1, handler.token_calls, "one refresh performed after 401");
+        assertEq("Bearer issued-token-client_credentials-1", refreshed_resp.body.auth,
+            "retried request used refreshed token");
+
+        # Now token_timestamp is set; another 401 must NOT trigger a second refresh within 1 minute
+        handler.reject_all_tokens = True;
+        assertThrows("REST-RESPONSE-ERROR", sub () { rc.restGet("/data"); });
+        assertEq(1, handler.token_calls, "second 401 within 1 minute did not loop refresh");
+
+        # 3. canPingOAuth2Refresh() also allows refresh before any login / with caller-supplied token
+        handler.reset();
+        RestClientIo::RestClientIo rc2(makeGrantOpts("client_credentials") + {
+            "token": "caller-ping-token",
+            "token_type": "Bearer",
+            "oauth2_auto_refresh": True,
+        });
+        on_exit rc2.close();
+        assertTrue(rc2.canPingOAuth2Refresh(),
+            "canPingOAuth2Refresh() is True when token_timestamp is unset");
+        # Explicit getNewToken() on a client with caller-supplied token (no timestamp) also succeeds once
+        hash<auto> t = rc2.getNewToken();
+        assertEq("issued-token-client_credentials-1", t.access_token);
+        assertFalse(rc2.canPingOAuth2Refresh(),
+            "canPingOAuth2Refresh() is False immediately after token acquisition");
+    }
+}
