@@ -35,7 +35,7 @@
 %requires json
 
 module GoogleDataProvider {
-    version = "2.4";
+    version = "2.5";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -80,6 +80,9 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     @endcode
 
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_5 GoogleDataProvider v2.5
+    - the requests for Discovery documents set the verification of the server explicitly and use the port of a URL that has one
 
     @subsection googledataprovider_v2_4 GoogleDataProvider v2.4
     - the \c setRestClient() and \c updateConnectionObjects() methods of a data provider raise

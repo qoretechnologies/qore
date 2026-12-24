@@ -1,0 +1,191 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The requests of GoogleDataProviderBase for the Discovery documents of an API: how the server is verified, and what is
+# kept for the process.  The address of the Discovery service is a constant, so the test loads a copy of the module in
+# which the constant names the test's own TLS server; the rest of the module is unchanged.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Mime
+%requires json
+%requires GoogleRestClient
+%requires reflection
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class DiscoveryRequestTlsTest
+
+#! Sets the process-wide TLS verification mode for its lifetime
+class TlsModeScope {
+    private {
+        TlsVerifyMode old = get_global_tls_verify_mode();
+    }
+
+    constructor(TlsVerifyMode mode) {
+        set_global_tls_verify_mode(mode);
+    }
+
+    destructor() {
+        set_global_tls_verify_mode(old);
+    }
+}
+
+public class DiscoveryRequestTlsTest inherits QUnit::Test {
+    private {
+        const string DiscoveryHost = "https://discovery.googleapis.com/";
+
+        TmpDir tmp("discovery-request-tls");
+        *ServiceTlsPki pki;
+        #! The list of APIs, with a certificate of the test's CA
+        *TlsTestEndpoint list_srv;
+        #! Documents, with a certificate of the test's CA
+        *TlsTestEndpoint doc_srv;
+        #! Documents, with a certificate of an unknown issuer
+        *TlsTestEndpoint unknown_srv;
+        #! Documents, with a certificate of the test's CA for another host
+        *TlsTestEndpoint other_srv;
+        #! The class of the copied module
+        *Class base;
+        #! The status code of the documents of doc_srv
+        int doc_status = 200;
+    }
+
+    constructor() : Test("DiscoveryRequestTls", "1.0", \ARGV) {
+        addTestCase("a document that an unverified server offers is not kept", \unverifiedListTest());
+        addTestCase("the server of the document is verified as well", \unverifiedDocumentTest());
+        addTestCase("a server that the system's store verifies is accepted in both modes", \verifiedTest());
+        addTestCase("a failed request is not kept", \failureTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+        pki = new ServiceTlsPki(tmp.path);
+        code document = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {"code": doc_status, "body": make_json({"path": path, "resources": {}})};
+        };
+        doc_srv = new TlsTestEndpoint("trusted", pki, document);
+        unknown_srv = new TlsTestEndpoint("unknown", pki, document);
+        other_srv = new TlsTestEndpoint("other", pki, document);
+        # the server of a document is named by the start of the API's name
+        hash<string, string> urls = {"doc": doc_srv.url, "unknown": unknown_srv.url, "other": other_srv.url};
+        list_srv = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            string api = (path =~ x/name=([a-z0-9-]+)/)[0];
+            return {"body": make_json({
+                "items": ({"discoveryRestUrl": sprintf("%s/%s", urls{(api =~ x/^([a-z]+)/)[0]}, api)},),
+            })};
+        });
+
+        # the copy of the module, with the address of the test's server
+        string src = normalize_dir(get_script_dir() + "/../../../../qlib/GoogleDataProvider");
+        string dst = tmp.path + "/GoogleDataProvider";
+        mkdir(dst, 0700);
+        Dir d();
+        d.chdir(src);
+        int replaced = 0;
+        foreach string name in (d.listFiles()) {
+            string text = ReadOnlyFile::readTextFile(src + "/" + name);
+            if (name == "GoogleDataProviderBase.qc") {
+                string changed = replace(text, "\"" + DiscoveryHost, "\"" + list_srv.url + "/");
+                replaced += changed != text ? 1 : 0;
+                text = changed;
+            }
+            File f();
+            f.open2(dst + "/" + name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(text);
+        }
+        assertEq(1, replaced, "the address of the Discovery service is replaced");
+        load_module(dst);
+        base = Class::forName("GoogleDataProvider::GoogleDataProviderBase");
+    }
+
+    globalTearDown() {
+        delete list_srv;
+        delete doc_srv;
+        delete unknown_srv;
+        delete other_srv;
+    }
+
+    private hash<auto> getDocument(string api) {
+        return base.getStaticMethod("getSchemaInfo").call(api);
+    }
+
+    #! The error of a request for a document; NOTHING if there is a document
+    private *hash<ExceptionInfo> getError(string api) {
+        try {
+            getDocument(api);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private unverifiedListTest() {
+        # the test's CA is not in the system's store here
+        string api = "doc-list";
+        int hits = list_srv.getHits();
+        *hash<ExceptionInfo> tolerant;
+        {
+            TlsModeScope mode(TlsVerifyMode::Tolerant);
+            tolerant = getError(api);
+        }
+        TlsModeScope mode(TlsVerifyMode::Strict);
+        *hash<ExceptionInfo> strict = getError(api);
+        assertEq("SOCKET-SSL-ERROR", strict.err, "no document is given in strict mode after the tolerant mode");
+        assertEq("SOCKET-SSL-ERROR", tolerant.err, "the server is refused in tolerant mode");
+        assertEq(hits, list_srv.getHits(), "no request reached the server");
+    }
+
+    private unverifiedDocumentTest() {
+        SslCertFileScope store(pki.ca_file);
+        foreach hash<auto> i in (({"api": "unknown-doc", "srv": unknown_srv, "verify": TlsVerifySelfSigned},
+                {"api": "other-doc", "srv": other_srv, "verify": TlsVerifyHostMismatch})) {
+            int list_hits = list_srv.getHits();
+            *hash<ExceptionInfo> tolerant;
+            {
+                TlsModeScope mode(TlsVerifyMode::Tolerant);
+                tolerant = getError(i.api);
+            }
+            TlsModeScope mode(TlsVerifyMode::Strict);
+            *hash<ExceptionInfo> strict = getError(i.api);
+            assertEq("SOCKET-SSL-ERROR", strict.err, i.api + ": no document is given in strict mode");
+            assertEq("SOCKET-SSL-ERROR", tolerant.err, i.api + ": the server is refused in tolerant mode");
+            assertEq(i.verify, tls_verify_error(tolerant), i.api + ": verification error");
+            assertEq(list_hits + 1, list_srv.getHits(), i.api + ": the address of the document was requested once");
+            assertEq(0, i.srv.getHits(), i.api + ": no request reached the server of the document");
+        }
+    }
+
+    private verifiedTest() {
+        SslCertFileScope store(pki.ca_file);
+        foreach hash<auto> i in (({"api": "doc-strict", "mode": TlsVerifyMode::Strict},
+                {"api": "doc-tolerant", "mode": TlsVerifyMode::Tolerant})) {
+            TlsModeScope mode(i.mode);
+            assertEq(i.api, getDocument(i.api).path, i.api + ": the document is given");
+            int hits = doc_srv.getHits();
+            assertEq(i.api, getDocument(i.api).path, i.api + ": it is given again");
+            assertEq(hits, doc_srv.getHits(), i.api + ": without another request");
+        }
+    }
+
+    private failureTest() {
+        SslCertFileScope store(pki.ca_file);
+        TlsModeScope mode(TlsVerifyMode::Tolerant);
+        int hits = doc_srv.getHits();
+        {
+            doc_status = 503;
+            on_exit doc_status = 200;
+            assertEq("REST-RESPONSE-ERROR", getError("doc-failure").err, "the error of the server is raised");
+        }
+        assertEq("doc-failure", getDocument("doc-failure").path, "the next call gets the document");
+        assertGt(hits + 1, doc_srv.getHits(), "with a request of its own");
+    }
+}
