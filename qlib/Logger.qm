@@ -362,6 +362,8 @@ if (laq.isFull()) {
       @ref Logger::LogQueryMasking::NameMasked "LogQueryMasking::NameMasked" masks
       (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
     - added @ref Logger::LogUrlNameChecker "LogUrlNameChecker", which has that rule
+    - the logger of an object can be changed also after a refused change
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @section logger_v1_7 v1.7
     - trusted code that acts for sandboxed code can give an object that it created for that code the host's logger with
@@ -3265,6 +3267,12 @@ public class LoggerOwnerDelegation inherits private:internal Qore::Serializable 
             Gate::tryEnter() of an object; never call Qore code or wait for a Gate with it held
         */
         static Mutex logger_owner_lock();
+
+        #! Makes the Gate that serializes the logger changes of an object (see getChangeGate())
+        /** A trusted build: the Gate serves every caller, whichever code makes the first change or the copy of an
+            object, so it belongs to none of them; without a value, see initChangeGateCall()
+        */
+        static *code change_gate_call = LoggerOwnerDelegation::initChangeGateCall();
     }
 
     #! Copies the object; a copy cannot be changed by the code that may change the logger of the original
@@ -3371,7 +3379,12 @@ if (o instanceof LoggerOwnerDelegation) {
         }
         # the code that is served: code to which the owner rules apply, else the host
         bool served = SandboxManager::isTenantIsolated();
-        Gate gate;
+        # checked again with the lock held
+        if (obj.logger_delegation_revoked || (!obj.logger_owner_token && !served)) {
+            return False;
+        }
+        # made before the lock is taken, as a trusted build is not made with the lock held
+        Gate gate = LoggerOwnerDelegation::getChangeGate(obj);
         *LoggerInterface restore;
         # True if the object was not delegated yet
         bool first;
@@ -3384,7 +3397,6 @@ if (o instanceof LoggerOwnerDelegation) {
             if (!current && !served) {
                 return False;
             }
-            gate = LoggerOwnerDelegation::getChangeGateIntern(obj);
             first = !current;
             if (current) {
                 if (served && SandboxManager::isObjectOwnedByCaller(current)) {
@@ -3509,11 +3521,7 @@ setLogger(*LoggerInterface logger) {
 
     #! Enters the Gate that serializes the logger changes of an object and returns it
     private:internal static Gate enterGateIntern(LoggerOwnerDelegation obj) {
-        Gate gate;
-        {
-            AutoLock al(logger_owner_lock);
-            gate = LoggerOwnerDelegation::getChangeGateIntern(obj);
-        }
+        Gate gate = LoggerOwnerDelegation::getChangeGate(obj);
         gate.enter();
         return gate;
     }
@@ -3620,7 +3628,9 @@ setLogger(*LoggerInterface logger) {
         # subclass can override, and the restore of its logger) runs before and after that deferral, cancellable, so
         # that no code that a sandbox supplies runs deferred, and the deferral waits only for logger_owner_lock, which
         # is never held while such code runs (qore#9623)
-        *Gate gate = obj.logger_change_gate;
+        # not declared as *Gate: a call with a value of an optional type is resolved when it is made, with the parse
+        # options of the calling Program, so that code that may not use thread classes would not leave the Gate
+        Gate gate = obj.logger_change_gate;
         bool outermost = gate.numInside() == 1;
         # the logger that the change gave the object, if it was made: the object gets it back when its delegation is
         # revoked if the owner or the host gave it, and it is known to come from the host if the host gave it (a change
@@ -3693,13 +3703,40 @@ setLogger(*LoggerInterface logger) {
         return rv;
     }
 
-    #! Returns the Gate that serializes the logger changes of the object; must be called with the lock held
-    private:internal static Gate getChangeGateIntern(LoggerOwnerDelegation obj) {
+    #! Returns the Gate that serializes the logger changes of the object; must be called without the lock held
+    private:internal static Gate getChangeGate(LoggerOwnerDelegation obj) {
         *Gate gate = obj.logger_change_gate;
+        if (gate) {
+            return gate;
+        }
+        Gate made = change_gate_call ? LoggerOwnerDelegation::change_gate_call() : new Gate();
+        AutoLock al(logger_owner_lock);
+        # another thread can have been first
+        gate = obj.logger_change_gate;
         if (!gate) {
-            gate = obj.logger_change_gate = new Gate();
+            gate = obj.logger_change_gate = made;
         }
         return gate;
+    }
+
+    #! Creates the capability; the method is called by name, so that the module can be loaded by any Program
+    /** @return the capability, or @ref NOTHING if the code that loads the module first may not create it: the Gate of
+        an object then belongs to the code that makes its first logger change
+    */
+    private:internal static *code initChangeGateCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \LoggerOwnerDelegation::makeChangeGate());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Makes a Gate; see change_gate_call
+    private:internal static Gate makeChangeGate() {
+        return new Gate();
     }
 
     #! Gives an object whose delegation was revoked back the logger that it had

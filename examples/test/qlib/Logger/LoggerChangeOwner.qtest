@@ -1,0 +1,417 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The logger of an object can be changed also after a refused change (qore#9623).  The Gate that serializes the logger
+# changes of an object belongs to no sandbox (see LoggerOwnerDelegation::change_gate_call), whichever code makes the
+# first change or a copy of the object: it was made as an object of that code, so that the owner of the object could not
+# change its logger any more after that code was stopped ("PROGRAM-INTERRUPTED").
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires LoggerDelegationFixture
+%requires reflection
+
+%exec-class LoggerChangeOwnerTest
+
+#! the code of a sandbox
+const Code = "%modern
+%requires Logger
+%requires RestClientIo
+%requires LoggerDelegationFixture
+
+#! sets a logger of the code's own; returns the error, if any
+*string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"own\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub make() {
+    return new RestClientIo::RestClientIo({\"url\": \"http://127.0.0.1:1\"});
+}
+
+object sub make_by_library() {
+    return FixtureCaller::make();
+}
+
+*string sub give(object o, object logger) {
+    try {
+        FixtureCaller::give(o, logger);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub delegate(object o) {
+    return FixtureDelegator::delegate(o);
+}
+
+object sub dup(object o) {
+    return o.copy();
+}
+
+auto sub via(code c) {
+    return c();
+}
+";
+
+#! a class whose copy() makes nothing for its base class
+class CopiedWrapper inherits LoggerWrapper {
+    public {
+        int copies = 0;
+    }
+
+    constructor(*LoggerInterface logger) : LoggerWrapper(logger) {
+    }
+
+    copy() {
+        ++copies;
+    }
+}
+
+#! tells if two changes of its logger ran at the same time
+class OverlapWrapper inherits LoggerWrapper {
+    public {
+        bool overlap = False;
+    }
+
+    private {
+        int inside = 0;
+    }
+
+    setLogger(*LoggerInterface logger) {
+        LoggerOwnerDelegation::enterLoggerChange(self, logger);
+        on_exit LoggerOwnerDelegation::exitLoggerChange(self);
+        if (++inside != 1) {
+            overlap = True;
+        }
+        LoggerWrapper::setLogger(logger);
+        --inside;
+    }
+}
+
+class LoggerChangeOwnerTest inherits QUnit::Test {
+    private {
+        #! how often and with how many threads firstChangesTest() makes the first changes of an object
+        const FirstChanges = 500;
+        const Threads = 4;
+
+        #! a LoggerWrapper (without its logger, which is not written) of the Logger module 1.2, which had no Gate and
+        #! no class for it
+        const OldData = ""
+        "UVMAMS4yAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwMDBwhfbW9kdWxlcwQHAgMHBkxvZ2dlcgMHCmxv"
+        "Z2dlcl9iaW4DBwZfaW5kZXgABwEDBwEwAQcdUW9yZTo6T2JqZWN0U2VyaWFsaXphdGlvbkluZm8HAgMHBl9j"
+        "bGFzcwMHFUxvZ2dlcjo6TG9nZ2VyV3JhcHBlcgMHC19jbGFzc19kYXRhAAcBAwcdUW9yZTo6TG9nZ2VyOjpM"
+        "b2dnZXJJbnRlcmZhY2UABwADBwVfZGF0YQEHJFFvcmU6OkluZGV4ZWRPYmplY3RTZXJpYWxpemF0aW9uSW5m"
+        "bwcBAwcGX2luZGV4AwcBMA==";
+
+        #! the objects that are lent
+        const Kinds = ("LoggerWrapper", "RestClient", "RestClientIo", "RestConnection");
+    }
+
+    constructor() : Test("LoggerChangeOwnerTest", "1.0", \ARGV) {
+        foreach bool tenant in (False, True) {
+            string kind = tenant ? "tenant" : "sandbox";
+            foreach string cls in (Kinds) {
+                addTestCase(sprintf("%s: %s: the host after a refused change", kind, cls), \refusedTest(),
+                    (tenant, cls));
+            }
+            addTestCase(kind + ": the owner after the refused change of another", \otherTest(), (tenant,));
+            addTestCase(kind + ": library code that the other calls", \libraryTest(), (tenant,));
+            addTestCase(kind + ": copies", \copyTest(), (tenant,));
+            addTestCase(kind + ": an object that is made for the host in a call", \ownerBuildTest(), (tenant,));
+            addTestCase(kind + ": deserialized objects", \deserializedTest(), (tenant,));
+            addTestCase(kind + ": code that may not use threads", \noThreadsTest(), (tenant,));
+        }
+        addTestCase("the serialized form", \serializedFormTest());
+        addTestCase("first changes at the same time", \firstChangesTest());
+        addTestCase("a shared object is not delegated", \sharedDelegateTest());
+        set_return_value(main());
+    }
+
+    #! a sandbox with its code
+    private hash<auto> sandbox(bool tenant, string name, int parse_options = 0) {
+        SandboxManager sm();
+        if (tenant) {
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            sm.setIsolationDomain(name);
+        }
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_NEW_STYLE | parse_options);
+        # loaded by the host from the path of the test
+        p.loadModule("LoggerDelegationFixture");
+        p.setSandboxManager(sm);
+        p.parse(Code, name);
+        return {"pgm": p, "sm": sm};
+    }
+
+    private static object make(string cls) {
+        switch (cls) {
+            case "RestClient": return new RestClient({"url": "http://127.0.0.1:1"}, True);
+            case "RestClientIo": return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"});
+            case "RestConnection": return new RestConnection({
+                "name": "test",
+                "display_name": "test",
+                "short_desc": "test",
+                "desc": "test",
+                "url": "rest://127.0.0.1:1",
+            });
+        }
+        return new LoggerWrapper();
+    }
+
+    #! the value of a member of the object
+    private static auto held(object o, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the error of the call, if any
+    private static *string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! the host lends the object, the change is refused, the code is stopped: the host changes the logger
+    private checkHost(hash<auto> a, object o, string label) {
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", a.pgm.callFunction("set_logger", o), label + ": refused");
+        a.sm.requestInterrupt();
+        Logger next("next");
+        assertEq(NOTHING, errorOf(sub () { o.setLogger(next); }), label + ": the host after the code was stopped");
+        assertEq(NOTHING, errorOf(sub () { o.setLogger(); }), label + ": the host removes the logger");
+    }
+
+    refusedTest(bool tenant, string cls) {
+        checkHost(sandbox(tenant, "a"), make(cls), "no logger before");
+        object o = make(cls);
+        o.setLogger(new Logger("before"));
+        checkHost(sandbox(tenant, "b"), o, "a logger before");
+        # the change is made: the object has the logger
+        LoggerWrapper w();
+        hash<auto> c = sandbox(tenant, "c");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", c.pgm.callFunction("set_logger", w));
+        c.sm.requestInterrupt();
+        Logger next("next");
+        w.setLogger(next);
+        assertTrue(held(w, "Logger::LoggerWrapper", "logger") === next, "the logger of the host");
+    }
+
+    otherTest(bool tenant) {
+        hash<auto> a = sandbox(tenant, "a");
+        hash<auto> b = sandbox(tenant, "b");
+        object o = a.pgm.callFunction("make");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", b.pgm.callFunction("set_logger", o), "another sandbox");
+        b.sm.requestInterrupt();
+        assertEq(NOTHING, a.pgm.callFunction("set_logger", o), "the owner after the other was stopped");
+        assertEq(NOTHING, errorOf(sub () { o.setLogger(new Logger("host")); }), "the host after the other was stopped");
+    }
+
+    libraryTest(bool tenant) {
+        Logger logger("host");
+        # library code gives another's object a logger: refused
+        {
+            hash<auto> a = sandbox(tenant, "a");
+            hash<auto> b = sandbox(tenant, "b");
+            object o = a.pgm.callFunction("make");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", b.pgm.callFunction("give", o, logger), "give");
+            b.sm.requestInterrupt();
+            assertEq(NOTHING, a.pgm.callFunction("set_logger", o), "give: the owner after the other was stopped");
+            assertEq(NOTHING, errorOf(sub () { o.setLogger(logger); }), "give: the host after the other was stopped");
+        }
+        # library code delegates another's object: it gives no right to change it
+        {
+            hash<auto> a = sandbox(tenant, "a");
+            hash<auto> b = sandbox(tenant, "b");
+            object o = a.pgm.callFunction("make");
+            b.pgm.callFunction("delegate", o);
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", b.pgm.callFunction("set_logger", o), "delegate: the other");
+            b.sm.requestInterrupt();
+            assertEq(NOTHING, a.pgm.callFunction("set_logger", o), "delegate: the owner after the other was stopped");
+            assertEq(NOTHING, errorOf(sub () { o.setLogger(logger); }),
+                "delegate: the host after the other was stopped");
+        }
+        # the same with an object that library code made for the first
+        {
+            hash<auto> a = sandbox(tenant, "a");
+            hash<auto> b = sandbox(tenant, "b");
+            object o = a.pgm.callFunction("make_by_library");
+            b.pgm.callFunction("delegate", o);
+            b.sm.requestInterrupt();
+            assertEq(NOTHING, errorOf(sub () { o.setLogger(logger); }),
+                "made by library code: the host after the other was stopped");
+        }
+    }
+
+    copyTest(bool tenant) {
+        LoggerWrapper w(new Logger("host"));
+        # with and without a change of the original before
+        checkHost(sandbox(tenant, "a"), w.copy(), "a copy");
+        w.setLogger(new Logger("other"));
+        checkHost(sandbox(tenant, "b"), w.copy(), "a copy after a change");
+        CopiedWrapper c(new Logger("host"));
+        CopiedWrapper cc = c.copy();
+        assertEq(1, cc.copies, "copy() of the subclass");
+        checkHost(sandbox(tenant, "c"), cc, "a copy of a class with a copy method");
+        # the changes of a copy do not wait for those of the original
+        foreach LoggerWrapper o in ((w, c)) {
+            # makes the Gate of the original
+            o.setLogger(new Logger("own"));
+            LoggerWrapper oc = o.copy();
+            Gate gate = held(o, "Logger::LoggerOwnerDelegation", "logger_change_gate");
+            Queue result();
+            Counter ended(1);
+            gate.enter();
+            {
+                on_exit gate.exit();
+                background (sub () {
+                    on_exit ended.dec();
+                    result.push(errorOf(sub () { oc.setLogger(new Logger("next")); }) ?? "changed");
+                })();
+                # the timeout only bounds a failure
+                assertEq(0, ended.waitForZero(20s), o.className() + ": the copy does not wait");
+            }
+            assertEq("changed", result.get(20s), o.className() + ": the copy");
+        }
+        # copies that are made while a sandbox calls, by its code or by the host's: the Gate is not the sandbox's
+        foreach string how in ("the sandbox", "the host in a call") {
+            foreach bool refused in (False, True) {
+                string label = sprintf("a copy by %s%s", how, refused ? ", refused change" : "");
+                hash<auto> d = sandbox(tenant, "d");
+                object oc = how == "the sandbox"
+                    ? d.pgm.callFunction("dup", w)
+                    : d.pgm.callFunction("via", object sub () { return w.copy(); });
+                if (refused) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", d.pgm.callFunction("set_logger", oc), label);
+                }
+                d.sm.requestInterrupt();
+                assertEq(NOTHING, errorOf(sub () { oc.setLogger(new Logger("next")); }), label + ": the copy");
+                assertEq(NOTHING, errorOf(sub () { w.setLogger(new Logger("next")); }), label + ": the original");
+            }
+        }
+        # another sandbox copies an object of the first
+        hash<auto> a = sandbox(tenant, "a");
+        hash<auto> b = sandbox(tenant, "b");
+        object oc = b.pgm.callFunction("dup", a.pgm.callFunction("make_by_library"));
+        b.sm.requestInterrupt();
+        assertEq(NOTHING, errorOf(sub () { oc.setLogger(new Logger("next")); }), "a copy by another sandbox");
+        # a connection that is lent
+        object conn = LoggerChangeOwnerTest::make("RestConnection");
+        hash<auto> e = sandbox(tenant, "e");
+        object cc2 = e.pgm.callFunction("dup", conn);
+        e.sm.requestInterrupt();
+        assertEq(NOTHING, errorOf(sub () { cc2.setLogger(new Logger("next")); }), "a copy of a connection");
+    }
+
+    #! an object that a trusted build makes for the host while a sandbox calls (as the clients of qore#9899)
+    ownerBuildTest(bool tenant) {
+        foreach string cls in (Kinds) {
+            hash<auto> a = sandbox(tenant, "a");
+            code build = SandboxManager::createTrustedBuildCall(object sub () { return make(cls); }, True);
+            object o = a.pgm.callFunction("via", build);
+            checkHost(a, o, cls);
+        }
+    }
+
+    deserializedTest(bool tenant) {
+        hash<string, binary> data = {
+            "new": new LoggerWrapper(new Logger("q")).serialize(),
+            "old": parse_base64_string(OldData),
+        };
+        foreach hash<auto> i in (data.pairIterator()) {
+            LoggerWrapper w = cast<LoggerWrapper>(Serializable::deserialize(i.value));
+            assertEq("LoggerWrapper", w.className(), i.key + ": the class");
+            checkHost(sandbox(tenant, "a"), w, i.key);
+        }
+    }
+
+    #! the Gate is left also after a change of code that may not use thread classes
+    noThreadsTest(bool tenant) {
+        foreach hash<auto> i in ({"threads": PO_NO_THREADS, "thread classes": PO_NO_THREAD_CLASSES}.pairIterator()) {
+            hash<auto> a = sandbox(tenant, "a", i.value);
+            LoggerWrapper w();
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", a.pgm.callFunction("set_logger", w), i.key + ": refused");
+            assertEq("changed", changeInThread(w), i.key + ": another thread after a refused change");
+            object o = a.pgm.callFunction("make");
+            assertEq(NOTHING, a.pgm.callFunction("set_logger", o), i.key + ": the code's own object");
+            assertEq("changed", changeInThread(o), i.key + ": another thread after a change");
+        }
+    }
+
+    #! changes the logger in another thread, as a Gate that this thread did not leave does not stop this thread
+    private static string changeInThread(object o) {
+        Queue result();
+        int tid = background (sub () {
+            result.push(errorOf(sub () { o.setLogger(new Logger("next")); }) ?? "changed");
+        })();
+        try {
+            # the timeout only bounds a failure
+            return result.get(20s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread still waits for the Gate, and would keep the process from ending
+            cancel_thread(tid);
+            return ex.err;
+        }
+    }
+
+    #! threads that make the first change of an object at the same time use one Gate
+    firstChangesTest() {
+        Logger logger("host");
+        int overlaps = 0;
+        for (int i = 0; i < FirstChanges; ++i) {
+            OverlapWrapper w();
+            Counter ready(Threads);
+            Counter done(Threads);
+            for (int j = 0; j < Threads; ++j) {
+                background (sub () {
+                    on_exit done.dec();
+                    ready.dec();
+                    ready.waitForZero();
+                    w.setLogger(logger);
+                })();
+            }
+            done.waitForZero();
+            if (w.overlap) {
+                ++overlaps;
+            }
+        }
+        assertEq(0, overlaps, "changes that overlap");
+    }
+
+    #! an object that is shared by every Program is not delegated, and the call raises no error
+    sharedDelegateTest() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.loadModule("LoggerDelegationFixture");
+        p.setSandboxManager(sm);
+        p.parse(Code, "p");
+        object w = p.callFunction("make_by_library");
+        SandboxManager::shareObject(w);
+        assertFalse(p.callFunction("delegate", w));
+    }
+
+    #! the Gate is not part of the data
+    serializedFormTest() {
+        binary data = new LoggerWrapper(new Logger("q")).serialize();
+        assertEq(-1, data.find(binary("logger_change_gate")), "no Gate in the data");
+        assertGt(-1, data.find(binary("LoggerWrapper")), "the class is in the data");
+    }
+}
