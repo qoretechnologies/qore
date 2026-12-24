@@ -387,7 +387,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
 
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "ONE-RECORD-HTTP-ERROR" || ex.err == "ONE-RECORD-UNAUTHORIZED"
-                    || ex.err == "ONE-RECORD-FORBIDDEN") {
+                    || ex.err == "ONE-RECORD-FORBIDDEN" || ex.err == "ONE-RECORD-NOT-SUPPORTED") {
                 int code = ex.arg.status_code ?? 500;
                 return makeErrorResponse(code, ex.err, ex.desc);
             }

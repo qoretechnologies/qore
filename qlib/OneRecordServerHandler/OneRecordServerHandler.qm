@@ -214,6 +214,8 @@ module OneRecordServerHandler {
       the code that needs them first, and so go on after that code was stopped; code restricted from the \c NETWORK
       functional domain can use a handler that it was lent also before its owner did; requires HttpClientIo 1.20
       (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - a subscription whose notifications the handler cannot deliver is refused with HTTP status 501, as documented,
+      not 500
 
     @subsection onerecordserverhandlerv1_2 OneRecordServerHandler v1.2
     - @ref OneRecordServerHandler::OneRecordServerHandler::setNotificationHandler() "setNotificationHandler()" and

@@ -82,8 +82,7 @@ class OneRecordServerHandlerRestrictedCreatorTest inherits QUnit::Test {
                     ex = ex1;
                 }
                 assertNeq(NOTHING, ex, mode.key + ": a subscription without a manager is refused");
-                assertRegex("501|notifications cannot be delivered", sprintf("%s: %s %y", ex.err, ex.desc, ex.arg),
-                    mode.key);
+                assertRegex("^HTTP 501: .*notifications cannot be delivered", ex.desc, mode.key);
 
                 # the host gives the handler a manager built on its own side
                 handler.setNotificationConnectionManager(new HttpClientConnectionManager(
