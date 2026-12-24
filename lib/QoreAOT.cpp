@@ -41250,11 +41250,8 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
         return id;
     }
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
-        const QoreClass* cast_qc = QoreTypeInfo::getUniqueReturnClass(cc->getCastTypeInfo());
         id.kind = AOTExprKind::CAST_CLASS;
-        // See NewObjectCallNode note re: getNamespacePath(); "object" is
-        // the generic cast<object>(...) sentinel when there is no class.
-        id.ref1 = cast_qc ? qore_aot_encode_class_ref(cast_qc) : "object";
+        id.ref1 = cc->getClassRef();
         id.flags = cc->isOrNothing() ? 1 : 0;
         return id;
     }

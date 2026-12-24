@@ -6226,6 +6226,9 @@ DLLLOCAL const QoreTypeInfo* qore_get_aot_deferred_type_info(const QoreProgramLo
 //! Returns true if @a ti is an AOT deferred type import placeholder.
 DLLLOCAL bool qore_type_info_is_aot_deferred(const QoreTypeInfo* ti);
 
+//! Returns the interned class name without the object<> wrapper, or nullptr for other types
+DLLLOCAL const char* qore_aot_deferred_class_path(const QoreTypeInfo* ti);
+
 //! Selects the ExceptionSink to use for a type-acceptance call so that the call's own outcome can be determined
 /** The type-acceptance calls (QoreTypeInfo::acceptInputKey(), acceptInputMember(), acceptAssignment(), ...) return
     \c void and report failure only through the sink, so callers must test the sink afterwards to find out whether

@@ -423,6 +423,10 @@ public:
         aot_deferred_placeholder = true;
     }
 
+    const char* classPath() const {
+        return hashdecl ? nullptr : qore_path.c_str();
+    }
+
     bool samePlaceholder(const QoreAOTDeferredTypeInfo& other) const {
         return hashdecl == other.hashdecl
             && or_nothing == other.or_nothing
@@ -560,6 +564,10 @@ const QoreTypeInfo* qore_get_aot_deferred_type_info(const QoreProgramLocation* l
 
 bool qore_type_info_is_aot_deferred(const QoreTypeInfo* ti) {
     return ti && ti->isAotDeferredPlaceholder();
+}
+
+const char* qore_aot_deferred_class_path(const QoreTypeInfo* ti) {
+    return qore_type_info_is_aot_deferred(ti) ? static_cast<const QoreAOTDeferredTypeInfo*>(ti)->classPath() : nullptr;
 }
 
 bool qore_type_info_aot_deferred_compare(const QoreTypeInfo* a, const QoreTypeInfo* b, bool& result) {

@@ -3134,6 +3134,9 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "%new-style\n"
             "auto sub aot_cast_provider(object o) {\n"
             "    return cast<AOTCastProvider>(o);\n"
+            "}\n"
+            "auto sub aot_optional_provider(*object o) {\n"
+            "    return cast<*AOTCastProvider>(o);\n"
             "}\n");
         write(provider_src,
             "%new-style\n"
@@ -3141,6 +3144,12 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    private { string value; }\n"
             "    constructor(string value) { self.value = value; }\n"
             "    string getValue() { return value; }\n"
+            "}\n"
+            "class AOTCastChild inherits AOTCastProvider {\n"
+            "    constructor() : AOTCastProvider(\"child\") {}\n"
+            "}\n"
+            "class AOTCastOther {\n"
+            "    string getValue() { return \"other\"; }\n"
             "}\n");
         write(main_src,
             "%new-style\n"
@@ -3148,6 +3157,15 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    object p = new AOTCastProvider(\"casted\");\n"
             "    object c = aot_cast_provider(p);\n"
             "    printf(\"%s\\n\", c.getValue());\n"
+            "    object child = new AOTCastChild();\n"
+            "    printf(\"%s %s %s\\n\", aot_cast_provider(child).getValue(),\n"
+            "        aot_optional_provider(p).getValue(), aot_optional_provider(child).getValue());\n"
+            "    object other = new AOTCastOther();\n"
+            "    try { printf(\"%s\\n\", aot_cast_provider(other).getValue()); }\n"
+            "    catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }\n"
+            "    try { printf(\"%s\\n\", aot_optional_provider(other).getValue()); }\n"
+            "    catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }\n"
+            "    printf(\"nothing %d\\n\", aot_optional_provider(NOTHING) === NOTHING);\n"
             "    return 0;\n"
             "}\n"
             "main();\n");
@@ -3181,7 +3199,8 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(is_file(app), "linked executable accepts standalone cast import: " + link_out);
 
         string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
-        assertEq("casted\n", out, "linked executable resolves deferred cast class: " + out);
+        assertEq("casted\nchild casted child\nRUNTIME-CAST-ERROR\nRUNTIME-CAST-ERROR\nnothing 1\n",
+            out, "linked executable resolves deferred cast class: " + out);
     }
 
     testStandaloneImpliedConstructorImport() {

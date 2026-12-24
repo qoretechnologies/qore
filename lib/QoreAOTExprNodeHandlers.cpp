@@ -1740,7 +1740,10 @@ static QoreValue read_node_EN_CAST(AOTExprNodeReadCtx& ctx) {
         ctx.failed = true;
         return QoreValue();
     }
-    const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(ti);
+    if (qore_aot_deferred_class_path(ti)) {
+        return QoreValue(new QoreClassCastOperatorNode(&loc_builtin, nullptr, operand, or_nothing != 0, ti));
+    }
+    const QoreClass* qc = or_nothing ? QoreTypeInfo::getReturnClass(ti) : QoreTypeInfo::getUniqueReturnClass(ti);
     if (qc) {
         return QoreValue(new QoreClassCastOperatorNode(&loc_builtin, qc, operand,
             or_nothing != 0));

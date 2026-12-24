@@ -3805,10 +3805,8 @@ static QoreValue read_expr_cast_complex_list(AOTExprReadCtx& ctx) {
 static bool write_expr_cast_class(AOTExprWriteCtx& ctx) {
     const AbstractQoreNode* node = ctx.expr.getInternalNode();
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
-        const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(cc->getCastTypeInfo());
         ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::CAST_CLASS));
-        // A null class pointer represents the generic cast<object>(...) case.
-        std::string class_ref = qc ? qore_aot_encode_class_ref(qc) : "object";
+        std::string class_ref = cc->getClassRef();
         ctx.writer.writeStringRef(class_ref.c_str());
         ctx.writer.writeU8(cc->isOrNothing() ? 1 : 0);
         return write_expr_cast_inner(ctx, cc->getExp());
