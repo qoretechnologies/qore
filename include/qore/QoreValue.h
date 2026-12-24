@@ -1485,8 +1485,9 @@ public:
     */
     template<typename T, typename... Args>
     DLLLOCAL T* resolve(const QoreValue val, const char* err, const char* fmt, Args... args) {
-        checkFormatArgs<Args...>();
-        return check(val, typeCode<T>(), false, err, fmt, args...) ? nullptr : v.get<T>();
+        static_assert(FormatArgs<Args...>::value,
+            "an argument of the description must be a number or a pointer, such as a C string");
+        return check(val, typeCode(static_cast<const T*>(nullptr)), false, err, fmt, args...) ? nullptr : v.get<T>();
     }
 
     //! Resolves a value that can be missing
@@ -1499,8 +1500,10 @@ public:
     */
     template<typename T, typename... Args>
     DLLLOCAL T* resolveOrNothing(const QoreValue val, const char* err, const char* fmt, Args... args) {
-        checkFormatArgs<Args...>();
-        return check(val, typeCode<T>(), true, err, fmt, args...) || v.isNullOrNothing() ? nullptr : v.get<T>();
+        static_assert(FormatArgs<Args...>::value,
+            "an argument of the description must be a number or a pointer, such as a C string");
+        return check(val, typeCode(static_cast<const T*>(nullptr)), true, err, fmt, args...) || v.isNullOrNothing()
+            ? nullptr : v.get<T>();
     }
 
     //! Holds the target of a weak or opaque reference, or the value itself, and checks its type
@@ -1513,20 +1516,25 @@ private:
     QoreCheckedValueHolder(const QoreCheckedValueHolder&) = delete;
     QoreCheckedValueHolder& operator=(const QoreCheckedValueHolder&) = delete;
 
+    // public headers compile from C++11 on: no fold expression and no "if constexpr" here
+
     //! the arguments of the description go to check() as those of a C function with a variable number of arguments
     template<typename... Args>
-    DLLLOCAL static constexpr void checkFormatArgs() {
-        static_assert(((std::is_arithmetic_v<Args> || std::is_pointer_v<Args>) && ...),
-            "an argument of the description must be a number or a pointer, such as a C string");
+    struct FormatArgs : public std::true_type {
+    };
+
+    template<typename First, typename... Rest>
+    struct FormatArgs<First, Rest...> : public std::integral_constant<bool,
+        (std::is_arithmetic<First>::value || std::is_pointer<First>::value) && FormatArgs<Rest...>::value> {
+    };
+
+    DLLLOCAL static qore_type_t typeCode(const QoreListNode*) {
+        return NT_LIST;
     }
 
     template<typename T>
-    DLLLOCAL static qore_type_t typeCode() {
-        if constexpr (std::is_same_v<std::remove_const_t<T>, QoreListNode>) {
-            return NT_LIST;
-        } else {
-            return std::remove_const_t<T>::getStaticTypeCode();
-        }
+    DLLLOCAL static qore_type_t typeCode(const T*) {
+        return T::getStaticTypeCode();
     }
 };
 
