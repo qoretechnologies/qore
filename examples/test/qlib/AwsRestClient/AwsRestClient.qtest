@@ -102,6 +102,8 @@ class AwsTest inherits QUnit::Test {
         addTestCase("canonical query encoding and signatures", \queryEncodingSignatureTest());
         addTestCase("wire query matches SigV4 signature against stand-in server", \wireQuerySignatureTest());
         addTestCase("presigned S3 URLs sign single-encoded paths via getCanonicalUri", \presignedS3PathTest());
+        addTestCase("non-S3 canonical URI preserves trailing slash and encodes reserved path chars",
+            \nonS3CanonicalUriTest());
         set_return_value(main());
     }
 
@@ -756,6 +758,173 @@ class AwsTest inherits QUnit::Test {
             assertEq(compute_s3_sig("GET", "/b/my file.txt", u_canon_query, sprintf("localhost:%d", sport), u_date),
                 u_sig, client_info.name + ": unencoded S3 path is signed verbatim (not double-encoded)");
             assertThrows("URL-ENCODING-ERROR", \hc.get(), unenc_url.substr(base_url.size()));
+        }
+    }
+
+    #! Verifies non-S3 canonical URI normalization (preserving trailing '/') and RFC 3986 segment encoding ('+', ';',
+    #! ':', '@', escapes) against botocore's SigV4 rule across sync, async, and presigned URLs
+    nonS3CanonicalUriTest() {
+        # 1. Direct getCanonicalUri() checks matching botocore 1.40.72 SigV4Auth.canonical_request()
+        assertEq("/a/b/", AwsRestClientBase::getCanonicalUri("/a/b/", False, True),
+            "trailing '/' preserved");
+        assertEq("/a/b/", AwsRestClientBase::getCanonicalUri("/a/b/", False, False),
+            "trailing '/' preserved (unencoded)");
+        assertEq("/a/b/", AwsRestClientBase::getCanonicalUri("/a//b/", False, True),
+            "redundant '//' collapsed and trailing '/' preserved");
+        assertEq("/a/c/", AwsRestClientBase::getCanonicalUri("/a/b/../c/", False, True),
+            "'..' resolved and trailing '/' preserved");
+        assertEq("/a/b", AwsRestClientBase::getCanonicalUri("/a/b/.", False, True),
+            "trailing '/.' resolves without trailing '/'");
+        assertEq("/a/b/", AwsRestClientBase::getCanonicalUri("/a/b/./", False, True),
+            "trailing '/./' preserves trailing '/'");
+        assertEq("/a/b%2Bc", AwsRestClientBase::getCanonicalUri("/a/b+c", False, True),
+            "'+' encoded as %2B in non-S3 canonical URI");
+        assertEq("/a/b%3Bc", AwsRestClientBase::getCanonicalUri("/a/b;c", False, True),
+            "';' encoded as %3B in non-S3 canonical URI");
+        assertEq("/a/b%3Ac", AwsRestClientBase::getCanonicalUri("/a/b:c", False, True),
+            "':' encoded as %3A in non-S3 canonical URI");
+        assertEq("/a/b%40c", AwsRestClientBase::getCanonicalUri("/a/b@c", False, True),
+            "'@' encoded as %40 in non-S3 canonical URI");
+        assertEq("/a/b%2520c", AwsRestClientBase::getCanonicalUri("/a/b%20c", False, True),
+            "wire '%20' encoded once more to '%2520'");
+        assertEq("/a/b%252520c", AwsRestClientBase::getCanonicalUri("/a/b%20c", False, False),
+            "raw '%20' (sent as '%2520' without pre_encoded_urls) encoded to '%252520'");
+        assertEq("/a/b~c", AwsRestClientBase::getCanonicalUri("/a/b~c", False, True),
+            "'~' stays unencoded in non-S3 canonical URI");
+        assertEq("/a/b%257Ec", AwsRestClientBase::getCanonicalUri("/a/b%7Ec", False, True),
+            "wire '%7E' encoded once more to '%257E'");
+
+        # 2. Wire checks against stand-in server for sync (raw & pre_encoded_urls), async, and presigned URLs
+        Queue captured();
+        HttpServer srv(<HttpServerOptionInfo>{"logger": new Logger("aws-nons3-uri", LoggerLevel::getLevelError())});
+        on_exit {
+            srv.stop();
+            delete srv;
+        }
+        srv.setDefaultHandler("capture", new WireCaptureHandler(captured));
+        int uport = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        srv.waitForAsyncIo();
+
+        string base_url = sprintf("http://localhost:%d", uport);
+        hash<auto> opts = {
+            "url": base_url,
+            "aws_keyid": FakeAwsOptions.aws_keyid,
+            "aws_secret": FakeAwsOptions.aws_secret,
+            "aws_region": FakeAwsOptions.aws_region,
+            "aws_service": FakeAwsOptions.aws_service,
+        };
+
+        code canonicalize_wire_uri = string sub (string raw_target) {
+            int qpos = raw_target.find("?");
+            string p = qpos >= 0 ? raw_target.substr(0, qpos) : raw_target;
+            if (!p.val()) {
+                return "/";
+            }
+            bool trailing = p.size() > 1 && p[p.size() - 1] == "/";
+            string norm = normalize_dir_unix(p, "/");
+            if (norm == "/") {
+                return "/";
+            }
+            string enc = foldl $1 + "/" + $2, (map replace(encode_url($1, True), "%7E", "~"), norm.split("/"));
+            if (trailing && enc[enc.size() - 1] != "/") {
+                enc += "/";
+            }
+            return enc;
+        };
+
+        code verify_wire = sub (hash<auto> req, string label) {
+            string auth = req.hdr.authorization ?? "";
+            *list<*string> m = (auth =~ x/SignedHeaders=([^,]+),\s*Signature=([0-9a-f]+)/);
+            assertEq(2, m.size(), label + ": Authorization header parsed");
+            list<string> signed_hdrs = m[0].split(";");
+            string actual_sig = m[1];
+            string raw_target = req.raw_path;
+            if (raw_target !~ /^\//) {
+                raw_target = "/" + raw_target;
+            }
+            string canon_uri = canonicalize_wire_uri(raw_target);
+            string canon_query = rebuildCanonicalQueryFromWire(raw_target);
+            hash<string, string> sh = {};
+            foreach string hname in (signed_hdrs) {
+                sh{hname} = regex_subst(trim(string(req.hdr{hname} ?? "")), " +", " ", RE_Global);
+            }
+            string aws_date = req.hdr."x-amz-date";
+            string payload_hash = req.hdr."x-amz-content-sha256" ?? digest("sha256", req.body).toHex();
+            string expected_sig = computeExpectedSigV4(req.method, canon_uri, canon_query, sh, aws_date,
+                payload_hash);
+            assertEq(expected_sig, actual_sig,
+                sprintf("%s: wire signature matches (raw=%y, canon_uri=%y)", label, raw_target, canon_uri));
+        };
+
+        list<hash<auto>> wire_cases = (
+            {"label": "trailing slash", "path": "/a/b/"},
+            {"label": "plus in path", "path": "/a/b+c"},
+            {"label": "semicolon in path", "path": "/a/b;c"},
+            {"label": "escaped space in path", "path": "/a/b%20c"},
+            {"label": "dotdot and trailing slash", "path": "/a//b/../c/"},
+            {"label": "Bedrock model ID with encoded colon",
+                "path": "/model/anthropic.claude-3-5-sonnet-20241022-v2%3A0/converse"},
+        );
+
+        {
+            AwsRestClient sync_raw(opts, True);
+            foreach hash<auto> c in (wire_cases) {
+                sync_raw.get(c.path);
+                verify_wire(captured.get(10s), "sync(raw) " + c.label);
+            }
+        }
+        {
+            AwsRestClient sync_pre(opts + {"pre_encoded_urls": True}, True);
+            foreach hash<auto> c in (wire_cases) {
+                sync_pre.get(c.path);
+                verify_wire(captured.get(10s), "sync(pre_encoded) " + c.label);
+            }
+        }
+        {
+            AwsRestClientIo io_c(opts);
+            on_exit io_c.close();
+            foreach hash<auto> c in (wire_cases) {
+                io_c.restGet(c.path);
+                verify_wire(captured.get(10s), "async " + c.label);
+            }
+        }
+        {
+            AwsRestClient sc(opts, True);
+            AwsRestClientIo ic(opts);
+            on_exit ic.close();
+            HTTPClient hc({"url": base_url, "pre_encoded_urls": True});
+            foreach hash<auto> ci in (({"name": "presign(sync)", "c": sc}, {"name": "presign(async)", "c": ic})) {
+                foreach hash<auto> c in (wire_cases) {
+                    string purl = ci.c.getPresignedUrl("GET", c.path, 5m);
+                    hc.get(purl.substr(base_url.size()));
+                    hash<auto> req = captured.get(10s);
+                    string raw_target = req.raw_path;
+                    if (raw_target !~ /^\//) {
+                        raw_target = "/" + raw_target;
+                    }
+                    string actual_sig;
+                    string aws_date;
+                    foreach string part in (raw_target.substr(raw_target.find("?") + 1).split("&")) {
+                        int eq = part.find("=");
+                        if (eq >= 0) {
+                            string k = decode_url(part.substr(0, eq));
+                            string v = decode_url(part.substr(eq + 1));
+                            if (k == "X-Amz-Signature") {
+                                actual_sig = v;
+                            } else if (k == "X-Amz-Date") {
+                                aws_date = v;
+                            }
+                        }
+                    }
+                    string canon_uri = canonicalize_wire_uri(raw_target);
+                    string canon_query = rebuildCanonicalQueryFromWire(raw_target, "X-Amz-Signature");
+                    string expected_sig = computeExpectedSigV4("GET", canon_uri, canon_query,
+                        {"host": req.hdr.host}, aws_date, "UNSIGNED-PAYLOAD");
+                    assertEq(expected_sig, actual_sig,
+                        sprintf("%s %s: wire presigned signature matches (canon_uri=%y)",
+                            ci.name, c.label, canon_uri));
+                }
+            }
         }
     }
 

@@ -168,6 +168,10 @@ printf("%Y\n", ans.body);
       "AwsRestClientBase::getCanonicalUri()" so S3 paths are not double-encoded in the signature and empty S3 paths
       normalize to \c "/"
       (<a href="https://github.com/qoretechnologies/qore/issues/9985">issue 9985</a>)
+    - preserve trailing \c "/" and percent-encode reserved path characters (such as \c +, \c ;, \c :, \c @) per
+      RFC 3986 in @ref AwsRestClient::AwsRestClientBase::getCanonicalUri() "AwsRestClientBase::getCanonicalUri()" for
+      non-S3 services across synchronous, asynchronous, and presigned requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/9986">issue 9986</a>)
 
     @subsection awsrestclientv1_11 AwsRestClient v1.11
     - requests and presigned URLs with a tilde in a query parameter are signed as AWS expects, and a query parameter
@@ -453,7 +457,7 @@ public class AwsRestClientBase {
 
         string canonical_query = AwsRestClientBase::getCanonicalQueryStringForPath(path, params, True);
 
-        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3);
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, True);
 
         # the canonical request, with only "host" signed and the payload left unsigned
         string cstr = http_method + "\n"
@@ -606,9 +610,19 @@ public class AwsRestClientBase {
         if (s3) {
             return uri;
         }
+        bool trailing_slash = uri.size() > 1 && uri[uri.size() - 1] == "/";
         uri = normalize_dir_unix(uri, "/");
-        uri = encode_url(uri, False);
-        return path_is_encoded ? uri : encode_url(uri, False);
+        if (uri == "/") {
+            return "/";
+        }
+        if (!path_is_encoded) {
+            uri = encode_url(uri, False);
+        }
+        string encoded = foldl $1 + "/" + $2, (map uriEncodeQueryComponent($1), uri.split("/"));
+        if (trailing_slash && encoded[encoded.size() - 1] != "/") {
+            encoded += "/";
+        }
+        return encoded;
     }
 
     static private string trimall(string str) {
@@ -1623,10 +1637,10 @@ AwsRestClient rest({
         # SignatureDoesNotMatch: that is how an object key containing a space and a listing continuation token
         # containing "/" both failed.
         #
-        # Other services keep the previous behavior exactly: their callers pass unencoded paths, which are
-        # normalized and then encoded twice.
+        # Other services normalize the path, percent-encode it once if it is not already encoded on the wire
+        # (getPreEncodedUrls()), and then RFC 3986 percent-encode each path segment once more per SigV4.
         # 2: canonical URI parameter
-        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3);
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, getPreEncodedUrls());
         # add to canonical string
         cstr += uri + "\n";
 
@@ -2507,9 +2521,9 @@ hash<RestClient::RestResponseInfo> response = future.get();
         # NOTE: an S3 path is used exactly as given, and is deliberately not encoded here; see the same
         # decision in AwsRestClient::getCanonicalSignature().  An S3 caller builds an already-encoded path,
         # and encoding it again would sign "%2520" where the wire carried "%20", which AWS reports as
-        # SignatureDoesNotMatch.  Other services keep the previous behavior: their callers pass unencoded
-        # paths, which are normalized and then encoded twice
-        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, path_is_encoded ?? False);
+        # SignatureDoesNotMatch.  Other services normalize the path (already wire-encoded by default in
+        # AwsRestClientIo) and RFC 3986 percent-encode each path segment once more per SigV4
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, path_is_encoded ?? True);
         cstr += uri + "\n";
 
         cstr += AwsRestClientBase::getCanonicalQueryStringForPath(path, NOTHING, True) + "\n";
