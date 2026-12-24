@@ -2338,15 +2338,13 @@ void qore_relative_time::set(const char* str, ExceptionSink* xsink) {
     char* end = nullptr;
     int64 date = strtoll(num_start, &end, 10);
 
-    const char* p = (*end == '.') ? end : (*s == '.' ? s : nullptr);
-
-    // for date-only strings, move the date up to the right position
-    size_t l = p ? static_cast<size_t>(p - str) : strlen(str);
-    if (l == 8) {
+    // for date-only strings (8 integer digits YYYYMMDD), move the date up to the right position
+    if (end > s && (end - s) == 8) {
         date *= 1000000;
     }
 
     int us = 0;
+    const char* p = (*end == '.') ? end : (*s == '.' ? s : nullptr);
     if (p) {
         const char* f = p + 1;
         int dlen = 0;

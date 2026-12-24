@@ -96,8 +96,16 @@ class DateRelativeStringFractionsTest inherits QUnit::Test {
             "00010203.5": 1Y + 2M + 3D + 500ms,
             "00010203.1234567": 1Y + 2M + 3D + microseconds(123456),
             "00010203.5,foo": 1Y + 2M + 3D + 500ms,
+            "00010203,foo": 1Y + 2M + 3D,
+            "-00010203": -1Y - 2M - 3D,
+            "-00010203.5": -1Y - 2M - 3D - 500ms,
+            "-00010203.1234567": -1Y - 2M - 3D - microseconds(123456),
+            "+00010203": 1Y + 2M + 3D,
+            " 00010203": 1Y + 2M + 3D,
             "00010203040506.1234567": 1Y + 2M + 3D + 4h + 5m + 6s + microseconds(123456),
             "-00010203040506.1234567": -1Y - 2M - 3D - 4h - 5m - 6s - microseconds(123456),
+            # 7 digits with minus sign is NOT an 8-digit YYYYMMDD date-only value
+            "-1234567": -1D - 23h - 46m - 7s,
         };
     }
 
