@@ -656,7 +656,7 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             assertEq("1", c("/redirect"), kind);
             assertEq(("1 /redirect", "1 /ok"), takeTargets(), kind);
         }
-        assertEq("1", k."get"("/auth"));
+        assertEq("1", k{"get"}("/auth"));
         assertEq(("1 GET /auth", "1 GET /auth"), server.takeLog());
         assertEq(1, server.getConnections());
         assertTrue(hc.isPersistent());
