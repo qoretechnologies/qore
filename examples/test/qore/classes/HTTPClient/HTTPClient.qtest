@@ -822,6 +822,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }();
         on_exit {
             release.dec();
+            listener.close();
             done.waitForZero();
         }
 
