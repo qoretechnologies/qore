@@ -540,7 +540,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                         "total_count=%d; cannot determine next skip offset", path, skip, total);
                 }
             } else {
-                if (!page_items) {
+                # without a total, a page with fewer records than requested is the last one
+                if (page_items.size() < page_size) {
                     break;
                 }
                 skip += page_items.size();

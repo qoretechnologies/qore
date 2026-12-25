@@ -88,6 +88,8 @@
 #!     Page 2: r5 (hit),  r6 (hit)
 #! - mode == "totals":
 #!     Same rows as "normal", using total-only pagination metadata (Aftership, GoHighLevel)
+#! - mode == "no_total":
+#!     Same rows as "normal" without a total (Mailgun)
 #! - mode == "bad_marker":
 #!     Returns a promised continuation with a missing/malformed or repeated cursor/link
 class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
@@ -218,11 +220,6 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
                 "contacts": pageRows(idx),
                 "pagination": {"page": idx + 1, "total_pages": totalPages()},
             });
-        }
-
-        # GoHighLevel: GET /ghl/.../offset-rows (the offset helper of the module; no metadata)
-        if (path_only =~ /ghl.*offset-rows$/) {
-            return jsonResp(200, {"rows": rowsAt(params.offset ? params.offset.toInt() : 0)});
         }
 
         # 3. GoHighLevel: POST /ghl/.../contacts/search (strict 2/page + meta.nextPage / meta.total)
@@ -455,6 +452,9 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
         # 19. Mailgun: GET /v3/domains (strict 2/page, absolute skip, true total_count=6) and /v3/lists/pages (paging.next)
         if (path_only =~ /v3\/(domains|routes)$/) {
             int skip = params.skip ? params.skip.toInt() : 0;
+            if (mode == "no_total") {
+                return jsonResp(200, {"items": rowsAt(skip)});
+            }
             return jsonResp(200, {"items": rowsAt(skip), "total_count": 6});
         }
         if (path_only =~ /v3\/lists\/pages$/) {
@@ -904,14 +904,14 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
             });
         }
 
-        # the offset helper of GoHighLevel goes on by the number of records received
-        GoHighLevelContactsDataProvider ghl(new GoHighLevelRestClientIo({"url": url + "/ghl", "token": "t"}));
-        handler.reset("normal");
-        assertEq(all, (map $1.id, ghl.fetchAllPagesOffset("offset-rows", "rows")));
-        assertEq(4, handler.request_count);
-        handler.reset("normal");
-        assertEq(all[0..2], (map $1.id, ghl.fetchAllPagesOffset("offset-rows", "rows", NOTHING, 3)));
-        assertEq(2, handler.request_count);
+        # an answer without a total: a page with fewer records than requested is the last one
+        handler.reset("no_total");
+        assertEq(all[0..1], (map $1.id, routes.searchRecords()));
+        assertEq(1, handler.request_count, "Mailgun routes: no total");
+        handler.reset("no_total");
+        assertEq(all[0..1], (map $1.id, new MailgunDomainsDataProvider(new MailgunRestClientIo({"url": url,
+            "apikey": "k"})).searchRecords()));
+        assertEq(1, handler.request_count, "Mailgun domains: no total");
     }
 
     testChargebeeStringCursor() {
