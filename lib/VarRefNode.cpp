@@ -815,23 +815,10 @@ int VarRefNewObjectNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_c
     return err;
 }
 
-//! Reports a class deferred at parse time that cannot be resolved when the object is constructed
-/** During an AOT source parse the class is a build-group declaration that is linked later: the compile resolves
-    against preloaded objects that need not declare it, and code run at parse commit (a static variable initializer)
-    can reach the construction before it exists.  That is reported as pending linking, as a scoped `new` or a static
-    call reports it, so that the initializer is deferred rather than failing the compile.  Anywhere else the class
-    is simply missing.
-*/
 static void raiseUnresolvedDynamicClass(const std::string& class_name, ExceptionSink* xsink) {
-    if (*xsink) {
-        return;
+    if (!qore_aot_defer_class_use(class_name.c_str(), xsink)) {
+        xsink->raiseException("CREATE-OBJECT-ERROR", "cannot resolve class '%s' for instantiation", class_name.c_str());
     }
-    if (qore_aot_source_parse_active()) {
-        xsink->raiseException("AOT-PENDING-CLASS", "class '%s' is pending AOT source linking for instantiation",
-            class_name.c_str());
-        return;
-    }
-    xsink->raiseException("CREATE-OBJECT-ERROR", "cannot resolve class '%s' for instantiation", class_name.c_str());
 }
 
 QoreValue VarRefNewObjectNode::constructValue(ExceptionSink* xsink) const {

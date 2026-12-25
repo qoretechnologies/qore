@@ -44,7 +44,7 @@ public namespace QoreRagUtils {
     @ref QoreTokenizerUtils::CrossEncoderReranker "CrossEncoderReranker" engine,
     so the in-process gateway path and this RAG-backend path stay in sync.
 */
-public class SGLangReranker inherits AbstractReranker, RestClientIo::AbstractOwnedObjects {
+public class SGLangReranker inherits AbstractReranker, HttpClientIo::AbstractOwnedObjects {
     private {
         #! Captured configuration
         hash<RerankerConfig> config;
@@ -130,7 +130,7 @@ public class SGLangReranker inherits AbstractReranker, RestClientIo::AbstractOwn
         }
     }
 
-    #! Makes the reranker; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the reranker; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         # the reranker that reads the URL is created with the mode of the code that created this one as the
         # floor, also when other code sends the first request

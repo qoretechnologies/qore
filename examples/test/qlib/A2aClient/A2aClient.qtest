@@ -14,6 +14,7 @@
 %requires Mime
 %requires DataProvider
 %requires JsonRpcHandler
+%requires HttpClientIo
 %requires A2aClient
 %requires A2aServerHandler
 %requires ../../RefusedQuicPort.qm
@@ -62,6 +63,49 @@ class TestA2aServerHandler inherits A2aServerHandler {
     }
 }
 
+#! Gives a message for each inc()
+class SignalCounter inherits Counter {
+    public {
+        Queue q();
+    }
+
+    int inc() {
+        int rv = Counter::inc();
+        q.push(True);
+        return rv;
+    }
+}
+
+#! A client that a test can give an active stream
+class StreamingClient inherits A2aClient::A2aClient {
+    public {
+        #! gets a message for each close() that has asked the streams to stop
+        Queue closers;
+    }
+
+    constructor(string url) : A2aClient::A2aClient(url) {
+        SignalCounter c();
+        closers = c.q;
+        closing = c;
+    }
+
+    startStream() {
+        sse_cnt.inc();
+    }
+
+    endStream() {
+        sse_cnt.dec();
+    }
+
+    bool isStopping() {
+        return closing.getCount() > 0;
+    }
+
+    HttpClientConnectionManager getManager() {
+        return mgr;
+    }
+}
+
 class A2aClientTest inherits QUnit::Test {
     private {
         Logger logger;
@@ -83,6 +127,11 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("multiple messages test", \multipleMessagesTest());
         addTestCase("callback test", \callbackTest());
         addTestCase("close and reuse test", \closeAndReuseTest());
+        addTestCase("refused close test", \refusedCloseTest());
+        addTestCase("closed connections test", \closedConnectionsTest());
+        addTestCase("concurrent close test", \concurrentCloseTest());
+        addTestCase("copy test", \copyTest());
+        addTestCase("cancelled close test", \cancelledCloseTest());
         addTestCase("agent card caching test", \agentCardCachingTest());
         addTestCase("message with metadata test", \messageWithMetadataTest());
         addTestCase("v1.0 protocol version detection test", \v10VersionDetectionTest());
@@ -431,6 +480,193 @@ class A2aClientTest inherits QUnit::Test {
         assertTrue(exists card.name, "Should have agent card after re-fetch");
 
         client.close();
+    }
+
+    #! Calls close() on the given client in another Program
+    /** @param client the client to lend
+        @param sandboxed True if a sandbox governs the borrower, False if only parse options restrict it
+
+        @return the error code of the refusal, if any
+    */
+    private *string closeAsBorrower(object client, bool sandboxed) {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.parse("nothing sub f(object o) { o.close(); }", "borrower");
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        try {
+            p.callFunction("f", client);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    # a close() that is refused changes nothing in the client of its owner (qore#9899)
+    refusedCloseTest() {
+        A2aClient::A2aClient client(base_url);
+        on_exit client.close();
+        string name = client.getAgentCard().name;
+
+        assertEq("PERMISSION-DENIED", closeAsBorrower(client, True));
+        assertEq(name, client.getCachedAgentCard().name, "the owner's card is kept");
+
+        # the owner still receives the events of a stream
+        int events = 0;
+        client.sendMessageStream({
+            "role": "user",
+            "parts": ({"type": "text", "text": "after the refusal"},),
+        }, auto sub (string kind, hash<auto> data) { ++events; });
+        assertGt(0, events, "the owner still receives events");
+
+        # code that only parse options restrict may use the client that it was given
+        assertNothing(closeAsBorrower(client, False));
+        assertNothing(client.getCachedAgentCard());
+        assertEq(name, client.getAgentCard().name, "the client can be used again");
+    }
+
+    # close() closes the connections itself, also when other code still holds the client's connection manager
+    closedConnectionsTest() {
+        StreamingClient client(base_url);
+        client.getAgentCard();
+        HttpClientConnectionManager mgr = client.getManager();
+        assertGt(0, mgr.getStats().total_connections, "the client is connected");
+        client.close();
+        assertEq(0, mgr.getStats().total_connections, "no connection is left");
+    }
+
+    copyTest() {
+        # what a copy does to its connections and streams does not change the original
+        StreamingClient client(base_url);
+        on_exit client.close();
+        string name = client.getAgentCard().name;
+        code<int()> events = int sub () {
+            int rv = 0;
+            client.sendMessageStream({
+                "role": "user",
+                "parts": ({"type": "text", "text": "after the copy"},),
+            }, auto sub (string kind, hash<auto> data) { ++rv; });
+            return rv;
+        };
+        int expected = events();
+        assertGt(0, expected);
+        HttpClientConnectionManager mgr = client.getManager();
+
+        # the copy is deleted; it does not wait for the stream of the original either
+        {
+            client.startStream();
+            on_exit client.endStream();
+            A2aClient::A2aClient copy = client.copy();
+            assertEq(name, copy.getAgentCard().name);
+            delete copy;
+            assertTrue(client.closers.empty(), "the streams of the original were not asked to stop");
+        }
+        assertEq(expected, events(), "deleted copy");
+
+        # the copy is closed and used again
+        StreamingClient copy = client.copy();
+        copy.close();
+        assertEq(expected, events(), "closed copy");
+        assertEq(name, copy.getAgentCard().name);
+        HttpClientConnectionManager own = copy.getManager();
+        assertGt(0, own.getStats().total_connections);
+        delete copy;
+        assertEq(0, own.getStats().total_connections, "the copy closes the connections that it made itself");
+        assertEq(expected, events(), "deleted after close");
+
+        # code that the client is lent to makes the copy
+        Program p(PO_NEW_STYLE);
+        p.parse("nothing sub f(object o) { object c = o.copy(); }", "borrower");
+        p.setSandboxManager(new SandboxManager());
+        p.callFunction("f", client);
+        assertEq(expected, events(), "copy of a borrower");
+
+        assertEq(mgr.uniqueHash(), client.getManager().uniqueHash());
+        assertGt(0, mgr.getStats().total_connections, "the connections of the original are open");
+    }
+
+    concurrentCloseTest() {
+        # the close() of one thread replaces the connection manager that another thread is closing
+        A2aClient::A2aClient client(base_url);
+        int threads = 4;
+        Counter go(1);
+        Counter done(threads);
+        Queue errors();
+        for (int i = 0; i < threads; ++i) {
+            background sub () {
+                on_exit done.dec();
+                go.waitForZero();
+                for (int j = 0; j < 100; ++j) {
+                    try {
+                        client.close();
+                    } catch (hash<ExceptionInfo> ex) {
+                        errors.push(ex.err + ": " + ex.desc);
+                    }
+                }
+            }();
+        }
+        go.dec();
+        assertEq(0, done.waitForZero(60s), "the threads have finished");
+        assertEq(0, errors.size(), errors.size() ? errors.get() : "no error");
+    }
+
+    cancelledCloseTest() {
+        # a close() that ends with an exception while it waits for a stream does not stop later streams
+        StreamingClient client(base_url);
+        string rv;
+        bool stopping;
+        {
+            client.startStream();
+            # the client's destructor waits for the stream too, so the stream is ended before anything is checked
+            on_exit client.endStream();
+            Counter started(1);
+            Queue q();
+            int tid = background sub () {
+                started.dec();
+                try {
+                    client.close();
+                    q.push("closed");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            started.waitForZero();
+            cancel_thread(tid, "test");
+            rv = q.get(30s);
+            stopping = client.isStopping();
+        }
+        assertEq("THREAD-CANCELLED", rv);
+        assertFalse(stopping);
+        client.close();
+        assertFalse(client.isStopping());
+
+        # nor does it resume a stream that another close() waits for
+        code<nothing(Queue)> close = nothing sub (Queue q) {
+            try {
+                client.close();
+                q.push("closed");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        };
+        client.closers.clear();
+        Queue other();
+        Queue cancelled();
+        {
+            client.startStream();
+            on_exit client.endStream();
+            background close(other);
+            int tid = background close(cancelled);
+            client.closers.get(30s);
+            client.closers.get(30s);
+            cancel_thread(tid, "test");
+            rv = cancelled.get(30s);
+            stopping = client.isStopping();
+        }
+        assertEq("THREAD-CANCELLED", rv);
+        assertTrue(stopping, "the other close() still stops the stream");
+        assertEq("closed", other.get(30s));
+        assertFalse(client.isStopping());
     }
 
     agentCardCachingTest() {

@@ -1,0 +1,512 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires RestClient
+%requires RestSchemaValidator
+%requires Swagger
+%requires OpenApi3
+%requires json
+%requires FsUtil
+
+%exec-class RestClientPingValidatorLockTest
+
+#! Mutable state recorded by DestructorProbeValidator::destructor()
+class ProbeState {
+    public {
+        bool destroyed = False;
+        *string err;
+        *string base_path;
+        *bool has_mask;
+        *bool view_ok;
+    }
+}
+
+#! Validator whose destructor probes lock state on the owning RestClient
+class DestructorProbeValidator inherits NullRestSchemaValidator {
+    private {
+        RestClient client;
+        ProbeState state;
+    }
+
+    constructor(RestClient client, ProbeState state) {
+        self.client = client;
+        self.state = state;
+    }
+
+    destructor() {
+        state.destroyed = True;
+        try {
+            AbstractRestSchemaValidator cur = client.getValidator();
+            state.base_path = client.getValidatorBasePath(cur);
+            state.has_mask = client.hasUrlPathMask();
+            state.view_ok = client.runInValidatorView(bool sub () { return True; });
+        } catch (hash<ExceptionInfo> ex) {
+            state.err = ex.err + ": " + ex.desc;
+        }
+    }
+}
+
+#! Non-NullRestSchemaValidator probe so oauth2AuthIntern() actually swaps it into token_validator
+class DestructorProbeSwaggerValidator inherits SwaggerSchema {
+    private {
+        RestClient client;
+        ProbeState state;
+    }
+
+    constructor(string schema_source, hash<auto> oh, RestClient client, ProbeState state)
+            : SwaggerSchema(schema_source, oh) {
+        self.client = client;
+        self.state = state;
+    }
+
+    destructor() {
+        state.destroyed = True;
+        try {
+            AbstractRestSchemaValidator cur = client.getValidator();
+            state.base_path = client.getValidatorBasePath(cur);
+            state.has_mask = client.hasUrlPathMask();
+            state.view_ok = client.runInValidatorView(bool sub () { return True; });
+        } catch (hash<ExceptionInfo> ex) {
+            state.err = ex.err + ": " + ex.desc;
+        }
+    }
+}
+
+#! Helper object whose destructor parks while RestClient::setUrlPathMask() holds log_mask_lock
+class BlockingDtorGuard {
+    private {
+        Queue entered;
+        Queue release;
+    }
+
+    constructor(Queue entered, Queue release) {
+        self.entered = entered;
+        self.release = release;
+    }
+
+    destructor() {
+        entered.push(True);
+        # longer than the waits of the test, so that a fault shows as a failed wait, also on a slow host
+        try {
+            release.get(180s);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+#! Simple HTTP handler for ping and OAuth2 token requests
+class PingTokenHandler inherits AbstractHttpRequestHandler {
+    public {
+        *Queue in_token;
+        *Queue release_token;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path =~ /\/token/) {
+            if (in_token) {
+                in_token.push(True);
+            }
+            if (release_token) {
+                release_token.get(180s);
+            }
+            return <HttpHandlerResponseInfo>{
+                "code": 200,
+                "body": make_json({"access_token": "tok1", "token_type": "Bearer", "expires_in": 3600}),
+                "hdr": {"Content-Type": "application/json"},
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": make_json("ok"),
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+}
+
+class RestClientPingValidatorLockTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        PingTokenHandler handler();
+        string base_url;
+        string rest_url;
+        TmpDir tmp;
+        string swagger_file;
+        string openapi3_file;
+    }
+
+    constructor() : Test("RestClientPingValidatorLockTest", "1.0") {
+        addTestCase("replaced validator destructor runs after validator_state_lock is released",
+            \replacedValidatorDestructorTest());
+        addTestCase("replaced token_validator destructor runs after validator_state_lock is released",
+            \replacedTokenValidatorDestructorTest());
+        addTestCase("setPingValidatorFor does not contend on log_mask_lock",
+            \noLogMaskLockContentionTest());
+        addTestCase("concurrent setPingValidatorFor and validator readers observe consistent state",
+            \concurrentConsistencyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("qore-10011-");
+        swagger_file = tmp.path + "/swagger.json";
+        openapi3_file = tmp.path + "/openapi3.json";
+        {
+            File f();
+            f.open2(swagger_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json({
+                "swagger": "2.0",
+                "info": {"title": "t", "version": "1"},
+                "basePath": "/api",
+                "paths": {
+                    "/ping": {
+                        "get": {
+                            "operationId": "ping",
+                            "produces": ("application/json",),
+                            "responses": {
+                                "200": {
+                                    "description": "ok",
+                                    "schema": {"type": "string"},
+                                },
+                            },
+                        },
+                    },
+                },
+            }));
+        }
+        {
+            File f();
+            f.open2(openapi3_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json({
+                "openapi": "3.0.0",
+                "info": {"title": "t", "version": "1"},
+                "servers": ({"url": "http://127.0.0.1/api"},),
+                "paths": {
+                    "/ping": {
+                        "get": {
+                            "operationId": "ping",
+                            "responses": {
+                                "200": {
+                                    "description": "ok",
+                                    "content": {
+                                        "application/json": {
+                                            "schema": {"type": "string"},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }));
+        }
+
+        hash<HttpServerOptionInfo> sopts = <HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "debug": False,
+        };
+        server = new HttpServer(sopts);
+        server.setHandler("ping", "", NOTHING, handler);
+        server.setDefaultHandler("ping", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+        rest_url = sprintf("rest://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        delete tmp;
+    }
+
+    private drivePollOp(AbstractPollOperation op) {
+        date deadline = now_us() + 120s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 1s);
+            }
+            if (now_us() > deadline) {
+                throw "TEST-TIMEOUT", "RestPingPollOperation did not finish";
+            }
+        }
+    }
+
+    private RestClient makeClientWithProbe(ProbeState state, hash<auto> extra_opts = {}) {
+        RestClient rc({"url": base_url} + extra_opts, True);
+        {
+            DestructorProbeValidator probe(rc, state);
+            rc.setValidator(probe);
+        }
+        return rc;
+    }
+
+    replacedValidatorDestructorTest() {
+        foreach hash<auto> tc in ((
+            {"name": "swagger", "opt": "swagger", "file": swagger_file, "bp": "/v1"},
+            {"name": "openapi3", "opt": "openapi3", "file": openapi3_file, "bp": "/v2"},
+        )) {
+            ProbeState state();
+            RestClient rc = makeClientWithProbe(state);
+            hash<auto> opts = {
+                tc.opt: "file://" + tc.file,
+                "swagger_base_path": tc.bp,
+                "ping_method": "GET",
+                "ping_path": tc.bp + "/ping",
+            };
+            RestConnection conn("c-" + tc.name, "desc", rest_url, {}, opts);
+            RestPingPollOperation op(conn, rc, opts);
+            drivePollOp(op);
+
+            assertTrue(state.destroyed, tc.name + ": replaced validator was destroyed");
+            assertNothing(state.err, tc.name + ": destructor ran without holding validator_state_lock or log_mask_lock");
+            assertEq(tc.bp, state.base_path, tc.name + ": destructor observed new validator base path");
+            assertEq(False, state.has_mask, tc.name + ": destructor queried log_mask_lock cleanly");
+            assertTrue(state.view_ok, tc.name + ": destructor entered runInValidatorView cleanly");
+            assertEq(tc.bp, rc.getValidatorBasePath(rc.getValidator()), tc.name + ": client has new base path");
+        }
+    }
+
+    replacedTokenValidatorDestructorTest() {
+        Queue in_token();
+        Queue release_token();
+        handler.in_token = in_token;
+        handler.release_token = release_token;
+        on_exit {
+            delete handler.in_token;
+            delete handler.release_token;
+        }
+
+        ProbeState state();
+        RestClient rc({"url": base_url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "oauth2_token_url": base_url + "/token",
+            "token": "initial",
+        }, True);
+        {
+            DestructorProbeSwaggerValidator probe(swagger_file, parse_json(ReadOnlyFile::readTextFile(swagger_file)),
+                rc, state);
+            rc.setValidator(probe);
+        }
+
+        Queue token_done();
+        bool token_joined = False;
+        background sub () {
+            try {
+                rc.getNewToken();
+                token_done.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                token_done.push({"ok": False, "err": ex.err + ": " + ex.desc});
+            }
+        }();
+
+        on_exit {
+            if (!token_joined) {
+                release_token.push(True);
+                token_done.get(120s);
+            }
+        }
+
+        # Wait until oauth2AuthIntern() has swapped probe into token_validator and is waiting on /token
+        in_token.get(120s);
+        assertFalse(state.destroyed, "probe is still alive in token_validator while token request is in flight");
+        # getValidator() sees the NullRestSchemaValidator placeholder while copyWithUrl() reads token_validator ?? validator
+        assertTrue(rc.getValidator() instanceof NullRestSchemaValidator,
+            "self.validator is the placeholder while token request is in flight");
+        {
+            RestClient snap1 = cast<RestClient>(rc.copyWithUrl(base_url));
+            assertTrue(snap1.getValidator() instanceof DestructorProbeSwaggerValidator,
+                "probe is held in token_validator while token request is in flight");
+        }
+
+        hash<auto> opts = {
+            "swagger": "file://" + swagger_file,
+            "swagger_base_path": "/tokping",
+            "ping_method": "GET",
+            "ping_path": "/tokping/ping",
+        };
+        RestConnection conn("c-tok", "desc", rest_url, {}, opts);
+        RestPingPollOperation op(conn, rc, opts);
+        # After setPingValidatorFor() replaces token_validator, RestPingPollOperation tries to start a non-blocking
+        # token fetch because getNewToken() is in flight and raises RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS
+        assertThrows("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", \drivePollOp(), op);
+
+        AbstractRestSchemaValidator installed = rc.getValidator();
+        assertFalse(installed instanceof DestructorProbeSwaggerValidator,
+            "setPingValidatorFor() installed the new ping validator");
+        assertEq("/tokping", rc.getValidatorBasePath(installed),
+            "new ping base path visible immediately while token request is in flight");
+        {
+            RestClient snap2 = cast<RestClient>(rc.copyWithUrl(base_url));
+            assertFalse(snap2.getValidator() instanceof DestructorProbeSwaggerValidator,
+                "setPingValidatorFor() cleared token_validator so copies see the new ping validator");
+            assertTrue(snap2.getValidator() === installed,
+                "copyWithUrl() sees the newly installed ping validator rather than stale token_validator");
+        }
+
+        # Release the token request and confirm restoreSwappedValidator() does not clobber the ping validator
+        # and the swapped-out probe is destroyed cleanly with no lock errors
+        release_token.push(True);
+        hash<auto> tres = token_done.get(120s);
+        token_joined = True;
+        assertTrue(tres.ok || tres.err =~ /SCHEMA-VALIDATION-ERROR/,
+            sprintf("getNewToken() unwound cleanly: %y", tres));
+        assertTrue(state.destroyed, "swapped-out token_validator probe was destroyed after token request ended");
+        assertNothing(state.err,
+            "token_validator destructor ran without holding validator_state_lock or log_mask_lock");
+        assertEq("/tokping", state.base_path, "token_validator destructor observed new base path");
+        assertEq(False, state.has_mask, "token_validator destructor queried log_mask_lock cleanly");
+        assertTrue(state.view_ok, "token_validator destructor entered runInValidatorView cleanly");
+        assertTrue(rc.getValidator() === installed,
+            "restoreSwappedValidator() preserved validator installed by setPingValidatorFor()");
+        assertEq("/tokping", rc.getValidatorBasePath(installed), "ping base path preserved after token request");
+    }
+
+    noLogMaskLockContentionTest() {
+        Queue entered();
+        Queue release();
+        RestClient rc({"url": base_url}, True);
+        {
+            # Capture guard in the URL path mask closure so setUrlPathMask(NOTHING) drops it while holding
+            # log_mask_lock (inside AutoLock al(log_mask_lock) in setUrlPathMaskIntern())
+            BlockingDtorGuard guard(entered, release);
+            rc.setUrlPathMask(string sub (string p) {
+                # keep guard referenced by this closure
+                return guard ? p : p;
+            });
+        }
+
+        Queue mask_done();
+        bool mask_joined = False;
+        background sub () {
+            try {
+                rc.setUrlPathMask(NOTHING);
+                mask_done.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                mask_done.push({"ok": False, "err": ex.err + ": " + ex.desc});
+            }
+        }();
+
+        on_exit {
+            if (!mask_joined) {
+                release.push(True);
+                mask_done.get(120s);
+            }
+        }
+
+        # Confirm the background thread is now inside BlockingDtorGuard::destructor() holding log_mask_lock
+        entered.get(120s);
+
+        Queue ping_done();
+        bool ping_joined = False;
+        background sub () {
+            try {
+                hash<auto> opts = {
+                    "swagger": "file://" + swagger_file,
+                    "swagger_base_path": "/nolock",
+                    "ping_method": "GET",
+                    "ping_path": "/nolock/ping",
+                };
+                RestConnection conn("c-nolock", "desc", rest_url, {}, opts);
+                RestPingPollOperation op(conn, rc, opts);
+                drivePollOp(op);
+                ping_done.push({"ok": True, "bp": rc.getValidatorBasePath(rc.getValidator())});
+            } catch (hash<ExceptionInfo> ex) {
+                ping_done.push({"ok": False, "err": ex.err + ": " + ex.desc});
+            }
+        }();
+
+        on_exit {
+            if (!mask_joined) {
+                release.push(True);
+                mask_done.get(120s);
+                mask_joined = True;
+            }
+            if (!ping_joined) {
+                ping_done.get(120s);
+            }
+        }
+
+        # setPingValidatorFor() must acquire validator_state_lock, NOT log_mask_lock, so it finishes without
+        # waiting for setUrlPathMask(NOTHING) to release log_mask_lock
+        hash<auto> pres = ping_done.get(120s);
+        ping_joined = True;
+        assertTrue(pres.ok, sprintf("setPingValidatorFor completed while log_mask_lock was held: %y", pres));
+        assertEq("/nolock", pres.bp, "new ping validator base path installed while log_mask_lock was held");
+
+        release.push(True);
+        hash<auto> mres = mask_done.get(120s);
+        mask_joined = True;
+        assertTrue(mres.ok, sprintf("setUrlPathMask completed cleanly: %y", mres));
+    }
+
+    concurrentConsistencyTest() {
+        RestClient rc({"url": base_url}, True);
+        NullRestSchemaValidator initial_v();
+        rc.setValidator(initial_v);
+
+        Counter done(1);
+        Queue reader_res();
+        bool reader_joined = False;
+        background sub () {
+            try {
+                int reads = 0;
+                while (done.getCount() > 0 || reads < 50) {
+                    AbstractRestSchemaValidator v = rc.getValidator();
+                    string bp = rc.getValidatorBasePath(v);
+                    if (v !== initial_v) {
+                        # "/c1" or "/c2" when v is still the active validator, or "/api" (the schema's own basePath)
+                        # if setValidator(initial_v) replaced v between getValidator() and getValidatorBasePath()
+                        if (bp != "/c1" && bp != "/c2" && bp != "/api") {
+                            reader_res.push({"ok": False,
+                                "err": sprintf("unexpected base path: class=%s bp=%y", v.className(), bp)});
+                            return;
+                        }
+                    }
+                    rc.runInValidatorView(nothing sub () {});
+                    ++reads;
+                }
+                reader_res.push({"ok": True, "reads": reads});
+            } catch (hash<ExceptionInfo> ex) {
+                reader_res.push({"ok": False, "err": ex.err + ": " + ex.desc});
+            }
+        }();
+
+        on_exit {
+            if (done.getCount() > 0) {
+                done.dec();
+            }
+            if (!reader_joined) {
+                reader_res.get(120s);
+            }
+        }
+
+        for (int i = 0; i < 6; ++i) {
+            rc.setValidator(initial_v);
+            string bp = (i % 2 == 0) ? "/c1" : "/c2";
+            hash<auto> opts = {
+                "swagger": "file://" + swagger_file,
+                "swagger_base_path": bp,
+                "ping_method": "GET",
+                "ping_path": bp + "/ping",
+            };
+            RestConnection conn(sprintf("c-conc-%d", i), "desc", rest_url, {}, opts);
+            RestPingPollOperation op(conn, rc, opts);
+            drivePollOp(op);
+        }
+        done.dec();
+
+        hash<auto> rres = reader_res.get(120s);
+        reader_joined = True;
+        assertTrue(rres.ok, sprintf("concurrent validator readers observed consistent state: %y", rres));
+    }
+}

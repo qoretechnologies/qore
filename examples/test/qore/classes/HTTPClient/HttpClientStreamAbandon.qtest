@@ -78,7 +78,7 @@ class StallingServer {
         # wakes the listener up
         try {
             Socket s();
-            s.connectINET("127.0.0.1", port, 1s);
+            s.connectINET("127.0.0.1", port, CloseWait);
             s.close();
         } catch (hash<ExceptionInfo> ex) {
         }
@@ -132,38 +132,48 @@ class StallingServer {
                 AutoLock al(m);
                 ++requests;
             }
-            switch (path) {
-                case "/ok":
-                    s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
-                        "2\r\nok\r\n0\r\n\r\n");
-                    continue;
-                # a chunked body that does not end
-                case "/chunked":
-                    s.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
-                        "Transfer-Encoding: chunked\r\n\r\n");
-                    s.send(sprintf("%x\r\n%s\r\n", 1000, strmul("x", 1000)));
-                    break;
-                # a body that declares more than it sends
-                case "/length":
-                    s.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000000\r\n\r\n");
-                    s.send(strmul("x", 8192));
-                    break;
-                # a redirect whose body does not end
-                case "/redirect":
-                    s.send("HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Type: text/plain\r\n"
-                        "Content-Length: 1000000\r\n\r\n");
-                    s.send(strmul("r", 100));
-                    break;
-                # no response at all
-                case "/silent":
-                    break;
-            }
-            # the response does not end: the client must close the connection
-            bool closed;
+            bool closed = False;
             try {
-                closed = !s.recv(1, CloseWait).val();
+                switch (path) {
+                    case "/ok":
+                        s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
+                            "2\r\nok\r\n0\r\n\r\n");
+                        continue;
+                    # a chunked body that does not end
+                    case "/chunked":
+                        s.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                            "Transfer-Encoding: chunked\r\n\r\n");
+                        s.send(sprintf("%x\r\n%s\r\n", 1000, strmul("x", 1000)));
+                        break;
+                    # a body that declares more than it sends
+                    case "/length":
+                        s.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000000\r\n\r\n");
+                        s.send(strmul("x", 8192));
+                        break;
+                    # a redirect whose body does not end
+                    case "/redirect":
+                        s.send("HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Type: text/plain\r\n"
+                            "Content-Length: 1000000\r\n\r\n");
+                        s.send(strmul("r", 100));
+                        break;
+                    # no response at all
+                    case "/silent":
+                        break;
+                }
             } catch (hash<ExceptionInfo> ex) {
-                closed = ex.err != "SOCKET-TIMEOUT";
+                if (path == "/ok") {
+                    return;
+                }
+                # the client already closed the connection before the server finished sending
+                closed = True;
+            }
+            if (!closed) {
+                # the response does not end: the client must close the connection
+                try {
+                    closed = !s.recv(1, CloseWait).val();
+                } catch (hash<ExceptionInfo> ex) {
+                    closed = ex.err != "SOCKET-TIMEOUT";
+                }
             }
             events.push({"path": path, "closed": closed});
             return;
@@ -253,18 +263,30 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
     timeoutTest() {
         StallingServer server();
         on_exit server.shutdown();
-        HTTPClient hc = getClient(server, {"timeout": 500ms});
-        on_exit hc.disconnect();
-        int chunks = 0;
-        code<nothing(hash<auto>)> recv = sub (hash<auto> h) {
-            if (h.data) {
-                ++chunks;
+        # A single sendWithRecvCallback() timeout applies to connect, response headers, the first chunk, and the wait
+        # for the next chunk.  If a pass times out before the first chunk arrives (e.g. on a busy host), that pass
+        # exercises the pre-body timeout state and still verifies that the connection is released; the next pass uses a
+        # longer timeout (all below CloseWait) until the timeout fires mid-body after the first chunk.
+        bool got_chunk = False;
+        foreach timeout t in ((500ms, 1s, 2s, 4s, 8s)) {
+            HTTPClient hc = getClient(server, {"timeout": t});
+            on_exit hc.disconnect();
+            int chunks = 0;
+            code<nothing(hash<auto>)> recv = sub (hash<auto> h) {
+                if (h.data) {
+                    ++chunks;
+                }
+            };
+            assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendWithRecvCallback(), (recv, NOTHING, "GET", "/chunked"));
+            hc.setTimeout(30s);
+            assertReleased(server, hc, "/chunked");
+            if (chunks > 0) {
+                assertEq(1, chunks, "the part of the body that was sent was received");
+                got_chunk = True;
+                break;
             }
-        };
-        assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendWithRecvCallback(), (recv, NOTHING, "GET", "/chunked"));
-        assertEq(1, chunks, "the part of the body that was sent was received");
-        hc.setTimeout(30s);
-        assertReleased(server, hc, "/chunked");
+        }
+        assertTrue(got_chunk, "received the first chunk before timing out mid-body");
     }
 
     redirectTest() {

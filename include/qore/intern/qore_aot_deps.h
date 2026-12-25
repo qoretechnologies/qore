@@ -154,6 +154,14 @@ DLLLOCAL bool qore_aot_set_source_parse_active(bool active);
 //! with sibling `.qo` metadata preloaded.
 DLLEXPORT bool qore_aot_source_parse_active();
 
+enum class QoreAOTClassUse { Construct, StaticMember };
+
+//! On a failed lookup, raise the pending exception for this class or member path during AOT source parsing.
+/** Returns true if an exception is already set or was raised here. Otherwise the caller reports its usual error.
+*/
+DLLLOCAL bool qore_aot_defer_class_use(const char* path, ExceptionSink* xsink,
+    QoreAOTClassUse use = QoreAOTClassUse::Construct);
+
 //! Returns false with the description of the conflict in \a error if the parse options have %modern and a compatibility
 //! option that it does not allow (issue #5682)
 /** For the paths that create a Program from options given together: qcc --parse-option, AOT artifacts and their

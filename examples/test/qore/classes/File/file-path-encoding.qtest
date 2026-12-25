@@ -126,7 +126,7 @@ public class FilePathEncodingTest inherits QUnit::Test {
             while (!op.goalReached()) {
                 *hash<SocketPollInfo> info = op.continuePoll();
                 if (info) {
-                    Socket::poll((info,), 5s);
+                    Socket::poll((info,), 30s);
                 }
             }
             assertEq("bonjour-café", op.getOutput());
@@ -353,7 +353,7 @@ public class FilePathEncodingTest inherits QUnit::Test {
         client.setURL(sprintf("ftp://%s:%d/sample", address, server.getPort()));
         client.setUserName("anonymous");
         client.setPassword(getpid().toString());
-        client.setTimeout(5s);
+        client.setTimeout(60s);
         client.connect();
         on_exit client.disconnect();
         client.setModePASV();

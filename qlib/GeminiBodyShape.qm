@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) QoreLlmTypes >= 1.2
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 
 %requires json
 
@@ -2708,7 +2708,7 @@ public *hash<GeminiToolSchemaTooComplexInfo> sub getToolSchemaTooComplexInfo(has
     @since GeminiBodyShape 1.0
 */
 public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvider,
-        RestClientIo::AbstractOwnedObjects {
+        HttpClientIo::AbstractOwnedObjects {
     private {
         #! Lazy-initialized REST client (a RestClientIo or subclass)
         *RestClientIo::RestClientIo rest_client;
@@ -3255,7 +3255,7 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         rest_client = createRestClient();
     }

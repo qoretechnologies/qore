@@ -27,7 +27,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.14
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires HttpClientIo >= 1.10
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
@@ -2217,7 +2217,7 @@ public namespace QoreRagUtils {
     metadata carries the Title text (if any) under \c section and the
     list of constituent element types under \c element_types.
 */
-public class UnstructuredChunker inherits AbstractChunker, RestClientIo::AbstractOwnedObjects {
+public class UnstructuredChunker inherits AbstractChunker, HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default Unstructured URL
         const DefaultUrl = UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl;
@@ -2337,7 +2337,7 @@ public class UnstructuredChunker inherits AbstractChunker, RestClientIo::Abstrac
         makeForOwner("rest_client");
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
             "url": config.options.url ?? DefaultUrl,

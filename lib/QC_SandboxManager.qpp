@@ -2974,7 +2974,11 @@ static code SandboxManager::createTrustedBuildCall(code call, bool caller_policy
       of an object that another sandbox owns creates
 
     Two axes are kept apart: the functional-domain restrictions of the code that creates an object (here the host's)
-    and the sandbox that governs the object (here the governed %Program's).
+    and the sandbox that governs the object (here the governed %Program's).  One exception: input that the host's code
+    evaluates as code in the call is the governed %Program's, so library code that evaluates input as code (\c %EVAL=
+    in @ref Util::parse_to_qore_value() "parse_to_qore_value()", WebUtil templates, Schema migration scripts) refuses
+    it when the governed %Program is restricted from @ref Qore::DOM_EMBEDDED_LOGIC "DOM_EMBEDDED_LOGIC", in the call
+    and in the threads, objects and closures created in it (see isCallerOrGovernedRestricted(); qore#9727).
 
     The objects themselves are created in the host's %Program (their %Program is the host's).  A restricted %Program
     that calls
@@ -5536,6 +5540,54 @@ if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
 */
 static bool SandboxManager::isCallerRestricted(softint domain) [flags=RET_VALUE_ONLY] {
     return qore_caller_restricts_domain(domain);
+}
+
+//! Returns @ref True if the code that calls into the library is restricted from any of the given functional domains, or if it runs in the scope of a governed call whose governed %Program is restricted from one of them
+/** As isCallerRestricted(), and in the scope of a call of callGoverned() or callGovernedComposed() also the
+    restrictions of the governed %Program count.  The scope is the call itself and what is captured in it: the objects
+    and call references created in the call (also by a method of an object that a sandbox owns), the threads and
+    tasks that it starts, and its asynchronous operations, also when they run after the call has returned.  Objects
+    created in the call count, not copies made there of objects created outside it, which keep their source's
+    provenance.  The code of a module that is initialized in the call, and of a trusted build
+    (createTrustedBuildCall()), is outside the scope while it runs, as it is for isCallerRestricted().
+
+    In a governed call the host's code keeps its own functional domains, so isCallerRestricted() answers for the host
+    (the factory can create objects that the governed %Program could not create itself, such as a database provider).
+    Library code that evaluates input as code for its caller, such as the
+    @ref Qore::DOM_EMBEDDED_LOGIC "DOM_EMBEDDED_LOGIC" checks of
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" (\c %EVAL=), of WebUtil templates and of
+    Schema migration scripts, uses this method instead: the input that the host's code passes on in a governed call
+    is the governed %Program's, and a governed %Program created with
+    @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" must not have it evaluated.  A policy barrier
+    (callWithSystemPolicy()) or a capability (createSystemPolicyCall()) in the scope lends nothing of the governed
+    %Program's restrictions.
+
+    It reveals only whether the calling code is restricted, so it is not restricted itself.
+
+    @param domain the @ref functional_domain_constants "functional domains" to check, as a bitmask of \c DOM_*
+    constants; only the domains that a parse option restricts are answered
+
+    @return @ref True if the calling code, or the governed %Program of a governed call in whose scope the code runs,
+    is restricted from any of the domains in \a domain; @ref False if not
+
+    @par Example:
+    @code{.py}
+# text supplied as data is evaluated only for code that may evaluate embedded logic
+if (SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)) {
+    throw "PERMISSION-DENIED", "the calling code may not evaluate embedded logic";
+}
+    @endcode
+
+    Use @ref Qore::Option::HAVE_SANDBOX_CALLER_OR_GOVERNED_RESTRICTED "HAVE_SANDBOX_CALLER_OR_GOVERNED_RESTRICTED"
+    to check for this method (\c %ifdef HAVE_SANDBOX_CALLER_OR_GOVERNED_RESTRICTED).
+
+    @see isCallerRestricted()
+    @see callGoverned()
+
+    @since %Qore 3.0 (qore#9727)
+*/
+static bool SandboxManager::isCallerOrGovernedRestricted(softint domain) [flags=RET_VALUE_ONLY] {
+    return qore_caller_or_governed_restricts_domain(domain);
 }
 
 //! Returns @ref True if the code that a lent object was lent to is restricted from any of the given functional domains

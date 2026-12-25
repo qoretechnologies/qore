@@ -944,8 +944,11 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             }
             ds.bulkLoadBegin("tx:bulk", ("a",));
             ds.bulkLoadRows({"a": (1,)});
-            assertEq(("DATASOURCE-TRANSACTION-EXCEPTION",), getErrs(sub () { ds.close(); }), info);
-            Qore::DbiTest::take_committed();
+            # With DBI_CAP_SERVER_AUTOCOMMIT the server already committed the statement. There is
+            # no transaction for close() to roll back or report, even though the thread holds the lock.
+            bool stored = driver == "dbitesttx";
+            assertEq(stored ? () : ("DATASOURCE-TRANSACTION-EXCEPTION",), getErrs(sub () { ds.close(); }), info);
+            assertEq(stored, inlist("tx:own", Qore::DbiTest::take_committed()), info);
             ds.setAutoCommit(False);
             checkNextUser(ds, info);
         }

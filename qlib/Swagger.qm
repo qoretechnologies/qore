@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,12 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_16 Swagger v2.16
+    - validate and convert declared object properties even when the object schema has only \c allOf or sets
+      <tt>additionalProperties: true</tt>; invalid values for declared properties that were previously sent unchecked
+      are now refused with \c SCHEMA-VALIDATION-ERROR while undeclared properties remain accepted
+      (<a href="https://github.com/qoretechnologies/qore/issues/9981">issue 9981</a>)
 
     @section swagger_2_15 Swagger v2.15
     - a copy of a recursive object type that is made while the type is built has all of its fields, also the read-only
@@ -1084,8 +1090,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
-            - \c utc_dates: (type *bool) send date/time values in queries in UTC format
-            - \c query_date_format: (type *string) the format string for date/time values in queries
+            - \c utc_dates: (type *bool) convert Qore date/date-time values in query and path parameters to UTC before formatting
+            - \c query_date_format: (type *string) the format string for date-time values in query parameters (does not apply to \c format: \c date or path parameters)
         */
         const SwaggerOptions = (
             "compact_serialization": True,
@@ -5832,8 +5838,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             If additionalProperties is a schema, additional properties (beyond what are defined in ‘properties’) are
             allowed and must match the schema
         */
-        # check properties in this schema definition
-        if (additionalProperties !== True && type != "any" && !no_check_others) {
+        # Check every declared property even when arbitrary additional properties are allowed.  The latter
+        # controls unknown keys only; it must not disable validation of keys whose schemas are known.
+        if (type != "any" && !no_check_others) {
             # issue #4825: write the hash keys to another hash in case values need to change type
             hash<auto> nv;
             foreach string key in (keys value) {
@@ -5843,14 +5850,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         prop = additionalProperties;
                     }
                     if (!prop) {
+                        if (additionalProperties === True) {
+                            # additionalProperties=true allows unknown keys without disabling validation of
+                            # declared properties
+                            nv{key} += value{key};
+                            continue;
+                        }
                         # the value is not given, as it can hold a credential (qore#9192)
                         throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y; valid "
                             "properties: %y", key, name, keys properties);
                     }
                 }
-                if (exists value{key} || (required{key} && !nullable_properties{key})) {
+                if (exists value{key} || required{key} || prop.nullable || nullable_properties{key}) {
                     nv{key} += value{key};
-                    prop.check(serialize, request, path, method, key, \nv{key});
+                    if (exists nv{key} || !nullable_properties{key} || (request && prop.readOnly)) {
+                        prop.check(serialize, request, path, method, key, \nv{key});
+                    }
                 }
             }
             if (nv) {

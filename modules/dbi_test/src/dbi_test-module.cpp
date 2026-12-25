@@ -335,11 +335,11 @@ public:
 
     //! executes a statement on the simulated server
     /** @param str the SQL text
-        @param has_begin if the driver starts transactions with its begin method: then the server commits a statement
+        @param server_autocommit if true, the server commits a statement
         outside a transaction at once, otherwise the statement starts one
     */
-    DLLLOCAL void serverExec(const QoreString* str, bool has_begin) {
-        if (!tx_open && !has_begin) {
+    DLLLOCAL void serverExec(const QoreString* str, bool server_autocommit) {
+        if (!tx_open && !server_autocommit) {
             tx_open = true;
         }
         if (str && !strncmp(str->c_str(), DBITEST_TX_PREFIX, strlen(DBITEST_TX_PREFIX))) {
@@ -548,8 +548,8 @@ static int dbitest_close_sink(Datasource* ds, ExceptionSink* xsink) {
 }
 #endif
 
-//! returns true if the driver of the datasource has a begin method
-static bool dbitest_has_begin(const Datasource* ds) {
+//! returns true if the simulated server commits statements outside a transaction
+static bool dbitest_server_autocommit(const Datasource* ds) {
     return !strcmp(ds->getDriverName(), "dbitesttx");
 }
 
@@ -562,7 +562,7 @@ static QoreValue dbitest_select(Datasource* ds, const QoreString* str, const Qor
     }
     // the server executes the statement, and the connection is lost before the answer
     if (conn->faultIs("store-abort")) {
-        conn->serverExec(str, dbitest_has_begin(ds));
+        conn->serverExec(str, dbitest_server_autocommit(ds));
         xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
         ds->connectionAborted(xsink);
         return QoreValue();
@@ -714,7 +714,7 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
 
     // the server executes the statement, and the connection is lost before the answer
     if (conn->faultIs("store-abort")) {
-        conn->serverExec(str, dbitest_has_begin(ds));
+        conn->serverExec(str, dbitest_server_autocommit(ds));
         xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
         ds->connectionAborted(xsink);
         return QoreValue();
@@ -733,7 +733,7 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
     if (conn->faultIs("idle-drop")) {
         conn->fault.clear();
         const bool lost = ds->activeTransaction();
-        const bool begun = conn->tx_open && dbitest_has_begin(ds);
+        const bool begun = conn->tx_open && dbitest_server_autocommit(ds);
         if (lost) {
             xsink->raiseException("DBI-TEST-TRANSACTION-ERROR", "injected connection loss in a transaction");
         }
@@ -749,7 +749,7 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
     if (conn->refused("executing a statement", xsink)) {
         return QoreValue();
     }
-    conn->serverExec(str, dbitest_has_begin(ds));
+    conn->serverExec(str, dbitest_server_autocommit(ds));
     return conn->rows;
 }
 
@@ -995,7 +995,7 @@ static int dbitest_bulk_load_rows(Datasource* ds, const QoreHashNode* rows, Exce
     conn->bulk_consumed += bytes;
     {
         QoreString table(conn->bulk_table);
-        conn->serverExec(&table, dbitest_has_begin(ds));
+        conn->serverExec(&table, dbitest_server_autocommit(ds));
     }
     if (conn->faultIs("bulk-rows")) {
         xsink->raiseException("DBI-TEST-BULK-LOAD-ERROR", "injected native bulk-load row failure");
@@ -1189,7 +1189,7 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
         ++conn->stmt_execs;
         ++conn->calls;
         if (s && conn->faultIs("store-abort")) {
-            conn->serverExec(&s->sql, dbitest_has_begin(ds));
+            conn->serverExec(&s->sql, dbitest_server_autocommit(ds));
             xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
             ds->connectionAborted(xsink);
             return -1;
@@ -1208,7 +1208,7 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
             return -1;
         }
         if (s) {
-            conn->serverExec(&s->sql, dbitest_has_begin(ds));
+            conn->serverExec(&s->sql, dbitest_server_autocommit(ds));
         }
     }
     return 0;
@@ -1592,6 +1592,14 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     dbitest_add_methods(tx_methods, true, true);
     tx_methods.add(QDBI_METHOD_BEGIN_TRANSACTION, dbitest_begin_transaction);
     DBID_DBITEST_TX = DBI.registerDriver("dbitesttx", tx_methods, DBI_CAP_TRANSACTION_MANAGEMENT
+        | DBI_CAP_SERVER_AUTOCOMMIT
+        | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
+
+    // A begin method alone does not mean that the server commits statements (qore#9797).
+    qore_dbi_method_list manual_methods;
+    dbitest_add_methods(manual_methods, true, true);
+    manual_methods.add(QDBI_METHOD_BEGIN_TRANSACTION, dbitest_begin_transaction);
+    DBI.registerDriver("dbitestmanual", manual_methods, DBI_CAP_TRANSACTION_MANAGEMENT
         | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
 }
 

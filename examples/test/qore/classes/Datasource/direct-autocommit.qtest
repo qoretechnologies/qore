@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%try-module dbitest
+%define NoDbiTest
+%endtry
+%exec-class DirectAutocommitTest
+
+public class DirectAutocommitTest inherits QUnit::Test {
+    constructor() : Test("DirectAutocommitTest", "1.0", \ARGV) {
+%ifndef NoDbiTest
+        foreach string op in ("exec", "execRaw", "select", "selectRow", "selectRows", "selectTyped",
+                "selectRowsTyped", "selectColumnar", "describe") {
+            foreach bool pending in (False, True) {
+                foreach bool fail in (False, True) {
+                    addTestCase(sprintf("%s pending=%y fail=%y", op, pending, fail), \direct(), (op, pending, fail));
+                }
+            }
+        }
+        addTestCase("a post-exec observer cannot commit a failed prefix", \observer());
+        addTestCase("rollback errors preserve the execution error", \rollbackError());
+        addTestCase("failed commit remains ambiguous", \commitError());
+        addTestCase("connection loss takes precedence", \lost());
+        addTestCase("drivers with begin do not commit or roll back direct calls", \server());
+        addTestCase("bulk end leaves a prepared transaction pending", \bulk());
+%else
+        addTestCase("dbitest unavailable", sub () { testSkip("requires dbitest"); });
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoDbiTest
+    private Datasource connection(string driver = "dbitest") {
+        Datasource ds(driver, "u", "p", "d");
+        ds.setAutoCommit(True);
+        return ds;
+    }
+
+    private list<int> counts() {
+        hash<auto> stats = Qore::DbiTest::get_call_stats();
+        return (stats.commits, stats.rollbacks);
+    }
+
+    direct(string op, bool pending, bool fail) {
+        Datasource ds = connection();
+        hash<string, code> calls = {
+            "exec": sub () { ds.exec("tx:direct"); },
+            "execRaw": sub () { ds.execRaw("tx:direct"); },
+            "select": sub () { ds.select("select 1"); },
+            "selectRow": sub () { ds.selectRow("select 1"); },
+            "selectRows": sub () { ds.selectRows("select 1"); },
+            "selectTyped": sub () { ds.selectTyped("select 1"); },
+            "selectRowsTyped": sub () { ds.selectRowsTyped("select 1"); },
+            "selectColumnar": sub () { ds.selectColumnar("select 1"); },
+            "describe": sub () { ds.describe("select 1"); },
+        };
+        bool write = op == "exec" || op == "execRaw";
+        list<int> outcomes = ();
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                push outcomes, ev.outcome;
+            }
+        }, SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        SQLStatement stmt(ds);
+        on_error if (ds.inTransaction()) { ds.rollback(); }
+        Qore::DbiTest::take_committed();
+        if (pending) {
+            stmt.prepare("tx:owner");
+            stmt.exec();
+            stmt.close();
+            assertTrue(ds.inTransaction());
+        }
+        list<int> before = counts();
+        code call = calls{op};
+        if (fail) {
+            ds.setOption("fault", write ? "exec" : "select");
+            assertThrows(write ? "DBI-TEST-EXEC-ERROR" : "DBI-TEST-SELECT-ERROR", call);
+            ds.setOption("fault", "");
+        } else {
+            call();
+        }
+        assertEq((before[0] + int(!pending && !fail), before[1] + int(!pending && fail)), counts());
+        assertEq(pending, ds.inTransaction());
+        assertEq(pending, ds.currentThreadInTransaction());
+        list<int> expected = ();
+        if (write && !pending) {
+            push expected, fail ? SQL_MUTATION_OUTCOME_ROLLBACK : SQL_MUTATION_OUTCOME_COMMIT;
+        }
+        assertEq(expected, outcomes);
+        if (pending) {
+            stmt.rollback();
+            assertEq((SQL_MUTATION_OUTCOME_ROLLBACK,), outcomes);
+        }
+        if (pending || fail) {
+            ds.exec("tx:next");
+            assertEq(("tx:next",), Qore::DbiTest::take_committed());
+        }
+    }
+
+    observer() {
+        Datasource ds = connection();
+        bool ran = False;
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_POST_EXEC && ev.outcome == SQL_MUTATION_OUTCOME_ERROR) {
+                ds.setOption("fault", "");
+                ds.exec("tx:observer");
+                ran = True;
+            }
+        }, SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        Qore::DbiTest::take_committed();
+        ds.setOption("fault", "exec");
+        list<int> before = counts();
+        assertThrows("DBI-TEST-EXEC-ERROR", sub () { ds.exec("tx:fail"); });
+        assertTrue(ran);
+        assertEq((before[0], before[1] + 1), counts());
+        assertEq((), Qore::DbiTest::take_committed());
+    }
+
+    rollbackError() {
+        Datasource ds = connection();
+        ds.setOption("fault", "exec,rollback");
+        list<int> before = counts();
+        assertThrows("DBI-TEST-EXEC-ERROR", sub () { ds.exec("tx:fail"); });
+        assertEq((before[0], before[1] + 2), counts());
+    }
+
+    commitError() {
+        Datasource ds = connection();
+        list<int> outcomes = ();
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                push outcomes, ev.outcome;
+            }
+        }, SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        ds.setOption("fault", "commit");
+        assertThrows("DBI-TEST-COMMIT-ERROR", sub () { ds.exec("tx:commit"); });
+        assertEq((SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS,), outcomes);
+    }
+
+    lost() {
+        Datasource ds = connection();
+        ds.setOption("fault", "abort-on-exec");
+        list<int> before = counts();
+        assertThrows("DBI-TEST-CONNECTION-ERROR", sub () { ds.exec("tx:lost"); });
+        assertEq(before, counts());
+    }
+
+    server() {
+        foreach string driver in ("dbitesttx", "dbitestmanual") {
+            Datasource ds = connection(driver);
+            list<int> before = counts();
+            ds.exec("tx:ok");
+            ds.setOption("fault", "exec");
+            assertThrows("DBI-TEST-EXEC-ERROR", sub () { ds.exec("tx:failed"); });
+            assertEq(before, counts(), driver);
+        }
+    }
+
+    bulk() {
+        foreach bool success in (True, False) {
+            Datasource ds = connection();
+            SQLStatement stmt(ds);
+            on_error if (ds.inTransaction()) { ds.rollback(); }
+            stmt.prepare("tx:owner");
+            stmt.exec();
+            stmt.close();
+            list<int> before = counts();
+            ds.bulkLoadBegin("tx:bulk", ("a",));
+            ds.bulkLoadRows({"a": (1,)});
+            ds.bulkLoadEnd(success);
+            assertEq(before, counts());
+            assertTrue(ds.inTransaction());
+            assertTrue(ds.currentThreadInTransaction());
+            stmt.rollback();
+        }
+    }
+%endif
+}

@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# The arguments of the expressions of SqlUtil are bound in the order in which the SQL has them (qore#9793).  The SQL is
+# generated for each expression of each driver; the last test cases run "prepend" and "append" in SQLite and, when
+# QORE_DB_CONNSTR_PGSQL is set, in PostgreSQL.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires ./ListValueTables.qm
+%requires ./PgsqlTestIsolation.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class SqlUtilExpressionArgumentsTest
+
+#! gives the test the names of the expressions of a table
+class ExpressionNames inherits SqlUtil::AbstractTable {
+    static list<string> get(AbstractTable t) {
+        return keys t.getExpressionMap();
+    }
+}
+
+class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
+    private {
+        hash<string, hash<auto>> tables;
+
+        #! columns for up to four arguments
+        const Columns = ("c0", "c1", "c2", "c3");
+    }
+
+    constructor() : QUnit::Test("SqlUtilExpressionArguments", "1.0", \ARGV) {
+        addTestCase("the order of the arguments of each expression", \order());
+        addTestCase("prepend and append", \prepend());
+        addTestCase("SQLite", \sqlite());
+        addTestCase("PostgreSQL", \pgsql());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tables = get_list_value_tables(False, map {$1: {"qore_type": "string", "size": 9}}, Columns);
+    }
+
+    private static hash<DataProviderExpression> ex(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    private static hash<DataProviderFieldReference> f(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    #! returns the SQL of a selected expression and its arguments
+    private static hash<auto> selectSql(AbstractTable t, hash<DataProviderExpression> exp) {
+        list<auto> args;
+        string sql = t.getSelectSql({"columns": (ex("as", (exp, "result")),)}, \args);
+        return {"sql": sql, "args": args ?? ()};
+    }
+
+    private static int placeholders(string sql) {
+        return (sql + " ").split("%v").size() - 1;
+    }
+
+    #! the columns given as the arguments of an expression have the same order in its SQL as values bound for them
+    order() {
+        hash<string, int> checked = {};
+        foreach hash<auto> i in (tables.pairIterator()) {
+            int count = 0;
+            foreach string op in (ExpressionNames::get(i.value.table)) {
+                foreach int n in (xrange(1, Columns.size())) {
+                    foreach string type in (("int", "string", "date")) {
+                        list<auto> values = map type == "int" ? 7000 + $1
+                            : (type == "string" ? sprintf("V%d", $1) : 2026-01-01 + days($1)), xrange(n);
+                        hash<auto> by_name;
+                        hash<auto> bound;
+                        try {
+                            by_name = selectSql(i.value.table, ex(op, (map f(Columns[$1]), xrange(n))));
+                            bound = selectSql(i.value.table, ex(op, values));
+                        } catch (hash<ExceptionInfo> e) {
+                            # the expression does not take these arguments
+                            continue;
+                        }
+                        string label = sprintf("%s: %s with %d of type %s", i.key, op, n, type);
+                        assertEq(placeholders(bound.sql), bound.args.size(), label + ": number of arguments");
+                        hash<string, int> positions = map {sprintf("%06d", by_name.sql.find(Columns[$1])): $1},
+                            xrange(n), by_name.sql.find(Columns[$1]) >= 0;
+                        if (bound.args.size() != n || positions.size() != n) {
+                            # an argument is written into the SQL
+                            continue;
+                        }
+                        assertEq((map values[positions{$1}], sort(keys positions)), bound.args, label);
+                        ++count;
+                    }
+                }
+            }
+            checked{i.key} = count;
+        }
+        # the common operators and functions are among the expressions checked
+        map assertGt(100, $1.value, $1.key + ": number of expressions checked"), checked.pairIterator();
+    }
+
+    prepend() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            foreach hash<auto> tc in ((
+                {"op": "prepend", "args": ("base", "pre"), "bound": ("pre", "base")},
+                {"op": "append", "args": ("base", "post"), "bound": ("base", "post")},
+                {"op": "prepend", "args": (f("c0"), "pre"), "bound": ("pre",)},
+                {"op": "prepend", "args": ("base", f("c0")), "bound": ("base",)},
+                {"op": "prepend", "args": (ex("prepend", ("base", "p1")), "p2"), "bound": ("p2", "p1", "base")},
+                {"op": "prepend", "args": (ex("append", ("base", "post")), ex("append", ("p1", "p2"))),
+                    "bound": ("p1", "p2", "base", "post")},
+            )) {
+                string label = sprintf("%s: %s %y", i.key, tc.op, tc.args);
+                assertEq(tc.bound, selectSql(t, ex(tc.op, tc.args)).args, label);
+                # in a condition, between other values
+                list<auto> args;
+                t.getSelectSql({"columns": ("id",), "where": ex("&&", (
+                    ex("==", (f("a"), 1)),
+                    ex("==", (ex(tc.op, tc.args), "text")),
+                    ex("==", (f("b"), 2)),
+                ))}, \args);
+                assertEq((1,) + tc.bound + ("text", 2), args, label + ": in a condition");
+            }
+        }
+    }
+
+    private checkDatabase(AbstractTable t) {
+        code value = auto sub (auto column) {
+            return t.selectRow({"columns": (column,), "where": {"id": 1}}).firstValue();
+        };
+        # the same text with bound values, with a column and with the column operator
+        assertEq("pre-base", value(ex("as", (ex("prepend", ("base", "pre-")), "v"))), "prepend");
+        assertEq("pre-base", value(ex("as", (ex("prepend", (f("s"), "pre-")), "v"))), "prepend: a column");
+        assertEq("pre-base", value(cop_as(cop_prepend("s", "pre-"), "v")), "cop_prepend()");
+        assertEq("base-post", value(ex("as", (ex("append", ("base", "-post")), "v"))), "append");
+        assertEq("p2-p1-base", value(ex("as", (ex("prepend", (ex("prepend", ("base", "p1-")), "p2-")), "v"))),
+            "prepend twice");
+        # in a condition
+        code count = int sub (hash<DataProviderExpression> exp) {
+            return (t.selectRows({"columns": ("id",), "where": exp}) ?? ()).size();
+        };
+        assertEq(1, count(ex("==", (ex("prepend", ("base", "pre-")), "pre-base"))), "prepend in a condition");
+        assertEq(0, count(ex("==", (ex("prepend", ("base", "pre-")), "basepre-"))), "prepend in a condition: no match");
+        assertEq(1, count(ex("==", (ex("prepend", (f("s"), "pre-")), "pre-base"))), "a column in a condition");
+    }
+
+    sqlite() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        TmpDir dir();
+        Datasource ds("sqlite3:x@" + dir.path + "/expressions.db");
+        on_exit ds.rollback();
+        ds.exec("create table ea_t (id integer, s varchar(20))");
+        ds.exec("insert into ea_t values (1, 'base')");
+        ds.commit();
+        checkDatabase((new Table(ds, "ea_t")).getTable());
+%endif
+    }
+
+    pgsql() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilExpressionArguments");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.close();
+        on_exit ds.rollback();
+        ds.exec("create table ea_t (id integer, s varchar(20))");
+        ds.exec("insert into ea_t values (1, 'base')");
+        ds.commit();
+        checkDatabase((new Table(ds, "ea_t")).getTable());
+%endif
+    }
+}

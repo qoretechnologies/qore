@@ -80,6 +80,7 @@ public namespace MetaMod {
         addTestCase("stripping a module keeps its metadata", \stripTest());
         addTestCase("the metadata of a universal module is read", \universalTest());
         addTestCase("a module with damaged metadata is refused", \damagedTest());
+        addTestCase("qcc reports a damaged slot map entry", \damagedSlotMapTest());
         addTestCase("a truncated module is refused", \truncatedTest());
         addTestCase("a module without its metadata section is refused", \missingSectionTest());
         addTestCase("a module with the trailers of an earlier qcc is refused", \legacyTrailerTest());
@@ -638,6 +639,44 @@ public namespace MetaMod {
             "installation";
         assertThrows("INVALID-METADATA", quoteRegex(error), \moduleInfo(), qmod);
         assertRefused(qmod, "cannot load binary module '.*MetaMod\\.qmod': " + quoteRegex(error), "earlier trailer");
+    }
+
+    #! A self call missing the argument count must still be counted as malformed (#9991).
+    damagedSlotMapTest() {
+        string reseal = ENV.QORE_AOT_RESEAL ?? dirname(qore_bin) + "/qore-aot-reseal";
+        if (!is_file(reseal)) {
+            testSkip("qore-aot-reseal is not available at " + reseal);
+        }
+        TmpDir tmp = initDirs();
+        string path = compileMeta("MetaMod.qmod", "--aot-metadata-compression=none");
+        assertRegex("slot maps: functions=[1-9][0-9]* .* malformed=0\\n", dumpInfo(path));
+        binary data = readFile(path);
+        int start = data.find(binary("QORD"));
+        assertTrue(start >= 0);
+        int count = getLe32(data, start + 16);
+        int dir = start + 68;
+        int pool = dir + count * 12;
+        int sections = pool + 4 + getLe32(data, pool);
+        for (int i = 0; i < count; ++i) {
+            int entry = dir + 12 * i;
+            if ((getLe32(data, entry) & 0xffff) == 11) { # SLOT_MAPS
+                int slots = sections + getLe32(data, entry + 4);
+                # One function with no locals or globals and one expression. Keep its name reference.
+                # SELF_METHOD_CALL (2) has two string references, then a u8 count even with no arguments.
+                # End the entry exactly before that count. No later slot can expose the missing byte.
+                binary name = data.substr(slots + 8, 4);
+                binary record = name + le32(0) + le32(1) + le32(0) + le32(0).substr(0, 2) + le32(0)
+                    + le32(2).substr(0, 1) + name + name;
+                assertTrue(8 + record.size() <= getLe32(data, entry + 8));
+                patch(path, slots, le32(1) + le32(record.size()) + record);
+                int rc;
+                string out = run(sprintf("%s %s", reseal, path), \rc);
+                assertEq(0, rc, out);
+                assertRegex("slot maps: functions=1 .* malformed=1\\n", dumpInfo(path));
+                return;
+            }
+        }
+        fail("missing SLOT_MAPS section");
     }
 
     #! a module compiled by a newer qcc, whose IR may use opcodes that this runtime does not know, is refused with an

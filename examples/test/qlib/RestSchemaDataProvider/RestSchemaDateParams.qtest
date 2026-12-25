@@ -1,0 +1,458 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestSchemaDateParams.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Swagger
+%requires OpenApi3
+%requires RestSchemaDataProvider
+%requires OpenApi3DataProvider
+%requires SwaggerDataProvider
+%requires RestClient
+%requires RestClientIo
+%requires HttpServer
+%requires json
+
+%exec-class RestSchemaDateParamsTest
+
+class CaptureHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue paths();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        paths.push(hdr.path);
+        return makeResponse(200, "{}", {"Content-Type": "application/json"});
+    }
+}
+
+class RestSchemaDateParamsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CaptureHandler handler;
+        int port;
+        RestClientIo rest;
+    }
+
+    constructor() : Test("REST schema date query and path parameters", "1.0") {
+        addTestCase("query parameters format: date vs format: date-time", \queryDateTest());
+        addTestCase("path parameters format: date vs format: date-time", \pathDateTest());
+        addTestCase("utc_dates across midnight, arrays, path-level and nullable anyOf", \edgeDateTest());
+        addTestCase("unformatted path dates stay compact and string dates stay unchanged under non-UTC TZ + utc_dates",
+            \unformattedPathAndStringDateTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new CaptureHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("all", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        rest = new RestClientIo({"url": sprintf("http://127.0.0.1:%d", port), "data": "json"});
+    }
+
+    globalTearDown() {
+        if (rest) {
+            delete rest;
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private string makeSwaggerSchema(hash<auto> paths) {
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "date params", "version": "1"},
+            "consumes": ("application/json",),
+            "produces": ("application/json",),
+            "paths": paths,
+        });
+    }
+
+    private string makeOpenApiSchema(hash<auto> paths, string ver = "3.0.3") {
+        return make_json({
+            "openapi": ver,
+            "info": {"title": "date params", "version": "1"},
+            "paths": paths,
+        });
+    }
+
+    private queryDateTest() {
+        string sw_str = makeSwaggerSchema({
+            "/items": {
+                "get": {
+                    "parameters": (
+                        {"name": "date", "in": "query", "type": "string", "format": "date"},
+                        {"name": "date-time", "in": "query", "type": "string", "format": "date-time"},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        string oa_str = makeOpenApiSchema({
+            "/items": {
+                "get": {
+                    "parameters": (
+                        {"name": "date", "in": "query", "schema": {"type": "string", "format": "date"}},
+                        {"name": "date-time", "in": "query", "schema": {"type": "string", "format": "date-time"}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        hash<auto> req = {"query": {"date": 2026-03-04T05:06:07Z, "date-time": 2026-03-04T05:06:07Z}};
+
+        # 1. Default options (NOTHING)
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(sw_str);
+            Swagger::PathItemObject sp = sw.paths.match("/items");
+            RestSchemaRequestDataProvider swp(sw, rest, "/items", sp, sp.getOperation("get", "/items"));
+            swp.doRequest(req);
+            string sw_got = handler.paths.get();
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05%3A06%3A07%2B00%3A00", sw_got);
+            # 1-arg getUriValue backwards compatibility
+            assertEq("2026-03-04T05:06:07+00:00", swp.getUriValue(2026-03-04T05:06:07Z));
+
+            # SwaggerRequestDataProvider (standalone Swagger 2.0 data provider)
+            SwaggerRequestDataProvider sdp(sw, rest, "/items", sp, sp.getOperation("get", "/items"));
+            sdp.doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+            assertEq("2026-03-04T05:06:07+00:00", sdp.getUriValue(2026-03-04T05:06:07Z));
+
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str);
+            OpenApi3::PathItemObject op = oa.paths.match("/items");
+            # RestSchemaRequestDataProvider with OpenApi3Schema
+            new RestSchemaRequestDataProvider(oa, rest, "/items", op, op.getOperation("get", "/items")).doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05%3A06%3A07%2B00%3A00", handler.paths.get());
+
+            # OpenApi3RequestDataProvider
+            OpenApi3RequestDataProvider oap(oa, rest, "/items", op, op.getOperation("get", "/items"));
+            oap.doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+            assertEq("2026-03-04T05:06:07+00:00", oap.getUriValue(2026-03-04T05:06:07Z));
+        }
+
+        # 2. utc_dates + query_date_format: query_date_format applies to date-time, NOT plain format: date
+        #    Use a distinct query_date_format ("YYYY-MM-DD HH:mm:SS") to prove date-time honors it while date ignores it
+        {
+            hash<auto> opts = {"utc_dates": True, "query_date_format": "YYYY-MM-DD HH:mm:SS"};
+            SwaggerSchema sw = SwaggerLoader::fromString(sw_str, NOTHING, opts);
+            Swagger::PathItemObject sp = sw.paths.match("/items");
+            new RestSchemaRequestDataProvider(sw, rest, "/items", sp, sp.getOperation("get", "/items")).doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04%2005%3A06%3A07", handler.paths.get());
+
+            # SwaggerRequestDataProvider with utc_dates + query_date_format
+            SwaggerSchema sw_z = SwaggerLoader::fromString(sw_str, NOTHING,
+                {"utc_dates": True, "query_date_format": "YYYY-MM-DDTHH:mm:SSZ"});
+            Swagger::PathItemObject sp_z = sw_z.paths.match("/items");
+            new SwaggerRequestDataProvider(sw_z, rest, "/items", sp_z, sp_z.getOperation("get", "/items"))
+                .doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str, NOTHING, opts);
+            OpenApi3::PathItemObject op = oa.paths.match("/items");
+            new RestSchemaRequestDataProvider(oa, rest, "/items", op, op.getOperation("get", "/items")).doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04%2005%3A06%3A07", handler.paths.get());
+
+            # Also test with the exact query_date_format from #9982 ("YYYY-MM-DDTHH:mm:SSZ")
+            hash<auto> opts_z = {"utc_dates": True, "query_date_format": "YYYY-MM-DDTHH:mm:SSZ"};
+            OpenApi3Schema oa_z = OpenApi3Loader::fromString(oa_str, NOTHING, opts_z);
+            OpenApi3::PathItemObject op_z = oa_z.paths.match("/items");
+            new OpenApi3RequestDataProvider(oa_z, rest, "/items", op_z, op_z.getOperation("get", "/items")).doRequest(req);
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+        }
+    }
+
+    private pathDateTest() {
+        string sw_str = makeSwaggerSchema({
+            "/reports/{day}/{at}": {
+                "get": {
+                    "parameters": (
+                        {"name": "day", "in": "path", "required": True, "type": "string", "format": "date"},
+                        {"name": "at", "in": "path", "required": True, "type": "string", "format": "date-time"},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        string oa_str = makeOpenApiSchema({
+            "/reports/{day}/{at}": {
+                "get": {
+                    "parameters": (
+                        {"name": "day", "in": "path", "required": True,
+                            "schema": {"type": "string", "format": "date"}},
+                        {"name": "at", "in": "path", "required": True,
+                            "schema": {"type": "string", "format": "date-time"}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        date d = 2026-03-04T05:06:07Z;
+        # query_date_format with "/" must never apply to path parameters (neither format: date nor format: date-time)
+        hash<auto> opts = {"utc_dates": True, "query_date_format": "YYYY/MM/DD"};
+
+        # Swagger via RestSchemaRequestDataProvider and SwaggerRequestDataProvider (path_vars)
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(sw_str, NOTHING, opts);
+            Swagger::PathItemObject sp = sw.paths.match("/reports/2026-03-04/2026-03-04T05:06:07+00:00");
+            new RestSchemaRequestDataProvider(sw, rest, "/reports/{day}/{at}", sp,
+                sp.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest(NOTHING, {"path_vars": {"day": d, "at": d}});
+            assertEq("reports/2026-03-04/2026-03-04T05:06:07+00:00", handler.paths.get());
+
+            new SwaggerRequestDataProvider(sw, rest, "/reports/{day}/{at}", sp,
+                sp.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest(NOTHING, {"path_vars": {"day": d, "at": d}});
+            assertEq("reports/2026-03-04/2026-03-04T05:06:07+00:00", handler.paths.get());
+        }
+
+        # OpenAPI 3 via RestSchemaRequestDataProvider (path_vars)
+        {
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str, NOTHING, opts);
+            OpenApi3::PathItemObject op = oa.paths.match("/reports/2026-03-04/2026-03-04T05:06:07+00:00");
+            new RestSchemaRequestDataProvider(oa, rest, "/reports/{day}/{at}", op,
+                op.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest(NOTHING, {"path_vars": {"day": d, "at": d}});
+            assertEq("reports/2026-03-04/2026-03-04T05:06:07+00:00", handler.paths.get());
+        }
+
+        # OpenAPI 3 via OpenApi3RequestDataProvider (req.path AND options.path_vars)
+        {
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str, NOTHING, opts);
+            OpenApi3::PathItemObject op = oa.paths.match("/reports/2026-03-04/2026-03-04T05:06:07+00:00");
+            OpenApi3RequestDataProvider p(oa, rest, "/reports/{day}/{at}", op,
+                op.getOperation("get", "/reports/{day}/{at}"));
+            p.doRequest({"path": {"day": d, "at": d}});
+            assertEq("reports/2026-03-04/2026-03-04T05:06:07+00:00", handler.paths.get());
+
+            p.doRequest(NOTHING, {"path_vars": {"day": d, "at": d}});
+            assertEq("reports/2026-03-04/2026-03-04T05:06:07+00:00", handler.paths.get());
+        }
+    }
+
+    private edgeDateTest() {
+        # 1. utc_dates across midnight: 2026-03-04T00:30:00+02:00 is 2026-03-03 in UTC, 2026-03-04 in +02:00
+        date cross_midnight = 2026-03-04T00:30:00+02:00;
+        string sw_midnight = makeSwaggerSchema({
+            "/days": {
+                "parameters": (
+                    {"name": "day", "in": "query", "type": "string", "format": "date"},
+                    {"name": "days", "in": "query", "type": "array", "collectionFormat": "csv",
+                        "items": {"type": "string", "format": "date"}},
+                ),
+                "get": {
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        {
+            SwaggerSchema sw_local = SwaggerLoader::fromString(sw_midnight);
+            Swagger::PathItemObject sp = sw_local.paths.match("/days");
+            new RestSchemaRequestDataProvider(sw_local, rest, "/days", sp, sp.getOperation("get", "/days"))
+                .doRequest({"query": {"day": cross_midnight, "days": (cross_midnight, 2026-03-05T12:00:00Z)}});
+            assertEq("days?day=2026-03-04&days=2026-03-04,2026-03-05", handler.paths.get());
+
+            SwaggerSchema sw_utc = SwaggerLoader::fromString(sw_midnight, NOTHING,
+                {"utc_dates": True, "query_date_format": "YYYY-MM-DDTHH:mm:SSZ"});
+            sp = sw_utc.paths.match("/days");
+            new RestSchemaRequestDataProvider(sw_utc, rest, "/days", sp, sp.getOperation("get", "/days"))
+                .doRequest({"query": {"day": cross_midnight, "days": (cross_midnight, 2026-03-05T12:00:00Z)}});
+            assertEq("days?day=2026-03-03&days=2026-03-03,2026-03-05", handler.paths.get());
+
+            new SwaggerRequestDataProvider(sw_utc, rest, "/days", sp, sp.getOperation("get", "/days"))
+                .doRequest({"query": {"day": cross_midnight, "days": (cross_midnight, 2026-03-05T12:00:00Z)}});
+            assertEq("days?day=2026-03-03&days=2026-03-03,2026-03-05", handler.paths.get());
+        }
+
+        # 2. OpenAPI 3.1 nullable type list, allOf described ref, path date, and array query of format: date
+        string oa31_str = make_json({
+            "openapi": "3.1.0",
+            "info": {"title": "date params", "version": "1"},
+            "components": {
+                "schemas": {
+                    "Day": {"type": "string", "format": "date"},
+                },
+            },
+            "paths": {
+                "/days/{day}": {
+                    "parameters": (
+                        {
+                            "name": "day",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string", "format": "date"},
+                        },
+                        {
+                            "name": "days",
+                            "in": "query",
+                            "explode": False,
+                            "schema": {"type": "array", "items": {"type": "string", "format": "date"}},
+                        },
+                        {
+                            "name": "since",
+                            "in": "query",
+                            "schema": {"type": ("string", "null"), "format": "date"},
+                        },
+                        {
+                            "name": "until",
+                            "in": "query",
+                            "schema": {"allOf": ({"$ref": "#/components/schemas/Day"},), "description": "end day"},
+                        },
+                    ),
+                    "get": {
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                },
+            },
+        });
+        {
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa31_str, NOTHING,
+                {"utc_dates": True, "query_date_format": "YYYY-MM-DDTHH:mm:SSZ"});
+            OpenApi3::PathItemObject op = oa.paths.match("/days/2026-03-03");
+            new OpenApi3RequestDataProvider(oa, rest, "/days/{day}", op, op.getOperation("get", "/days/{day}"))
+                .doRequest({"path": {"day": cross_midnight},
+                    "query": {"days": (cross_midnight, 2026-03-05T12:00:00Z),
+                        "since": cross_midnight, "until": 2026-03-05T12:00:00Z}});
+            assertEq("days/2026-03-03?days=2026-03-03,2026-03-05&since=2026-03-03&until=2026-03-05",
+                handler.paths.get());
+
+            new RestSchemaRequestDataProvider(oa, rest, "/days/{day}", op, op.getOperation("get", "/days/{day}"))
+                .doRequest({"query": {"days": (cross_midnight, 2026-03-05T12:00:00Z),
+                        "since": cross_midnight, "until": 2026-03-05T12:00:00Z}},
+                    {"path_vars": {"day": cross_midnight}});
+            assertEq("days/2026-03-03?days=2026-03-03,2026-03-05&since=2026-03-03&until=2026-03-05",
+                handler.paths.get());
+        }
+    }
+
+    private unformattedPathAndStringDateTest() {
+        # 1. Path parameter WITHOUT format: date / format: date-time keeps legacy compact toString() behavior
+        #    (one segment "20260304050607"), and query_date_format ("YYYY/MM/DD") never spills into path segments
+        string sw_str = makeSwaggerSchema({
+            "/reports/{day}/{at}": {
+                "get": {
+                    "parameters": (
+                        {"name": "day", "in": "path", "required": True, "type": "string", "format": "date"},
+                        {"name": "at", "in": "path", "required": True, "type": "string"},
+                        {"name": "qday", "in": "query", "type": "string", "format": "date"},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        string oa_str = makeOpenApiSchema({
+            "/reports/{day}/{at}": {
+                "get": {
+                    "parameters": (
+                        {"name": "day", "in": "path", "required": True,
+                            "schema": {"type": "string", "format": "date"}},
+                        {"name": "at", "in": "path", "required": True,
+                            "schema": {"type": "string"}},
+                        {"name": "qday", "in": "query",
+                            "schema": {"type": "string", "format": "date"}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        });
+        date d = 2026-03-04T05:06:07Z;
+        hash<auto> opts = {"utc_dates": True, "query_date_format": "YYYY/MM/DD"};
+
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(sw_str, NOTHING, opts);
+            Swagger::PathItemObject sp = sw.paths.match("/reports/2026-03-04/20260304050607");
+            new SwaggerRequestDataProvider(sw, rest, "/reports/{day}/{at}", sp,
+                sp.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest(NOTHING, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607", handler.paths.get());
+
+            new RestSchemaRequestDataProvider(sw, rest, "/reports/{day}/{at}", sp,
+                sp.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest(NOTHING, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607", handler.paths.get());
+        }
+        {
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str, NOTHING, opts);
+            OpenApi3::PathItemObject op = oa.paths.match("/reports/2026-03-04/20260304050607");
+            new RestSchemaRequestDataProvider(oa, rest, "/reports/{day}/{at}", op,
+                op.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest(NOTHING, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607", handler.paths.get());
+
+            OpenApi3RequestDataProvider oap(oa, rest, "/reports/{day}/{at}", op,
+                op.getOperation("get", "/reports/{day}/{at}"));
+            oap.doRequest(NOTHING, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607", handler.paths.get());
+        }
+
+        # 2. Under non-UTC TZ (Europe/Prague, UTC+1/+2) with utc_dates: True:
+        #    A calendar date given as a STRING ("2026-03-04") must go out unchanged as "2026-03-04"
+        #    through req.path, options.path_vars, and req.query across all three providers
+        TimeZone orig_tz = TimeZone::get();
+        TimeZone::set(new TimeZone("Europe/Prague"));
+        on_exit TimeZone::set(orig_tz);
+
+        {
+            OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str, NOTHING, opts);
+            OpenApi3::PathItemObject op = oa.paths.match("/reports/2026-03-04/seg");
+            OpenApi3RequestDataProvider oap(oa, rest, "/reports/{day}/{at}", op,
+                op.getOperation("get", "/reports/{day}/{at}"));
+
+            # req.path + req.query with string date: must stay "2026-03-04" (NOT shift to "2026-03-03")
+            oap.doRequest({"path": {"day": "2026-03-04", "at": d}, "query": {"qday": "2026-03-04"}});
+            assertEq("reports/2026-03-04/20260304050607?qday=2026-03-04", handler.paths.get());
+
+            # options.path_vars with string date: must stay "2026-03-04"
+            oap.doRequest({"query": {"qday": "2026-03-04"}}, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607?qday=2026-03-04", handler.paths.get());
+
+            # RestSchemaRequestDataProvider with OpenAPI 3: string date unchanged in path_vars & query
+            new RestSchemaRequestDataProvider(oa, rest, "/reports/{day}/{at}", op,
+                op.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest({"query": {"qday": "2026-03-04"}}, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607?qday=2026-03-04", handler.paths.get());
+        }
+        {
+            SwaggerSchema sw = SwaggerLoader::fromString(sw_str, NOTHING, opts);
+            Swagger::PathItemObject sp = sw.paths.match("/reports/2026-03-04/seg");
+
+            # SwaggerRequestDataProvider: string date unchanged in path_vars & query
+            new SwaggerRequestDataProvider(sw, rest, "/reports/{day}/{at}", sp,
+                sp.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest({"query": {"qday": "2026-03-04"}}, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607?qday=2026-03-04", handler.paths.get());
+
+            # RestSchemaRequestDataProvider with Swagger: string date unchanged in path_vars & query
+            new RestSchemaRequestDataProvider(sw, rest, "/reports/{day}/{at}", sp,
+                sp.getOperation("get", "/reports/{day}/{at}"))
+                .doRequest({"query": {"qday": "2026-03-04"}}, {"path_vars": {"day": "2026-03-04", "at": d}});
+            assertEq("reports/2026-03-04/20260304050607?qday=2026-03-04", handler.paths.get());
+        }
+    }
+}

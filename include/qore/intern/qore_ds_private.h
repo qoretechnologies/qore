@@ -571,6 +571,9 @@ struct qore_ds_private : public QoreDbiForkObject {
     // of a pool), so it is atomic; relaxed ordering is enough, as the holder always reads its own last write
     std::atomic<bool> in_transaction{false};
     bool active_transaction = false;
+    //! A statement held the connection past execution but the server committed it. Its caller can still end
+    //! the statement through Datasource::commit() or rollback(). Only the holder of the connection reads this.
+    bool autocommit_statement = false;
     bool isopen = false;
     // written with the Datasource's locks held (see ManagedDatasource::setAutoCommit()), but read by any thread: by
     // Datasource::getAutoCommit() and before an action takes the transaction lock, so it is atomic; relaxed ordering
@@ -756,6 +759,7 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     //! sets the transaction status; called only by the thread that holds the connection
     DLLLOCAL void setInTransaction(bool b) {
+        autocommit_statement = false;
         in_transaction.store(b, std::memory_order_relaxed);
     }
 
@@ -1118,6 +1122,11 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     DLLLOCAL void statementExecuted(int rc);
 
+    DLLLOCAL bool serverAutoCommit() const {
+        return getAutoCommit() && !inTransaction()
+            && (qore_dbi_private::get(*dsl)->getCaps() & DBI_CAP_SERVER_AUTOCOMMIT);
+    }
+
     DLLLOCAL void clearTypedResultHashDeclCache();
 
     DLLLOCAL const TypedHashDecl* getTypedResultHashDecl(const char* driver_name, const std::string& signature,
@@ -1373,6 +1382,10 @@ struct qore_ds_private : public QoreDbiForkObject {
             case SQL_MUTATION_EVENT_STREAM_END:
                 return true;
             case SQL_MUTATION_EVENT_POST_EXEC:
+                // A failed operation may still have rows to discard. An observer must not commit them.
+                if (ev.outcome == SQL_MUTATION_OUTCOME_ERROR && libraryAutoCommit()) {
+                    return true;
+                }
                 return ev.outcome == SQL_MUTATION_OUTCOME_OK
                     && (ev.stmt_class != SQL_STMT_CLASS_READ || inTransaction())
                     && (!getAutoCommit() || qore_dbi_private::get(*dsl)->commitsInLibrary());
@@ -1471,8 +1484,8 @@ struct qore_ds_private : public QoreDbiForkObject {
             return false;
         }
         if (getAutoCommit()) {
-            // a statement object puts the datasource in a transaction in autocommit mode as well, although there is
-            // none to roll back: the server commits by itself, or the library does it here
+            // An observer's statement must give up the borrowed connection even in autocommit mode.
+            // Commit here for drivers that need it. A server that commits each statement has already done so.
             autoCommit(xsink);
             {
                 TransactionEnd tx(*this);
@@ -1896,17 +1909,32 @@ struct qore_ds_private : public QoreDbiForkObject {
         return -1;
     }
 
+    //! Direct calls share a transaction already held by a prepared statement (qore#10023).
+    DLLLOCAL bool libraryAutoCommit() const {
+        return getAutoCommit() && qore_dbi_private::get(*dsl)->commitsInLibrary()
+            && !(qore_dbi_private::get(*dsl)->getCaps() & DBI_CAP_SERVER_AUTOCOMMIT);
+    }
+
+    DLLLOCAL bool joinsPendingTransaction() const {
+        return inTransaction() && libraryAutoCommit();
+    }
+
     //! commits a statement in autocommit mode if the driver does not do that itself
     /** The statement does not stay uncommitted on the connection for its next user if that fails (qore#9799).
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int autoCommit(ExceptionSink* xsink) {
+    DLLLOCAL int autoCommit(ExceptionSink* xsink, bool failed = false) {
         if (unrecorded_work && QoreDsObserverCall::isLive(this)) {
             // the call that the observer observes has work on the connection, such as the rows of a bulk load, which it
             // commits or discards when it ends, together with that of the observer; if the connection was lost in the
             // observer, that work is gone, and the call commits nothing
             return 0;
+        }
+        if (failed && libraryAutoCommit()) {
+            // An array execution may have applied a prefix. Preserve the statement exception even if rollback fails.
+            discardTransaction(xsink);
+            return -1;
         }
         // the caller's sink can already hold the exception of the statement; a driver can report an error with an
         // exception alone
@@ -1949,7 +1977,8 @@ struct qore_ds_private : public QoreDbiForkObject {
         // an error that the caller had before, such as that of a statement that could not be closed, is not one of
         // the commit
         const bool had_error = *xsink;
-        if (!getMutationCtx()) {
+        // A server-committed statement has already reported its outcome at execution.
+        if (!getMutationCtx() || autocommit_statement || serverAutoCommit()) {
             int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
             if (rc || connection_aborted || (*xsink && !had_error)) {
                 qore_thread_set_failed_commit(identity);
@@ -2018,7 +2047,8 @@ struct qore_ds_private : public QoreDbiForkObject {
         // server ends it with the connection (qore#9799)
         const int rc = rollbackServer(xsink, xsink);
         const bool known = !rc && !connection_aborted;
-        if (!getMutationCtx()) {
+        // A server-committed statement has already reported its outcome at execution.
+        if (!getMutationCtx() || autocommit_statement || serverAutoCommit()) {
             return rc;
         }
         tx.end();

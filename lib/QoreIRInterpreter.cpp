@@ -11170,8 +11170,9 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 }
             }
             if (!qc) {
-                xsink->raiseException("RUNTIME-ERROR",
-                    "NewObject invoke: class not resolved");
+                if (!qore_aot_defer_class_use(dynamic_class_path, xsink)) {
+                    xsink->raiseException("RUNTIME-ERROR", "NewObject invoke: class not resolved");
+                }
                 return QoreValue();
             }
             object_type_info = qore_substitute_type_params_if_needed(object_type_info);
@@ -16565,7 +16566,9 @@ dispatch_folded_step_host:
                     QoreValue value = getIRValue(values, operand);
                     QoreValue stored = value.needsRef() ? value.refSelf() : value;
                     const QoreTypeInfo* vt = stored.getTypeInfo();
-                    if (!vtype) {
+                    // only the first element starts the common type, as in QoreParseListNode::evalImpl(): an element
+                    // without a type (a reference to an untyped variable) ends it (qore#9951)
+                    if (!i) {
                         vtype = vt;
                         vcommon = true;
                     } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {
@@ -19997,13 +20000,11 @@ load_local_done:
                     }
                 }
                 if (!qc) {
-                    if (!no_inst->class_path.empty()) {
+                    if (no_inst->class_path.empty()) {
+                        xsink->raiseException("RUNTIME-ERROR", "cannot construct object: class not resolved");
+                    } else if (!qore_aot_defer_class_use(no_inst->class_path.c_str(), xsink)) {
                         xsink->raiseException("RUNTIME-ERROR",
-                            "cannot construct object: class '%s' not resolved",
-                            no_inst->class_path.c_str());
-                    } else {
-                        xsink->raiseException("RUNTIME-ERROR",
-                            "cannot construct object: class not resolved");
+                            "cannot construct object: class '%s' not resolved", no_inst->class_path.c_str());
                     }
                     unwindForException();
                     cleanupLocalCaches();

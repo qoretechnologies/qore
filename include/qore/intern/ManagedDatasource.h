@@ -453,6 +453,10 @@ public:
 
     DLLLOCAL ~DatasourceActionHelper();
 
+    DLLLOCAL void keepTransaction() {
+        cmd = DAH_ACQUIRE;
+    }
+
     DLLLOCAL bool newTransaction() const { return new_transaction; }
 
     //! returns true if the action gave up a connection of the parent of a child process created with fork(); the

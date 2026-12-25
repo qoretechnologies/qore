@@ -88,6 +88,7 @@ struct dbi_cap_hash dbi_cap_list[] =
   { DBI_CAP_LOCAL_ONLY,             "LocalOnly" },
   { DBI_CAP_SENSITIVE_DBNAME,       "SensitiveDbName" },
   { DBI_CAP_DESTINATION_OPTIONS,    "DestinationOptions" },
+  { DBI_CAP_SERVER_AUTOCOMMIT,      "ServerAutocommit" },
 };
 
 #define NUM_DBI_CAPS (sizeof(dbi_cap_list) / sizeof(dbi_cap_hash))

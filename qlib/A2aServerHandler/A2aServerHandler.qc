@@ -67,7 +67,7 @@ public hashdecl A2aTaskInfo {
 #! A2aServerHandler class definition; to be registered as a handler in the HttpServer class
 /**
 */
-public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
+public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default SSE handler options
         const SseHandlerOpts = {
@@ -1417,6 +1417,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler
         @throw RESTCLIENT-ERROR \c ssl_verify_cert or \c accept_all_certs is not a boolean value (a \c bool, an
         \c int or a boolean string; see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()");
         the options are checked when they are set, and the handler keeps its previous options
@@ -1424,6 +1425,9 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @since A2aServerHandler 1.0
     */
     setPushTlsOptions(hash<auto> tls_opts) {
+        # the options apply to the deliveries of all requests, and the connection manager is made with them for the
+        # owner of the handler (qore#9899)
+        SandboxManager::checkObjectOwnedByCaller(self, "set the push notification TLS options of");
         *hash<auto> opts = tls_opts{RestClient::ServiceTlsOptions};
         # the options are checked here, not at the first delivery, so that the caller that sets them gets the error
         # (qore#8875)
@@ -1460,16 +1464,23 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     }
 
     #! Returns the connection manager that delivers push notifications, creating it if the host set none
-    /** @throw PERMISSION-DENIED the calling code may not create a connection manager and the host set none
+    /** @throw PERMISSION-DENIED the code that created the handler may not create a connection manager and the host set
+        none
 
         @since A2aServerHandler 1.0
     */
     private HttpClientIo::HttpClientConnectionManager getPushConnectionManager() {
         AutoLock al(push_mgr_lock);
         if (!push_mgr) {
-            push_mgr = new HttpClientIo::HttpClientConnectionManager(getPushConnectionManagerOptions(push_tls_opts));
+            # for the owner of the handler, or the manager ends with the sandbox of the first caller (qore#9899)
+            makeForOwner("push_mgr");
         }
         return push_mgr;
+    }
+
+    #! Makes the connection manager that delivers push notifications; see @ref HttpClientIo::AbstractOwnedObjects
+    private nothing makeOwned(string what) {
+        push_mgr = new HttpClientIo::HttpClientConnectionManager(getPushConnectionManagerOptions(push_tls_opts));
     }
 
     #! Sends push notifications for a task event

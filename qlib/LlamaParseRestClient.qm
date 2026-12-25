@@ -27,7 +27,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires Util >= 3.0
 %requires QoreRagTypes
@@ -710,7 +710,7 @@ public namespace QoreRagUtils {
       directly without calling LlamaParse.  Useful when callers already
       have markdown they want to chunk with the same section-aware logic
 */
-public class LlamaParseChunker inherits AbstractChunker, RestClientIo::AbstractOwnedObjects {
+public class LlamaParseChunker inherits AbstractChunker, HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default LlamaParse REST API URL
         const DefaultUrl = "https://api.cloud.llamaindex.ai/api/parsing";
@@ -891,7 +891,7 @@ public class LlamaParseChunker inherits AbstractChunker, RestClientIo::AbstractO
         makeForOwner("rest_client");
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
             "url": config.options.url ?? DefaultUrl,

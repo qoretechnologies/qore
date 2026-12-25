@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,10 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv19 MysqlSqlUtil v1.9
+    - the \c prepend expression gives the same text with two bound values as with columns or literals
+      (<a href="https://github.com/qoretechnologies/qore/issues/9793">issue 9793</a>)
 
     @section mysqlsqlutilv18 MysqlSqlUtil v1.8
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -2392,9 +2396,10 @@ end";
                 },
                 COP_PREPEND: DefaultExpressionMap{COP_PREPEND} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."string");
+                        # the arguments are bound in the order in which the SQL has them
                         string exp1 = info.table.getExpressionArg(\info, role, args[1],
+                            AbstractDataProviderTypeMap."string");
+                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."string");
                         return sprintf("concat(%s, %s)", exp1, exp0);
                     },

@@ -439,6 +439,15 @@ const DBI_CAP_SENSITIVE_DBNAME = DBI_CAP_SENSITIVE_DBNAME;
     @since %Qore 3.0
 */
 const DBI_CAP_DESTINATION_OPTIONS = DBI_CAP_DESTINATION_OPTIONS;
+
+//! The server commits each statement executed outside an explicit transaction
+/** A driver declaring this capability guarantees that an SQLStatement executed in autocommit mode
+    leaves no pending transaction. Registering a begin method alone provides no such guarantee.
+    The statement still owns the connection until it is released.
+
+    @since %Qore 3.0 (qore#9797)
+*/
+const DBI_CAP_SERVER_AUTOCOMMIT = DBI_CAP_SERVER_AUTOCOMMIT;
 ///@}
 
 /** @defgroup sql_mutation_effects SQL Mutation Declared Effect Constants
@@ -1368,8 +1377,16 @@ nothing Datasource::rollback() {
 }
 
 //! Turns autocommit on or off for this object
-/** @param auto_commit @ref True to turn on autocommit (a commit will be executed after every %SQL call to the server),
+/** @param auto_commit @ref True to turn on autocommit,
     @ref False to turn off autocommit (commits must be manually triggered)
+
+    @note For drivers where %Qore performs the commit (including Oracle, MySQL, Sybase and ODBC), a successful
+    standalone direct call commits its work. Since %Qore 3.0 a failed call rolls back its work, including any
+    rows already written by an array operation, and reports the original error. If @ref inTransaction() is
+    already true, for example after executing a @ref SQLStatement, direct calls join that transaction even
+    when they fail. End the transaction explicitly with @ref commit() or @ref rollback().
+
+
     @par Example:
     @code{.py}
 db.setAutoCommit(False);
@@ -2554,6 +2571,13 @@ auto Datasource::getClientVersion() {
 //! Returns @ref True if a transaction is currently in progress, @ref False if not
 /** @return @ref True if a transaction is currently in progress, @ref False if not; in a child process created with
     @ref Qore::fork() "fork()", a transaction of the parent is not in progress (see @ref datasource_fork)
+
+    With autocommit enabled and a driver declaring @ref DBI_CAP_SERVER_AUTOCOMMIT, executing
+    a @ref Qore::SQL::SQLStatement "SQLStatement" leaves this method returning @ref False. The thread still holds
+    the connection until it calls @ref Qore::SQL::SQLStatement::commit() "SQLStatement::commit()" or
+    @ref Qore::SQL::SQLStatement::rollback() "SQLStatement::rollback()", even after closing the statement.
+    Use @ref currentThreadInTransaction() to check whether this thread holds the transaction lock.
+    Closing the datasource does not report a rollback for a statement that the server already committed.
 
     @par Example:
     @code{.py}

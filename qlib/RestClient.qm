@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.25";
+    version = "2.26";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_26 RestClient v2.26
+    - fixed @ref RestClient::RestClient::setPingValidatorFor() "RestClient::setPingValidatorFor()" to acquire
+      \c validator_state_lock instead of \c log_mask_lock and to release replaced validators after unlocking, matching
+      all other validator-state mutators
+      (<a href="https://github.com/qoretechnologies/qore/issues/10011">issue 10011</a>)
 
     @section restclientv2_25 RestClient v2.25
     - @ref RestClient::RestPingPollOperation "RestPingPollOperation" and
@@ -8125,16 +8131,20 @@ hash<auto> ans = rest.del("/orders/1");
         RestClientSignerAccess::check(access);
         SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
         bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
+        # the validators replaced are released after the lock (see validator_state_lock)
+        *RestSchemaValidator::AbstractRestSchemaValidator old;
+        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
         {
-            AutoLock al(log_mask_lock);
+            AutoLock al(validator_state_lock);
             validator_logger_restricted = restricted;
-            remove token_validator;
+            old_token = remove token_validator;
             remove token_validator_base_path;
             if (exists base_path) {
                 validator_base_path = base_path;
             } else if (validator !== self.validator) {
                 remove validator_base_path;
             }
+            old = self.validator;
             self.validator = validator;
         }
         if (validator.managesUriPath()) {

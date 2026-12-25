@@ -628,8 +628,11 @@ public class A2aClient {
         #! Mutex for thread safety
         Mutex lck();
 
-        #! SSE stop flag for streaming operations
-        bool sse_stop_flag = False;
+        #! The number of threads that are closing the client: streams end while it is not 0
+        Counter closing();
+
+        #! True for a copy that uses the connection manager of the original, which it does not close
+        bool shared_mgr = False;
 
         #! SSE listener counter
         Counter sse_cnt();
@@ -708,8 +711,11 @@ public class A2aClient {
 
     #! Destroys the client and cleans up resources
     destructor() {
+        # read before the manager, as in close()
+        bool shared = shared_mgr;
+        *code<nothing()> closer;
         try {
-            close();
+            closer = mgr.getCloser();
         } catch (hash<ExceptionInfo> ex) {
             # a client that restricted code which does not own its connection manager deletes does not close the
             # manager's connections (qore#7828): the manager closes them when it is deleted
@@ -717,6 +723,7 @@ public class A2aClient {
                 rethrow;
             }
         }
+        closeIntern(shared ? NOTHING : closer, False);
     }
 
     #! Returns the server URL
@@ -1064,19 +1071,60 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         return agent_card;
     }
 
+    #! The copy uses the connections of the original until it is closed itself
+    /** Closing or deleting the copy does not affect the original and its streams.  The shared connections end with the
+        original, and the requests of the copy fail then until it is closed itself.  Sandboxed code that copies a client
+        that it is lent cannot close the copy
+
+        @since A2aClient 1.4
+    */
+    copy() {
+        # first: the destructor also runs if the rest fails, and must not close the original's connections
+        shared_mgr = True;
+        lck = new Mutex();
+        closing = new Counter();
+        sse_cnt = new Counter();
+    }
+
     #! Closes the client and releases resources
+    /** The client can be used again after this call; a new connection is made for the next request
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        manager, such as code that the client is lent to; the client is not changed then
+    */
     close() {
-        sse_stop_flag = True;
+        # first, so that a refusal changes nothing: the session is that of the code that owns the client (qore#9899)
+        # the closure does not keep the manager, which the close() of another thread can replace meanwhile
+        # read before the manager: once it is False, the manager is the client's own
+        bool shared = shared_mgr;
+        HttpClientIo::HttpClientConnectionManager current = mgr;
+        code<nothing()> closer = current.getCloser();
+        closeIntern(shared ? NOTHING : closer, True);
+    }
+
+    #! Ends the session, closes the connections, and makes the client ready to be used again
+    /** @param closer closes the connections of the manager; nothing if the calling code may not close them, or if they
+        are those of the original of a copy
+        @param reopen True if the client can be used again, False if it is destroyed
+    */
+    private:internal closeIntern(*code<nothing()> closer, bool reopen) {
+        closing.inc();
+        # a close() that ends with an exception does not stop later streams, nor resume those that another one stops
+        on_exit closing.dec();
         # Wait for any active SSE streams to finish
         sse_cnt.waitForZero();
         lck.lock();
         on_exit lck.unlock();
         remove agent_card;
         remove callbacks;
-        mgr.closeAll();
-        # Recreate the manager so the client can be reused after close
-        mgr = createConnectionManager();
-        sse_stop_flag = False;
+        if (closer) {
+            closer();
+        }
+        if (reopen) {
+            # Recreate the manager so the client can be reused after close
+            mgr = createConnectionManager();
+            shared_mgr = False;
+        }
     }
 
     #! Returns the headers carrying the requested extensions, if any
@@ -1266,7 +1314,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         try {
             HttpClientStreamingIo::SseStreamReader reader(stream);
 
-            while (!sse_stop_flag) {
+            while (!closing.getCount()) {
                 *hash<SseMessageInfo> evt = reader.readEvent(timeout);
                 if (!evt) {
                     if (reader.isDone()) {

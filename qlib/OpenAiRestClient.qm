@@ -36,7 +36,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.16
-%requires(reexport) RestClientIo >= 1.14
+%requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires DataProvider >= 3.9
@@ -1253,7 +1253,7 @@ class OpenAiAsyncSseObserver inherits DataProvider::Observer {
       (overrides @ref getChatCompletionsPath() since Perplexity's path is
       \c /chat/completions, not \c /v1/chat/completions)
 */
-public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, RestClientIo::AbstractOwnedObjects {
+public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpClientIo::AbstractOwnedObjects {
     private {
         #! Lazy-initialized REST client
         *RestClientIo::RestClientIo rest_client;
@@ -2238,7 +2238,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, RestC
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
             "url": getConfig().url,
@@ -2789,7 +2789,7 @@ public namespace QoreRagUtils {
     - \c connect_timeout (optional): default connection timeout (per-call
       \c opts override takes precedence)
 */
-public class OpenAiEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwnedObjects {
+public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default model name
         const DefaultModel = "text-embedding-3-small";
@@ -3031,7 +3031,7 @@ public class OpenAiEmbedder inherits AbstractEmbedder, RestClientIo::AbstractOwn
         }
     }
 
-    #! Makes the REST client; see @ref RestClientIo::AbstractOwnedObjects
+    #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         rest_client = new OpenAiRestClient::OpenAiRestClientIo(buildRestOptions());
     }

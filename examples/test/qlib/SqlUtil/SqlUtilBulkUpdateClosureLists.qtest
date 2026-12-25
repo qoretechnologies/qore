@@ -58,6 +58,7 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         addTestCase("a list for one row", \listForOneRow());
         addTestCase("a list in a list", \listInList());
         addTestCase("vector columns", \vectors());
+        addTestCase("a column that is both set and compared", \setAndCompared());
         addTestCase("on PostgreSQL", \live());
 
         set_return_value(main());
@@ -80,10 +81,10 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
 
     #! returns the statements of rows that are updated one by one: the first one, and a prepared one for the others
     private list<hash<auto>> rowStatements(string sql, list<auto> first, *list<auto> others) {
-        list<hash<auto>> rv = (
-            {"method": "vexec", "args": first, "sql": sql},
-            {"method": "prepare", "args": (), "sql": sql},
-        );
+        list<hash<auto>> rv = ({"method": "vexec", "args": first, "sql": sql},);
+        if (others) {
+            push rv, {"method": "prepare", "args": (), "sql": sql};
+        }
         map (push rv, {"method": "execArgs", "args": $1}), others;
         return rv;
     }
@@ -157,22 +158,38 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         code one = list<auto> sub (list<auto> args) {
             return ({"method": "vexec", "args": args, "sql": PgsqlSql},);
         };
+        # The unnest path runs one statement for all rows and returns the row count that the server
+        # reports for it; the ListValueDatasource stand-in returns that from its "affected" member (1
+        # by default).  A real server reports the number of rows updated, so a case that updates more
+        # than one row sets "affected" to that number and restores the default afterwards.
+        tables.pgsql.ds.affected = 2;
         check("pgsql", c, {"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)}, 2,
             one((ints((1, 2)), strs(("x", "y")), ints((1, 2)), ints((3, 4)))), "lists");
+        tables.pgsql.ds.affected = 1;
         check("pgsql", c, {"a": (1,), "s": ("x",)}, {"id": (1,), "b": (3,)}, 1,
             one((ints((1,)), strs(("x",)), ints((1,)), ints((3,)))), "lists with one row");
-        check("pgsql", c, {"a": (), "s": ()}, {"id": (), "b": ()}, 0,
-            one((ints(()), strs(()), ints(()), ints(()))), "empty lists");
+        check("pgsql", c, {"a": (), "s": ()}, {"id": (), "b": ()}, 0, (), "empty lists");
         check("pgsql", c, ExampleSet, ExampleCond, 1,
             one((ints((1,)), strs(("x",)), ints((1,)), ints((3,)))), "single values");
+        tables.pgsql.ds.affected = 2;
         check("pgsql", c, {"a": (1, 2), "s": "x"}, {"id": (3, 4), "b": 5}, 2,
             one((ints((1, 2)), strs(("x", "x")), ints((3, 4)), ints((5, 5)))), "shared set and condition");
-        check("pgsql", c, {"a": (), "s": "x"}, {"id": (), "b": 5}, 0,
-            one((ints(()), strs(()), ints(()), ints(()))), "shared values without rows");
+        tables.pgsql.ds.affected = 1;
+        # an empty set of rows updates nothing and the driver cannot bind an empty array, so the
+        # closure emits no statement
+        check("pgsql", c, {"a": (), "s": "x"}, {"id": (), "b": 5}, 0, (), "shared values without rows");
         assertThrows("UPDATE-ERROR", c, ({"a": (1, 2), "s": "x"}, {"id": (3,), "b": 5}));
         assertEq((), tables.pgsql.ds.take(), "no update with unequal lengths");
         assertThrows("UPDATE-ERROR", c, ({"a": (1, 2)}, {"id": (3, 4), "b": 5}));
         assertEq((), tables.pgsql.ds.take(), "no update with a missing set key");
+        # The return value is the affected row count the server reports, which is neither the number
+        # of rows given (3) nor the number of statements executed (1): the stand-in reports 7 for this
+        # one unnest statement, and the closure returns exactly that.
+        tables.pgsql.ds.affected = 7;
+        check("pgsql", c, {"a": (1, 2, 3), "s": "x"}, {"id": (4, 5, 6), "b": 9}, 7,
+            one((ints((1, 2, 3)), strs(("x", "x", "x")), ints((4, 5, 6)), ints((9, 9, 9)))),
+            "the server reports the affected row count");
+        tables.pgsql.ds.affected = 1;
     }
 
     listForOneRow() {
@@ -253,11 +270,11 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
                 };
                 string label = drv + ": " + type;
                 if (takes) {
-                    assertEq(2, by_id({"tags": (v, w)}, {"id": (1, 2)}), label + ": values to set");
+                    assertEq(1, by_id({"tags": (v, w)}, {"id": (1, 2)}), label + ": values to set");
                     assertEq(((arr(type, (v, w)), arr("bigint", (1, 2))),), args(), label + ": values to set");
-                    assertEq(2, by_id({"tags": (v, NULL)}, {"id": (1, 2)}), label + ": a list and NULL");
+                    assertEq(1, by_id({"tags": (v, NULL)}, {"id": (1, 2)}), label + ": a list and NULL");
                     assertEq(((arr(type, (v, NULL)), arr("bigint", (1, 2))),), args(), label + ": a list and NULL");
-                    assertEq(2, by_tags({"a": (5, 6)}, {"tags": (v, w)}), label + ": condition");
+                    assertEq(1, by_tags({"a": (5, 6)}, {"tags": (v, w)}), label + ": condition");
                     assertEq(((arr("bigint", (5, 6)), arr(type, (v, w))),), args(), label + ": condition");
                     assertEq(1, both({"a": 5, "tags": v}, {"id": 1}), label + ": a single row");
                     assertEq(((arr("bigint", (5,)), arr(type, (v,)), arr("bigint", (1,))),), args(),
@@ -311,6 +328,29 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         }
     }
 
+    #! a column that is both set and compared has an argument for each
+    setAndCompared() {
+        hash<auto> set = {"s": ("p", "q"), "a": (5, 6)};
+        hash<auto> cond = {"id": (1, 2), "s": ("v", "w")};
+        foreach hash<auto> i in (tables.pairIterator()) {
+            code c = i.value.table.getBulkUpdateClosure({"s": "x", "a": 1}, {"id": 1, "s": "x"});
+            i.value.ds.take();
+            c(set, cond);
+            list<hash<auto>> log = select i.value.ds.take(), $1.method != "prepare";
+            if (i.key == "pgsql") {
+                assertEq(1, log.size(), i.key);
+                assertEq(4, (log[0].sql + " ").split("%v").size() - 1, i.key + ": number of values");
+                assertEq((("p", "q"), (5, 6), (1, 2), ("v", "w")), (map $1."^value^", log[0].args), i.key);
+                assertEq(("varchar(20)[]", "bigint[]", "bigint[]", "varchar(20)[]"),
+                    (map $1."^pgtype^", log[0].args), i.key + ": types");
+            } else if (inlist(i.key, ArrayDrivers)) {
+                assertEq(((("p", "q"), (5, 6), (1, 2), ("v", "w")),), (map $1.args, log), i.key);
+            } else {
+                assertEq((("p", 5, 1, "v"), ("q", 6, 2, "w")), (map $1.args, log), i.key);
+            }
+        }
+    }
+
     live() {
 %ifdef NoPgsql
         testSkip("no pgsql module");
@@ -343,7 +383,7 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         assertEq(1, c({"a": (7,), "s": ("z",)}, {"id": (3,), "b": (5,)}), "lists with one row");
         assertEq((3, 7, "z", 5), rows()[2], "lists with one row: rows");
         # the condition is compared row by row: no row has this ID with this value of "b"
-        c({"a": (8,), "s": ("w",)}, {"id": (3,), "b": (4,)});
+        assertEq(0, c({"a": (8,), "s": ("w",)}, {"id": (3,), "b": (4,)}), "no matching row");
         assertEq((3, 7, "z", 5), rows()[2], "no matching row: rows");
         assertEq(0, c({"a": (), "s": ()}, {"id": (), "b": ()}), "empty lists");
         assertEq(1, c({"a": 9, "s": "w"}, {"id": 1, "b": 3}), "single values");
@@ -387,6 +427,20 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         assertEq(((1, 4, (8, 9)), (2, 4, (7,))), array_rows(), "no partial update on unequal lengths");
         assertEq(2, arrays({"a": (5, 6), "tags": ((7, 8), (9,))}, {"id": (1, 2)}), "arrays");
         assertEq(((1, 5, (7, 8)), (2, 6, (9,))), array_rows(), "arrays: rows");
+        # @ref null in the condition of an array column matches no row and is skipped, with one statement per row;
+        # before, the array column was compared with "is null" (issue 9768)
+        ds.exec("insert into " + at.getSqlName() + " values (3, 0, NULL)");
+        code by_tags = at.getBulkUpdateClosure({"a": 1}, {"tags": (1,)});
+        assertEq(1, by_tags({"a": (20, 21)}, {"tags": ((7, 8), NULL)}), "NULL in an array condition skips the row");
+        assertEq(((1, 20, (7, 8)), (2, 6, (9,)), (3, 0, NULL)), array_rows(), "NULL in an array condition: rows");
+
+        # a column that is both set and compared
+        code both = t.getBulkUpdateClosure({"s": "x", "b": 1}, {"id": 1, "s": "x"});
+        both({"s": ("p", "q", "r"), "b": (13, 14, 15)}, {"id": (1, 2, 3), "s": ("w", "no", "")});
+        assertEq(((1, 9, "p", 13), (2, 2, "y", 4), (3, 7, "r", 15)), rows(), "a column set and compared: rows");
+        both = t.getBulkUpdateClosure({"b": 1}, {"b": 1});
+        both({"b": (23, 24)}, {"b": (13, 99)});
+        assertEq(((1, 9, "p", 23), (2, 2, "y", 4), (3, 7, "r", 15)), rows(), "the only column: rows");
 %endif
     }
 }
