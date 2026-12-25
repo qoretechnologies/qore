@@ -58,6 +58,13 @@ public class Tracked {
     }
 }
 
+#! has only the member that holds an object
+class MemberHolder {
+    public {
+        *Tracked o;
+    }
+}
+
 #! Holds containers that also hold an object, as a request context holding a listener does
 public class Holder {
     public {
@@ -417,6 +424,44 @@ public hash<string, int> sub get_cycle_results() {
         remove a.peer;
     }
     rv."cycle-broken-by-member-remove" = Tracked::destroyed;
+
+    Tracked::destroyed = 0;
+    {
+        Tracked a();
+        # held by a member of an object, whose lock the removal releases first (qore#9672)
+        MemberHolder h();
+        h.o = a;
+        *Tracked b = new Tracked();
+        a.peer = b;
+        b.peer = a;
+        a.id = 1;
+        remove b;
+        remove h.o.("id", "peer");
+        # b was only held by a, so it is destroyed as soon as the member is removed
+        rv."cycle-broken-by-member-slice-remove-early" = Tracked::destroyed;
+    }
+    rv."cycle-broken-by-member-slice-remove" = Tracked::destroyed;
+
+    # the removed value holds the only reference to the objects of the cycle
+    foreach bool slice in ((True, False)) {
+        string name = "cycle-kept-member" + (slice ? "-slice" : "");
+        Tracked::destroyed = 0;
+        {
+            Tracked a();
+            MemberHolder h();
+            h.o = a;
+            Tracked b();
+            a.peer = b;
+            b.peer = a;
+            a.id = 1;
+            remove b;
+            auto kept = slice ? (remove h.o.("id", "peer")) : (remove h.o.peer);
+            remove h;
+            remove a;
+            rv{name + "-held"} = Tracked::destroyed;
+        }
+        rv{name} = Tracked::destroyed;
+    }
 
     Tracked::destroyed = 0;
     {

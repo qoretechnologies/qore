@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ObjectMemberLockOrderTest
+
+#! threads that change objects that members of each other hold do not wait for each other for ever (qore#9672)
+/** remove, delete, += and -= on an object that a member of another object holds (`a.o.y`) took the lock of the object
+    held while the lock of the holder was held, so two threads that changed `a.o` and `b.o` could block for ever when
+    `a.o` was `b` and `b.o` was `a`; an assignment releases the first lock before it takes the next one.
+
+    The program checks each form with one thread first: its result, and in a debug build that no lock was taken with
+    the lock of another object held, which does not depend on timing.  It then runs each form in two and three threads:
+    a check of the results and against a hang, which does not prove the order of the locks, as two threads rarely meet
+    between the two locks (the "locks" part of a debug build does).  A program that hangs is ended after a time limit,
+    which fails the test.
+
+    The program is in \c object-member-lock-order/.
+*/
+class ObjectMemberLockOrderTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string program = get_script_dir() + "/object-member-lock-order/object-member-lock-order.q";
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        #! the number of checks that the program makes
+        const Checks = {
+            "locks": 264,
+            "threads": 46,
+            # only with a debug build
+            "api": 55,
+        };
+        #! seconds after which a program that hangs is ended
+        const Limit = 200;
+
+        #! the command that ends a program that hangs; empty if there is none
+        string timeout_cmd = trim(backquote("command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null "
+            "|| true"));
+    }
+
+    constructor() : QUnit::Test("ObjectMemberLockOrderTest", "1.0", \ARGV) {
+        if (!timeout_cmd) {
+            string perl = trim(backquote("command -v perl 2>/dev/null || true"));
+            if (perl) {
+                timeout_cmd = perl + " -e 'alarm shift; exec @ARGV'";
+            }
+        }
+        foreach string kind in (keys Checks) {
+            foreach string mode in (Modes) {
+                addTestCase(sprintf("%s: %s", kind, mode), sub () {
+                    check(sprintf("%s -b --enable-debug --exec-mode=%s %s %s", qore_bin, mode, program, kind), kind);
+                });
+            }
+        }
+        addTestCase("compiled programs", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! runs the program, which prints a line for each check that fails and the number of checks at the end
+    private check(string cmd, string kind) {
+        if (kind == "api" && !HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the C++ API is called with a function that only a debug build has");
+        }
+        if (!timeout_cmd) {
+            testSkip("no timeout command (timeout, gtimeout or perl) is available to bound the runs");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %d %s", timeout_cmd, Limit,
+            cmd));
+        assertEq(0, r.rc, "exit status (the program is ended after " + Limit + " seconds)");
+        assertEq(sprintf("%d checks\n", Checks{kind}), r.stdout);
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-object-member-lock-order-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/locks-O%s", tmp.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%s -o %s %s", qcc_bin,
+                opt, exe, program));
+            assertEq(0, r.rc, sprintf("-O%s: qcc compiles the program: %s", opt, r.out));
+            if (r.rc) {
+                continue;
+            }
+            foreach string kind in (keys Checks) {
+                if (kind == "api" && !HAVE_LIBRARY_DEBUGGING) {
+                    continue;
+                }
+                # -b must be the first argument of a compiled program
+                check(sprintf("%s -b %s", exe, kind), kind);
+            }
+        }
+    }
+}

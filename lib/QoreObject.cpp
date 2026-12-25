@@ -4655,11 +4655,14 @@ QoreValue qore_object_private::takeMember(LValueHelper& lvh, const char* key, bo
     // the lock of the object is taken below: not with the lock of the weak container that holds it held (qore#9641)
     lvh.releaseWeakWriteForObject(obj);
     lvh.disableMemberWriteBack();
-    // the lvalue holds this object's lock for writing when it is a member of the object itself (`t.o = t;
-    // remove t.o.a`): the member is taken after the lvalue has released it, as from an object in a local variable,
-    // with the object's own lock and scan (qore#7107)
-    if (qore_auto_vlock_ops(&lvh.vl).getRWL() == &rml) {
+    // the lvalue holds the lock of the object whose member it is, or of a variable that threads share: that of this
+    // object is not taken with it held, as two threads could then wait for each other's locks (qore#9672), and it can
+    // be this object's own (`t.o = t; remove t.o.a`, qore#7107): the member is taken after the lvalue has released
+    // it, as from an object in a local variable, with the object's own lock and scan
+    if (qore_auto_vlock_ops(&lvh.vl).getRWL()) {
         ReferenceHolder<QoreObject> holder(static_cast<QoreObject*>(obj->refSelf()), lvh.vl.xsink);
+        // the holder still holds this object, so its recursive sets need no scan; the removal scans this object
+        lvh.objectRemoved(*this, false);
         lvh.finishForCallback();
         if (*lvh.vl.xsink) {
             return QoreValue();
@@ -4782,13 +4785,17 @@ void qore_object_private::takeExternalMembers(QoreLValueGeneric& rv, LValueHelpe
         if (*lvh.vl.xsink) {
             return;
         }
+        // a member that is named again has been removed already: its value stays in the result, as with a hash
+        if (result->existsKey(key.c_str())) {
+            continue;
+        }
         bool exists = false;
         // the record of the removal for the other Programs is made by the lvalue's AutoVLock, which
         // finishForCallback() kept and which holds that of takeMembers(), once after all members are removed
         // (qore#5565)
         ValueHolder value(takeMemberForLValue(lvh.vl.xsink, key.c_str(), for_delete, &exists, lvh.vl), lvh.vl.xsink);
         object_scan.objectRemoved(*this, needs_scan(*value));
-        // Keep even overwritten duplicate-key results until the target scan has finished.
+        // keep the value until the target scan has finished, also if it is not returned
         object_scan.saveTemp(value->refSelf());
         if (*lvh.vl.xsink) {
             return;
@@ -4816,14 +4823,39 @@ void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, 
     if (removal < 0) {
         return;
     }
-    // members held in external storage are taken one at a time, as their accessors and gates run without locks; so
-    // are the members of an object whose lock the lvalue holds, as it is a member of the object itself (qore#7107)
-    if (theclass->hasMemberWriteGate() || qore_class_private::get(*theclass)->mayHaveMemberAccessors()
-            || qore_auto_vlock_ops(&lvh.vl).getRWL() == &rml) {
+    // members held in external storage are taken one at a time, as their accessors and gates run without locks
+    if (theclass->hasMemberWriteGate() || qore_class_private::get(*theclass)->mayHaveMemberAccessors()) {
         // each member is checked as it is taken (takeMember())
         takeExternalMembers(rv, lvh, l, for_delete);
         return;
     }
+    // the lock of this object is not taken while the lvalue holds that of the object or the variable that it is held
+    // in, which can be this object itself (qore#7107), as two threads could then wait for each other's locks
+    // (qore#9672): the lvalue is finished first, and the members are taken together, as from an object in a local
+    // variable, with the scan of this object
+    if (qore_auto_vlock_ops(&lvh.vl).getRWL()) {
+        ReferenceHolder<QoreObject> holder(static_cast<QoreObject*>(obj->refSelf()), lvh.vl.xsink);
+        // the holder still holds this object, so its recursive sets need no scan; the removal scans this object
+        lvh.objectRemoved(*this, false);
+        lvh.finishForCallback();
+        if (*lvh.vl.xsink) {
+            return;
+        }
+        LValueHelper object_scan(*obj, lvh.vl.xsink, LValueHelper::ObjectScan{});
+        takeMembersIntern(rv, object_scan, l, removal);
+        // the objects removed are scanned with this object where it is in a recursive set (#6335)
+        object_scan.removedValue(rv);
+        if (object_scan.objectRemovalNeedsNoScan()) {
+            object_scan.suppressObjectScan();
+        }
+        return;
+    }
+    takeMembersIntern(rv, lvh, l, removal);
+}
+
+void qore_object_private::takeMembersIntern(QoreLValueGeneric& rv, LValueHelper& lvh, const QoreListNode* l,
+        int removal) {
+    assert(!qore_auto_vlock_ops(&lvh.vl).getRWL());
     // get the current class context for possible internal data
     const qore_class_private* class_ctx = runtime_get_class();
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx))
@@ -4880,6 +4912,12 @@ void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, 
             odata = id;
         } else {
             odata = data;
+        }
+
+        // a member that is named again has been removed already: its value stays in the result, as with a hash, and is
+        // not released with the lock held
+        if (rvh->existsKey(key)) {
+            continue;
         }
 
         // the member of the result is created before the value leaves the object: memory that cannot be allocated

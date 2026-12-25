@@ -328,6 +328,15 @@ public namespace MemberWriteGateChecks {
         return result == {"v": 1, "declared": 7} && p.counts()[2] == 2 ? 1 : 0;
     }
 
+    #! a member that a slice names twice is removed once, and its value is returned (qore#9672)
+    int sub check_repeated_slice() {
+        object p = new CppApiTest::MemberWriteProbe();
+        p.v = 1;
+        hash<auto> result = remove p{"declared", "v", "declared", "v"};
+        return result == {"declared": 7, "v": 1} && p.counts()[2] == 1 && p.declared == NOTHING
+            && p.v == NOTHING ? 1 : 0;
+    }
+
     sub make_cycle() {
         object p = new CppApiTest::MemberWriteProbe();
         p.child = p;
@@ -349,7 +358,8 @@ public namespace MemberWriteGateChecks {
             "private": check_private(), "reference": check_reference(),
             "read-inheritance": check_read_inheritance(), "internal": check_internal(),
             "object-removal": check_object_removal(), "nested": check_nested(),
-            "error-results": check_error_results(), "slice": check_slice(), "cycle": check_cycle(),
+            "error-results": check_error_results(), "slice": check_slice(),
+            "repeated-slice": check_repeated_slice(), "cycle": check_cycle(),
             "builtin-inheritance": check_object(new CppApiTest::MemberWriteDerivedProbe())};
     }
 }

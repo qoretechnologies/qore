@@ -50275,6 +50275,16 @@ static QoreValue f_dbg_reference_bind_strict(const QoreListNode* params, Runtime
     return qore_dbg_reference_bind_strict.exchange(strict);
 }
 
+//! returns and resets the number of locks that this thread took with the write lock of another lvalue held (qore#9672)
+/** see qore_lvalue_nested_locks: a test checks that an operator changes an object that a member of another object holds
+    with no other lock held
+*/
+static QoreValue f_dbg_lvalue_nested_locks(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 rv = qore_lvalue_nested_locks;
+    qore_lvalue_nested_locks = 0;
+    return rv;
+}
+
 // qore#8155's test hook setters (QoreClass.cpp)
 extern "C" void qore_dbg_set_class_ns_hook(void (*hook)(const QoreClass*, int));
 extern "C" void qore_dbg_set_root_ns_hook(void (*hook)(const QoreProgram*, int));
@@ -54523,6 +54533,81 @@ static QoreValue f_dbg_ref_remove_key(const QoreListNode* params, RuntimeConfig&
         return QoreValue();
     }
     return rv.release();
+}
+
+//! removes a member with QoreTypeSafeReferenceHelper::removeHashObjKey() and uses the helper again (qore#9672)
+/** @param ref a reference to a hash or object
+    @param key the key or member to remove
+    @param between code to call after the removal and before the helper is used again
+    @param key2 another key or member to remove with the same helper, if it is valid
+    @param first the name of the method that uses the helper first after the call, or <tt>operator bool</tt>
+
+    @return a hash: \c removed: the removed value, \c first: the value, type name or flag that this method
+    gave (not for <tt>operator bool</tt> and \c close), \c valid and \c locked: the state of the helper after the call,
+    \c type: the type name of its value, \c removed2: the second removed value, \c err: the error raised when the
+    helper was used again
+*/
+static QoreValue f_dbg_ref_remove_key_reuse(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper key(get_param_value(params, 1));
+    const ResolvedCallReferenceNode* between = get_param_value(params, 2).get<const ResolvedCallReferenceNode>();
+    QoreStringNodeValueHelper key2(get_param_value(params, 3));
+    // what the helper is used for first after the removal
+    QoreStringNodeValueHelper first_use(get_param_value(params, 4));
+    const std::string first = first_use->c_str();
+    // declared before the reference helper, so that the values are released after its locks
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    ExceptionSink rxsink;
+    {
+        QoreTypeSafeReferenceHelper ref(get_param_value(params, 0).get<const ReferenceNode>(), &rxsink);
+        if (ref) {
+            rv->setKeyValue("removed", ref.removeHashObjKey(key->c_str()), xsink);
+            if (!rxsink) {
+                ValueHolder unused(between->execValue(nullptr, xsink), xsink);
+            }
+            if (first == "getValue") {
+                rv->setKeyValue("first", new QoreStringNode(ref.getValue().getTypeName()), xsink);
+            } else if (first == "getType") {
+                rv->setKeyValue("first", (int64)ref.getType(), xsink);
+            } else if (first == "getTypeName") {
+                rv->setKeyValue("first", new QoreStringNode(ref.getTypeName()), xsink);
+            } else if (first == "getReferenceTypeInfo") {
+                rv->setKeyValue("first", new QoreStringNode(QoreTypeInfo::getName(ref.getReferenceTypeInfo())),
+                    xsink);
+            } else if (first == "getVLock") {
+                rv->setKeyValue("first", qore_auto_vlock_ops(&ref.getVLock()).getRWL() != nullptr, xsink);
+            } else if (first == "isLocked") {
+                rv->setKeyValue("first", ref.isLocked(), xsink);
+            } else if (first == "getUnique") {
+                const AbstractQoreNode* n = ref.getUnique();
+                rv->setKeyValue("first", new QoreStringNode(n ? n->getTypeName() : "nothing"), xsink);
+            } else if (first == "assign") {
+                rv->setKeyValue("first", ref.assign(7), xsink);
+            } else if (first == "moveToHashObjKey") {
+                rv->setKeyValue("first", ref.moveToHashObjKey(key2->c_str()), xsink);
+            } else if (first == "reset") {
+                rv->setKeyValue("first", ref.reset(get_param_value(params, 0).get<const ReferenceNode>(), &rxsink),
+                    xsink);
+            } else if (first == "close") {
+                ref.close();
+            }
+            // a closed helper cannot be used at all until it is reset
+            const bool closed = first == "close";
+            const bool valid = !closed && ref;
+            rv->setKeyValue("valid", valid, xsink);
+            rv->setKeyValue("locked", !closed && ref.isLocked(), xsink);
+            if (valid) {
+                rv->setKeyValue("type", new QoreStringNode(ref.getTypeName()), xsink);
+                if (ref.getType() == NT_OBJECT || ref.getType() == NT_HASH) {
+                    rv->setKeyValue("removed2", ref.removeHashObjKey(key2->c_str()), xsink);
+                }
+            }
+        }
+    }
+    if (rxsink) {
+        rv->setKeyValue("err", rxsink.getExceptionErr().refSelf(), xsink);
+        rxsink.clear();
+    }
+    return *xsink ? QoreValue() : QoreValue(rv.release());
 }
 
 //! sets a member of an object with the public C++ API QoreObject::setValue()
@@ -67196,6 +67281,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_reference_bind_rendezvous_result", f_dbg_reference_bind_rendezvous_result,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_lvalue_nested_locks", f_dbg_lvalue_nested_locks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_reference_bind_strict", f_dbg_reference_bind_strict, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "strict");
     qns.addBuiltinVariant("dbg_hold_program_teardown", f_dbg_hold_program_teardown, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -68084,6 +68171,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "targets");
     qns.addBuiltinVariant("dbg_ref_remove_key", f_dbg_ref_remove_key, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 2, referenceTypeInfo, QORE_PARAM_NO_ARG, "ref", stringTypeInfo, QORE_PARAM_NO_ARG, "key");
+    qns.addBuiltinVariant("dbg_ref_remove_key_reuse", f_dbg_ref_remove_key_reuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 5, referenceTypeInfo, QORE_PARAM_NO_ARG, "ref", stringTypeInfo, QORE_PARAM_NO_ARG, "key",
+        codeTypeInfo, QORE_PARAM_NO_ARG, "between", stringTypeInfo, QORE_PARAM_NO_ARG, "key2", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "first");
     qns.addBuiltinVariant("dbg_object_set_value", f_dbg_object_set_value, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, listTypeInfo, QORE_PARAM_NO_ARG, "holder", stringTypeInfo, QORE_PARAM_NO_ARG, "member",
         stringTypeInfo, QORE_PARAM_NO_ARG, "key", autoTypeInfo, QORE_PARAM_NO_ARG, "val");

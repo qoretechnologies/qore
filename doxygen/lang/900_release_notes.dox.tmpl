@@ -1486,6 +1486,11 @@
     is invalid and unlocked and must be reset before further value access, or closed, so a callback can safely
     replace its parent; see @ref native_member_callback_lvalue "native member callbacks".
 
+    @par Native Member Removal Ends C++ References to the Value
+    A value read with @ref QoreTypeSafeReferenceHelper is no longer valid after
+    @ref QoreTypeSafeReferenceHelper::removeHashObjKey() removed a member of an object that the reference reaches
+    through a lock; read it again (issue #9672).
+
     @par Compiled Method Calls Can Transfer Temporary Arguments
     A program or module built with @ref qcc_tool "qcc" can hand a temporary argument directly to a method that
     reassigns its parameter and requires a runtime supporting the new AOT format (issue #6860).
@@ -5192,6 +5197,12 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - Two threads that remove members of objects held in members of each other's objects, or merge an object into such a
+      member or a hash in it with <tt>+=</tt>, no longer wait for each other's locks for ever: the lock of the object
+      that holds the member is released first (#9672).
+    - Removing members of an object by a list that names a member twice returns the member's value, as with a hash
+      (#9672).
 
     - When %Qore handles @ref Qore::SQL::Datasource::setAutoCommit() "autocommit", failed direct calls now
       roll back their own work and direct calls made during a pending transaction leave it open (#10023).

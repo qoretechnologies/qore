@@ -84,6 +84,31 @@ int qore_type_safe_ref_helper_priv_t::resolveAgain(LValueHelper& lvh) const {
     return lvh ? 0 : -1;
 }
 
+QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_type_safe_ref_helper_priv_t::resolveAfterRemoval() {
+    // an exception that the caller has not handled is not mixed with those of the lvalue: it is resolved when the
+    // helper is used after that
+    if (removal == Removal::Lost || *lvalue.vl.xsink) {
+        return -1;
+    }
+    assert(removal == Removal::Resolve);
+    assert(bind_base != BindBase::None);
+    // the removal left the helper without a lock and a value, but with the member notifications of the path to the
+    // object, which are run when the helper ends (LValueHelper::finishForCallback())
+    assert(!lvalue);
+    removal = Removal::Lost;
+    if (resolveAgain(lvalue) || *lvalue.vl.xsink) {
+        // the entries that led to the lvalue are removed, nothing has been written, and the locks are released
+        lvalue.rollbackVivification();
+        qore_auto_vlock_ops(&lvalue.vl).dropMemberNotifications();
+        lvalue.finishForCallback();
+        return -1;
+    }
+    // the path is the one of the removal: each receiver is notified once
+    qore_auto_vlock_ops(&lvalue.vl).dropRepeatedMemberNotifications();
+    removal = Removal::None;
+    return 0;
+}
+
 QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_type_safe_ref_helper_priv_t::assignWithBindRetry(QoreValue val) {
     assert(bind_base != BindBase::None);
     ExceptionSink* xsink = lvalue.vl.xsink;
@@ -133,6 +158,8 @@ QoreTypeSafeReferenceHelper::~QoreTypeSafeReferenceHelper() {
 }
 
 int QoreTypeSafeReferenceHelper::set(const ReferenceNode* ref) {
+    // the reference used before is not resolved again
+    priv->removal = qore_type_safe_ref_helper_priv_t::Removal::None;
     int rc = priv->lvalue.set(*ref);
     // the lvalue can be resolved again for a store made again after reference elements have been bound (qore#7391)
     if (!rc) {
@@ -158,18 +185,27 @@ int QoreTypeSafeReferenceHelper::assign(QoreValue val) {
 }
 
 const QoreValue QoreTypeSafeReferenceHelper::getValue() const {
+    if (priv->checkRemoval()) [[unlikely]] {
+        return QoreValue();
+    }
     return priv->getValue();
 }
 
 QoreTypeSafeReferenceHelper::operator bool() const {
-    return priv->lvalue;
+    return !priv->checkRemoval() && priv->lvalue;
 }
 
 qore_type_t QoreTypeSafeReferenceHelper::getType() const {
+    if (priv->checkRemoval()) [[unlikely]] {
+        return NT_NOTHING;
+    }
     return priv->getType();
 }
 
 const char* QoreTypeSafeReferenceHelper::getTypeName() const {
+    if (priv->checkRemoval()) [[unlikely]] {
+        return QoreValue().getTypeName();
+    }
     return priv->getTypeName();
 }
 
@@ -181,6 +217,9 @@ int QoreTypeSafeReferenceHelper::setObjKey(QoreObject* obj, const char* key, boo
 }
 
 int QoreTypeSafeReferenceHelper::moveToHashObjKey(const char* key, bool for_remove) {
+    if (priv->checkRemoval()) [[unlikely]] {
+        return -1;
+    }
     if (for_remove) {
         // the path information of the hash is recorded for removal (qore#6435)
         priv->lvalue.startRemovalPath();
@@ -195,11 +234,28 @@ int QoreTypeSafeReferenceHelper::moveToHashObjKey(const char* key, bool for_remo
 }
 
 QoreValue QoreTypeSafeReferenceHelper::removeHashObjKey(const char* key) {
+    if (priv->checkRemoval()) [[unlikely]] {
+        return QoreValue();
+    }
     // see LValueHelper::startContainerRemoval(): the scan is skipped if the removal took out no scannable value
     priv->lvalue.startContainerRemoval();
     QoreValue v = priv->getValue();
     if (v.getType() == NT_OBJECT) {
-        return qore_object_private::takeMember(*v.get<QoreObject>(), priv->lvalue, key);
+        qore_object_private* o = qore_object_private::get(*v.get<QoreObject>());
+        const QoreVarRWLock* lock = qore_auto_vlock_ops(&priv->lvalue.vl).getRWL();
+        const qore_class_private* cls = qore_class_private::get(*o->theclass);
+        // the member is taken after the lock of the lvalue has been released (qore#9672), which leaves the helper
+        // empty: the lvalue is resolved again when the helper is used again, except after a gate or an accessor of the
+        // member has run, and except when the lock is that of the object itself (qore#7107)
+        const bool resolve = lock && lock != &o->rml
+            && priv->bind_base != qore_type_safe_ref_helper_priv_t::BindBase::None
+            && !cls->findAccessorMember(key) && !(cls->member_write_gate && !cls->members.find(key));
+        QoreValue rv = qore_object_private::takeMember(*v.get<QoreObject>(), priv->lvalue, key);
+        // also after an exception: the lvalue is only empty if it was released
+        if (resolve && !priv->lvalue) {
+            priv->removal = qore_type_safe_ref_helper_priv_t::Removal::Resolve;
+        }
+        return rv;
     } else if (v.getType() == NT_HASH) {
         priv->lvalue.ensureUnique();
         // ensureUnique() can replace the referenced lvalue with a copy; reload it instead of
@@ -219,15 +275,19 @@ QoreValue QoreTypeSafeReferenceHelper::removeHashObjKey(const char* key) {
 }
 
 const QoreTypeInfo* QoreTypeSafeReferenceHelper::getReferenceTypeInfo() const {
+    if (priv->checkRemoval()) [[unlikely]] {
+        return nullptr;
+    }
     return priv->lvalue.typeInfo;
 }
 
 AutoVLock& QoreTypeSafeReferenceHelper::getVLock() const {
+    priv->checkRemoval();
     return priv->lvalue.vl;
 }
 
 bool QoreTypeSafeReferenceHelper::isLocked() const {
-    return (bool)priv->lvalue.vl;
+    return !priv->checkRemoval() && (bool)priv->lvalue.vl;
 }
 
 void QoreTypeSafeReferenceHelper::close() {
