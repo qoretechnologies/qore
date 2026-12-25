@@ -142,7 +142,7 @@ class DataStreamClientNarrowedCallerHashTest inherits QUnit::Test {
             "/echo", 30s, \info, {"X-Count": 1});
         assertEq(200, rv.status_code);
         assertEq("1", rv.body."x-count");
-        assertEq(MimeTypeYaml, rv.body.accept);
+        assertEq(DataStreamMimeTypeYaml, rv.body.accept);
         assertEq("raw", rv.body.body);
     }
 
@@ -155,7 +155,7 @@ class DataStreamClientNarrowedCallerHashTest inherits QUnit::Test {
         assertEq(200, rv.status_code);
         hash<auto> echo = parse_yaml(body);
         assertEq("1", echo."x-count");
-        assertEq(MimeTypeYaml, echo."content-type");
+        assertEq(DataStreamMimeTypeYaml, echo."content-type");
         assertEq({"a": 1}, parse_yaml(echo.body));
     }
 }

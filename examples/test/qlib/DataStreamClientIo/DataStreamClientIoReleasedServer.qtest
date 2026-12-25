@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# DataStreamClientIo with a server that takes only the media type of the DataStream protocol, as servers of releases
+# before Qore 3.0 do
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Logger
+%requires HttpServer
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires Mime
+%requires yaml
+%requires QUnit
+
+%exec-class DataStreamClientIoReleasedServerTest
+
+# answers a request as the DataStreamRequestHandler of module-yaml 1.0.0 did: the DataStream-Accept header must be
+# exactly "text/x-yaml", and the types of YAML that it knows are "text/x-yaml" and "application/x-yaml"
+class ReleasedServer inherits AbstractHttpRequestHandler {
+    private {
+        Queue headers;
+    }
+
+    constructor(Queue headers) {
+        self.headers = headers;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        headers.push(hdr);
+        if (hdr."datastream-accept" != "text/x-yaml") {
+            return makeResponse(406, "cannot accept the DataStream request", {"Content-Type": MimeTypeText});
+        }
+        *string ct = hdr."content-type";
+        if (ct) {
+            ct =~ s/;.*//;
+        }
+        if (hdr.method == "POST" && !inlist(ct, ("text/x-yaml", "application/x-yaml", MimeTypeOctetStream))) {
+            return makeResponse(409, "cannot deserialize the request body", {"Content-Type": MimeTypeText});
+        }
+        # reads a chunked body
+        body = getMessageBody(s, hdr, body, False);
+        return makeResponse(200, make_yaml({"size": body.size()}), {"Content-Type": "text/x-yaml"});
+    }
+}
+
+public class DataStreamClientIoReleasedServerTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        Queue headers();
+        int port;
+    }
+
+    constructor() : Test("DataStreamClientIoReleasedServer", "1.0", \ARGV) {
+        addTestCase("data streams", \streamTest());
+        addTestCase("raw streams", \rawStreamTest());
+        addTestCase("the Connect protocol", \connectTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        server.setDefaultHandler("test", new ReleasedServer(headers));
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private DataStreamClientIo getClient(string protocol) {
+        return new DataStreamClientIo({"url": sprintf("http://127.0.0.1:%d", port), "protocol": protocol});
+    }
+
+    # returns a source of two messages
+    private static code getSource(auto one, auto two) {
+        list<auto> values = (one, two);
+        return auto sub () { return shift values; };
+    }
+
+    streamTest() {
+        DataStreamClientIo client = getClient("datastream");
+        hash<auto> h = client.sendDataStream(getSource({"n": 1}, {"n": 2}), "POST", "/test", 20s);
+        assertGt(0, h.body.size, "sendDataStream()");
+        assertEq("text/x-yaml", headers.get(20s)."datastream-accept", "sendDataStream(): DataStream-Accept");
+
+        foreach string method in ("recvDataStream", "sendRecvDataStream") {
+            list<auto> messages();
+            code recv = sub (auto data) { push messages, data; };
+            code eod = sub (*string err) {};
+            if (method == "recvDataStream") {
+                client.recvDataStream(recv, eod, "GET", "/test", NOTHING, 20s);
+            } else {
+                client.sendRecvDataStream(getSource({"n": 1}, {"n": 2}), recv, eod, "POST", "/test", 20s);
+            }
+            assertEq(1, messages.size(), method + "()");
+            assertEq("text/x-yaml", headers.get(20s)."datastream-accept", method + "(): DataStream-Accept");
+        }
+    }
+
+    rawStreamTest() {
+        DataStreamClientIo client = getClient("datastream");
+        hash<auto> h = client.sendRawStream(getSource("ab", "cd"), "POST", "/test", 20s, NOTHING,
+            {"Content-Type": MimeTypeOctetStream});
+        assertEq({"size": 4}, h.body, "sendRawStream()");
+        hash<auto> hdr = headers.get(20s);
+        assertEq("text/x-yaml", hdr.accept, "sendRawStream(): Accept");
+        assertEq("text/x-yaml", hdr."datastream-accept", "sendRawStream(): DataStream-Accept");
+        # a header of the caller is not changed
+        client.sendRawStream(getSource("ab", "cd"), "POST", "/test", 20s, NOTHING,
+            {"Content-Type": MimeTypeOctetStream, "Accept": "text/plain"});
+        assertEq("text/plain", headers.get(20s).accept, "sendRawStream(): the caller's Accept");
+
+        string body = "";
+        *int status;
+        client.getRawStream(sub (hash<auto> h0) {
+            if (h0.data) {
+                body += h0.data.typeCode() == NT_BINARY ? h0.data.toString("utf-8") : h0.data;
+            } else if (h0.hdr.status_code) {
+                status = h0.hdr.status_code;
+            }
+        }, "POST", "/test", {"n": 1}, 20s);
+        assertEq(200, status, "getRawStream(): status");
+        assertGt(0, parse_yaml(body).size, "getRawStream(): the server took the body");
+        hdr = headers.get(20s);
+        assertEq("text/x-yaml", hdr."content-type", "getRawStream(): Content-Type");
+        assertEq("text/x-yaml", hdr."datastream-accept", "getRawStream(): DataStream-Accept");
+    }
+
+    connectTest() {
+        # the content type of the Connect protocol is as before; this server does not know it
+        assertThrows("CONNECT-HTTP-ERROR", \getClient("connect").sendDataStream(), (getSource({"n": 1}, {"n": 2}),
+            "POST", "/test", 20s));
+        hash<auto> hdr = headers.get(20s);
+        assertEq(ConnectStreamMimeTypeYaml, hdr."content-type", "Content-Type");
+        assertEq("1", hdr."connect-protocol-version", "Connect-Protocol-Version");
+    }
+}
