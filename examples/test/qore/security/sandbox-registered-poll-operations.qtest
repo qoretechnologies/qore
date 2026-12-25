@@ -213,7 +213,7 @@ object sub tenant_delegating(object inner) {
 }
 
 InputStream sub tenant_stream() {
-    return new StringInputStream("abc");
+    return new StringInputStream('abc');
 }
 
 object sub tenant_operation() {
@@ -770,8 +770,8 @@ string sub register(string key) {
     #! an operation leads to its socket and what the socket holds, with every class of operation
     socketValuesTest() {
         foreach hash<auto> i in ({
-            "receive": object sub (Socket s) { return s.startPollRecvData(); },
-            "keep-alive": object sub (Socket s) { return new HttpKeepAlivePollOperationBase(s, 60000); },
+            "receive": object sub (Socket s, Socket client) { return s.startPollRecvData(); },
+            "keep-alive": object sub (Socket s, Socket client) { return new HttpKeepAlivePollOperationBase(s, 60000); },
             # with the operation that reads the request header
             "keep-alive header": object sub (Socket s, Socket client) {
                 HttpKeepAlivePollOperationBase op(s, 60000);
@@ -779,9 +779,9 @@ string sub register(string key) {
                 driveUntil(op, bool sub () { return op.getState() == "header_reading"; });
                 return op;
             },
-            "idle": object sub (Socket s) { return new HttpIdlePollOperationBase(s, 60s); },
-            "WebSocket": object sub (Socket s) { return new HttpWebSocketPollOperationBase(s); },
-            "delegating": object sub (Socket s) { return new DelegatingPollOperation(s.startPollRecvData()); },
+            "idle": object sub (Socket s, Socket client) { return new HttpIdlePollOperationBase(s, 60s); },
+            "WebSocket": object sub (Socket s, Socket client) { return new HttpWebSocketPollOperationBase(s); },
+            "delegating": object sub (Socket s, Socket client) { return new DelegatingPollOperation(s.startPollRecvData()); },
         }.pairIterator()) {
             foreach bool tenant_value in ((False, True)) {
                 SocketPair p();
@@ -819,14 +819,13 @@ string sub register(string key) {
 
     #! what such an operation holds is not known, so it is not accepted
     unknownTypeTest() {
-        if (!Option::HAVE_HTTP3) {
-            testSkip("no HTTP/3 support");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_completion_reject_op())");
         }
-        Socket udp();
-        on_exit udp.close();
-        udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
-        # the HTTP/3 client operation; it sends nothing before its first step
-        object op = udp.startPollQuicConnect("127.0.0.1", 1);
+        SocketPair p();
+        on_exit p.close();
+        # a type of the library's tests, for which the check has no rule; it holds a promise that it cannot give
+        object op = call_function("dbg_completion_reject_op", p.server, new Promise(), "TEST-ERROR", "test", False);
         *hash<auto> err;
         try {
             set_app_registry(key(), capture(op));
@@ -834,7 +833,9 @@ string sub register(string key) {
             err = ex;
         }
         assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
-        op.abort();
+        assertRegex("cannot be (walked|checked)", err.desc, "refused as it cannot be checked, not for a value");
+        # the same object of a type with a rule
+        assertAccepted(p.server.startPollRecvData(), "control");
     }
 
     wsServerCallbackTest() {
@@ -905,20 +906,22 @@ string sub register(string key) {
         }();
         assertEq(0, reached.waitForZero(HangGuard), "a thread holds the lock of the error");
 
-        LazySharedValue v(capture(op), True);
+        # the check of a publication waits for no lock that other code can hold
+        code v = capture(op);
         Queue<string> result();
         background sub () {
             try {
-                v.get();
-                result.push("published");
+                SandboxManager::checkPublication(v);
+                result.push("checked");
             } catch (hash<ExceptionInfo> ex) {
                 result.push(ex.err);
             }
         }();
-        assertEq("SANDBOX-REGISTRATION-BUSY", result.get(HangGuard), "the publication did not wait");
+        assertEq("SANDBOX-REGISTRATION-BUSY", result.get(HangGuard), "the check did not wait");
         release.dec();
         assertEq(0, done.waitForZero(HangGuard), "the thread ended");
-        assertEq(op, v.get(), "published once the lock is free");
+        # passes once the lock is free
+        SandboxManager::checkPublication(v);
     }
 
     #! ----- callers and creators that stay refused -----
