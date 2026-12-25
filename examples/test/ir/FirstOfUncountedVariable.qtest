@@ -307,6 +307,76 @@ auto sub rounds_closure(auto v) {
     return 2;
 }
 
+# a switch statement that compares no case, and other statements that use the value of the variable without an operator
+auto sub switch_default(auto v) { auto l; l := v; switch (l) { default: id(1); } return 1; }
+auto sub switch_break(auto v) { auto l; l := v; switch (l) { default: id(1); break; } return 1; }
+auto sub switch_return(auto v) { auto l; l := v; switch (l) { default: return 2; } return 1; }
+auto sub switch_return_variable(auto v) { auto l; l := v; switch (l) { default: return l; } return 1; }
+auto sub switch_continue(auto v) {
+    int n = 0; for (int i = 0; i < 3; ++i) { auto l; l := v; switch (l) { default: ++n; continue; } } return n;
+}
+auto sub switch_raised(auto v) { auto l; l := v; switch (l) { default: raise(); } return 1; }
+auto sub switch_raised_caught(auto v) {
+    try { auto l; l := v; switch (l) { default: raise(); } } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 1;
+}
+auto sub switch_twice(auto v) {
+    auto l; l := v; switch (l) { default: id(1); } switch (l) { default: id(2); } return 1;
+}
+auto sub switch_nested(auto v) {
+    auto l; l := v; switch (l) { default: switch (l) { default: id(first (map $1, l)); } } return 1;
+}
+auto sub switch_in_block(auto v) { { auto l; l := v; switch (l) { default: id(1); } } return 1; }
+auto sub switch_variable_after(auto v) { auto l; l := v; switch (l) { default: id(l); } return first (map $1, l); }
+auto sub switch_variable_changed(auto v) { auto l; l := v; switch (l) { default: l = 1; } return l; }
+auto sub switch_case(auto v) { auto l; l := v; switch (l) { case 1: return 2; default: return 3; } return 1; }
+auto sub switch_no_match(auto v) { auto l; l := v; switch (l) { case 1: return 2; case "a": return 3; } return 1; }
+auto sub switch_no_match_break(auto v) {
+    auto l; l := v; switch (l) { case 1: return 2; case "a": return 3; default: id(1); break; } return 1;
+}
+auto sub switch_no_match_raised(auto v) {
+    auto l; l := v; switch (l) { case 1: return 2; case "a": return 3; default: raise(); } return 1;
+}
+auto sub switch_no_match_loop(auto v) {
+    int n = 0; auto l; l := v; for (int i = 0; i < 3; ++i) { switch (l) { case 1: return 2; } ++n; } return n;
+}
+auto sub switch_no_match_closure(auto v) {
+    auto l; l := v; code c = auto sub () { return l; }; switch (l) { case 1: return 2; case "a": return 3; } return 1;
+}
+auto sub switch_closure(auto v) {
+    auto l; l := v; code c = auto sub () { return l; }; switch (l) { default: id(1); } return 1;
+}
+auto sub switch_closure_return(auto v) {
+    auto l; l := v; code c = auto sub () { return l; }; switch (l) { default: return c(); } return 1;
+}
+auto sub switch_closure_writes(auto v) {
+    auto l; code c = sub (auto x) { l := x; }; c(v); switch (l) { default: c(1); } return 1;
+}
+auto sub switch_in_closure(auto v) {
+    code c = auto sub (auto x) { auto l; l := x; switch (l) { default: return 2; } return 1; }; return c(v);
+}
+auto sub switch_parameter_intern(auto p, auto v) { p := v; switch (p) { default: return 2; } return 1; }
+auto sub switch_parameter(auto v) { return switch_parameter_intern(1, v); }
+auto sub switch_typed(auto v) { object l = v; l := v; switch (l) { default: return 2; } return 1; }
+auto sub switch_counted(auto v) { auto l = v; switch (l) { default: return 2; } return 1; }
+auto sub switch_element(auto v) {
+    list<auto> l = (1, 2); l[0] := v; l[1] := v; foreach auto x in (l) { switch (x) { default: id(1); } } return 1;
+}
+auto sub switch_on_exit(auto v) { auto l; l := v; on_exit { switch (l) { default: id(1); } } return id(1); }
+auto sub switch_on_error(auto v) { auto l; l := v; on_error { switch (l) { default: id(1); } } raise(); return 1; }
+auto sub switch_in_catch(auto v) {
+    auto l; l := v; try { raise(); } catch (hash<ExceptionInfo> ex) { switch (l) { default: return ex.err; } } return 1;
+}
+auto sub choice(auto v) { auto l; l := v; auto r = v ? l : 1; return r; }
+auto sub choice_return(auto v) { auto l; l := v; return v ? l : 1; }
+auto sub choice_unused(auto v) { auto l; l := v; id(v ? l : 1); return 1; }
+auto sub choice_loop(auto v) { auto r; for (int i = 0; i < 3; ++i) { auto l; l := v; r = i ? l : r; } return r; }
+auto sub choice_closure(auto v) { auto l; l := v; code c = auto sub () { return l; }; return v ? l : c(); }
+auto sub value_or(auto v) { auto l; l := v; auto r = l ?? 1; return r; }
+auto sub value_or_return(auto v) { auto l; l := v; return l ?? 1; }
+auto sub value_or_scoped(auto v) { auto l; l := v; auto n; return n ?? (l ?? (first (map id($1), l))); }
+auto sub value_or_list(auto v) { auto l; l := v; return ((l ?? 1), (first (map id($1), (1, 2))), (v ? l : 1)); }
+
 # gives the type of the result and says when the destructor ran: the object has ten owners beside the variable, and the
 # destructor must run once, with the last of them
 string sub seen(string name, auto v, int objects) {
@@ -400,6 +470,44 @@ const Names = ("return_map",
     "counted_variable_loop",
     "counted_parameter",
     "counted_new",
+    "switch_default",
+    "switch_break",
+    "switch_return",
+    "switch_return_variable",
+    "switch_continue",
+    "switch_raised",
+    "switch_raised_caught",
+    "switch_twice",
+    "switch_nested",
+    "switch_in_block",
+    "switch_variable_after",
+    "switch_variable_changed",
+    "switch_case",
+    "switch_no_match",
+    "switch_no_match_break",
+    "switch_no_match_raised",
+    "switch_no_match_loop",
+    "switch_no_match_closure",
+    "switch_closure",
+    "switch_closure_return",
+    "switch_closure_writes",
+    "switch_in_closure",
+    "switch_parameter",
+    "switch_typed",
+    "switch_counted",
+    "switch_element",
+    "switch_on_exit",
+    "switch_on_error",
+    "switch_in_catch",
+    "choice",
+    "choice_return",
+    "choice_unused",
+    "choice_loop",
+    "choice_closure",
+    "value_or",
+    "value_or_return",
+    "value_or_scoped",
+    "value_or_list",
     "rounds_counted_first_1",
     "rounds_counted_first_2",
     "rounds_counted_first_3",
@@ -437,6 +545,57 @@ foreach string name in (Names) printf("iterator %s\n", seen(name, new Counting((
 foreach string name in (Names) printf("list %s\n", seen(name, (1, 2), 0));
 foreach string name in (Names) {
     if (name !~ /map_member|typed_variable/) printf("hash %s\n", seen(name, {"n": 1}, 0));
+}
+# the statement in which the last owner goes: the destructor runs there, once
+our list<string> steps = ();
+class Step {
+    public { string id; }
+    constructor(string id) { self.id = id; }
+    destructor() { push steps, "ended " + id; }
+}
+sub step(string s) { push steps, s; }
+int sub when_removed() {
+    Step o("a"); auto w := o;
+    switch (w) { case 1: step("no"); default: step("1"); remove o; step("2"); }
+    step("3"); return 1;
+}
+int sub when_returned() { Step o("a"); auto w := o; switch (w) { default: remove o; step("1"); return 2; } return 1; }
+int sub when_raised() { Step o("a"); auto w := o; switch (w) { default: remove o; step("1"); throw "RAISED"; } return 1; }
+int sub when_repeated() {
+    for (int i = 0; i < 2; ++i) {
+        Step o("a" + i); auto w := o;
+        switch (w) { default: remove o; step("1"); break; }
+        step("2");
+    }
+    return 1;
+}
+int sub when_nested() {
+    Step o("a"); auto w := o;
+    switch (w) { default: switch (w) { default: remove o; step("1"); } step("2"); }
+    step("3"); return 1;
+}
+int sub when_no_match() { Step o("a"); auto w := o; switch (w) { case 1: step("no"); } step("1"); remove o; step("2"); return 1; }
+int sub when_block_ends() {
+    auto w;
+    { Step o("a"); w := o; switch (w) { default: step("1"); } step("2"); }
+    step("3"); return 1;
+}
+int sub when_chosen(bool b = True) { Step o("a"); auto w := o; auto x = b ? w : 1; remove o; step("1"); remove x; step("2"); return 1; }
+# the variable refers to its object with and without counting it in turn, at the same statement
+int sub when_in_turn() {
+    Step o("a"); auto w;
+    for (int i = 0; i < 6; ++i) {
+        if (i % 2) { w := o; } else { w = new Step("s" + i); }
+        switch (w) { default: step("" + i); }
+    }
+    remove o; step("6"); return 1;
+}
+foreach string name in ("removed", "returned", "raised", "repeated", "nested", "no_match", "block_ends", "chosen",
+        "in_turn") {
+    auto rv;
+    try { rv = call_function("when_" + name); } catch (hash<ExceptionInfo> ex) { rv = ex.err; }
+    printf("%s: %s, %y\n", name, (foldl $1 + ", " + $2, steps), rv);
+    steps = ();
 }
 printf("300 calls: %d\n", foldl $1 + $2, (map rounds($1), Names));
 ';
@@ -499,6 +658,44 @@ counted_variable_hash: hash object
 counted_variable_loop: object
 counted_parameter: object
 counted_new: object, others 2
+switch_default: integer
+switch_break: integer
+switch_return: integer
+switch_return_variable: object
+switch_continue: integer
+switch_raised: RAISED
+switch_raised_caught: string
+switch_twice: integer
+switch_nested: integer
+switch_in_block: integer
+switch_variable_after: object
+switch_variable_changed: integer
+switch_case: integer
+switch_no_match: integer
+switch_no_match_break: integer
+switch_no_match_raised: RAISED
+switch_no_match_loop: integer
+switch_no_match_closure: integer
+switch_closure: integer
+switch_closure_return: object
+switch_closure_writes: integer
+switch_in_closure: integer
+switch_parameter: integer
+switch_typed: integer
+switch_counted: integer
+switch_element: RUNTIME-TYPE-ERROR
+switch_on_exit: integer
+switch_on_error: RAISED
+switch_in_catch: string
+choice: object
+choice_return: object
+choice_unused: integer
+choice_loop: object
+choice_closure: object
+value_or: object
+value_or_return: object
+value_or_scoped: object
+value_or_list: list object integer object
 rounds_counted_first_1: list object integer
 rounds_counted_first_2: list object integer
 rounds_counted_first_3: list object integer
@@ -579,6 +776,44 @@ iterator counted_variable_hash: hash integer
 iterator counted_variable_loop: integer
 iterator counted_parameter: integer
 iterator counted_new: object, others 2
+iterator switch_default: integer
+iterator switch_break: integer
+iterator switch_return: integer
+iterator switch_return_variable: object
+iterator switch_continue: integer
+iterator switch_raised: RAISED
+iterator switch_raised_caught: string
+iterator switch_twice: integer
+iterator switch_nested: integer
+iterator switch_in_block: integer
+iterator switch_variable_after: integer
+iterator switch_variable_changed: integer
+iterator switch_case: integer
+iterator switch_no_match: integer
+iterator switch_no_match_break: integer
+iterator switch_no_match_raised: RAISED
+iterator switch_no_match_loop: integer
+iterator switch_no_match_closure: integer
+iterator switch_closure: integer
+iterator switch_closure_return: object
+iterator switch_closure_writes: integer
+iterator switch_in_closure: integer
+iterator switch_parameter: integer
+iterator switch_typed: integer
+iterator switch_counted: integer
+iterator switch_element: RUNTIME-TYPE-ERROR
+iterator switch_on_exit: integer
+iterator switch_on_error: RAISED
+iterator switch_in_catch: string
+iterator choice: object
+iterator choice_return: object
+iterator choice_unused: integer
+iterator choice_loop: object
+iterator choice_closure: object
+iterator value_or: object
+iterator value_or_return: object
+iterator value_or_scoped: object
+iterator value_or_list: list object integer object
 iterator rounds_counted_first_1: list integer integer
 iterator rounds_counted_first_2: list integer integer
 iterator rounds_counted_first_3: list nothing integer
@@ -659,6 +894,44 @@ list counted_variable_hash: hash integer
 list counted_variable_loop: integer
 list counted_parameter: integer
 list counted_new: object, others 2
+list switch_default: integer
+list switch_break: integer
+list switch_return: integer
+list switch_return_variable: list integer integer
+list switch_continue: integer
+list switch_raised: RAISED
+list switch_raised_caught: string
+list switch_twice: integer
+list switch_nested: integer
+list switch_in_block: integer
+list switch_variable_after: integer
+list switch_variable_changed: integer
+list switch_case: integer
+list switch_no_match: integer
+list switch_no_match_break: integer
+list switch_no_match_raised: RAISED
+list switch_no_match_loop: integer
+list switch_no_match_closure: integer
+list switch_closure: integer
+list switch_closure_return: list integer integer
+list switch_closure_writes: integer
+list switch_in_closure: integer
+list switch_parameter: integer
+list switch_typed: RUNTIME-TYPE-ERROR
+list switch_counted: integer
+list switch_element: RUNTIME-TYPE-ERROR
+list switch_on_exit: integer
+list switch_on_error: RAISED
+list switch_in_catch: string
+list choice: list integer integer
+list choice_return: list integer integer
+list choice_unused: integer
+list choice_loop: list integer integer
+list choice_closure: list integer integer
+list value_or: list integer integer
+list value_or_return: list integer integer
+list value_or_scoped: list integer integer
+list value_or_list: list list integer list
 list rounds_counted_first_1: list integer integer
 list rounds_counted_first_2: list integer integer
 list rounds_counted_first_3: list integer integer
@@ -737,6 +1010,44 @@ hash counted_variable_hash: hash hash
 hash counted_variable_loop: hash integer
 hash counted_parameter: hash integer
 hash counted_new: object, others 2
+hash switch_default: integer
+hash switch_break: integer
+hash switch_return: integer
+hash switch_return_variable: hash integer
+hash switch_continue: integer
+hash switch_raised: RAISED
+hash switch_raised_caught: string
+hash switch_twice: integer
+hash switch_nested: integer
+hash switch_in_block: integer
+hash switch_variable_after: hash integer
+hash switch_variable_changed: integer
+hash switch_case: integer
+hash switch_no_match: integer
+hash switch_no_match_break: integer
+hash switch_no_match_raised: RAISED
+hash switch_no_match_loop: integer
+hash switch_no_match_closure: integer
+hash switch_closure: integer
+hash switch_closure_return: hash integer
+hash switch_closure_writes: integer
+hash switch_in_closure: integer
+hash switch_parameter: integer
+hash switch_typed: RUNTIME-TYPE-ERROR
+hash switch_counted: integer
+hash switch_element: RUNTIME-TYPE-ERROR
+hash switch_on_exit: integer
+hash switch_on_error: RAISED
+hash switch_in_catch: string
+hash choice: hash integer
+hash choice_return: hash integer
+hash choice_unused: integer
+hash choice_loop: hash integer
+hash choice_closure: hash integer
+hash value_or: hash integer
+hash value_or_return: hash integer
+hash value_or_scoped: hash integer
+hash value_or_list: list hash integer hash
 hash rounds_counted_first_1: list hash integer
 hash rounds_counted_first_2: list hash integer
 hash rounds_counted_first_3: list hash integer
@@ -760,7 +1071,16 @@ hash closure_take: list hash
 hash closure_in_closure: hash integer
 hash closure_in_closure_count: hash integer hash
 hash rounds_closure: list hash integer
-300 calls: 240
+removed: 1, ended a, 2, 3, 1
+returned: ended a, 1, 2
+raised: ended a, 1, "RAISED"
+repeated: ended a0, 1, 2, ended a1, 1, 2, 1
+nested: ended a, 1, 2, 3, 1
+no_match: 1, ended a, 2, 1
+block_ends: 1, 2, ended a, 3, 1
+chosen: 1, ended a, 2, 1
+in_turn: 0, ended s0, 1, 2, ended s2, 3, 4, ended s4, 5, ended a, 6, 1
+300 calls: 354
 ';
 
         #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes

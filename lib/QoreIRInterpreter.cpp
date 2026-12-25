@@ -16010,17 +16010,17 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         }
     };
 
-    // returns true if the load's value has a later use, whose last use releases it
+    // Records that the slot of the load borrows its value; the last use of the value ends the borrow (a use by a Phi is
+    // counted, but ends no borrow). A load whose value no instruction uses (the value of a switch statement that
+    // compares no case) is recorded with 0, and the end of its statement or of the variable's block ends the borrow:
+    // without the record, the scans at the end of the block would take the slot for one that owns its value. Returns
+    // false if the value has no slot
     auto trackWeakLoadTemp = [&](uint32_t id) -> bool {
         if (id >= func.interpreter_operand_use_counts.size()) {
             return false;
         }
-        int32_t remaining_uses = func.interpreter_operand_use_counts[id];
-        if (remaining_uses > 0) {
-            weak_load_temp_slots[id] = remaining_uses;
-            return true;
-        }
-        return false;
+        weak_load_temp_slots[id] = func.interpreter_operand_use_counts[id];
+        return true;
     };
 
     // Returns true if the release of the object kept for a call raised an exception (see releaseWeakLoadTemp())
@@ -16029,7 +16029,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (it == weak_load_temp_slots.end()) {
             return false;
         }
-        if (--it->second <= 0) {
+        // 0: the value has no use (see trackWeakLoadTemp())
+        if (it->second && !--it->second) {
             return releaseWeakLoadTemp(id);
         }
         return false;
