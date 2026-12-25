@@ -36,6 +36,8 @@ class StallingServer {
         timeout close_wait;
         #! the path whose next request is lost (see loseRequest())
         *string lost;
+        #! the number of requests lost
+        int lost_requests = 0;
         #! the number of connections accepted
         int connections = 0;
         #! the number of requests received
@@ -63,6 +65,11 @@ class StallingServer {
     int getRequests() {
         AutoLock al(m);
         return requests;
+    }
+
+    int getLostRequests() {
+        AutoLock al(m);
+        return lost_requests;
     }
 
     #! treats the next request to the path as not received, as if the client's timeout had elapsed before it was sent
@@ -126,6 +133,7 @@ class StallingServer {
             return False;
         }
         remove lost;
+        ++lost_requests;
         return True;
     }
 
@@ -336,8 +344,10 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
         on_exit server.shutdown();
         server.loseRequest("/chunked");
         timeoutTestIntern(server);
+        assertEq(1, server.getLostRequests(), "the first request to /chunked was lost");
         server.loseRequest("/silent");
         streamHeaderTimeoutTestIntern(server);
+        assertEq(2, server.getLostRequests(), "the first request to /silent was lost");
     }
 
     private timeoutTestIntern(StallingServer server) {
