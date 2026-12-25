@@ -172,10 +172,10 @@ rc.bulkJobClose(h.id);
     @section salesforcerestclientrelnotes Release Notes
 
     @subsection salesforcerestclientv2_7 SalesforceRestClient v2.7
-    - the \c "instance_url" and \c "id" URLs of an OAuth2 login response must be plain HTTPS URLs (HTTP
-      only if the token URL has it) with no user information, query, or fragment; others are refused with a \c SALESFORCE-INSTANCE-ERROR exception, and an
-      \c "OAuth" XML answer is used only when the answer has no token of its own (see
-      @ref SalesforceRestClient::check_salesforce_login_url() "check_salesforce_login_url()")
+    - the \c "instance_url" and \c "id" URLs of an OAuth2 login response must be plain HTTPS URLs (HTTP only if the
+      token URL has it) with no user information, query, or fragment; others are refused with a
+      \c SALESFORCE-INSTANCE-ERROR exception, and an \c "OAuth" XML answer is used only when the answer has no token
+      of its own (see @ref SalesforceRestClient::check_salesforce_login_url() "check_salesforce_login_url()")
 
     @subsection salesforcerestclientv2_6 SalesforceRestClient v2.6
     - validate \c instance_url and \c id_service_url via @ref RestClient::RestConnection::selectEndpointUrl()
