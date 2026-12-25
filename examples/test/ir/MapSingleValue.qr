@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of MapSingleValue.qtest: map over a source whose type is not known when the code is compiled (a single
+# value, a list, an iterator or no value); one line per case with the type and the value, or the exception
+
+%modern
+
+class Source {
+    int get_int(auto x) {
+        return x + 1;
+    }
+
+    *int get_opt(auto x) {
+        return x + 1;
+    }
+
+    softstring get_soft(auto x) {
+        return x + 1;
+    }
+}
+
+# the declared types of the methods do not prove the types of the values
+class OtherSource inherits Source {
+    auto get_int(auto x) {
+        return "value " + x;
+    }
+
+    auto get_opt(auto x) {
+        return "value " + x;
+    }
+
+    auto get_soft(auto x) {
+        return x + 1;
+    }
+}
+
+int sub f_int(auto x) {
+    return x + 1;
+}
+
+*int sub f_opt(auto x) {
+    return x + 1;
+}
+
+softstring sub f_soft(auto x) {
+    return x + 1;
+}
+
+auto sub map_int_function(auto src) {
+    return map f_int($1), src;
+}
+
+auto sub map_int_method(Source source, auto src) {
+    return map source.get_int($1), src;
+}
+
+auto sub condition_int_function(auto src) {
+    return map f_int($1), src, $1 > 1;
+}
+
+auto sub condition_int_method(Source source, auto src) {
+    return map source.get_int($1), src, $1 > 1;
+}
+
+auto sub pipeline_int_function(auto src) {
+    return map f_int($1), (select src, $1 > 1);
+}
+
+auto sub pipeline_int_method(Source source, auto src) {
+    return map source.get_int($1), (select src, $1 > 1);
+}
+
+auto sub map_opt_function(auto src) {
+    return map f_opt($1), src;
+}
+
+auto sub map_opt_method(Source source, auto src) {
+    return map source.get_opt($1), src;
+}
+
+auto sub condition_opt_function(auto src) {
+    return map f_opt($1), src, $1 > 1;
+}
+
+auto sub condition_opt_method(Source source, auto src) {
+    return map source.get_opt($1), src, $1 > 1;
+}
+
+auto sub pipeline_opt_function(auto src) {
+    return map f_opt($1), (select src, $1 > 1);
+}
+
+auto sub pipeline_opt_method(Source source, auto src) {
+    return map source.get_opt($1), (select src, $1 > 1);
+}
+
+auto sub map_soft_function(auto src) {
+    return map f_soft($1), src;
+}
+
+auto sub map_soft_method(Source source, auto src) {
+    return map source.get_soft($1), src;
+}
+
+auto sub condition_soft_function(auto src) {
+    return map f_soft($1), src, $1 > 1;
+}
+
+auto sub condition_soft_method(Source source, auto src) {
+    return map source.get_soft($1), src, $1 > 1;
+}
+
+auto sub pipeline_soft_function(auto src) {
+    return map f_soft($1), (select src, $1 > 1);
+}
+
+auto sub pipeline_soft_method(Source source, auto src) {
+    return map source.get_soft($1), (select src, $1 > 1);
+}
+
+sub show(string name, code func, auto src) {
+    try {
+        auto value = func(src);
+        printf("%s=%s %y\n", name, value.fullType(), value);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s=%s\n", name, ex.err);
+    }
+}
+
+sub show_all(string name, code func, bool values = True) {
+    show(name + " single", func, 5);
+    show(name + " empty", func, ());
+    show(name + " nothing", func, NOTHING);
+    if (values) {
+        show(name + " list", func, (5, 6));
+        show(name + " iterator", func, (5, 6).iterator());
+    }
+}
+
+sub main() {
+    Source source();
+    OtherSource other();
+    # each case more than once, so that it also runs in compiled code; lists of values that softstring converts are not
+    # printed
+    for (int i = 1; i <= 3; ++i) {
+        show_all("int map function " + i, \map_int_function());
+        show_all("int map method " + i, auto sub (auto src) { return map_int_method(source, src); });
+        show_all("int map override " + i, auto sub (auto src) { return map_int_method(other, src); });
+        show_all("int condition function " + i, \condition_int_function());
+        show_all("int condition method " + i, auto sub (auto src) { return condition_int_method(source, src); });
+        show_all("int condition override " + i, auto sub (auto src) { return condition_int_method(other, src); });
+        show_all("int pipeline function " + i, \pipeline_int_function());
+        show_all("int pipeline method " + i, auto sub (auto src) { return pipeline_int_method(source, src); });
+        show_all("int pipeline override " + i, auto sub (auto src) { return pipeline_int_method(other, src); });
+        show_all("opt map function " + i, \map_opt_function());
+        show_all("opt map method " + i, auto sub (auto src) { return map_opt_method(source, src); });
+        show_all("opt map override " + i, auto sub (auto src) { return map_opt_method(other, src); });
+        show_all("opt condition function " + i, \condition_opt_function());
+        show_all("opt condition method " + i, auto sub (auto src) { return condition_opt_method(source, src); });
+        show_all("opt condition override " + i, auto sub (auto src) { return condition_opt_method(other, src); });
+        show_all("opt pipeline function " + i, \pipeline_opt_function());
+        show_all("opt pipeline method " + i, auto sub (auto src) { return pipeline_opt_method(source, src); });
+        show_all("opt pipeline override " + i, auto sub (auto src) { return pipeline_opt_method(other, src); });
+        show_all("soft map function " + i, \map_soft_function());
+        show_all("soft map method " + i, auto sub (auto src) { return map_soft_method(source, src); });
+        show_all("soft map override " + i, auto sub (auto src) { return map_soft_method(other, src); }, False);
+        show_all("soft condition function " + i, \condition_soft_function());
+        show_all("soft condition method " + i, auto sub (auto src) { return condition_soft_method(source, src); });
+        show_all("soft condition override " + i,
+            auto sub (auto src) { return condition_soft_method(other, src); }, False);
+        show_all("soft pipeline function " + i, \pipeline_soft_function());
+        show_all("soft pipeline method " + i, auto sub (auto src) { return pipeline_soft_method(source, src); });
+        show_all("soft pipeline override " + i,
+            auto sub (auto src) { return pipeline_soft_method(other, src); }, False);
+    }
+}
+
+main();

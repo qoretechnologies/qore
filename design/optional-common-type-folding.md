@@ -39,6 +39,12 @@ reference), and `NOTHING` for any other value (`MapObjectSource.qtest`).
 a `list<nothing>`, or else a `list<*int>`, which is also the type for an empty source.
 `examples/test/ir/MapKeyResultType.qtest` checks the types of both forms with fixed values.
 
+A source that is neither a list nor an iterator is a single value: the result is the value of the
+expression as it is, neither checked for the declared type nor converted. If the type of the source is not known when
+the code is compiled, the loop still holds the value in a list for a moment. That list gets the declared type only
+if the source is a collection (`IsCollectionType`, `qore_ir_set_collection_result_type()`), and the types of
+the values are folded only then (`examples/test/ir/MapSingleValue.qtest`).
+
 The change does not allow
 unrelated hash declarations through typed argument validation, or coerce mixed
 values into the first element's type. The common-type comparison itself introduces

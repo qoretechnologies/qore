@@ -21279,6 +21279,30 @@ QoreIRValue QoreIRLowering::lowerWithSourceRelease(const QoreValue& expr, const 
     return result;
 }
 
+//! Gives the empty result list of a functional operator its declared element type if the source is a collection
+/** The operator gives a list only for a list or an iterator.  The value for any other source is not stored in a list by
+    the AST interpreter, so it is neither checked for the declared type nor converted: the list that holds it for the
+    loop here gets no type.  The current block ends with a branch.
+
+    @param builder the builder
+    @param list the empty list, created without a type
+    @param is_collection the result of QoreIROpcode::IsCollectionType for the source
+    @param element_type the declared element type
+    @param type_block the block that sets the type
+    @param start_block the block that continues, which is the current block then
+    @param exception_target the handler of an exception, or nullptr
+    @param loc the location
+*/
+static void qore_ir_set_collection_result_type(QoreIRBuilder& builder, QoreIRValue list, QoreIRValue is_collection,
+        const QoreTypeInfo* element_type, QoreIRBasicBlock* type_block, QoreIRBasicBlock* start_block,
+        QoreIRBasicBlock* exception_target, const QoreProgramLocation* loc) {
+    builder.createBranchIf(is_collection, type_block, start_block, loc);
+    builder.setBlock(type_block);
+    builder.createListSetScannedType(list, element_type, QoreIRValue(), loc)->exception_target = exception_target;
+    builder.createBranch(start_block, loc);
+    builder.setBlock(start_block);
+}
+
 //! Moves the blocks that follow a functional operator's loop after the blocks that its body created, if it created any
 /** The blocks that the body creates (a ternary, a short-circuit operator, the implicit context's exception cleanup)
     come after the loop's own, which are created before it, and would be laid out before them: the code runs them
@@ -25034,6 +25058,17 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     // Create basic blocks for the loop structure AFTER evaluating the input
     // expression and creating the iterator
     QoreIRBasicBlock* preheader_block = createBlock("map.preheader");
+    // the blocks that give the result list its type if the source is a collection
+    QoreIRBasicBlock* type_block = nullptr;
+    QoreIRBasicBlock* start_block = nullptr;
+    if (needs_runtime_unwrap_check && QoreTypeInfo::hasType(expTypeInfo) && expTypeInfo != autoTypeInfo) {
+        type_block = createBlock("map.list_type");
+        start_block = createBlock("map.start");
+        if (!type_block || !start_block) {
+            error = "IR builder failed to create blocks for the type of the map result";
+            return QoreIRValue();
+        }
+    }
     QoreIRBasicBlock* header_block = createBlock("map.header");
     QoreIRBasicBlock* body_block = createBlock("map.body");
     QoreIRBasicBlock* loop_exit_block = createBlock("map.loop_exit");
@@ -25045,14 +25080,16 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     }
     header_block->is_loop_header = true;
 
+    QoreIRBasicBlock* list_result_block = nullptr;
     QoreIRBasicBlock* unwrap_check_block = nullptr;
     QoreIRBasicBlock* unwrap_get_block = nullptr;
     QoreIRBasicBlock* unwrap_nothing_block = nullptr;
     if (needs_runtime_unwrap_check) {
+        list_result_block = createBlock("map.list_result");
         unwrap_check_block = createBlock("map.unwrap_check");
         unwrap_get_block = createBlock("map.unwrap_get");
         unwrap_nothing_block = createBlock("map.unwrap_nothing");
-        if (!unwrap_check_block || !unwrap_get_block || !unwrap_nothing_block) {
+        if (!list_result_block || !unwrap_check_block || !unwrap_get_block || !unwrap_nothing_block) {
             error = "IR builder failed to create blocks for map unwrap";
             return QoreIRValue();
         }
@@ -25078,7 +25115,14 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     }
     QoreIRValue result_list;
     if (need_result) {
-        result_list = withExceptionTarget(builder.createEmptyList(map->loc, expTypeInfo))->result;
+        result_list = withExceptionTarget(
+            builder.createEmptyList(map->loc, type_block ? nullptr : expTypeInfo))->result;
+        if (type_block) {
+            qore_ir_set_collection_result_type(builder, result_list, is_collection_val, expTypeInfo, type_block,
+                start_block, exception_stack.empty() ? nullptr : exception_stack.back(), map->loc);
+            // the loop starts from this block
+            preheader_block = start_block;
+        }
     }
     QoreIRValue init_index = builder.createConstInt(0, map->loc)->result;
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, map->loc)->result : QoreIRValue();
@@ -25196,8 +25240,8 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     qore_ir_release_element_phis(*builder.getFunction(), body_block, body_block_count, header_block, next_inst);
     // the blocks that the body created come before the blocks after the loop, as the code runs (see the loop over a
     // typed list above)
-    qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {loop_exit_block, unwrap_check_block,
-        unwrap_get_block, unwrap_nothing_block, nothing_block, final_block});
+    qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {loop_exit_block, list_result_block,
+        unwrap_check_block, unwrap_get_block, unwrap_nothing_block, nothing_block, final_block});
 
     // Increment index for next iteration
     QoreIRValue one = builder.createConstInt(1, map->loc)->result;
@@ -25228,7 +25272,8 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     loop_cleanup.finish(iter_val, input_list, element_val, result_list, map->loc,
         {qore_ir_observable_release(expr_result, map->getMapExpType())});
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count,
-        {loop_exit_block, unwrap_check_block, unwrap_get_block, unwrap_nothing_block, final_block});
+        {loop_exit_block, list_result_block, unwrap_check_block, unwrap_get_block, unwrap_nothing_block,
+        final_block});
 
     // Nothing block: input was NOTHING → return NOTHING
     builder.setBlock(nothing_block);
@@ -25248,12 +25293,22 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     if (functionalSourceReleased()) {
         builder.createIteratorRelease(iter_val, map->loc);
     }
-    if (type_state_phi) {
-        withExceptionTarget(
-            builder.createListSetCommonType(result_list, type_state_phi->result, map->getMapExpType(), map->loc));
-    }
-    if (needs_runtime_unwrap_check) {
-        builder.createBranchIf(is_collection_val, final_block, unwrap_check_block, map->loc);
+    auto set_result_type = [&]() {
+        if (type_state_phi) {
+            withExceptionTarget(builder.createListSetCommonType(result_list, type_state_phi->result,
+                map->getMapExpType(), map->loc));
+        }
+    };
+    if (!needs_runtime_unwrap_check) {
+        set_result_type();
+    } else {
+        // the single value of any other source is not checked for the declared type (see
+        // qore_ir_set_collection_result_type())
+        builder.createBranchIf(is_collection_val, list_result_block, unwrap_check_block, map->loc);
+
+        builder.setBlock(list_result_block);
+        set_result_type();
+        builder.createBranch(final_block, map->loc);
 
         builder.setBlock(unwrap_check_block);
         QoreIRValue list_size = builder.createListSize(result_list, map->loc)->result;
@@ -25272,7 +25327,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
 
         builder.setBlock(final_block);
         std::vector<QoreIRPhiIncoming> result_incoming;
-        result_incoming.push_back({result_list, loop_exit_block});
+        result_incoming.push_back({result_list, list_result_block});
         result_incoming.push_back({unwrapped, unwrap_get_block});
         result_incoming.push_back({unwrap_nothing_val, unwrap_nothing_block});
         result_incoming.push_back({nothing_val, nothing_block});
@@ -26884,6 +26939,17 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
 
     // Create loop blocks AFTER expression evaluation
     QoreIRBasicBlock* preheader_block = createBlock("mapselect.preheader");
+    // the blocks that give the result list its type if the source is a collection
+    QoreIRBasicBlock* type_block = nullptr;
+    QoreIRBasicBlock* start_block = nullptr;
+    if (needs_runtime_unwrap_check && QoreTypeInfo::hasType(map_type) && map_type != autoTypeInfo) {
+        type_block = createBlock("mapselect.list_type");
+        start_block = createBlock("mapselect.start");
+        if (!type_block || !start_block) {
+            error = "IR builder failed to create blocks for the type of the map+select result";
+            return QoreIRValue();
+        }
+    }
     QoreIRBasicBlock* header_block = createBlock("mapselect.header");
     QoreIRBasicBlock* body_block = createBlock("mapselect.body");
     QoreIRBasicBlock* append_block = createBlock("mapselect.append");
@@ -26898,14 +26964,16 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     }
     header_block->is_loop_header = true;
 
+    QoreIRBasicBlock* list_result_block = nullptr;
     QoreIRBasicBlock* unwrap_check_block = nullptr;
     QoreIRBasicBlock* unwrap_get_block = nullptr;
     QoreIRBasicBlock* unwrap_nothing_block = nullptr;
     if (needs_runtime_unwrap_check) {
+        list_result_block = createBlock("mapselect.list_result");
         unwrap_check_block = createBlock("mapselect.unwrap_check");
         unwrap_get_block = createBlock("mapselect.unwrap_get");
         unwrap_nothing_block = createBlock("mapselect.unwrap_nothing");
-        if (!unwrap_check_block || !unwrap_get_block || !unwrap_nothing_block) {
+        if (!list_result_block || !unwrap_check_block || !unwrap_get_block || !unwrap_nothing_block) {
             error = "IR builder failed to create blocks for map+select unwrap";
             return QoreIRValue();
         }
@@ -26933,7 +27001,13 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     if (need_result) {
         // a list whose values are converted when they are stored has the type that the AST interpreter creates it
         // with
-        result_list = withExceptionTarget(builder.createEmptyList(ms->loc, map_type))->result;
+        result_list = withExceptionTarget(builder.createEmptyList(ms->loc, type_block ? nullptr : map_type))->result;
+        if (type_block) {
+            qore_ir_set_collection_result_type(builder, result_list, is_collection_val, map_type, type_block,
+                start_block, exception_stack.empty() ? nullptr : exception_stack.back(), ms->loc);
+            // the loop starts from this block
+            preheader_block = start_block;
+        }
     }
     QoreIRValue init_index = builder.createConstInt(0, ms->loc)->result;
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, ms->loc)->result : QoreIRValue();
@@ -27132,8 +27206,8 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     qore_ir_release_element_phis(*builder.getFunction(), body_block, body_block_count, header_block, next_inst);
     // the blocks that the body created come before the blocks after the loop, as the code runs (see
     // qore_ir_move_loop_exit_blocks())
-    qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {loop_exit_block, unwrap_check_block,
-        unwrap_get_block, unwrap_nothing_block, nothing_block, final_block});
+    qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {loop_exit_block, list_result_block,
+        unwrap_check_block, unwrap_get_block, unwrap_nothing_block, nothing_block, final_block});
 
     // an exception in the predicate or the map expression releases the Phis of the predicate that give the element
     // (qore#8006), the predicate's value (qore#8049), the element and then the map's value, as the AST interpreter's
@@ -27156,7 +27230,8 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         iter_inst->exit_release_values = {predicate_value};
     }
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count,
-        {loop_exit_block, unwrap_check_block, unwrap_get_block, unwrap_nothing_block, final_block});
+        {loop_exit_block, list_result_block, unwrap_check_block, unwrap_get_block, unwrap_nothing_block,
+        final_block});
 
     // Nothing block: input was NOTHING → return NOTHING
     builder.setBlock(nothing_block);
@@ -27168,11 +27243,22 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     if (loop_ctx.isValid()) {
         builder.createPopImplicitLoopContext(loop_ctx, ms->loc);
     }
-    if (type_state_phi) {
-        withExceptionTarget(builder.createListSetCommonType(result_list, type_state_phi->result, map_type, ms->loc));
-    }
-    if (needs_runtime_unwrap_check) {
-        builder.createBranchIf(is_collection_val, final_block, unwrap_check_block, ms->loc);
+    auto set_result_type = [&]() {
+        if (type_state_phi) {
+            withExceptionTarget(builder.createListSetCommonType(result_list, type_state_phi->result,
+                map_type, ms->loc));
+        }
+    };
+    if (!needs_runtime_unwrap_check) {
+        set_result_type();
+    } else {
+        // the single value of any other source is not checked for the declared type (see
+        // qore_ir_set_collection_result_type())
+        builder.createBranchIf(is_collection_val, list_result_block, unwrap_check_block, ms->loc);
+
+        builder.setBlock(list_result_block);
+        set_result_type();
+        builder.createBranch(final_block, ms->loc);
 
         builder.setBlock(unwrap_check_block);
         QoreIRValue list_size = builder.createListSize(result_list, ms->loc)->result;
@@ -27191,7 +27277,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
 
         builder.setBlock(final_block);
         std::vector<QoreIRPhiIncoming> result_incoming;
-        result_incoming.push_back({result_list, loop_exit_block});
+        result_incoming.push_back({result_list, list_result_block});
         result_incoming.push_back({unwrapped, unwrap_get_block});
         result_incoming.push_back({unwrap_nothing_val, unwrap_nothing_block});
         result_incoming.push_back({nothing_val, nothing_block});
@@ -28662,6 +28748,35 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
 
     QoreIRBasicBlock* null_block = createBlock("stream.fused.null");
     QoreIRBasicBlock* preheader_block = createBlock("stream.fused.preheader");
+    // the element type of the result list, and the blocks that give it to the list only if the source is a collection
+    const QoreTypeInfo* result_element_type = nullptr;
+    QoreIRBasicBlock* type_block = nullptr;
+    QoreIRBasicBlock* start_block = nullptr;
+    if (build_result_list) {
+        result_element_type = root.list_element_type;
+        if (!result_element_type && root_streaming) {
+            const QoreTypeInfo* source_type = getExprTypeInfo(op->getSource());
+            result_element_type = QoreTypeInfo::getUniqueReturnComplexList(source_type);
+            if (!result_element_type) {
+                result_element_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
+            }
+        }
+        // a list whose values are converted when they are stored has the type that the AST interpreter creates it with
+        if (fold_root_type) {
+            result_element_type = root_ast_element_type;
+        } else if (checked_root_type) {
+            result_element_type = checked_root_type;
+        }
+        if (needs_runtime_unwrap_check && QoreTypeInfo::hasType(result_element_type)
+                && result_element_type != autoTypeInfo) {
+            type_block = createBlock("stream.fused.list_type");
+            start_block = createBlock("stream.fused.start");
+            if (!type_block || !start_block) {
+                error = "IR builder failed to create blocks for the type of the fused result";
+                return QoreIRValue();
+            }
+        }
+    }
     QoreIRBasicBlock* header_block = createBlock("stream.fused.header");
     QoreIRBasicBlock* next_block = createBlock("stream.fused.next");
     QoreIRBasicBlock* body_block = createBlock("stream.fused.body");
@@ -28686,19 +28801,14 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     builder.setBlock(preheader_block);
     QoreIRValue result_list;
     if (build_result_list) {
-        const QoreTypeInfo* elem_type = root.list_element_type;
-        if (!elem_type && root_streaming) {
-            const QoreTypeInfo* source_type = getExprTypeInfo(op->getSource());
-            elem_type = QoreTypeInfo::getUniqueReturnComplexList(source_type);
-            if (!elem_type) {
-                elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
-            }
+        result_list = withExceptionTarget(
+            builder.createEmptyList(loc, type_block ? nullptr : result_element_type))->result;
+        if (type_block) {
+            qore_ir_set_collection_result_type(builder, result_list, is_collection_val, result_element_type, type_block,
+                start_block, exception_stack.empty() ? nullptr : exception_stack.back(), loc);
+            // the loop starts from this block
+            preheader_block = start_block;
         }
-        // a list whose values are converted when they are stored has the type that the AST interpreter creates it with
-        QoreIRInstruction* result_inst = withExceptionTarget(
-            builder.createEmptyList(loc, fold_root_type ? root_ast_element_type
-                : checked_root_type ? checked_root_type : elem_type));
-        result_list = result_inst->result;
         if (object_root_type) {
             withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
                 source_uses_iterate ? zero : QoreIRValue()));
@@ -29648,17 +29758,23 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     add_final(null_result, loc);
 
     builder.setBlock(exit_block);
-    if (type_state_phi) {
-        // every path to the exit leaves the loop before the value of the element is folded
-        withExceptionTarget(
-            builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
-    } else if (scan_root_type) {
-        // a select operator whose stages before it are select stages stores the values of the base source
-        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
-            source_uses_iterate ? zero : QoreIRValue()));
-    } else if (build_result_list && root.set_common_type) {
-        // the values have the exact element type of the nearest map stage, which is the type of the list
-        withExceptionTarget(builder.createListSetScannedType(result_list, root_ast_element_type, QoreIRValue(), loc));
+    auto set_result_type = [&]() {
+        if (type_state_phi) {
+            // every path to the exit leaves the loop before the value of the element is folded
+            withExceptionTarget(
+                builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
+        } else if (scan_root_type) {
+            // a select operator whose stages before it are select stages stores the values of the base source
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
+                source_uses_iterate ? zero : QoreIRValue()));
+        } else if (build_result_list && root.set_common_type) {
+            // the values have the exact element type of the nearest map stage, which is the type of the list
+            withExceptionTarget(
+                builder.createListSetScannedType(result_list, root_ast_element_type, QoreIRValue(), loc));
+        }
+    };
+    if (!needs_runtime_unwrap_check) {
+        set_result_type();
     }
     if (root_accumulator) {
         QoreIRBasicBlock* fold_result_block = createBlock("stream.fused.fold.result");
@@ -29710,7 +29826,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         }
         builder.createBranchIf(is_collection_val, list_result_block, unwrap_check_block, loc);
 
+        // the single value of any other source is not checked for the declared type (see
+        // qore_ir_set_collection_result_type())
         builder.setBlock(list_result_block);
+        set_result_type();
         add_final(result_list, loc);
 
         builder.setBlock(unwrap_check_block);
