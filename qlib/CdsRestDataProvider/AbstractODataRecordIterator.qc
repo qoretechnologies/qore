@@ -330,8 +330,9 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                 switch (value.typeCode()) {
                     case NT_STRING:
                         return AbstractODataRecordIterator::getODataStringLiteral(value);
-                    case NT_INT:
                     case NT_FLOAT:
+                        return AbstractODataRecordIterator::getODataStringLiteral(DataProvider::getFloatText(value));
+                    case NT_INT:
                     case NT_NUMBER:
                         return AbstractODataRecordIterator::getODataStringLiteral(string(value));
                 }
@@ -413,8 +414,8 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                 return value ? "1" : "0";
             case NT_FLOAT:
             case NT_NUMBER:
-                if (value == int(value)) {
-                    return string(int(value));
+                if (*string text = DataProvider::getIntegerText(value)) {
+                    return text;
                 }
                 break;
             case NT_STRING: {
@@ -445,7 +446,7 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
                     return f > 0.0 ? "INF" : "-INF";
                 }
                 # a finite float is written with digits, a sign, a decimal point and an exponent only
-                return string(f);
+                return DataProvider::getFloatText(f);
             }
             case NT_NUMBER: {
                 string str = string(value);

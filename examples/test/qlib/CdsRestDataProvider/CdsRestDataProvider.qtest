@@ -454,6 +454,14 @@ class CdsRestDataProviderTest inherits QUnit::Test {
             throw "NO-REQUEST", "the iterator sent no request";
         };
 
+        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_LT) {
+            assertEq(sprintf("$filter=revenue %s 123456789.12", op == DP_SEARCH_OP_EQ ? "eq" : "lt"),
+                get_query(<DataProviderExpression>{
+                    "exp": op,
+                    "args": (<DataProviderFieldReference>{"field": "revenue"}, 123456789.12),
+                }));
+        }
+
         # a path of two keys is a navigation property and its property, written with a slash
         assertEq("$filter=primarycontactid/fullname eq 'Smith'", get_query(<DataProviderExpression>{
             "exp": DP_SEARCH_OP_EQ,
@@ -512,6 +520,26 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         assertEq("-7", lit(-7));
         assertEq("1.5", lit(1.5));
         assertEq("1e+20", lit(1e20));
+        # a float has all its digits
+        foreach string t in ("double", "decimal", "number", "float") {
+            assertEq("123456789.12", lit(123456789.12, t));
+            assertEq("123456789.13", lit(123456789.13, t));
+            assertEq("123456789.13", lit(123456789.13n, t));
+            assertEq("0.3333333333333333", lit(1.0 / 3, t));
+        }
+        assertEq("-123456789.12", lit(-123456789.12));
+        assertEq("0.1", lit(0.1));
+        assertEq("0.30000000000000004", lit(0.1 + 0.2));
+        assertEq("1.2345678912e+300", lit(1.2345678912e300));
+        assertEq("1.2345678912e-300", lit(1.2345678912e-300));
+        assertEq("'123456789.12'", lit(123456789.12, "string"));
+        assertEq("'123456789.13'", lit(123456789.13n, "string"));
+        assertEq("'5'", lit(5, "string"));
+        assertEq("36028797018963968", lit(36028797018963968.0, "int"));
+        assertEq("9007199254740993", lit(9007199254740993n, "int"));
+        assertThrows("VALUE-ERROR", "not an integer", lit, (9223372036854775808.0, "int"));
+        assertThrows("VALUE-ERROR", "not an integer", lit, (1e300, "int"));
+        assertThrows("VALUE-ERROR", "not an integer", lit, (1e308 * 10, "int"));
         assertEq("-0.5", lit(-0.5n));
         float inf = 1e308 * 10;
         assertEq("INF", lit(inf));
