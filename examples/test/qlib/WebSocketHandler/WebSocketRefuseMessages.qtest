@@ -71,6 +71,14 @@ class QuietConnection inherits WebSocketConnection {
         if (test_handler.on_registered) {
             test_handler.on_registered(self);
         }
+    }
+
+    #! The end of the connection's setup, during which the setup's thread takes the lock of the sends
+    /** The connection is given to the test here and not in registered(): a broadcast that finds the lock taken sends to
+        this connection only after the connections before it, also if the test lets it wait for one of them
+    */
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
         test_handler.registered_queue.push(self);
     }
 
