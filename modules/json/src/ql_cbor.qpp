@@ -211,9 +211,10 @@ static inline bool cbor_read_head(const uint8_t* ptr, size_t sz, size_t& pos,
 
 // Linear-time O(N) wire pre-validator that enforces bignum byte length, total converted bignum bytes,
 // decimal exponent, stringref (tags 25/256) node and byte limits (including typed-array element expansion),
-// strict forms for tags 4, 5, 40, and 1040, and nesting depth BEFORE jsoncons runs costly conversions or
-// expansions.  Fails closed: any malformed head, invalid additional info (28-30 or disallowed 31),
-// truncated input, misplaced break, or invalid tag form raises CBOR-PARSE-ERROR and returns false.
+// strict forms for tags 4 and 5, and nesting depth BEFORE jsoncons runs costly conversions or expansions;
+// multi-dimensional arrays (tags 40 and 1040) are refused.  Fails closed: any malformed head, invalid additional
+// info (28-30 or disallowed 31), truncated input, misplaced break, or invalid tag form raises CBOR-PARSE-ERROR and
+// returns false.
 // On success, sets end_pos to the byte offset immediately following the top-level CBOR item.
 static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseLimits& limits,
         QoreSandboxManager* sm, size_t& end_pos, ExceptionSink* xsink) {
@@ -226,7 +227,6 @@ static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseL
     struct ContainerFrame {
         bool indef;
         bool pop_strref_ns;
-        bool expect_mdarray_data;
         uint64_t remaining; // for definite containers (2*len for maps, len for arrays)
     };
     std::vector<ContainerFrame> containers;
@@ -378,6 +378,10 @@ static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseL
                 pending_strref = true;
             } else if (arg == 256) {
                 pending_strref_ns = true;
+            } else if (arg == 40 || arg == 1040) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR tag %" PRIu64 ": multi-dimensional arrays are not accepted", arg);
+                return false;
             } else {
                 has_item_tag = true;
                 pending_item_tag = arg;
@@ -460,62 +464,6 @@ static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseL
             clear_tags();
             finish_item();
             continue;
-        }
-
-        // Strict validation for tags 40 and 1040 (multi-dimensional arrays):
-        // Must be a single-byte 0x82 definite array of 2: definite array of untagged unsigned integers (extents),
-        // followed by an array or typed array (data).
-        if (has_item_tag && (pending_item_tag == 40 || pending_item_tag == 1040)) {
-            uint64_t tag = pending_item_tag;
-            if (pending_strref || pending_strref_ns || ptr[head_pos] != 0x82) {
-                xsink->raiseException("CBOR-PARSE-ERROR",
-                    "CBOR tag %" PRIu64 " must be applied to a 2-element definite array (0x82)", tag);
-                return false;
-            }
-            if (!check_depth(containers.size() + 1)) {
-                return false;
-            }
-            // Element 0: definite array of untagged unsigned integers
-            uint8_t xmaj = 0;
-            uint64_t xlen = 0;
-            bool xindef = false;
-            if (!cbor_read_head(ptr, sz, pos, xmaj, xlen, xindef) || xmaj != 4 || xindef) {
-                xsink->raiseException("CBOR-PARSE-ERROR",
-                    "CBOR tag %" PRIu64 " extents must be a definite-length array", tag);
-                return false;
-            }
-            if (xlen > sz - pos) {
-                xsink->raiseException("CBOR-PARSE-ERROR",
-                    "CBOR tag %" PRIu64 " extents array extends past end of input", tag);
-                return false;
-            }
-            for (uint64_t i = 0; i < xlen; ++i) {
-                uint8_t dmaj = 0;
-                uint64_t darg = 0;
-                bool dindef = false;
-                if (!cbor_read_head(ptr, sz, pos, dmaj, darg, dindef) || dmaj != 0 || dindef) {
-                    xsink->raiseException("CBOR-PARSE-ERROR",
-                        "CBOR tag %" PRIu64 " extents must be untagged unsigned integers", tag);
-                    return false;
-                }
-            }
-            clear_tags();
-            // Push a 1-item container expecting the data element (array or typed array)
-            containers.push_back(ContainerFrame{false, false, true, 1});
-            continue;
-        }
-
-        // If the enclosing frame is the data slot of tag 40/1040, require an array or typed array
-        if (!containers.empty() && containers.back().expect_mdarray_data) {
-            bool ok_md_data = (major == 4 && !pending_strref)
-                || (has_item_tag && cbor_typed_array_elem_size(pending_item_tag) > 0
-                    && ((major == 2 && !indef) || (major == 0 && pending_strref)));
-            if (!ok_md_data) {
-                xsink->raiseException("CBOR-PARSE-ERROR",
-                    "CBOR multi-dimensional array data must be an array or typed array");
-                return false;
-            }
-            containers.back().expect_mdarray_data = false;
         }
 
         if (major == 0) {
@@ -675,12 +623,12 @@ static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseL
                 if (push_ns) {
                     strref_stack.emplace_back();
                 }
-                containers.push_back(ContainerFrame{false, push_ns, false, items});
+                containers.push_back(ContainerFrame{false, push_ns, items});
             } else {
                 if (push_ns) {
                     strref_stack.emplace_back();
                 }
-                containers.push_back(ContainerFrame{true, push_ns, false, 0});
+                containers.push_back(ContainerFrame{true, push_ns, 0});
             }
             continue;
         }
@@ -1041,9 +989,11 @@ private:
     // index an empty container stack.  Every callback below is a no-op once this is set.
     bool aborted;
 
-    // Aborts the parse; always returns false so callers can `return abort();`
-    bool abort() {
+    // Aborts the parse; always returns false so callers can `return abort(ec);`
+    // The parser ignores the return value of the callbacks; it ends when \a ec is set.
+    bool abort(std::error_code& ec) {
         aborted = true;
+        ec = std::make_error_code(std::errc::operation_canceled);
         return false;
     }
 
@@ -1136,7 +1086,7 @@ private:
 
     // Takes ownership of \a val in all cases.  Returns false (and aborts) if the value cannot
     // be placed, so malformed input can never leave the container stack inconsistent.
-    bool addValue(QoreValue val) {
+    bool addValue(QoreValue val, std::error_code& ec) {
         if (stack.empty()) {
             result = val;
             return true;
@@ -1149,14 +1099,14 @@ private:
             if (!top.has_key) {
                 val.discard(xsink);
                 xsink->raiseException("CBOR-PARSE-ERROR", "CBOR object value with no preceding key");
-                return abort();
+                return abort(ec);
             }
             top.hash->setKeyValue(top.pending_key.c_str(), val, xsink);
             top.has_key = false;
         } else {
             val.discard(xsink);
             xsink->raiseException("CBOR-PARSE-ERROR", "unexpected CBOR value outside of any container");
-            return abort();
+            return abort(ec);
         }
         return true;
     }
@@ -1175,23 +1125,23 @@ private:
 
     bool visit_begin_object(semantic_tag /*tag*/,
                           const ser_context& /*context*/,
-                          std::error_code& /*ec*/) override {
+                          std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (limits.max_depth > 0 && static_cast<uint64_t>(depth + 1) > limits.max_depth) {
             xsink->raiseException("CBOR-LIMIT-ERROR",
                 "CBOR nesting depth exceeds max_depth limit of %" PRIu64, limits.max_depth);
-            return abort();
+            return abort(ec);
         }
         if (sandbox_mgr && depth >= CBOR_MAX_NESTING_DEPTH) {
             xsink->raiseException("CBOR-PARSE-ERROR",
                 "maximum nesting depth (%d) exceeded during parsing",
                 CBOR_MAX_NESTING_DEPTH);
-            return abort();
+            return abort(ec);
         }
         if (!checkNode()) {
-            return abort();
+            return abort(ec);
         }
         ++depth;
         stack.emplace_back(CborStackEntry::OBJECT);
@@ -1199,39 +1149,39 @@ private:
     }
 
     bool visit_end_object(const ser_context& /*context*/,
-                        std::error_code& /*ec*/) override {
+                        std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (stack.empty() || stack.back().type != CborStackEntry::OBJECT) {
             xsink->raiseException("CBOR-PARSE-ERROR", "unbalanced CBOR object end marker");
-            return abort();
+            return abort(ec);
         }
         --depth;
         QoreHashNode* h = stack.back().releaseHash();
         stack.pop_back();
-        return addValue(h);
+        return addValue(h, ec);
     }
 
     bool visit_begin_array(semantic_tag /*tag*/,
                          const ser_context& /*context*/,
-                         std::error_code& /*ec*/) override {
+                         std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (limits.max_depth > 0 && static_cast<uint64_t>(depth + 1) > limits.max_depth) {
             xsink->raiseException("CBOR-LIMIT-ERROR",
                 "CBOR nesting depth exceeds max_depth limit of %" PRIu64, limits.max_depth);
-            return abort();
+            return abort(ec);
         }
         if (sandbox_mgr && depth >= CBOR_MAX_NESTING_DEPTH) {
             xsink->raiseException("CBOR-PARSE-ERROR",
                 "maximum nesting depth (%d) exceeded during parsing",
                 CBOR_MAX_NESTING_DEPTH);
-            return abort();
+            return abort(ec);
         }
         if (!checkNode()) {
-            return abort();
+            return abort(ec);
         }
         ++depth;
         stack.emplace_back(CborStackEntry::ARRAY);
@@ -1239,39 +1189,39 @@ private:
     }
 
     bool visit_end_array(const ser_context& /*context*/,
-                       std::error_code& /*ec*/) override {
+                       std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (stack.empty() || stack.back().type != CborStackEntry::ARRAY) {
             xsink->raiseException("CBOR-PARSE-ERROR", "unbalanced CBOR array end marker");
-            return abort();
+            return abort(ec);
         }
         --depth;
         QoreListNode* l = stack.back().releaseList();
         stack.pop_back();
-        return addValue(l);
+        return addValue(l, ec);
     }
 
     bool visit_key(const string_view_type& name,
                  const ser_context& /*context*/,
-                 std::error_code& /*ec*/) override {
+                 std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt()) {
-            return abort();
+            return abort(ec);
         }
         if (stack.empty() || stack.back().type != CborStackEntry::OBJECT) {
             xsink->raiseException("CBOR-PARSE-ERROR", "CBOR key outside of an object");
-            return abort();
+            return abort(ec);
         }
         // a key with a NUL character cannot be a hash key; the data cannot be parsed to a hash
         if (QoreHashNode::checkKey(name.data(), name.size(), "CBOR-PARSE-ERROR", "CBOR map key", xsink)) {
-            return abort();
+            return abort(ec);
         }
         if (!checkBytes(name.size(), true)) {
-            return abort();
+            return abort(ec);
         }
         stack.back().pending_key.assign(name.data(), name.size());
         stack.back().has_key = true;
@@ -1280,64 +1230,64 @@ private:
 
     bool visit_null(semantic_tag /*tag*/,
                   const ser_context& /*context*/,
-                  std::error_code& /*ec*/) override {
+                  std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode()) {
-            return abort();
+            return abort(ec);
         }
-        return addValue(QoreValue());
+        return addValue(QoreValue(), ec);
     }
 
     bool visit_bool(bool value,
                   semantic_tag /*tag*/,
                   const ser_context& /*context*/,
-                  std::error_code& /*ec*/) override {
+                  std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode()) {
-            return abort();
+            return abort(ec);
         }
-        return addValue(value);
+        return addValue(value, ec);
     }
 
     bool visit_string(const string_view_type& value,
                     semantic_tag tag,
                     const ser_context& /*context*/,
-                    std::error_code& /*ec*/) override {
+                    std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode()) {
-            return abort();
+            return abort(ec);
         }
         bool is_plain = (tag != semantic_tag::bigint && tag != semantic_tag::bigdec);
         if (!checkBytes(value.size(), is_plain)) {
-            return abort();
+            return abort(ec);
         }
         if (tag == semantic_tag::datetime) {
             // CBOR tag 0: parse ISO 8601 datetime string
             QoreString dtstr(value.data(), value.size(), QCS_UTF8);
             SimpleRefHolder<DateTimeNode> dt(new DateTimeNode(dtstr.c_str()));
-            return addValue(dt.release());
+            return addValue(dt.release(), ec);
         } else if (tag == semantic_tag::bigdec) {
             if (!checkDecimalExponent(value)) {
-                return abort();
+                return abort(ec);
             }
             // CBOR tag 4: decimal fraction - the reader converts to a string representation
             QoreString numstr(value.data(), value.size(), QCS_UTF8);
             QoreNumberNode* n = new QoreNumberNode(numstr.c_str());
-            return addValue(n);
+            return addValue(n, ec);
         } else if (tag == semantic_tag::bigint) {
             // CBOR tag 2/3: bignum - represented as a string by jsoncons
             QoreString numstr(value.data(), value.size(), QCS_UTF8);
             QoreNumberNode* n = new QoreNumberNode(numstr.c_str());
-            return addValue(n);
+            return addValue(n, ec);
         } else {
             QoreStringNode* str = new QoreStringNode(value.data(), value.size(), QCS_UTF8);
-            return addValue(str);
+            return addValue(str, ec);
         }
         return true;
     }
@@ -1345,47 +1295,47 @@ private:
     bool visit_byte_string(const byte_string_view& value,
                           semantic_tag /*tag*/,
                           const ser_context& /*context*/,
-                          std::error_code& /*ec*/) override {
+                          std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode() || !checkBytes(value.size(), true)) {
-            return abort();
+            return abort(ec);
         }
         BinaryNode* b = new BinaryNode();
         if (value.size()) {
             b->append(value.data(), value.size());
         }
-        return addValue(b);
+        return addValue(b, ec);
     }
 
     bool visit_uint64(uint64_t value,
                     semantic_tag tag,
                     const ser_context& /*context*/,
-                    std::error_code& /*ec*/) override {
+                    std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode()) {
-            return abort();
+            return abort(ec);
         }
         if (tag == semantic_tag::epoch_second) {
             // CBOR tag 1: epoch seconds, which must fit an int64 (qore#6212)
             if (value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
                 xsink->raiseException("CBOR-PARSE-ERROR", "CBOR epoch time (tag 1) value %" PRIu64 " does not fit a "
                     "64-bit integer", value);
-                return abort();
+                return abort(ec);
             }
             int64_t epoch = static_cast<int64_t>(value);
-            return addValue(DateTimeNode::makeAbsolute(currentTZ(), epoch, 0));
+            return addValue(DateTimeNode::makeAbsolute(currentTZ(), epoch, 0), ec);
         } else if (value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
             // Value exceeds int64 range, use QoreNumberNode
             QoreString numstr;
             numstr.sprintf("%" PRIu64, value);
             QoreNumberNode* n = new QoreNumberNode(numstr.c_str());
-            return addValue(n);
+            return addValue(n, ec);
         } else {
-            return addValue(static_cast<int64_t>(value));
+            return addValue(static_cast<int64_t>(value), ec);
         }
         return true;
     }
@@ -1393,18 +1343,18 @@ private:
     bool visit_int64(int64_t value,
                    semantic_tag tag,
                    const ser_context& /*context*/,
-                   std::error_code& /*ec*/) override {
+                   std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode()) {
-            return abort();
+            return abort(ec);
         }
         if (tag == semantic_tag::epoch_second) {
             // CBOR tag 1: epoch seconds
-            return addValue(DateTimeNode::makeAbsolute(currentTZ(), value, 0));
+            return addValue(DateTimeNode::makeAbsolute(currentTZ(), value, 0), ec);
         } else {
-            return addValue(value);
+            return addValue(value, ec);
         }
         return true;
     }
@@ -1412,12 +1362,12 @@ private:
     bool visit_double(double value,
                     semantic_tag tag,
                     const ser_context& /*context*/,
-                    std::error_code& /*ec*/) override {
+                    std::error_code& ec) override {
         if (aborted) {
-            return false;
+            return abort(ec);
         }
         if (checkInterrupt() || !checkNode()) {
-            return abort();
+            return abort(ec);
         }
         if (tag == semantic_tag::epoch_second) {
             // CBOR tag 1: epoch seconds as float; the seconds must be finite and fit an int64, or their conversion
@@ -1425,13 +1375,13 @@ private:
             if (!std::isfinite(value) || value >= 9223372036854775808.0 || value < -9223372036854775808.0) {
                 xsink->raiseException("CBOR-PARSE-ERROR", "CBOR epoch time (tag 1) value %.17g is not a finite number of "
                     "seconds that fits a 64-bit integer", value);
-                return abort();
+                return abort(ec);
             }
             int64_t secs = static_cast<int64_t>(value);
             int us = static_cast<int>((value - secs) * 1000000);
-            return addValue(DateTimeNode::makeAbsolute(currentTZ(), secs, us));
+            return addValue(DateTimeNode::makeAbsolute(currentTZ(), secs, us), ec);
         } else {
-            return addValue(value);
+            return addValue(value, ec);
         }
         return true;
     }
@@ -1570,8 +1520,8 @@ binary make_cbor(auto data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     - CBOR null/undefined are deserialized to Qore \c NOTHING
     - CBOR unsigned integers exceeding \c int64 range are deserialized to Qore \c number values
     - Strict wire forms are enforced for CBOR tags 4 and 5 (definite-length 2-element arrays, with a definite-length
-      byte string when a bignum mantissa is used) and tags 40 and 1040 (definite-length outer array and extents; tag
-      256 directly before tag 40 or 1040 is refused)
+      byte string when a bignum mantissa is used)
+    - Multi-dimensional arrays (CBOR tags 40 and 1040) are not accepted and raise \c CBOR-PARSE-ERROR
 
     @see make_cbor()
 
