@@ -30,8 +30,40 @@
     reads from the runtime stack: top-level locals, also in a function and if only another function gives them the
     reference, and locals that were assigned weakly or copied by a store.
 
-    The last program (reference-local-plus-equals-read/contention.q) changes one lvalue from several threads: each
+    The third program (reference-local-plus-equals-read/used-value.q) uses the value of += with an operand that a weak
+    reference designates: the local and the value are the same container.
+
+    The fourth program (reference-local-plus-equals-read/numbers.q) adds values of every simple type to untyped locals
+    that hold one: a number added to a number is added in native code, without the lvalue helper, with the same result,
+    also when it wraps, when it does not fit in an inline value and when the types change between two rounds.
+
+    The fifth program (reference-local-plus-equals-read/containers.q) does the same with containers: the operation
+    gives the container that the local holds after its store, without its complex type for any and auto! locals.
+
+    The sixth program (reference-local-plus-equals-read/kept-type.q) checks that a list or hash that an untyped local
+    holds is changed and keeps its type and its elements, which weak references can designate, also when the value of
+    += is not used: only an operand that becomes the value of an any or auto! local loses its complex type.
+
+    The seventh program (reference-local-plus-equals-read/no-memory.q) makes the allocation of the value fail, also of
+    the copy of a list or string that another variable holds, too, which raises MEMORY-ALLOCATION-ERROR in the
+    statement (debug builds only).
+
+    The eighth program (reference-local-plus-equals-read/other-scopes.q) uses += in a function that changes a top-level
+    local and in try, catch and on_exit blocks, and gives the local another value or a reference while += runs, in a
+    destructor of a value that it replaces: the local keeps what the destructor assigned.
+
+    The ninth program (reference-local-plus-equals-read/reference-store.q) assigns values to locals that other code
+    made a reference: the store goes through the reference, with the type check of the lvalue that it designates.
+
+    The tenth program (reference-local-plus-equals-read/contention.q) changes one lvalue from several threads: each
     operation has the value that it stored, converted to the type of the lvalue.
+
+    The eleventh program (reference-local-plus-equals-read/specialized.q) uses += on locals whose value native code
+    knows to be an int or a float, in each kind of block, and on locals that are also the variable of a foreach
+    statement: a container that such a local holds alone is changed in place, which a weak reference to it shows.
+
+    The twelfth program (reference-local-plus-equals-read/in-place.q) checks the same without a weak reference: a copy
+    would fail, as no memory can be allocated for it while += runs (debug builds only).
 */
 class ReferenceLocalPlusEqualsReadTest inherits QUnit::Test {
     private {
@@ -53,24 +85,57 @@ class ReferenceLocalPlusEqualsReadTest inherits QUnit::Test {
         addTestCase("+= on a local read from the runtime stack, compiled with AOT", \testAot(), "top-level");
         addTestCase("the value of += with a weakly referenced operand, in every mode", \testModes(), "used-value");
         addTestCase("the value of += with a weakly referenced operand, compiled with AOT", \testAot(), "used-value");
+        addTestCase("the value of += with numbers, in every mode", \testModes(), "numbers");
+        addTestCase("the value of += with numbers, compiled with AOT", \testAot(), "numbers");
+        addTestCase("the value of += with containers, in every mode", \testModes(), "containers");
+        addTestCase("the value of += with containers, compiled with AOT", \testAot(), "containers");
+        addTestCase("+= on a container keeps its type, in every mode", \testModes(), "kept-type");
+        addTestCase("+= on a container keeps its type, compiled with AOT", \testAot(), "kept-type");
+        addTestCase("+= in other scopes, in every mode", \testModes(), "other-scopes");
+        addTestCase("+= in other scopes, compiled with AOT", \testAot(), "other-scopes");
+        addTestCase("+= without memory for its value, in every mode", \testDebug(), (\testModes(), "no-memory"));
+        addTestCase("+= without memory for its value, compiled with AOT", \testDebug(), (\testAot(), "no-memory"));
         addTestCase("the value of += with several threads, in every mode", \testModes(), "contention");
         addTestCase("the value of += with several threads, compiled with AOT", \testAot(), "contention");
+        addTestCase("a store through a reference that other code assigned, in every mode", \testModes(),
+            "reference-store");
+        addTestCase("a store through a reference that other code assigned, compiled with AOT", \testAot(),
+            "reference-store");
+        addTestCase("+= on a local with a value of a known type and on a foreach variable, in every mode",
+            \testModes(), "specialized");
+        addTestCase("+= on a local with a value of a known type and on a foreach variable, compiled with AOT",
+            \testAot(), "specialized");
+        addTestCase("+= on a foreach variable changes its container in place, in every mode", \testDebug(),
+            (\testModes(), "in-place"));
+        addTestCase("+= on a foreach variable changes its container in place, compiled with AOT", \testDebug(),
+            (\testAot(), "in-place"));
 
         set_return_value(main());
     }
 
-    private string env() {
-        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+    #! Returns the environment of a child; in jit mode, the code is compiled before its first run
+    private string env(*string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s%s", libqore_dir, libqore_dir,
+            libqore_dir, mode == "jit"
+                ? " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1"
+                : "");
     }
 
     private string expected(string name) {
         return ReadOnlyFile::readTextFile(sprintf("%s/%s.expected", dir, name));
     }
 
+    testDebug(code test, string name) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        test(name);
+    }
+
     testModes(string name) {
         foreach string mode in (ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug "
-                "--exec-mode=%s %s/%s.q", env(), qore_bin, mode, dir, name));
+                "--exec-mode=%s %s/%s.q", env(mode), qore_bin, mode, dir, name));
             assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
             assertEq(expected(name), r.out, mode);
         }

@@ -12394,18 +12394,17 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     }
     // the value of += on an untyped local (auto, any or auto!), which can hold a reference: a read of the local after
     // the operation would read the referenced lvalue without the locks of the change, and after a destructor that the
-    // change ran; the value that the operation itself gives is not always the one that the local holds: the store
-    // converts it for any and auto! (see compoundAssignmentResult()), and copies an operand that is a container that a
-    // weak reference designates (qore#9670).  An "auto" local stores the value of any other operation as it is; the
-    // type of an auto! local is auto with a flag, which only LocalVar::getTypeInfoForLValue() tells from auto
-    bool auto_local_result = false;
-    if (left_var && op->needsReturnValue() && isLocalNonClosureVar(left_var)
-            && !QoreTypeInfo::hasType(left_var->getTypeInfo())) {
-        if (left_var->ref.id->getTypeInfoForLValue() == autoTypeInfo
-                && !qore_ir_type_may_hold_weak_reference(getExprTypeInfo(right_expr))) {
-            auto_local_result = true;
-        } else {
-            left_var = nullptr;
+    // change ran (qore#9670).  So the operation gives the value that the local takes: a store converts it for any and
+    // auto! and copies an operand that is a container that a weak reference designates, which the operation makes
+    // instead (QoreIRAddAssignValue).  For any and auto!, it does so also if the value is not used: a list or hash that
+    // the local held keeps its type, which the store cannot tell from the operand's.  The type of an auto! local is
+    // auto with a flag, which only LocalVar::getTypeInfoForLValue() tells from auto
+    QoreIRAddAssignValue add_assign_value = QoreIRAddAssignValue::None;
+    if (left_var && isLocalNonClosureVar(left_var) && !QoreTypeInfo::hasType(left_var->getTypeInfo())) {
+        if (q_type_strips_complex_type(left_var->ref.id->getTypeInfoForLValue())) {
+            add_assign_value = QoreIRAddAssignValue::Stripped;
+        } else if (op->needsReturnValue()) {
+            add_assign_value = QoreIRAddAssignValue::Stored;
         }
     }
     // the float local and its proven operand remain: the sum is the float add of the local's value (its type's
@@ -12553,6 +12552,8 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             && right_analysis.hasFlag(QoreParseAnalysis::NeverNothing)
             && QoreTypeInfo::isType(selectAnalysisType(right_analysis), NT_STRING);
     }
+    // the block that the operation is made in: an operation in a try block ends it (an invoke)
+    QoreIRBasicBlock* op_block = builder.getBlock();
     QoreIRValue result = lowerBinaryOpOrInvoke(opcode, expr, left_value, right, op->loc, error);
     if (!result.isValid()) {
         return QoreIRValue();
@@ -12570,8 +12571,25 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     if (!storeVarRef(left_var, result, error, "plus-equals", &right_expr)) {
         return QoreIRValue();
     }
-    if (auto_local_result) {
-        return result;
+    if (add_assign_value != QoreIRAddAssignValue::None) {
+        QoreIRInstruction* add = op_block->instructions.back().get();
+        QoreIRInstruction* store = builder.getBlock()->instructions.back().get();
+        if (add == store && op_block->instructions.size() > 1) {
+            // the operation and its store are in the same block
+            add = op_block->instructions[op_block->instructions.size() - 2].get();
+        }
+        const bool paired = add->result.id == result.id && store->opcode == QoreIROpcode::StoreLocal
+            && store->operands.size() == 1 && store->operands[0].id == result.id;
+        assert(paired);
+        // a release build makes an operation of another form without the marks: its store converts or copies the value
+        // as any other store, and the value of the += is read from the local again below
+        if (paired) {
+            add->add_assign_value = add_assign_value;
+            store->add_assign_value = add_assign_value;
+            if (op->needsReturnValue()) {
+                return result;
+            }
+        }
     }
     return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "plus-equals result");

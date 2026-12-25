@@ -4261,9 +4261,12 @@ static void qore_ir_check_on_runtime_stack(const LocalVar* var) {
 //! Assigns a value to a local on the runtime stack
 /** @param desc the description of the lvalue in a type error: "<lvalue>", or "<foreach lvalue assignment>" for an
     element given to the variable of a foreach loop, as the AST interpreter describes them
+    @param keep_weak_container true for the value of a += of the local, which the local takes as it is (see
+    LValueHelper::keepWeakContainer())
+    @param check_types false if the value has the type that the local takes (addAssignStoreTakesValue())
 */
 static void assignLocalVarValue(LocalVar* var, const QoreValue& value, ExceptionSink* xsink,
-        const char* desc = "<lvalue>") {
+        const char* desc = "<lvalue>", bool keep_weak_container = false, bool check_types = true) {
     if (!var) {
         return;
     }
@@ -4278,9 +4281,16 @@ static void assignLocalVarValue(LocalVar* var, const QoreValue& value, Exception
     // or to a global or closure-bound variable) is made again out of line after they have been bound with no lvalue
     // lock held; the first round resolves the local once (qore#7391)
     helper.enableBindRetry();
+    if (keep_weak_container) {
+        helper.keepWeakContainer();
+    }
+    // the value has the type of the local, not that of the lvalue that a reference held by the local designates
+    if (!check_types && helper.localHoldsReference()) [[unlikely]] {
+        check_types = true;
+    }
     // refSelf before assign — assign takes ownership of the reference
     QoreValue stored = value.needsRef() ? value.refSelf() : value;
-    if (helper.assign(stored, desc) && helper.isBindPending()) [[unlikely]] {
+    if (helper.assign(stored, desc, check_types) && helper.isBindPending()) [[unlikely]] {
         qore_ir_assign_local_bind_retry(helper, var, desc, xsink);
     }
 }
@@ -4294,8 +4304,9 @@ static void assignLocalVarValue(LocalVar* var, const QoreValue& value, Exception
 // would bump refcount to 2, causing LValueHelper::assign to take the "non-unique"
 // branch for typed lvalues (e.g., hash<auto!>) and create an extra copy —
 // leaving the caller's pointer dangling after helper's saveTemp consumes it.
+// keep_weak_container, check_types: see assignLocalVarValue()
 static void assignLocalVarValueTransfer(LocalVar* var, QoreValue value, ExceptionSink* xsink,
-        const char* desc = "<lvalue>") {
+        const char* desc = "<lvalue>", bool keep_weak_container = false, bool check_types = true) {
     if (!var) {
         value.discard(xsink);
         return;
@@ -4310,8 +4321,15 @@ static void assignLocalVarValueTransfer(LocalVar* var, QoreValue value, Exceptio
     }
     // see assignLocalVarValue() (qore#7391)
     helper.enableBindRetry();
+    if (keep_weak_container) {
+        helper.keepWeakContainer();
+    }
+    // see assignLocalVarValue()
+    if (!check_types && helper.localHoldsReference()) [[unlikely]] {
+        check_types = true;
+    }
     // Transfer: no refSelf. helper.assign takes ownership of the passed ref.
-    if (helper.assign(value, desc) && helper.isBindPending()) [[unlikely]] {
+    if (helper.assign(value, desc, check_types) && helper.isBindPending()) [[unlikely]] {
         qore_ir_assign_local_bind_retry(helper, var, desc, xsink);
     }
 }
@@ -10707,9 +10725,24 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void releaseAddAssignOperand(c
     }
 }
 
+//! returns true if both values are the same node
+static QORE_INTERN_ALWAYS_INLINE bool isSamePlainPointer(const QoreValue& a, const QoreValue& b) {
+    return a.isPlainPointer() && b.isPlainPointer() && a.getPtr() == b.getPtr();
+}
+
 //! returns true if \a res, the result of += , is the node of its operand \a right, as when the lvalue had no value
 static QORE_INTERN_ALWAYS_INLINE bool addAssignGaveOperand(const QoreValue& res, const QoreValue& right) {
-    return res.isPlainPointer() && right.isPlainPointer() && res.getPtr() == right.getPtr();
+    return isSamePlainPointer(res, right);
+}
+
+//! the value that an untyped local, which held \a left, holds after the store of \a res, the result of += of it
+/** For a marked += (QoreIRAddAssignValue, qore#9670): \a res is taken over, and the value returned is owned by the
+    caller; no value if an exception was raised
+*/
+static QORE_INTERN_NOINLINE QoreValue addAssignStoredValue(const QoreIRInstruction& inst, const QoreValue& left,
+        const QoreValue& res, ExceptionSink* xsink) {
+    return fromBits(qore_rt_add_assign_stored_value(toBits(res), toBits(left),
+        inst.add_assign_value == QoreIRAddAssignValue::Stripped, xsink));
 }
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
@@ -14622,6 +14655,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
 
     IRValueSlots values{frame.values};
     auto& cleanup = frame.cleanup;
+    // the result of the last generic += of an untyped local that changed the container that the local holds in place:
+    // the store paired with it stores nothing (QoreIRInstruction::paired_auto_add_store, qore#9670)
+    uint32_t in_place_add_result = UINT32_MAX;
     // Publish this frame's cleanup vector as the innermost one for debug introspection, and restore the caller's
     // on any exit path (a nested IR call overwrites it and restores ours on return).
     struct CleanupTlsGuard {
@@ -17760,6 +17796,20 @@ dispatch_folded_step_host:
                     releaseAddAssignOperand(func, values, cleanup, inv->operands[1], res, value_use_counts,
                         weak_load_temp_slots, borrowed_temp_remaining, xsink);
                 }
+                // compared before the conversion, whose result is a node of its own
+                const bool add_in_place = (inv->add_assign_value != QoreIRAddAssignValue::None
+                        || inv->auto_local_string_append)
+                    && isSamePlainPointer(res, getIRValue(values, inv->operands[0]));
+                if (inv->add_assign_value != QoreIRAddAssignValue::None && res.isPlainPointer() && !add_in_place
+                        && !(xsink && *xsink)) [[unlikely]] {
+                    // a += made through the reference that the local holds gives the value of the referenced lvalue; a
+                    // container that the operation changed in place is the one that the local held, and is not stored
+                    const QoreValue& add_left = getIRValue(values, inv->operands[0]);
+                    if (qore_ir_value_node_type(add_left) != NT_REFERENCE) {
+                        // an exception is handled below, as one of the operation
+                        res = addAssignStoredValue(*inv, add_left, res, xsink);
+                    }
+                }
                 // Post-invalidation: ensure slot cache is cleared after the lvalue
                 // operation modifies TLS. Always invalidate (not repopulate) since
                 // the invoke expression may be a complex lvalue.
@@ -17868,6 +17918,8 @@ dispatch_folded_step_host:
                         assert(!block->instructions.empty() && block->instructions[0]->paired_auto_add_store);
                         cleanupLocalCaches();
                         ip = 1;
+                    } else {
+                        in_place_add_result = add_in_place ? inv->result.id : UINT32_MAX;
                     }
                 }
                 break;
@@ -19683,6 +19735,8 @@ load_local_done:
                             lvv = thread_try_find_lvar(fused_inst->target);
                         }
                         if (lvv) {
+                            // the instruction is made only for a local that cannot hold a reference
+                            assert(!lvv->isRef());
                             discard(lvv->val.assign(result_val), xsink);
                         } else {
                             mirrorLocalVarValueTransfer(fused_inst->target, QoreValue(result_val), xsink);
@@ -19800,6 +19854,8 @@ load_local_done:
                             lvv = thread_try_find_lvar(fused_inst->local);
                         }
                         if (lvv) {
+                            // the instruction is made only for a local that cannot hold a reference
+                            assert(!lvv->isRef());
                             discard(lvv->val.assign(result_val), xsink);
                         } else {
                             mirrorLocalVarValueTransfer(fused_inst->local, QoreValue(result_val), xsink);
@@ -20951,11 +21007,15 @@ load_local_done:
                         && !(operand.id < func.interpreter_weak_store_results.size()
                             && func.interpreter_weak_store_results[operand.id]);
                     QoreValue stored;
+                    const bool takes_value = local_inst->addAssignStoreTakesValue();
                     if (transfer) {
                         // the slot's reference belongs to the local now, or is released by a failed coercion
                         removeAllCleanupEntries(cleanup, operand.id);
                         values[operand.id] = QoreValue();
-                        stored = coerceIRLocalValue(local_inst->local, val, xsink, true, store_desc);
+                        stored = takes_value ? val
+                            : coerceIRLocalValue(local_inst->local, val, xsink, true, store_desc);
+                    } else if (takes_value) {
+                        stored = val.needsRef() ? val.refSelf() : val;
                     } else {
                         stored = coerceIRLocalValue(local_inst->local, val, xsink, false, store_desc);
                     }
@@ -20965,6 +21025,8 @@ load_local_done:
                     // to the local and no new holder (QoreIRInstruction::paired_auto_add_store, qore#7421)
                     if (store_mode != AssignmentMode::Weak && store_mode != AssignmentMode::Opaque
                             && qore_weak_shared_local(stored)
+                            // the value of a += with the mark is the one that the local takes (qore#9670)
+                            && local_inst->add_assign_value == QoreIRAddAssignValue::None
                             && !((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
                                 // raw slot: the node that the local holds
                                 && locals_slot_cache.storage(local_inst->slot_id).getInternalNode()
@@ -21115,11 +21177,47 @@ load_local_done:
                     break;
                 }
 
-                // A paired in-place mutation (ListPush or generic +=) that updated the local's own weakly-shared
-                // container in place returns that same container node with a second reference: assigning it back
-                // through LValueHelper::assign() would see !is_unique(), copy it, and destroy the original container
-                // under its weak aliases (qore#9614).
-                if ((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
+                // A generic += that changed the container of an untyped local in place has nothing to store: the local
+                // held the container before, and a destructor of a value that the operation replaced can have assigned
+                // another value, or a reference, to the local since, which stays, as in the AST interpreter
+                // (qore#9670).  A container that a weak reference designates is not copied, as for a push below.
+                if (local_inst->paired_auto_add_store && operand.id == in_place_add_result) {
+                    assert(store_mode == AssignmentMode::Normal && !local_inst->foreach_assignment);
+                    assert(!local_inst->result.isValid() || !value_use_counts[local_inst->result.id]);
+                    in_place_add_result = UINT32_MAX;
+                    if (local_inst->slot_id != UINT32_MAX
+                            && local_inst->slot_id < locals_slot_cache.size()) {
+                        locals_slot_cache.release(local_inst->slot_id, xsink);
+                        locals_slot_cache.set(local_inst->slot_id, QoreValue());
+                    }
+                    if (local_inst->slot_id != UINT32_MAX
+                            && local_inst->slot_id < locals_lvar_cache.size()) {
+                        locals_lvar_cache[local_inst->slot_id] = nullptr;
+                    }
+                    if (transfer_owned_operand) {
+                        // the local can have released the container: this can run destructors
+                        removeCleanupEntry(cleanup, operand.id);
+                        values[operand.id] = QoreValue();
+                        markLocalOwnedSlot(operand.id, false);
+                        val.discard(xsink);
+                    }
+                    if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    markParentLocalStoreDirty(local_inst);
+                    ++ip;
+                    break;
+                }
+
+                // A paired in-place ListPush that updated the local's own weakly-shared container in place returns that
+                // same container node with a second reference: assigning it back through LValueHelper::assign() would
+                // see !is_unique(), copy it, and destroy the original container under its weak aliases (qore#9614).
+                if (local_inst->paired_list_push_store
                         && store_mode == AssignmentMode::Normal
                         && !local_inst->foreach_assignment
                         && !local_inst->is_closure
@@ -21167,7 +21265,9 @@ load_local_done:
                             && local_inst->slot_id < locals_lvar_cache.size()) {
                         locals_lvar_cache[local_inst->slot_id] = nullptr;
                     }
-                    assignLocalVarValueTransfer(local_inst->local, val, xsink, store_desc);
+                    assignLocalVarValueTransfer(local_inst->local, val, xsink, store_desc,
+                        local_inst->add_assign_value != QoreIRAddAssignValue::None,
+                        !local_inst->addAssignStoreTakesValue());
                     removeCleanupEntry(cleanup, operand.id);
                     values[operand.id] = QoreValue();
                     markLocalOwnedSlot(operand.id, false);
@@ -21244,7 +21344,9 @@ load_local_done:
                                 if (!lvv) {
                                     lvv = thread_try_find_lvar(local_inst->local);
                                 }
-                                if (lvv) {
+                                // a reference that other code has given to the local is assigned through, with the type
+                                // check of the lvalue that it designates (qore#9670)
+                                if (lvv && (lvv->val.type != QV_Node || !lvv->isRef())) [[likely]] {
                                     qore_type_t vt = val.getType();
                                     if (vt == NT_INT) {
                                         discard(lvv->val.assign(val.getAsBigInt()), xsink);
@@ -21271,10 +21373,14 @@ load_local_done:
                         if (local_inst->slot_id < locals_lvar_cache.size()) {
                             locals_lvar_cache[local_inst->slot_id] = nullptr;
                         }
-                        assignLocalVarValue(local_inst->local, val, xsink, store_desc);
+                        assignLocalVarValue(local_inst->local, val, xsink, store_desc,
+                            local_inst->add_assign_value != QoreIRAddAssignValue::None,
+                            !local_inst->addAssignStoreTakesValue());
                     }
                 } else {
-                    assignLocalVarValue(local_inst->local, val, xsink, store_desc);
+                    assignLocalVarValue(local_inst->local, val, xsink, store_desc,
+                        local_inst->add_assign_value != QoreIRAddAssignValue::None,
+                        !local_inst->addAssignStoreTakesValue());
                 }
 
                 // If the variable holds a reference, assignLocalVarValue wrote through the
@@ -23687,10 +23793,25 @@ load_local_done:
                         releaseAddAssignOperand(func, values, cleanup, inst->operands[1], res, value_use_counts,
                             weak_load_temp_slots, borrowed_temp_remaining, xsink);
                     }
+                    // a container that the operation changed in place is the one that the local held, and is not stored
+                    const bool in_place = isSamePlainPointer(res, left);
+                    if (inst->add_assign_value != QoreIRAddAssignValue::None && res.isPlainPointer()
+                            && !through_reference && !in_place) {
+                        res = addAssignStoredValue(*inst, left, res, xsink);
+                        if (*xsink) [[unlikely]] {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
+                    }
                     setValueSlot(values, inst->result.id, res, xsink);
                     if (res.needsRef()) {
                         cleanup.push_back(inst->result.id);
                     }
+                    in_place_add_result = in_place ? inst->result.id : UINT32_MAX;
                     ++ip;
                     if (through_reference) {
                         assert(ip < block->instructions.size() && block->instructions[ip]->paired_auto_add_store);
@@ -23882,6 +24003,17 @@ load_local_done:
                     if (addAssignGaveOperand(res, getIRValue(values, inst->operands[1]))) {
                         releaseAddAssignOperand(func, values, cleanup, inst->operands[1], res, value_use_counts,
                             weak_load_temp_slots, borrowed_temp_remaining, xsink);
+                    }
+                    if (inst->add_assign_value != QoreIRAddAssignValue::None) {
+                        res = addAssignStoredValue(*inst, getIRValue(values, inst->operands[0]), res, xsink);
+                        if (*xsink) [[unlikely]] {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
                     }
                 }
                 setValueSlot(values, inst->result.id, res, xsink);

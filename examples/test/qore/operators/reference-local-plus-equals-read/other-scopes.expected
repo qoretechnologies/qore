@@ -1,0 +1,73 @@
+function, auto: [9, "a"] [9, "a"] [1, "a"]
+function, any: [] [9, "a"] [1, "a"]
+on_exit, any: [] [9, "a"] [1, "a"]
+on_exit, auto: [9, "a"] [9, "a"] [1, "a"]
+catch, auto: [9, "a"] [9, "a"] [1, "a"]
+catch, any: [] [9, "a"] [1, "a"]
+try, auto: [9, "a"] [9, "a"] [1, "a"]
+try, any: [] [9, "a"] [1, "a"]
+function, auto: [9, "a"] [9, "a"] [1, "a"]
+function, any: [] [9, "a"] [1, "a"]
+on_exit, any: [] [9, "a"] [1, "a"]
+on_exit, auto: [9, "a"] [9, "a"] [1, "a"]
+catch, auto: [9, "a"] [9, "a"] [1, "a"]
+catch, any: [] [9, "a"] [1, "a"]
+try, auto: [9, "a"] [9, "a"] [1, "a"]
+try, any: [] [9, "a"] [1, "a"]
+function, auto: [9, "a"] [9, "a"] [1, "a"]
+function, any: [] [9, "a"] [1, "a"]
+on_exit, any: [] [9, "a"] [1, "a"]
+on_exit, auto: [9, "a"] [9, "a"] [1, "a"]
+catch, auto: [9, "a"] [9, "a"] [1, "a"]
+catch, any: [] [9, "a"] [1, "a"]
+try, auto: [9, "a"] [9, "a"] [1, "a"]
+try, any: [] [9, "a"] [1, "a"]
+top-level on_exit: [1, "a"] [1, "a"] [1, "a"]
+statement: 1 1 integer
+value: 1 1 integer
+function: 1 1 integer integer
+any statement: 7
+any value: 7 {a: 2, s: "x"}
+auto statement: 7
+auto value: 7 {a: 2, s: "x"}
+auto! statement: 7
+auto! value: 7 {a: 2, s: "x"}
+in try: 7 7 {a: 2, s: "x"}
+copied: {a: 2, s: "x"} 7
+list and string: [1, 2, 3] "ab"
+any statement: 7
+any value: 7 {a: 2, s: "x"}
+auto statement: 7
+auto value: 7 {a: 2, s: "x"}
+auto! statement: 7
+auto! value: 7 {a: 2, s: "x"}
+in try: 7 7 {a: 2, s: "x"}
+copied: {a: 2, s: "x"} 7
+list and string: [1, 2, 3] "ab"
+any statement: 7
+any value: 7 {a: 2, s: "x"}
+auto statement: 7
+auto value: 7 {a: 2, s: "x"}
+auto! statement: 7
+auto! value: 7 {a: 2, s: "x"}
+in try: 7 7 {a: 2, s: "x"}
+copied: {a: 2, s: "x"} 7
+list and string: [1, 2, 3] "ab"
+released: THROWING 7
+released: THROWING 7
+designated: 7
+designated: 7 {a: 2, s: "x"}
+released: THROWING 7
+released: THROWING 7
+designated: 7
+designated: 7 {a: 2, s: "x"}
+released: THROWING 7
+released: THROWING 7
+designated: 7
+designated: 7 {a: 2, s: "x"}
+object: 7
+object: 7 "Holder" 2
+object: 7
+object: 7 "Holder" 2
+object: 7
+object: 7 "Holder" 2

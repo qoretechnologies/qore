@@ -978,12 +978,18 @@ be what the AST operator returns:
   lvalue path's helper (`qore_rt_apply_lvalue_compound()`) returns the lvalue's value.
 - `+=` on an untyped local, which can hold a reference, never reads the variable again: a read
   through the reference takes no lock of the change, and it comes after the destructors that the
-  change ran. When the result is used, the local is changed on the lvalue path
-  (`QoreIRLowering::lowerPlusEquals()`), as the value that the operation itself gives is not
-  always the one that the local holds: the store converts it for an `any` or `auto!` local, and
-  it copies an operand that is a container that a weak reference designates. Only for an `auto`
-  local and an operand whose type cannot be a container is the result the value that the
-  operation gives.
+  change ran. The operation and the store are marked instead (`QoreIRAddAssignValue`): the
+  operation gives the value that the local takes (`qore_rt_add_assign_stored_value()`), and the
+  store takes it as it is. A container that the operation changed in place, which is the node
+  that the load gave, is not stored: the local held it already, and a destructor of a value that
+  the operation replaced can have assigned another value, or a reference, to the local since,
+  which stays, as in the AST interpreter. The operation removes
+  the complex type of a container only if it becomes the value of an `any` or `auto!` local that
+  held no list or hash: one that the local held is changed and keeps its type. It also copies an
+  operand that is a container that a weak reference designates. A local of type `any` or `auto!`
+  is marked also if the result is not used, as the store cannot tell the two cases apart. The
+  marks are not serialized: `qore_ir_mark_auto_string_appends()` makes them again for the IR of
+  an AOT image.
 - The load paired with such a `+=` reads nothing if the local holds a reference: the operation
   gets the reference itself and reads the referenced lvalue as part of its change. This applies
   to every form of the load: a native cache with a reference flag, and a local read from the

@@ -2127,6 +2127,9 @@ private:
     // i1 that is true if the local held one when the operation was made: the operation is made through it, and the
     // paired store stores nothing then (autoAddHoldsReference(), QoreIRInstruction::paired_auto_add_store, qore#7421)
     std::unordered_map<uint32_t, llvm::Value*> auto_add_reference_flags;
+    // the result of each generic += of an untyped local paired with its store -> the value that its load gave: the
+    // store stores nothing if the operation gives the same value, as after a change in place (qore#9670)
+    std::unordered_map<uint32_t, llvm::Value*> auto_add_loaded_values;
     // the arrays of given argument slots that are null when no read through a reference holds its value (see
     // buildArgCleanupArray())
     std::unordered_set<llvm::Value*> nullable_arg_cleanups;
@@ -3439,6 +3442,21 @@ private:
         the lvalue (qore#7342)
     */
     void emitAddAssignOperandRelease(const QoreIRInstruction* inst, llvm::Value* rhs, llvm::Value* result,
+        llvm::Function* llvm_func, llvm::Module& module);
+    //! Returns the value that an untyped local holds after the store of \a result, the result of a generic += of it
+    /** For a += with the mark QoreIRAddAssignValue (qore#9670), called after emitAddAssignOperandRelease(); only
+        a result with a node is given to qore_rt_add_assign_stored_value(), so a number costs a test of its tag.  The
+        result of a += made through the reference that the local holds is the value of the referenced lvalue.
+
+        @param inst the operation
+        @param lhs the boxed value that the local held
+        @param result the boxed result of the operation, owned
+        @param llvm_func the function
+        @param module the module
+
+        @return the value, owned as \a result is; the exception of a conversion is raised in the function
+    */
+    llvm::Value* emitAddAssignStoredValue(const QoreIRInstruction* inst, llvm::Value* lhs, llvm::Value* result,
         llvm::Function* llvm_func, llvm::Module& module);
     //! Returns the type path argument of the return type of a method that AOT-compiled code reads a member for
     //! directly (a getter, an assignment or a compound assignment that returns the member), or a null pointer

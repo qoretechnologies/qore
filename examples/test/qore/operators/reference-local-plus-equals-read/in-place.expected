@@ -1,0 +1,48 @@
+round 0
+  auto list: in place 20002
+  1
+  "a"
+  any list: in place 20002
+  1
+  "a"
+  any list, value used: in place 20002 20002
+  1
+  "a"
+  any string: in place 200002
+  1
+  "a"
+  shared list: MEMORY-ALLOCATION-ERROR 20001 20001
+  1
+  "a"
+round 1
+  auto list: in place 20002
+  1
+  "a"
+  any list: in place 20002
+  1
+  "a"
+  any list, value used: in place 20002 20002
+  1
+  "a"
+  any string: in place 200002
+  1
+  "a"
+  shared list: MEMORY-ALLOCATION-ERROR 20001 20001
+  1
+  "a"
+round 2
+  auto list: in place 20002
+  1
+  "a"
+  any list: in place 20002
+  1
+  "a"
+  any list, value used: in place 20002 20002
+  1
+  "a"
+  any string: in place 200002
+  1
+  "a"
+  shared list: MEMORY-ALLOCATION-ERROR 20001 20001
+  1
+  "a"

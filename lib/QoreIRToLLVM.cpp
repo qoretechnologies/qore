@@ -2365,6 +2365,10 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_add_assign_release_operand",
             llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    module.getOrInsertFunction("qore_rt_add_assign_stored_value",
+            llvm::FunctionType::get(i64_type, {i64_type, i64_type, i32_type, ptr_type}, false));
+    module.getOrInsertFunction("qore_rt_store_keeps_container",
+            llvm::FunctionType::get(void_type, {}, false));
     module.getOrInsertFunction("qore_rt_weak_share_param",
             llvm::FunctionType::get(i64_type, {i64_type}, false));
     module.getOrInsertFunction("qore_rt_own_store_value",
@@ -4329,6 +4333,7 @@ void QoreIRToLLVM::collectLocals(const QoreIRFunction& func) {
     reference_read_previous_slots.clear();
     paired_load_reference_flags.clear();
     auto_add_reference_flags.clear();
+    auto_add_loaded_values.clear();
     nullable_arg_cleanups.clear();
     last_reference_read_slot = nullptr;
     immediate_closure_creates.clear();
@@ -25116,6 +25121,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     reference_read_previous_slots.clear();
     paired_load_reference_flags.clear();
     auto_add_reference_flags.clear();
+    auto_add_loaded_values.clear();
     nullable_arg_cleanups.clear();
     last_reference_read_slot = nullptr;
     immediate_closure_creates.clear();
@@ -28282,8 +28288,9 @@ llvm::Value* QoreIRToLLVM::emitStringAppendCow(const QoreIRInstruction* inst, ll
 
 bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Function* llvm_func,
         llvm::Module& module, std::string& error, const QoreIRInstruction* next) {
-    // the store paired with a generic += of an "auto" local stores nothing if the operation was made through a
-    // reference that the local holds, which the operation read from the local's reference flag (qore#7421)
+    // the store paired with a generic += of an untyped local (auto, any or auto!) stores nothing if the operation was
+    // made through a reference that the local holds, which the operation read from the local's reference flag
+    // (qore#7421)
     if (inst->paired_auto_add_store && !lowering_paired_auto_add_store && !inst->operands.empty()) [[unlikely]] {
         auto flag = auto_add_reference_flags.find(inst->operands[0].id);
         if (flag != auto_add_reference_flags.end() && flag->second) {
@@ -30407,13 +30414,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !needs_type_strip_outer
                         && !QoreTypeInfo::getTypedHash(outer_ti);
                 bool needs_plain_any_outer = outer_ti == anyTypeInfo || outer_ti == autoNoNarrowTypeInfo;
+                // the += has made the conversion for the local (qore#9670)
+                const bool takes_value_outer = inst->addAssignStoreTakesValue();
                 // the variable of a foreach loop is assigned the element as it is; the assignment checks its type
                 bool element_store_outer = linst->mode == AssignmentMode::Element;
                 if (element_store_outer) {
                     needs_type_strip_outer = false;
                 }
                 bool needs_value_coerce_outer = !element_store_outer && (is_complex_typed_outer
-                    || needs_scalar_coerce_outer || needs_plain_any_outer);
+                    || needs_scalar_coerce_outer || (needs_plain_any_outer && !takes_value_outer));
                 llvm::Value* consumed_cleanup_outer = nullptr;
                 // a store that assigns through a reference that the local holds at run time takes a path of its own,
                 // which joins this one after the store (qore#7617)
@@ -30543,9 +30552,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
 
                 if (linst->mode == AssignmentMode::Normal && !linst->foreach_assignment) {
                     boxed = emit_take_store_value(boxed, consumed_cleanup_outer);
+                    if (inst->add_assign_value != QoreIRAddAssignValue::None) {
+                        // the value of the +=, which its use holds, too, is the one that the local takes (qore#9670);
+                        // the lowering gives a += of such a local in a function here only for numbers
+                        builder->CreateCall(module.getOrInsertFunction("qore_rt_store_keeps_container",
+                            llvm::FunctionType::get(void_type, {}, false)), {});
+                    }
                 }
                 if (aot_mode) {
-                    bool use_no_coerce_outer = linst->mode != AssignmentMode::Normal || needs_value_coerce_outer || needs_type_strip_outer;
+                    bool use_no_coerce_outer = linst->mode != AssignmentMode::Normal || needs_value_coerce_outer
+                        || needs_type_strip_outer || takes_value_outer;
                     const char* helper_name = element_store_outer ? "qore_rt_assign_local_aot"
                         : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce_aot"
                             : (use_no_coerce_outer ? "qore_rt_assign_local_no_coerce_eval_weak_aot"
@@ -30556,7 +30572,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     builder->CreateCall(assign_helper, {aot_ctx_arg,
                             llvm::ConstantInt::get(i32_type, slot), boxed, xsink_arg});
                 } else {
-                    bool use_no_coerce_outer_jit = linst->mode != AssignmentMode::Normal || needs_value_coerce_outer || needs_type_strip_outer;
+                    bool use_no_coerce_outer_jit = linst->mode != AssignmentMode::Normal || needs_value_coerce_outer
+                        || needs_type_strip_outer || takes_value_outer;
                     const char* helper_name = element_store_outer ? "qore_rt_assign_local"
                         : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce"
                             : (use_no_coerce_outer_jit ? "qore_rt_assign_local_no_coerce_eval_weak"
@@ -31039,6 +31056,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 needs_scalar_coerce = false;
             }
             bool needs_plain_any = local_ti == anyTypeInfo || local_ti == autoNoNarrowTypeInfo;
+            // the += has made the conversion for the local (qore#9670)
+            const bool takes_value = inst->addAssignStoreTakesValue();
             // the variable of a foreach loop is assigned the element as it is; an IR-only variable keeps it in
             // its cache, which the element coercion checks as an assignment checks it, keeping a weak reference
             // (see loadLocalCacheValue()), and any other variable is assigned through the runtime stack, which
@@ -31053,7 +31072,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // which coerces only a destroyed object or a freed container that the member holds (qore#9601)
             bool needs_value_coerce = element_coerce
                 || (!element_store && !mode_store_through_runtime
-                    && (is_complex_typed || needs_scalar_coerce || needs_plain_any || exact_lvalue_value));
+                    && (is_complex_typed || needs_scalar_coerce || (needs_plain_any && !takes_value)
+                        || exact_lvalue_value));
             // the store of a push to a list<int> local on the runtime stack: the coercion keeps a list of the
             // local's type as it is, and the assignment does nothing when the variable holds the list already, which
             // the push changed in place (qore_rt_coerce_int_list_value(), qore_rt_assign_int_list_local())
@@ -31082,6 +31102,20 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     nanboxed_values.insert(inst->result.id);
                 }
             };
+            // the value that an untyped local held before the generic += paired with this store: a += that changed that
+            // container in place has nothing to store, as the local held the container already, and a destructor of a
+            // value that the operation replaced can have assigned another value, or a reference, to the local since,
+            // which stays, as in the AST interpreter (qore#9670)
+            llvm::Value* add_loaded_value = nullptr;
+            if (inst->paired_auto_add_store && !is_ir_only && linst->mode == AssignmentMode::Normal
+                    && !linst->foreach_assignment && !mode_store_through_runtime) {
+                auto loaded = auto_add_loaded_values.find(inst->operands[0].id);
+                // recorded with the operation: the instruction before the store, or the invoke that leads to it
+                assert(loaded != auto_add_loaded_values.end());
+                if (loaded != auto_add_loaded_values.end()) {
+                    add_loaded_value = loaded->second;
+                }
+            }
             // a store that assigns through a reference that the local holds at run time takes a path of its own,
             // which neither applies the local's type nor stores to its cache, and which joins this one after the
             // store publishes the value (qore#7617); an IR-only local keeps a reference that it holds in its cache,
@@ -31110,6 +31144,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         // a closure-captured local whose value the store instantiates again (see below) holds none
                         holds_ref = builder->CreateAnd(holds_ref,
                             builder->CreateLoad(llvm::Type::getInt1Ty(ctx), flag_it->second));
+                    }
+                    if (add_loaded_value) {
+                        // a reference that the local has held only since a += that has nothing to store
+                        holds_ref = builder->CreateAnd(holds_ref, builder->CreateICmpNE(boxed, add_loaded_value));
                     }
                 }
                 through_bb = llvm::BasicBlock::Create(ctx, "store_through_reference", llvm_func);
@@ -31345,10 +31383,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!qore_assignment_mode_converts_value(linst->mode)) {
                     // the store paired with a += or push of the local gives a container that the operation changed
                     // in place, which the local holds still, back to it (qore#7421, qore#9614)
-                    owned_boxed = emitWeakShareCheck(module, llvm_func, owned_boxed, xsink_arg,
-                        (inst->paired_auto_add_store || inst->paired_list_push_store)
-                            && !(linst->initial_assignment && isReferenceSlotLocal(key))
-                            ? it->second.storage() : nullptr);
+                    // the value of a += with the mark is the one that the local takes (qore#9670)
+                    if (inst->add_assign_value == QoreIRAddAssignValue::None) {
+                        owned_boxed = emitWeakShareCheck(module, llvm_func, owned_boxed, xsink_arg,
+                            (inst->paired_auto_add_store || inst->paired_list_push_store)
+                                && !(linst->initial_assignment && isReferenceSlotLocal(key))
+                                ? it->second.storage() : nullptr);
+                    }
                 }
                 auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
@@ -31585,7 +31626,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // Type-stripped: qore_rt_coerce_value already produced the
                 // plain hash/list value.
                 bool use_no_coerce = needs_value_coerce || needs_type_strip
-                    || exact_fresh_container || exact_lvalue_value || exact_scalar_value
+                    || exact_fresh_container || exact_lvalue_value || exact_scalar_value || takes_value
                     || linst->mode != AssignmentMode::Normal;
                 const char* aot_helper_name = element_store ? "qore_rt_assign_local_aot"
                     : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce_aot"
@@ -31613,13 +31654,38 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     jit_helper_throwing_name = "qore_rt_assign_int_list_local_throwing";
                 }
 
-                // A paired in-place mutation (ListPush or generic +=) that updated the runtime local's own
-                // weakly-shared container in place returns that same container with a second reference: assigning it
-                // back through qore_rt_assign_local*() would see !is_unique(), copy it, and destroy the original
-                // container under its weak aliases (qore#9614).  On the cold path where the value is weakly shared,
-                // check if the runtime local already holds the same node and skip the store if so.
+                // a += that changed the container that the local held in place has nothing to store (qore#9670)
+                llvm::BasicBlock* skip_in_place_done_bb = nullptr;
+                if (add_loaded_value) {
+                    llvm::BasicBlock* store_bb = llvm::BasicBlock::Create(ctx, "auto_add_new_value", llvm_func);
+                    skip_in_place_done_bb = llvm::BasicBlock::Create(ctx, "auto_add_in_place_done", llvm_func);
+                    builder->CreateCondBr(builder->CreateICmpEQ(boxed, add_loaded_value), skip_in_place_done_bb,
+                        store_bb);
+                    builder->SetInsertPoint(store_bb);
+                }
+
+                // A paired in-place ListPush that updated the runtime local's own weakly-shared container in place
+                // returns that same container with a second reference: assigning it back through
+                // qore_rt_assign_local*() would see !is_unique(), copy it, and destroy the original container under its
+                // weak aliases (qore#9614).  On the cold path where the value is weakly shared, check if the runtime
+                // local already holds the same node and skip the store if so.
                 llvm::BasicBlock* skip_same_weak_done_bb = nullptr;
-                if ((inst->paired_auto_add_store || inst->paired_list_push_store)
+                if (skip_in_place_done_bb) {
+                    if (inst->add_assign_value != QoreIRAddAssignValue::None) {
+                        // another container that a weak reference designates: the value of the +=, which the use of the
+                        // value holds, too, is the one that the local takes (qore#9670)
+                        llvm::Value* is_ws = emitWeakSharedTest(module, llvm_func, boxed);
+                        llvm::BasicBlock* keep_bb = llvm::BasicBlock::Create(ctx, "auto_add_weak_keep", llvm_func);
+                        llvm::BasicBlock* do_assign_bb = llvm::BasicBlock::Create(ctx, "auto_add_assign", llvm_func);
+                        builder->CreateCondBr(is_ws, keep_bb, do_assign_bb,
+                            llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+                        builder->SetInsertPoint(keep_bb);
+                        builder->CreateCall(module.getOrInsertFunction("qore_rt_store_keeps_container",
+                            llvm::FunctionType::get(void_type, {}, false)), {});
+                        builder->CreateBr(do_assign_bb);
+                        builder->SetInsertPoint(do_assign_bb);
+                    }
+                } else if (inst->paired_list_push_store
                         && linst->mode == AssignmentMode::Normal
                         && !linst->foreach_assignment
                         && !readsThroughReference(linst->local)
@@ -31712,6 +31778,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (skip_same_weak_done_bb) {
                     builder->CreateBr(skip_same_weak_done_bb);
                     builder->SetInsertPoint(skip_same_weak_done_bb);
+                }
+                if (skip_in_place_done_bb) {
+                    builder->CreateBr(skip_in_place_done_bb);
+                    builder->SetInsertPoint(skip_in_place_done_bb);
                 }
                 // qore_rt_assign_local* may normalize the stored value (for
                 // example, a heap-backed QoreBigIntNode assigned to an int local is
@@ -33212,13 +33282,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!lhs || !rhs) {
                     return false;
                 }
-                llvm::Value* left = prepareAutoLocalStringAppend(*inv, boxValue(lhs, inv->operands[0].id), module,
-                    llvm_func);
+                llvm::Value* lhs_boxed = boxValue(lhs, inv->operands[0].id);
+                llvm::Value* left = prepareAutoLocalStringAppend(*inv, lhs_boxed, module, llvm_func);
                 auto helper = module.getOrInsertFunction("qore_rt_add_assign_local_any",
                     llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
                 llvm::Value* rhs_boxed = boxValue(rhs, inv->operands[1].id);
                 result = builder->CreateCall(helper, {left, rhs_boxed, xsink_arg});
                 emitAddAssignOperandRelease(inv, rhs_boxed, result, llvm_func, module);
+                result = emitAddAssignStoredValue(inv, lhs_boxed, result, llvm_func, module);
             } else if ((inv->invoke_opcode == QoreIROpcode::ListStringJoin
                         || inv->invoke_opcode == QoreIROpcode::ListStringJoinIdentityMap)
                     && inv->operands.size() >= 2) {
@@ -33341,6 +33412,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         {opcode_val, lhs_boxed, rhs_boxed, xsink_arg});
                 if (inv->invoke_opcode == QoreIROpcode::AddAssignAny) {
                     emitAddAssignOperandRelease(inv, rhs_boxed, result, llvm_func, module);
+                    result = emitAddAssignStoredValue(inv, lhs_boxed, result, llvm_func, module);
                 }
                 // No reloadAllLocalsFromRuntime — pure computation
 
@@ -47727,6 +47799,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 inst->auto_local_string_append ? "qore_rt_add_assign_local_any" : "qore_rt_add_assign_any",
                 inst, lhs_boxed, rhs_boxed, llvm_func, module, true);
             emitAddAssignOperandRelease(inst, rhs_boxed, result, llvm_func, module);
+            result = emitAddAssignStoredValue(inst, lhs_boxed, result, llvm_func, module);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
@@ -52675,6 +52748,51 @@ void QoreIRToLLVM::emitAddAssignOperandRelease(const QoreIRInstruction* inst, ll
     builder->CreateCall(release_fn, {result, slot});
     builder->CreateBr(cont_bb);
     builder->SetInsertPoint(cont_bb);
+}
+
+llvm::Value* QoreIRToLLVM::emitAddAssignStoredValue(const QoreIRInstruction* inst, llvm::Value* lhs,
+        llvm::Value* result, llvm::Function* llvm_func, llvm::Module& module) {
+    if (inst->auto_local_string_append) {
+        assert(lhs->getType() == i64_type);
+        auto_add_loaded_values[inst->result.id] = lhs;
+    }
+    if (inst->add_assign_value == QoreIRAddAssignValue::None) {
+        return result;
+    }
+    // the callers record the result after this
+    assert(result->getType() == i64_type);
+    nanboxed_values.insert(inst->result.id);
+    if (!irValueMayBeContainer(inst->result.id)) {
+        return result;
+    }
+    // a container that the operation changed in place is the one that the local held, and is not stored
+    llvm::Value* is_node = builder->CreateAnd(builder->CreateICmpNE(result, lhs),
+        builder->CreateICmpEQ(builder->CreateLShr(result, 48), llvm::ConstantInt::get(i64_type, 0xFFFA)));
+    if (inst->auto_local_string_append) {
+        if (llvm::Value* holds_ref = autoAddHoldsReference(*inst, llvm_func)) {
+            is_node = builder->CreateAnd(is_node, builder->CreateNot(holds_ref));
+        }
+    }
+    llvm::BasicBlock* from_bb = builder->GetInsertBlock();
+    llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "ca_stored_value", llvm_func);
+    llvm::BasicBlock* cont_bb = llvm::BasicBlock::Create(ctx, "ca_stored_value_cont", llvm_func);
+    builder->CreateCondBr(is_node, node_bb, cont_bb);
+    builder->SetInsertPoint(node_bb);
+    auto value_fn = module.getOrInsertFunction("qore_rt_add_assign_stored_value",
+        llvm::FunctionType::get(i64_type, {i64_type, i64_type, i32_type, ptr_type}, false));
+    llvm::Value* stored = builder->CreateCall(value_fn, {result, lhs, llvm::ConstantInt::get(i32_type,
+        inst->add_assign_value == QoreIRAddAssignValue::Stripped ? 1 : 0), xsink_arg});
+    // the exception of an invoke is checked with the operation's, after this
+    if (inst->opcode != QoreIROpcode::Invoke) {
+        emitExceptionCheckIfNothing(module, llvm_func, inst, stored);
+    }
+    llvm::BasicBlock* stored_bb = builder->GetInsertBlock();
+    builder->CreateBr(cont_bb);
+    builder->SetInsertPoint(cont_bb);
+    llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "ca_value");
+    phi->addIncoming(result, from_bb);
+    phi->addIncoming(stored, stored_bb);
+    return phi;
 }
 
 // Emit inline LLVM fast-path for .any compound assignments (AddAssignAny/SubAssignAny/etc).
