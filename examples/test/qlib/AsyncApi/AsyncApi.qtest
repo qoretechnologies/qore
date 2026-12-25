@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP requests to a configured AsyncAPI schema server
 
 %modern
 
@@ -10,6 +11,7 @@
 
 %requires Util
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires FsUtil
 %requires Logger
 %requires HttpServerUtil
@@ -599,6 +601,9 @@ public class AsyncApiTest inherits QUnit::Test {
 
     #! Test parsing of public, known-good AsyncAPI 3.0 schemas from GitHub
     publicSchemasTest() {
+        if (!LiveProvider::enabled("asyncapi")) {
+            testSkip("Public AsyncAPI schemas require live provider opt-in");
+        }
         string baseUrl = AsyncApiTest::getPublicSchemaBaseUrl();
 
         # Official AsyncAPI example schemas from the spec repository

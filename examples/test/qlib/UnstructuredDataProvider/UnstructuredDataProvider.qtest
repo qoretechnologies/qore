@@ -11,6 +11,7 @@
 %requires FsUtil
 %requires Mime
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires ConnectionProvider
@@ -770,7 +771,14 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
     }
 
     private platformEventTest() {
-        AbstractDataProvider events = getPlatformProvider().getChildProviderEx("events");
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
+        AbstractDataProvider provider = new UnstructuredDataProvider::UnstructuredPlatformDataProvider(
+            new UnstructuredRestClient::UnstructuredPlatformRestClientIo({
+                "platform_url": server.url,
+                "apikey": "fake-key",
+            }));
+        AbstractDataProvider events = provider.getChildProviderEx("events");
         assertEq(("job-finished",), events.getChildProviderNames());
 
         AbstractDataProvider jw = events.getChildProviderEx("job-finished");
@@ -795,6 +803,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         assertEq(UnstructuredPlatformManifest::RefWorkflow, a.options.workflow_id.ref_data);
         assertEq(UnstructuredJobWatchDataProvider::DefaultPollInterval,
             a.options.poll_interval.default_value);
+        assertTrue(server.received());
     }
 
     #! Unstructured types a connector config as a union over one schema per connector type

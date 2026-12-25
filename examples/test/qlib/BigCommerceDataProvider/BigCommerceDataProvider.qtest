@@ -121,6 +121,8 @@ class FakeBigCommerceTokenHandler inherits AbstractHttpRequestHandler {
 
 public class BigCommerceDataProviderTest inherits QUnit::Test {
     private {
+        string local_url;
+        FakeBigCommerceHandler local_handler();
         #! BigCommerce REST client for integration tests
         *BigCommerceRestClient::BigCommerceRestClientIo client;
 
@@ -172,6 +174,14 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             }
         }
 
+        # Metadata enumeration can request sample records. Keep the fixture alive through all cases.
+        HttpServer local_server(<HttpServerOptionInfo>{
+            "logger": new Logger("local", LoggerLevel::getLevelError()),
+        });
+        on_exit local_server.stop();
+        int port = local_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        local_server.setDefaultHandler("test", local_handler);
+        local_url = "http://127.0.0.1:" + port;
         set_return_value(main());
     }
 
@@ -236,31 +246,20 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     private checkJson() {
     }
 
-    #! Creates a BigCommerceDataProvider for unit tests; skips on network errors
-    private *BigCommerceDataProvider::BigCommerceDataProvider tryCreateProvider() {
-        try {
-            return new BigCommerceDataProvider::BigCommerceDataProvider({
-                "bigcommercerestclient_options": {
-                    "token": "fake-token",
-                    "store_hash": "fake-hash",
-                },
-            });
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to BigCommerce API: %s", ex.desc));
-            }
-            rethrow;
-        }
+    private BigCommerceDataProvider::BigCommerceDataProvider createLocalProvider() {
+        return new BigCommerceDataProvider::BigCommerceDataProvider({
+            "bigcommercerestclient_options": {
+                "url": local_url,
+                "token": "fake-token",
+                "store_hash": "fake-hash",
+            },
+        });
     }
 
     #! Basic sanity tests - provider instantiation
     sanityTests() {
         checkJson();
-        *BigCommerceDataProvider::BigCommerceDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        BigCommerceDataProvider::BigCommerceDataProvider prov = createLocalProvider();
         assertEq("bigcommerce", prov.getName());
         assertTrue(prov.getDesc().val());
     }
@@ -282,10 +281,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     #! Metadata tests - verify provider info structure
     metadataTests() {
         checkJson();
-        *BigCommerceDataProvider::BigCommerceDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        BigCommerceDataProvider::BigCommerceDataProvider prov = createLocalProvider();
         hash<DataProviderInfo> info = prov.getInfo();
 
         assertTrue(info.supports_children);
@@ -301,10 +297,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     #! Child provider tests - verify hierarchy
     childProviderTests() {
         checkJson();
-        *BigCommerceDataProvider::BigCommerceDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        BigCommerceDataProvider::BigCommerceDataProvider prov = createLocalProvider();
 
         # Check child provider names
         list<string> children = prov.getChildProviderNames();
@@ -522,10 +515,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     #! Trigger example data tests
     triggerExampleDataTests() {
         checkJson();
-        *BigCommerceDataProvider::BigCommerceDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        BigCommerceDataProvider::BigCommerceDataProvider prov = createLocalProvider();
 
         AbstractDataProvider events = prov.getChildProvider("events");
         list<string> triggerNames = (
@@ -542,6 +532,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             "cart-abandoned",
         );
 
+        int before = local_handler.requests.size();
         foreach string triggerName in (triggerNames) {
             AbstractDataProvider triggerProvider = events.getChildProvider(triggerName);
 
@@ -561,15 +552,13 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             assertTrue(exampleData.hasKey("id"),
                 sprintf("%s example data should have 'id' field", triggerName));
         }
+        assertGt(before, local_handler.requests.size());
     }
 
     #! Negative tests - test error handling and invalid inputs
     negativeTests() {
         checkJson();
-        *BigCommerceDataProvider::BigCommerceDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        BigCommerceDataProvider::BigCommerceDataProvider prov = createLocalProvider();
 
         # Test getting non-existent child provider
         assertThrows("INVALID-CHILD-PROVIDER", sub() {
@@ -697,10 +686,10 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             "oauth2_client_id": "id",
             "oauth2_client_secret": "secret",
             "oauth2_grant_type": "client_credentials",
-            "oauth2_token_url": "http://localhost/token",
+            "oauth2_token_url": "http://127.0.0.1/token",
         });
         assertEq("client_credentials", popts.oauth2_grant_type);
-        assertEq("http://localhost/token", popts.oauth2_token_url);
+        assertEq("http://127.0.0.1/token", popts.oauth2_token_url);
         assertEq(BigCommerceRestClient::BigCommerceRestClientBase::DefaultAuthUrl, popts.oauth2_auth_url);
 
         # store hash helpers
@@ -740,13 +729,13 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeBigCommerceHandler handler();
         FakeBigCommerceTokenHandler token_handler();
         server.setHandler("bigcommerce-token", "oauth2/token", NOTHING, token_handler);
         server.setHandler("bigcommerce", "", NOTHING, handler);
         server.setDefaultHandler("bigcommerce", handler);
-        string url = "http://localhost:" + port;
+        string url = "http://127.0.0.1:" + port;
 
         # the explicit URL is used by the synchronous client
         BigCommerceRestClient::BigCommerceRestClient sync({
@@ -836,14 +825,14 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeBigCommerceHandler handler();
         server.setHandler("bigcommerce", "", NOTHING, handler);
         server.setDefaultHandler("bigcommerce", handler);
 
         BigCommerceDataProvider::BigCommerceDataProvider provider({
             "bigcommercerestclient_options": {
-                "url": "http://localhost:" + port + "/stores/abc",
+                "url": "http://127.0.0.1:" + port + "/stores/abc",
                 "token": "test-token",
             },
         });

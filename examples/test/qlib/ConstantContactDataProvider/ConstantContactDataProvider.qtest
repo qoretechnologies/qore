@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - example data fallback after a loopback HTTP error
 
 /*  ConstantContactDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -497,24 +499,15 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
 
     #! Trigger example data tests
     triggerExampleDataTests() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         checkJson();
-        ConstantContactDataProvider::ConstantContactDataProvider prov;
-        try {
-            prov = new ConstantContactDataProvider::ConstantContactDataProvider({
-                "constantcontactrestclient_options": {
-                    "apikey": "fake-token",
-                },
-            });
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OAUTH2-ERROR") {
-                testSkip("OAuth2 requires manual authorization - skipping trigger tests");
-            }
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Constant Contact API: %s", ex.desc));
-            }
-            rethrow;
-        }
+        ConstantContactDataProvider::ConstantContactDataProvider prov({
+            "constantcontactrestclient_options": {
+                "url": server.url,
+                "apikey": "fake-token",
+            },
+        });
 
         AbstractDataProvider events = prov.getChildProvider("events");
         list<string> triggerNames = (
@@ -535,7 +528,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
             assertTrue(eventTypes{triggerName}.type instanceof AbstractDataProviderType,
                 sprintf("%s event type should have a data type", triggerName));
 
-            # Get example event data (will fall back to fake data since we have fake credentials)
+            # Get example event data (the local error forces fallback data)
             auto exampleData = triggerProvider.getExampleEventData(triggerName);
             assertTrue(exampleData instanceof hash,
                 sprintf("%s getExampleEventData() should return a hash", triggerName));
@@ -569,6 +562,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
                     break;
             }
         }
+        assertTrue(server.received());
     }
 
     #! Negative tests - test error handling and invalid inputs

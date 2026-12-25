@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  SquarespaceDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -28,6 +29,7 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -263,24 +265,15 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
 
     #! Child provider tests - verify hierarchy
     childProviderTests() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         checkJson();
-        SquarespaceDataProvider::SquarespaceDataProvider prov;
-        try {
-            prov = new SquarespaceDataProvider::SquarespaceDataProvider({
-                "squarespacerestclient_options": {
-                    "token": "fake-token",
-                },
-            });
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OAUTH2-ERROR") {
-                testSkip("OAuth2 requires manual authorization - skipping child provider tests");
-            }
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Squarespace API: %s", ex.desc));
-            }
-            rethrow;
-        }
+        SquarespaceDataProvider::SquarespaceDataProvider prov({
+            "squarespacerestclient_options": {
+                "url": server.url,
+                "token": "fake-token",
+            },
+        });
 
         # Check child provider names
         list<string> children = prov.getChildProviderNames();
@@ -390,6 +383,7 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
         assertTrue(transactionExample.hasKey("customerEmail"));
         assertTrue(transactionExample.hasKey("total"));
         assertTrue(transactionExample.hasKey("payments"));
+        assertTrue(server.received());
     }
 
     #! Data type tests - verify record type definitions
@@ -922,14 +916,14 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeSquarespaceHandler handler();
         server.setHandler("squarespace", "", NOTHING, handler);
         server.setDefaultHandler("squarespace", handler);
 
         SquarespaceDataProvider::SquarespaceDataProvider provider({
             "squarespacerestclient_options": {
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "token": "test-token",
             },
         });

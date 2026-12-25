@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP client requests to a loopback server
 
 /*  ShippoDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -399,19 +400,11 @@ public class ShippoDataProviderTest inherits QUnit::Test {
     #! Corner case tests - edge cases and boundary conditions
     cornerCaseTests() {
         checkJson();
-        # Test REST client URL
-        try {
-            ShippoRestClient::ShippoRestClient client1({
-                "apikey": "x",
-            });
-            assertTrue(client1.getURL() =~ /api\.goshippo\.com$/);
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Shippo API: %s", ex.desc));
-            }
-            rethrow;
-        }
+        # Check the default URL without opening a connection.
+        ShippoRestClient::ShippoRestClient client1({
+            "apikey": "x",
+        }, True);
+        assertTrue(client1.getURL() =~ /api\.goshippo\.com$/);
 
         # Test with OAuth2 options - should not throw (use do_not_connect=True to avoid OAuth2 login)
         ShippoRestClient::ShippoRestClient client2({
@@ -428,7 +421,7 @@ public class ShippoDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeShippoHandler handler();
         server.setHandler("shippo", "", NOTHING, handler);
         server.setDefaultHandler("shippo", handler);
@@ -436,7 +429,7 @@ public class ShippoDataProviderTest inherits QUnit::Test {
         ShippoDataProvider::ShippoDataProvider provider({
             "apikey": "shippo_test_key",
             "shipporestclient_options": {
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
             },
         });
         assertTrue(provider.getRestClient() instanceof ShippoRestClient::ShippoRestClientIo);

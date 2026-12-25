@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  SquareDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -28,6 +29,7 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -546,24 +548,15 @@ public class SquareDataProviderTest inherits QUnit::Test {
 
     #! Trigger example data tests
     triggerExampleDataTests() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         checkJson();
-        SquareDataProvider::SquareDataProvider prov;
-        try {
-            prov = new SquareDataProvider::SquareDataProvider({
-                "squarerestclient_options": {
-                    "token": "fake-token",
-                },
-            });
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OAUTH2-ERROR") {
-                testSkip("OAuth2 requires manual authorization - skipping trigger tests");
-            }
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Square API: %s", ex.desc));
-            }
-            rethrow;
-        }
+        SquareDataProvider::SquareDataProvider prov({
+            "squarerestclient_options": {
+                "url": server.url,
+                "token": "fake-token",
+            },
+        });
 
         AbstractDataProvider events = prov.getChildProvider("events");
         list<string> triggerNames = (
@@ -593,6 +586,7 @@ public class SquareDataProviderTest inherits QUnit::Test {
             assertTrue(exampleData instanceof hash,
                 sprintf("%s getExampleEventData() should return a hash", triggerName));
         }
+        assertTrue(server.received());
     }
 
     #! The invoice request mixes strings with a recipient hash and a payment-request list
@@ -915,14 +909,14 @@ public class SquareDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeSquareHandler handler();
         server.setHandler("square", "", NOTHING, handler);
         server.setDefaultHandler("square", handler);
 
         SquareDataProvider::SquareDataProvider provider({
             "squarerestclient_options": {
-                "url": "http://localhost:" + port + "/v2",
+                "url": "http://127.0.0.1:" + port + "/v2",
                 "token": "test-token",
             },
         });
