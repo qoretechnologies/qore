@@ -725,12 +725,16 @@ public:
     //! runs the hook that dbg_hash_access_during_release() arms, at each step of the release of a hash: at the start
     //! of freeMembers() and of each freeNextMember() call, while \c releasing is set (qore#7569)
     DLLLOCAL void dbgReleaseStep();
+
+    //! runs the hook that dbg_watch_container() sets, at each access that assertNotReleasing() checks
+    DLLLOCAL void dbgAccess() const;
 #endif
 
     //! asserts that the members are not being freed (see \c releasing); nothing in a release build
     DLLLOCAL void assertNotReleasing() const {
 #ifdef DEBUG
         assert(!releasing);
+        dbgAccess();
 #endif
     }
 

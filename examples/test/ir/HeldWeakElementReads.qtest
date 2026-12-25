@@ -21,12 +21,32 @@
     the IR tier and in a program compiled with qcc.
 
     The compiled code of these reads calls the helpers that hold the list or hash.
+
+    HeldWeakElementReadCounts.qr counts the references to a list or a hash that has two holders all the time that it is
+    read: there is one more while the value read is in use and none more after it; when one of the two holders goes away
+    during the use, the value and the count are right as well.  It needs a debug build.
 */
 class HeldWeakElementReadsTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string fixture = get_script_dir() + "/HeldWeakElementReads.qr";
         string expected;
+        string count_fixture = get_script_dir() + "/HeldWeakElementReadCounts.qr";
+    }
+
+    public {
+        #! the references during the use, after it, when a holder went away during the use, after that, the value, and
+        #! after the loop; the program prints it three times
+        const CountsExpected =
+            "foreach untyped hash: 1 0 0 -1 {a: 1, b: \"a string that is not short\"} -1\n"
+            "foreach untyped list: 1 0 0 -1 [1, \"another string that is not short\"] -1\n"
+            "foreach hash: 1 0 0 -1 {a: 1, b: \"a string that is not short\"} -1\n"
+            "foreach list: 1 0 0 -1 [1, \"another string that is not short\"] -1\n"
+            "map key: held 0 [1]\n"
+            "select key: held 0 1\n"
+            "map drop: [[1, 0, \"a string that is not short\"]] -1\n";
+        const DesignatedExpected = "designated: {a: 1, b: \"a string that is not short\"} "
+            "[1, \"another string that is not short\"]\n";
     }
 
     constructor() : QUnit::Test("held weak element reads", "1.0", \ARGV) {
@@ -42,6 +62,18 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
             assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
         });
         addTestCase("qcc", \testQcc());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("references, execution mode " + mode, sub () {
+                skipWithoutDebugging();
+                assertEq(countsExpected(), ExecModeHarness::run(countCommand(execution_mode)));
+            });
+        }
+        addTestCase("references, IR tier", sub () {
+            skipWithoutDebugging();
+            assertEq(countsExpected(), ExecModeHarness::run_ir_tier(countCommand("tiered")));
+        });
+        addTestCase("references, qcc", \testQccCounts());
 
         set_return_value(main());
     }
@@ -67,13 +99,46 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
         }
         foreach string name in ("identity", "identity_hash") {
             string body = getFunction(output, name);
-            assertTrue(body.find("@qore_rt_list_get_value_noref_held(") >= 0, name + " holds what it reads");
+            assertTrue(body.find("@qore_rt_list_get_value_noref_held(") >= 0
+                || body.find("@qore_rt_list_get_value(") >= 0, name + " holds what it reads");
             assertEq(-1, body.find("@qore_rt_list_get_value_noref("), name + " borrows nothing");
         }
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
         assertEq(0, r.rc, "exit status");
         assertEq(expected, r.stdout);
         assertEq("", r.stderr, "stderr");
+    }
+
+    testQccCounts() {
+        skipWithoutDebugging();
+        TmpDir tmp("qore-held-weak-element-reads-");
+        string program = tmp.path + "/counts";
+        string output = backquote(sprintf("%s -O2 -o %s %s 2>&1", shellQuote(TestInterpreter::require_qcc_compiler()),
+            shellQuote(program), shellQuote(count_fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program) + " --enable-debug");
+        assertEq(0, r.rc, "exit status");
+        assertEq(countsExpected(), r.stdout);
+        assertEq("", r.stderr, "stderr");
+        # an element that holds its hash itself is read without another reference
+        r = ExecModeHarness::run_command(shellQuote(program) + " --enable-debug own");
+        assertEq(0, r.rc, "exit status, own element");
+        assertEq("map own key: [0] 0 [1]\n", r.stdout);
+    }
+
+    private static string countsExpected() {
+        return strmul(CountsExpected, 3) + DesignatedExpected;
+    }
+
+    private string countCommand(string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(count_fixture));
+    }
+
+    #! the library that the children use is the one of this process
+    private skipWithoutDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the references can be counted only in debug builds");
+        }
     }
 
     #! returns the LLVM IR of a function of the fixture

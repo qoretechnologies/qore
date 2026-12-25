@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A fixture of HeldWeakElementReads.qtest: see there; each list or hash that is read has two holders, a local variable
+# and "second", and keeps the first one until the end; needs a debug build.  With the argument "own", it reads elements
+# that hold their hash themselves
+
+%modern
+%allow-weak-references
+
+%ifdef QoreDebug
+
+our auto second;
+
+list<auto> sub weak_list(auto v) {
+    list<auto> l = (NOTHING,);
+    l[0] := v;
+    return l;
+}
+
+list<hash<auto>> sub weak_hashes(hash<auto> v) {
+    list<hash<auto>> l = ({},);
+    l[0] := v;
+    return l;
+}
+
+list<list<auto>> sub weak_lists(list<auto> v) {
+    list<list<auto>> l = ((),);
+    l[0] := v;
+    return l;
+}
+
+#! the references since \a base
+int sub refs(int base) {
+    return dbg_watched_references() - base;
+}
+
+#! the second holder goes away
+int sub drop(int base) {
+    remove second;
+    return dbg_watched_references() - base;
+}
+
+# each function returns the references during the use of the value read, after it, after the second holder went away
+# during the use, and after that use
+
+string sub foreach_untyped(auto target) {
+    list<auto> l = weak_list(target);
+    second = target;
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    string rv;
+    foreach auto v in (l) {
+        rv = sprintf("%d", (v, refs(base))[1]);
+        rv += sprintf(" %d", refs(base));
+        rv += sprintf(" %d", (v, drop(base))[1]);
+        rv += sprintf(" %d %y", refs(base), v);
+    }
+    rv += sprintf(" %d", refs(base));
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+string sub foreach_hash(hash<auto> target) {
+    list<hash<auto>> l = weak_hashes(target);
+    second = target;
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    string rv;
+    foreach hash<auto> v in (l) {
+        rv = sprintf("%d", (v, refs(base))[1]);
+        rv += sprintf(" %d", refs(base));
+        rv += sprintf(" %d", (v, drop(base))[1]);
+        rv += sprintf(" %d %y", refs(base), v);
+    }
+    rv += sprintf(" %d", refs(base));
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+string sub foreach_list(list<auto> target) {
+    list<list<auto>> l = weak_lists(target);
+    second = target;
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    string rv;
+    foreach list<auto> v in (l) {
+        rv = sprintf("%d", (v, refs(base))[1]);
+        rv += sprintf(" %d", refs(base));
+        rv += sprintf(" %d", (v, drop(base))[1]);
+        rv += sprintf(" %d %y", refs(base), v);
+    }
+    rv += sprintf(" %d", refs(base));
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+#! tells if every access to the hash found at least one reference more than \a base
+string sub accesses(int base) {
+    list<auto> counts = dbg_watched_accesses();
+    if (!counts) {
+        return "no access";
+    }
+    foreach int count in (counts) {
+        if (count <= base) {
+            return sprintf("not held %y", map $1 - base, counts);
+        }
+    }
+    return "held";
+}
+
+# the reads of a map and of a select, whose loops run no Qore code: the references are counted when the keys are read
+
+string sub map_key(hash<auto> target) {
+    list<hash<auto>> l = weak_hashes(target);
+    second = target;
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    list<auto> m = map $1.a, l;
+    string rv = accesses(base);
+    rv += sprintf(" %d %y", refs(base), m);
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+string sub select_key(hash<auto> target) {
+    list<hash<auto>> l = weak_hashes(target);
+    second = target;
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    int n = (select l, $1.a).size();
+    string rv = accesses(base);
+    rv += sprintf(" %d %d", refs(base), n);
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+string sub map_drop(hash<auto> target) {
+    list<hash<auto>> l = weak_hashes(target);
+    second = target;
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    list<auto> m = map ($1.a, drop(base), $1.b), l;
+    string rv = sprintf("%y %d", m, refs(base));
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+#! the references at each access to a hash that the list holds itself
+string sub map_own_key(hash<auto> target) {
+    list<hash<auto>> l = (target,);
+    dbg_watch_container(target);
+    int base = dbg_watched_references();
+    list<auto> m = map $1.a, l;
+    list<auto> counts = map $1 - base, dbg_watched_accesses();
+    string rv = sprintf("%y %d %y", counts, refs(base), m);
+    dbg_watch_container(NOTHING);
+    return rv;
+}
+
+sub main() {
+    hash<auto> h = {"a": 1, "b": "a string that is not short"};
+    if (ARGV[0] == "own") {
+        printf("map own key: %s\n", map_own_key(h));
+        return;
+    }
+    list<auto> l = (1, "another string that is not short");
+    for (int i = 0; i < 3; ++i) {
+        printf("foreach untyped hash: %s\n", foreach_untyped(h));
+        printf("foreach untyped list: %s\n", foreach_untyped(l));
+        printf("foreach hash: %s\n", foreach_hash(h));
+        printf("foreach list: %s\n", foreach_list(l));
+        printf("map key: %s\n", map_key(h));
+        printf("select key: %s\n", select_key(h));
+        printf("map drop: %s\n", map_drop(h));
+    }
+    printf("designated: %y %y\n", h, l);
+}
+
+main();
+
+%endif
