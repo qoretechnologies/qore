@@ -567,6 +567,7 @@ entry frozen-on-publish qlib/DataProvider/QoreDataField.qc QoreDataField::update
 entry frozen-on-publish qlib/DataProvider/QoreUnionDataType.qc QoreUnionDataType::setUnionTypes data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
+gate - qlib/DataProvider/QoreDataType.qc assign_type_value  # decides only how the call of the type is resolved
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
 gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed

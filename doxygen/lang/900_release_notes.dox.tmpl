@@ -3948,6 +3948,9 @@
         "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
+      - fixed data types and fields in a sandboxed Program that cannot use reflection; enum and code values are still
+        refused by a data type there (see @ref dataprovider_v3_40_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
         @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
