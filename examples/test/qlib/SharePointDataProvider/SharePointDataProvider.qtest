@@ -144,10 +144,17 @@ class FakeSharePointPagedRestClientIo inherits FakeSharePointRestClientIo {
     public {
         list<hash<auto>> pages = ();
         list<string> paths = ();
+        #! take the answers to requests for columns from the pages, too
+        bool paged_columns = False;
+        #! refuse every request
+        bool refuse = False;
     }
 
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
-        if (path =~ /\/columns\?/) {
+        if (refuse) {
+            throw "HTTP-RESPONSE-ERROR", "403 Forbidden";
+        }
+        if (!paged_columns && path =~ /\/columns\?/) {
             return <RestClient::RestResponseInfo>{
                 "body": {"value": ({"name": "Title", "text": {}},)},
                 "headers": {},
@@ -1512,6 +1519,52 @@ public class SharePointDataProviderTest inherits QUnit::Test {
             assertThrows("SHAREPOINT-PAGINATION-ERROR", "3", sub () {
                 rec_dp.getChildProviderNames();
             });
+        }
+
+        # 5. the other pickers: an incomplete walk is an error; a refused request still gives an empty picker
+        {
+            hash<string, hash<auto>> entries = {
+                "drives": {"id": "d1", "name": "Documents"},
+                "lists": {"id": "l1", "displayName": "List"},
+                "list-items": {"id": "1", "fields": {"Title": "Item"}},
+                "columns": {"id": "c1", "name": "Title"},
+            };
+            hash<auto> opts = {"site_id": TestSite, "list_id": "l1"};
+            foreach hash<auto> i in (entries.pairIterator()) {
+                FakeSharePointPagedRestClientIo rest();
+                rest.paged_columns = True;
+                BoundedSharePointSitesDataProvider dp(rest, 3);
+                string next = "https://graph.microsoft.com/v1.0/sites/x/" + i.key + "?page=";
+                rest.pages = (
+                    {"value": (i.value,), "@odata.nextLink": next + "2"},
+                    {"value": (), "@odata.nextLink": next + "3"},
+                    {"value": (), "@odata.nextLink": next + "4"},
+                    {"value": ()},
+                );
+                assertThrows("REFERENCE-DATA-ERROR", "SHAREPOINT-PAGINATION-ERROR", sub () {
+                    dp.getReferenceData(i.key, opts);
+                }, NOTHING, i.key + ": the bound is reached");
+                assertEq(3, rest.paths.size(), i.key + ": requests at the bound");
+
+                rest.paths = ();
+                rest.pages = (
+                    {"value": (i.value,), "@odata.nextLink": next + "2"},
+                    {"value": (), "@odata.nextLink": next + "2"},
+                );
+                assertThrows("REFERENCE-DATA-ERROR", "SHAREPOINT-ERROR", sub () {
+                    dp.getReferenceData(i.key, opts);
+                }, NOTHING, i.key + ": a repeated link");
+
+                rest.paths = ();
+                rest.pages = (
+                    {"value": (i.value,), "@odata.nextLink": next + "2"},
+                    {"value": ()},
+                );
+                assertEq(1, dp.getReferenceData(i.key, opts).size(), i.key + ": a complete walk");
+
+                rest.refuse = True;
+                assertEq(0, dp.getReferenceData(i.key, opts).size(), i.key + ": a refused request");
+            }
         }
     }
 

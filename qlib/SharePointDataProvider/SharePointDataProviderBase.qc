@@ -355,6 +355,17 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         return rv;
     }
 
+    #! Returns @ref True if the error says that a paginated walk ended before the collection's end
+    /** What was collected until then is incomplete and must not be returned as the whole collection.
+
+        @param ex the error
+
+        @return @ref True for the errors that \c getAllPages() raises itself
+    */
+    private static bool isIncompleteWalk(hash<ExceptionInfo> ex) {
+        return ex.err == "SHAREPOINT-PAGINATION-ERROR" || ex.err == "SHAREPOINT-ERROR";
+    }
+
     #! Converts an absolute Graph URL into a path relative to the client's base path
     /** Graph returns \c "@odata.nextLink" and \c "@odata.deltaLink" as absolute URLs, but the REST
         client is already rooted at the API version, so the prefix has to come off or the version
@@ -414,6 +425,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceSiteDrives: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
@@ -449,7 +463,7 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         try {
             map add($1), getAllPages("sites/root/sites?$select=id,displayName,name,webUrl");
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "SHAREPOINT-PAGINATION-ERROR" || ex.err == "SHAREPOINT-ERROR") {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "getReferenceSites: subsites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
@@ -478,6 +492,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceLists: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
@@ -502,6 +519,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceListItems: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
@@ -521,6 +541,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceColumns: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
