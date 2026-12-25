@@ -33,6 +33,14 @@ class GraphRetryTest(unittest.TestCase):
         self.script = self.root / "qcc-single.sh"
         self.calls = self.root / "calls"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("QORE_QCC_")}
+        # qore-qo-incremental invokes qore-qo-source-order, which requires the json binary module from the build tree
+        # that QORE belongs to (clean OBS/Launchpad build roots have no installed Qore in the system module path).
+        build_dir = Path(QORE).resolve().parent
+        module_dirs = sorted(p for p in (build_dir / "modules").glob("*/") if p.is_dir())
+        if self.env.get("QORE_MODULE_DIR"):
+            module_dirs.extend(Path(p) for p in self.env["QORE_MODULE_DIR"].split(os.pathsep) if p)
+        if module_dirs:
+            self.env["QORE_MODULE_DIR"] = os.pathsep.join(map(str, module_dirs))
         self.env.update(QORE_QCC_QORE_EXECUTABLE=QORE, QORE_QCC_PLANNED_STALE="1",
                         QORE_QCC_PREREQUISITES_READY="1")
 
