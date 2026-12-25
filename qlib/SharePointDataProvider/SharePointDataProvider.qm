@@ -764,6 +764,9 @@ module SharePointDataProvider {
     - dates in conditions of updates and deletes are compared with the dates of the items; they never matched before
     - records have the columns of the list whose names start with an underscore, and the metadata of an item (\c id,
       \c createdDateTime, \c lastModifiedDateTime and \c webUrl) is not replaced by columns with the same names
+    - @ref SharePointDataProvider::SharePointRecordTableDataProvider::getODataFilter()
+      "SharePointRecordTableDataProvider::getODataFilter()" writes a floating-point number with all the digits that it
+      needs instead of nine; the numbers compared with number and currency columns had all their digits already
 
     @subsection sharepointdataproviderv1_2 SharePointDataProvider v1.2
     - searches with a condition apply \c limit, \c offset and \c columns after the condition, read every page that is

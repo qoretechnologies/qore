@@ -128,8 +128,8 @@ class StandInSharePointHandler inherits AbstractHttpRequestHandler {
                     if (qp."$filter".val()) {
                         # equality with a literal is supported; any other filter is refused as the service does
                         foreach string part in (qp."$filter".split(" and ")) {
-                            *list<*string> m =
-                                (part =~ x/^(?:fields\/([A-Za-z_]+)|id) eq ('.*'|null|[0-9]+|true|false)$/);
+                            *list<*string> m = (part =~
+                                x/^(?:fields\/([A-Za-z_]+)|id) eq ('.*'|null|-?[0-9.]+(?:e[-+][0-9]+)?|true|false)$/);
                             if (!m) {
                                 return <HttpResponseInfo>{"code": 400, "body": "invalid filter"};
                             }
@@ -502,6 +502,23 @@ public class SharePointMutationConditionGuardTest inherits QUnit::Test {
         assertEq("fields/Count eq 10", get_filter({"Count": ref}));
         assertEq(1, handler.mutations.size());
         assertEq("fields/Title eq '10'", get_filter({"Title": ref}));
+        # a number has all its digits; the service and the module find the same item
+        handler.columns = ({"name": "Price", "displayName": "Price", "number": {}},);
+        on_exit handler.columns = ();
+        handler.items = map getItem() + {"id": string($# + 1), "fields": {"Price": $1}},
+            (123456789.12, 123456789.13);
+        p = makeProvider();
+        foreach float price in (123456789.12, 123456789.13) {
+            assertEq("fields/Price eq " + sprintf("%.2f", price), get_filter({"Price": price}));
+            assertEq(1, handler.mutations.size());
+            handler.reset();
+            assertEq(1, p.updateRecords({"Title": "x"}, {"Price": price}));
+            assertEq(1, handler.mutations.size());
+        }
+        string filter = get_filter({"Price": 1.0 / 3});
+        assertEq(1.0 / 3, regex_extract(filter, "^fields/Price eq ([0-9.]+)$")[0].toFloat());
+        assertEq(0, handler.mutations.size());
+        remove handler.items;
         # dates, operators, lists and nested hashes are compared locally
         value = "2026-01-15T10:00:00Z";
         assertNothing(get_filter({"DueDate": ref}));

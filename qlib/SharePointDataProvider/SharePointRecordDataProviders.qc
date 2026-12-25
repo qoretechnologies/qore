@@ -439,7 +439,7 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
                 if (f != f || f * 0.0 != 0.0) {
                     return;
                 }
-                return string(f);
+                return DataProvider::getFloatText(f);
             }
             case NT_NUMBER: {
                 string str = string(value);
