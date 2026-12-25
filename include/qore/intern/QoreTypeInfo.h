@@ -678,6 +678,12 @@ public:
         return QoreTypeInfo::hasType(first) ? first->runtimeTypeMatch(second) : QTI_AMBIGUOUS;
     }
 
+    //! Matches the target types of two reference types, of which \a second is the expecting one
+    /** @return the result of runtimeTypeMatch(), or, if they do not match, QTI_AMBIGUOUS if outputSuperSetOf() is
+        true, otherwise QTI_NOT_EQUAL; the types that both compare are compared once
+    */
+    DLLLOCAL static qore_type_result_e referenceTargetMatch(const QoreTypeInfo* first, const QoreTypeInfo* second);
+
     //! Returns the subtype of a date type: 1 for date<absolute>, 2 for date<relative> (with or without NOTHING), 0 for
     //! any other type (issue #5722)
     DLLLOCAL static int getDateSubtype(const QoreTypeInfo* ti) {
@@ -1244,7 +1250,8 @@ public:
             if (__builtin_expect(a->complex_code || b->complex_code, 0)) {
                 return complexCodeTypesEqual(a, b);
             }
-            return accept_vec_compare(a->getAcceptSpecs(), b->getAcceptSpecs()) && return_vec_compare(a->return_vec, b->return_vec);
+            return accept_vec_compare(a->getAcceptSpecs(), b->getAcceptSpecs())
+                && return_specs_compare(a->return_vec, b->return_vec, a->getAcceptSpecs(), b->getAcceptSpecs());
         }
         return hta || htb ? false : true;
     }
@@ -1921,6 +1928,9 @@ protected:
     // returns true if "this"'s output is a superset of the argument's output with a strict interpretation that the order of return declarations must also be the same
     DLLLOCAL bool outputSuperSetOf(const QoreTypeInfo* t) const;
 
+    //! outputSuperSetOf() with the matches made already
+    DLLLOCAL bool outputSuperSetOf(const QoreTypeInfo* t, QoreSpecMatches& matches) const;
+
     //! Returns true if each type that \a t returns is a type that this type returns, with no conversion
     /** Unlike outputSuperSetOf(), the order of the return types is not significant, and a match that may need a
         conversion (filter) is refused: a soft type is compared by the types it returns (\c softlist<string> returns
@@ -2008,6 +2018,9 @@ protected:
     /** accept and return types match in the same order and with no match worse than QTI_NEAR
     */
     DLLLOCAL qore_type_result_e runtimeTypeMatch(const QoreTypeInfo* typeInfo) const;
+
+    //! runtimeTypeMatch() with the matches made already, to which it adds its own
+    DLLLOCAL qore_type_result_e runtimeTypeMatch(const QoreTypeInfo* typeInfo, QoreSpecMatches& matches) const;
 
     //! Returns the match of a value that has this type, or that this type accepts as it stands
     /** A container matches only if its element type is accepted: this is what \c instanceof and the code that skips

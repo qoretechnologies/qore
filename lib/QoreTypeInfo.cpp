@@ -10369,6 +10369,51 @@ qore_type_result_e QoreTypeSpec::tryMatchReferenceType(const QoreTypeSpec& t, bo
     return QTI_NOT_EQUAL;
 }
 
+// returns true if a specification in the list is a reference to the given type
+template <typename T>
+static bool has_reference_spec(const T& specs, const QoreTypeInfo* target) {
+    return std::any_of(specs.begin(), specs.end(), [target](const auto& i) {
+        return i.spec.getTypeSpec() == QTS_COMPLEXREF && i.spec.getComplexReference() == target;
+    });
+}
+
+// returns true if the target type of a reference type accepts and returns the type, as parseAcceptsReturns() does
+/** A reference type (or a union with one) accepts and returns what the reference's own target type does, so each
+    target type is asked once here for both, and only if the other types do not decide the result.
+*/
+static bool reference_target_matches(const QoreTypeInfo* ti, qore_type_t t) {
+    const q_accept_vec_t& accept = ti->getAcceptSpecs();
+    const q_return_vec_t& ret = ti->return_vec;
+    bool accepts = std::any_of(accept.begin(), accept.end(), [t](const auto& i) {
+        return i.spec.getTypeSpec() != QTS_COMPLEXREF && i.spec.matchType(t) != QTI_NOT_EQUAL;
+    });
+    bool returns = std::any_of(ret.begin(), ret.end(), [t](const auto& i) {
+        return i.spec.getTypeSpec() != QTS_COMPLEXREF && i.spec.matchReturnType(t) != QTI_NOT_EQUAL;
+    });
+    for (const auto& i : accept) {
+        if (accepts && returns) {
+            return true;
+        }
+        if (i.spec.getTypeSpec() != QTS_COMPLEXREF) {
+            continue;
+        }
+        bool returned = has_reference_spec(ret, i.spec.getComplexReference());
+        // a type that is only accepted cannot change the result any more if another one is accepted
+        if ((!accepts || returned) && i.spec.matchType(t) != QTI_NOT_EQUAL) {
+            accepts = true;
+            returns = returns || returned;
+        }
+    }
+    if (!accepts || returns) {
+        return accepts;
+    }
+    // the references that are returned but not accepted
+    return std::any_of(ret.begin(), ret.end(), [t, &accept](const auto& i) {
+        return i.spec.getTypeSpec() == QTS_COMPLEXREF && !has_reference_spec(accept, i.spec.getComplexReference())
+            && i.spec.matchReturnType(t) != QTI_NOT_EQUAL;
+    });
+}
+
 qore_type_result_e QoreTypeSpec::matchType(qore_type_t t) const {
     if (typespec == QTS_TYPEPARAM) {
         return QTI_AMBIGUOUS;
@@ -10395,7 +10440,7 @@ qore_type_result_e QoreTypeSpec::matchType(qore_type_t t) const {
             return QTI_NEAR;
         }
         if (QoreTypeInfo::hasType(uTi())) {
-            return QoreTypeInfo::parseAcceptsReturns(uTi(), t) ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
+            return reference_target_matches(uTi(), t) ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
         }
         return QTI_WILDCARD;
     } else if (typespec == QTS_ENUM) {
@@ -13431,6 +13476,65 @@ bool accept_vec_compare(const q_accept_vec_t& a, const q_accept_vec_t& b) {
 
 bool return_vec_compare(const q_return_vec_t& a, const q_return_vec_t& b) {
     return typespec_vec_compare<q_return_vec_t>(a, b);
+}
+
+// returns true if a pair of specs names the same two different types as one of the first \a size pairs of the lists
+/** A pair that names one type twice is not searched for: its comparison ends at once
+*/
+static bool qore_spec_pair_in(const QoreTypeSpec& a, const QoreTypeSpec& b, const q_accept_vec_t& va,
+        const q_accept_vec_t& vb, size_t size) {
+    const QoreTypeInfo* ta = a.getNamedType();
+    if (!ta || a.getTypeSpec() != b.getTypeSpec() || ta == b.getNamedType()) {
+        return false;
+    }
+    for (size_t i = 0; i < size; ++i) {
+        if (a.namesSameType(va[i].spec) && b.namesSameType(vb[i].spec)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool return_specs_compare(const q_return_vec_t& ra, const q_return_vec_t& rb, const q_accept_vec_t& aa,
+        const q_accept_vec_t& ab) {
+    if (ra.size() != rb.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < ra.size(); ++i) {
+        if (!qore_spec_pair_in(ra[i].spec, rb[i].spec, aa, ab, aa.size()) && ra[i].spec != rb[i].spec) {
+            return false;
+        }
+    }
+    return true;
+}
+
+qore_type_result_e QoreSpecMatches::match(const QoreTypeSpec& target, const QoreTypeSpec& source,
+        bool& may_not_match) {
+    may_not_match = false;
+    bool may_need_filter = false;
+    const QoreTypeInfo* tt = target.getNamedType();
+    const QoreTypeInfo* st = tt ? source.getNamedType() : nullptr;
+    if (!st || st == tt) {
+        return target.match(source, may_not_match, may_need_filter);
+    }
+    for (size_t i = 0, e = first_size + more.size(); i < e; ++i) {
+        const SpecMatch& m = i < first_size ? first[i] : more[i - first_size];
+        // a list and a soft list match a list or a soft list in the same way, but not any other type
+        if (m.target->namesSameType(target) && m.source->namesSameType(source)
+                && ((m.target->getTypeSpec() == target.getTypeSpec() && m.source->getTypeSpec() == source.getTypeSpec())
+                    || (target.isListSpec() && source.isListSpec()))) {
+            may_not_match = m.may_not_match;
+            return m.result;
+        }
+    }
+    SpecMatch m {&target, &source, target.match(source, may_not_match, may_need_filter), false};
+    m.may_not_match = may_not_match;
+    if (first_size < InlineSize) {
+        first[first_size++] = m;
+    } else {
+        more.push_back(m);
+    }
+    return m.result;
 }
 
 static const char* qore_type_arg_plural(size_t count) {
@@ -16612,7 +16716,22 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
     return rc;
 }
 
+qore_type_result_e QoreTypeInfo::referenceTargetMatch(const QoreTypeInfo* first, const QoreTypeInfo* second) {
+    if (first == second || !hasType(first) || !hasType(second)) {
+        qore_type_result_e rv = runtimeTypeMatch(first, second);
+        return rv != QTI_NOT_EQUAL || !outputSuperSetOf(first, second) ? rv : QTI_AMBIGUOUS;
+    }
+    QoreSpecMatches matches;
+    qore_type_result_e rv = first->runtimeTypeMatch(second, matches);
+    return rv != QTI_NOT_EQUAL || !first->outputSuperSetOf(second, matches) ? rv : QTI_AMBIGUOUS;
+}
+
 qore_type_result_e QoreTypeInfo::runtimeTypeMatch(const QoreTypeInfo* typeInfo) const {
+    QoreSpecMatches matches;
+    return runtimeTypeMatch(typeInfo, matches);
+}
+
+qore_type_result_e QoreTypeInfo::runtimeTypeMatch(const QoreTypeInfo* typeInfo, QoreSpecMatches& matches) const {
     //printd(5, "QoreTypeInfo::runtimeTypeMatch() '%s' <=> '%s'\n", tname.c_str(), typeInfo->tname.c_str());
     bool aot_deferred_result = false;
     if (qore_type_info_aot_deferred_compare(this, typeInfo, aot_deferred_result) && aot_deferred_result) {
@@ -16635,9 +16754,8 @@ qore_type_result_e QoreTypeInfo::runtimeTypeMatch(const QoreTypeInfo* typeInfo) 
     // check accept types
     qore_type_result_e rc = QTI_IDENT;
     for (size_t i = 0; i < getAcceptVecSize(); ++i) {
-        bool may_not_match = false;
-        bool may_need_filter = false;
-        qore_type_result_e res = getAcceptSpec(i).spec.match(typeInfo->getAcceptSpec(i).spec, may_not_match, may_need_filter);
+        bool may_not_match;
+        qore_type_result_e res = matches.match(getAcceptSpec(i).spec, typeInfo->getAcceptSpec(i).spec, may_not_match);
         //printd(5, " + accept: %s %d <=> %s %d: %d\n", QoreTypeInfo::getName(getAcceptSpec(i).spec.getBaseTypeInfo()), getAcceptSpec(i).spec.getTypeSpec(), QoreTypeInfo::getName(typeInfo->getAcceptSpec(i).spec.getBaseTypeInfo()), typeInfo->getAcceptSpec(i).spec.getTypeSpec(), res);
         if (res < QTI_NEAR) {
             return QTI_NOT_EQUAL;
@@ -16649,9 +16767,8 @@ qore_type_result_e QoreTypeInfo::runtimeTypeMatch(const QoreTypeInfo* typeInfo) 
 
     // check return types
     for (size_t i = 0; i < return_vec.size(); ++i) {
-        bool may_not_match = false;
-        bool may_need_filter = false;
-        qore_type_result_e res = return_vec[i].spec.match(typeInfo->return_vec[i].spec, may_not_match, may_need_filter);
+        bool may_not_match;
+        qore_type_result_e res = matches.match(return_vec[i].spec, typeInfo->return_vec[i].spec, may_not_match);
         //printd(5, " + return: %s %d <=> %s %d: %d\n", QoreTypeInfo::getName(return_vec[i].spec.getBaseTypeInfo()), return_vec[i].spec.getTypeSpec(), QoreTypeInfo::getName(typeInfo->return_vec[i].spec.getBaseTypeInfo()), typeInfo->return_vec[i].spec.getTypeSpec(), res);
         if (res < QTI_NEAR) {
             return QTI_NOT_EQUAL;
@@ -16819,7 +16936,9 @@ bool QoreTypeInfo::superSetOf(const QoreTypeInfo* t) const {
     }
 
     for (unsigned i = 0; i < t->return_vec.size(); ++i) {
-        if (t->return_vec[i].spec != return_vec[i].spec
+        if (!qore_spec_pair_in(t->return_vec[i].spec, return_vec[i].spec, t->getAcceptSpecs(), getAcceptSpecs(),
+                    t->getAcceptVecSize())
+                && t->return_vec[i].spec != return_vec[i].spec
                 && !qore_spec_keeps_typed_callables(return_vec[i].spec, t->return_vec[i].spec))
             return false;
     }
@@ -16828,13 +16947,17 @@ bool QoreTypeInfo::superSetOf(const QoreTypeInfo* t) const {
 }
 
 bool QoreTypeInfo::outputSuperSetOf(const QoreTypeInfo* t) const {
+    QoreSpecMatches matches;
+    return outputSuperSetOf(t, matches);
+}
+
+bool QoreTypeInfo::outputSuperSetOf(const QoreTypeInfo* t, QoreSpecMatches& matches) const {
     if (return_vec.size() < t->return_vec.size())
         return false;
 
     for (unsigned i = 0; i < t->return_vec.size(); ++i) {
-        bool may_not_match = false;
-        bool may_need_filter = false;
-        if (!return_vec[i].spec.match(t->return_vec[i].spec, may_not_match, may_need_filter))
+        bool may_not_match;
+        if (!matches.match(return_vec[i].spec, t->return_vec[i].spec, may_not_match))
             return false;
         if (may_not_match)
             return false;
