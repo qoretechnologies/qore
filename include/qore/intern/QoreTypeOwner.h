@@ -41,6 +41,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <array>
 #include <utility>
@@ -666,6 +667,14 @@ DLLLOCAL size_t qore_dbg_cross_program_cycle_count();
 //! Returns the number of declarations of other Programs that \a o references (QoreTypeOwner::type_owner_xrefs); takes
 //! the type lock (debug builds, qore#8866)
 DLLLOCAL size_t qore_dbg_type_owner_xrefs(const QoreTypeOwner* o);
+
+//! Collects the names of the user declarations that \a types name, as qore_type_owner_keep_names() does, and those of
+//! the declarations that \a keeper keeps, and returns the number of types read; takes the type lock (debug builds)
+/** Types nested more deeply than \a max_depth are not read; -1 stands for the depth that qore_type_owner_keep_names()
+    reads
+*/
+DLLLOCAL size_t qore_dbg_type_owner_names(const QoreTypeOwner* keeper, const std::vector<const QoreTypeInfo*>& types,
+    int max_depth, std::set<std::string>& named, std::set<std::string>& kept);
 
 //! Returns the number of builtin declarations added at run time to a namespace that no Program owns (a module's or
 //! the static system namespace) that name a mortal declaration of a Program (debug builds, qore#7680)

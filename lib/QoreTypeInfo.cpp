@@ -36,6 +36,7 @@
 #include <cerrno>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <optional>
 #include <type_traits>
 #include <unordered_set>
@@ -6103,55 +6104,81 @@ size_t qore_type_retirement_free(bool drain_all) {
     return freed;
 }
 
-//! Adds the user declarations that a type names to \a owners, and those that a mortal derived type is freed with; the
+//! Adds the user declarations that the types name to \a owners, and those that a mortal derived type is freed with; the
 //! caller holds ctl
-/** The base set of a mortal derived type also has the declarations that it was orphaned from
+/** The base set of a mortal derived type also has the declarations that it was orphaned from.
+
+    Each type is read once, first where it is nested the least, however many of the types name it: the accept specs of a
+    union are copies of those of its members, so they lead to the types nested in the members, too.  The bound of a
+    wildcard type is at the depth of the wildcard, as they are one level of a type name; only a wildcard that is itself
+    the bound of one is a level of its own.
+
+    @return the number of types read
 */
-static void type_owner_collect_named(std::vector<QoreTypeOwner*>& owners, const QoreTypeInfo* ti, int depth) {
-    if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
-        return;
+static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
+        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH) {
+    std::unordered_set<const QoreTypeInfo*> seen;
+    // ordered by depth
+    std::deque<std::pair<const QoreTypeInfo*, int>> todo;
+    for (const QoreTypeInfo* t : types) {
+        todo.emplace_back(t, 0);
     }
-    if (QoreTypeOwner* o = qore_user_decl_type_owner(ti)) {
-        owners.push_back(o);
-        return;
-    }
-    if (QoreTypeInfo::isMortal(ti)) {
-        const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
-        owners.insert(owners.end(), b->begin(), b->end());
-    }
-    for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
-        const QoreTypeSpec& spec = as.spec;
-        if (QoreTypeOwner* o = qore_user_class_owner(spec.getClass())) {
+    while (!todo.empty()) {
+        const QoreTypeInfo* ti = todo.front().first;
+        int depth = todo.front().second;
+        todo.pop_front();
+        if (!ti || depth > max_depth || !seen.insert(ti).second) {
+            continue;
+        }
+        if (QoreTypeOwner* o = qore_user_decl_type_owner(ti)) {
             owners.push_back(o);
-        } else if (QoreTypeOwner* o = qore_user_hashdecl_owner(spec.getHashDecl())) {
-            owners.push_back(o);
-        } else if (QoreTypeOwner* o = qore_user_enum_owner(spec.getEnum())) {
-            owners.push_back(o);
-        } else if (const QoreParameterizedClassTypeInfo* pti = spec.getParameterizedClassTypeInfo()) {
-            if (QoreTypeOwner* o = qore_user_class_owner(pti->getBaseClass())) {
+            continue;
+        }
+        if (QoreTypeInfo::isMortal(ti)) {
+            const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
+            owners.insert(owners.end(), b->begin(), b->end());
+        }
+        for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
+            const QoreTypeSpec& spec = as.spec;
+            if (QoreTypeOwner* o = qore_user_class_owner(spec.getClass())) {
                 owners.push_back(o);
+            } else if (QoreTypeOwner* o = qore_user_hashdecl_owner(spec.getHashDecl())) {
+                owners.push_back(o);
+            } else if (QoreTypeOwner* o = qore_user_enum_owner(spec.getEnum())) {
+                owners.push_back(o);
+            } else if (const QoreParameterizedClassTypeInfo* pti = spec.getParameterizedClassTypeInfo()) {
+                if (QoreTypeOwner* o = qore_user_class_owner(pti->getBaseClass())) {
+                    owners.push_back(o);
+                }
+                for (const QoreTypeInfo* arg : pti->getTypeArgs()) {
+                    todo.emplace_back(arg, depth + 1);
+                }
+            } else if (const QoreWildcardTypeInfo* wti = spec.getWildcardTypeInfo()) {
+                const QoreTypeInfo* bound = wti->getBound();
+                if (bound && QoreTypeInfo::getWildcardType(bound) == bound) {
+                    todo.emplace_back(bound, depth + 1);
+                } else {
+                    // of the same depth: read next, before the deeper ones
+                    todo.emplace_front(bound, depth);
+                }
+            } else if (const QoreTypeInfo* elem = spec.getElementType()) {
+                todo.emplace_back(elem, depth + 1);
+            } else if (const QoreTypeInfo* ref = spec.getComplexReference()) {
+                todo.emplace_back(ref, depth + 1);
             }
-            for (const QoreTypeInfo* arg : pti->getTypeArgs()) {
-                type_owner_collect_named(owners, arg, depth + 1);
+        }
+        if (const QoreUnionTypeInfo* uti = dynamic_cast<const QoreUnionTypeInfo*>(ti)) {
+            for (const QoreTypeInfo* m : uti->getMemberTypes()) {
+                todo.emplace_back(m, depth + 1);
             }
-        } else if (const QoreWildcardTypeInfo* wti = spec.getWildcardTypeInfo()) {
-            type_owner_collect_named(owners, wti->getBound(), depth + 1);
-        } else if (const QoreTypeInfo* elem = spec.getElementType()) {
-            type_owner_collect_named(owners, elem, depth + 1);
-        } else if (const QoreTypeInfo* ref = spec.getComplexReference()) {
-            type_owner_collect_named(owners, ref, depth + 1);
+        } else if (const QoreComplexCodeTypeInfo* cti = dynamic_cast<const QoreComplexCodeTypeInfo*>(ti)) {
+            todo.emplace_back(cti->getReturnType(), depth + 1);
+            for (const QoreTypeInfo* p : cti->getParamTypes()) {
+                todo.emplace_back(p, depth + 1);
+            }
         }
     }
-    if (const QoreUnionTypeInfo* uti = dynamic_cast<const QoreUnionTypeInfo*>(ti)) {
-        for (const QoreTypeInfo* m : uti->getMemberTypes()) {
-            type_owner_collect_named(owners, m, depth + 1);
-        }
-    } else if (const QoreComplexCodeTypeInfo* cti = dynamic_cast<const QoreComplexCodeTypeInfo*>(ti)) {
-        type_owner_collect_named(owners, cti->getReturnType(), depth + 1);
-        for (const QoreTypeInfo* p : cti->getParamTypes()) {
-            type_owner_collect_named(owners, p, depth + 1);
-        }
-    }
+    return seen.size();
 }
 
 bool qore_types_name_user_decl(const std::vector<const QoreTypeInfo*>& types, bool& deletable) {
@@ -6160,9 +6187,7 @@ bool qore_types_name_user_decl(const std::vector<const QoreTypeInfo*>& types, bo
     }
     std::vector<QoreTypeOwner*> owners;
     AutoLocker al(ctl);
-    for (const QoreTypeInfo* ti : types) {
-        type_owner_collect_named(owners, ti, 0);
-    }
+    type_owner_collect_named(owners, types);
     deletable = std::any_of(owners.begin(), owners.end(), qore_type_owner_is_mortal_base);
     return !owners.empty();
 }
@@ -6177,9 +6202,7 @@ void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const Q
     if (!generic->isTypeOwnerSystem()) {
         owners.push_back(generic);
     }
-    for (const QoreTypeInfo* ti : types) {
-        type_owner_collect_named(owners, ti, 0);
-    }
+    type_owner_collect_named(owners, types);
     for (QoreTypeOwner* o : owners) {
         type_owner_keep(keeper, o);
     }
@@ -6433,6 +6456,32 @@ static void type_owner_take_cross_program_refs(QoreTypeOwner* o, std::vector<Qor
 size_t qore_dbg_type_owner_xrefs(const QoreTypeOwner* o) {
     AutoLocker al(ctl);
     return o->type_owner_xrefs.size();
+}
+
+//! The name of the declaration that \a o belongs to; the caller holds ctl
+static std::string dbg_type_owner_name(const QoreTypeOwner* o) {
+    if (auto c = dynamic_cast<const QoreTypeOwnerOf<qore_class_private>*>(o)) {
+        return c->getOwner()->cls->getName();
+    }
+    if (auto h = dynamic_cast<const QoreTypeOwnerOf<typed_hash_decl_private>*>(o)) {
+        return h->getOwner()->getHashDecl()->getName();
+    }
+    auto e = dynamic_cast<const QoreTypeOwnerOf<qore_enum_decl_private>*>(o);
+    return e ? e->getOwner()->getName() : "?";
+}
+
+size_t qore_dbg_type_owner_names(const QoreTypeOwner* keeper, const std::vector<const QoreTypeInfo*>& types,
+        int max_depth, std::set<std::string>& named, std::set<std::string>& kept) {
+    std::vector<QoreTypeOwner*> owners;
+    AutoLocker al(ctl);
+    size_t rv = type_owner_collect_named(owners, types, max_depth < 0 ? QORE_TYPE_WALK_MAX_DEPTH : max_depth);
+    for (const QoreTypeOwner* o : owners) {
+        named.insert(dbg_type_owner_name(o));
+    }
+    for (const QoreTypeOwner* o : keeper->type_owner_keeps) {
+        kept.insert(dbg_type_owner_name(o));
+    }
+    return rv;
 }
 
 size_t qore_dbg_cross_program_cycle_count() {

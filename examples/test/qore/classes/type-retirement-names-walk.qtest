@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementNamesWalkTest
+
+#! Tests which declarations a concrete declaration of a generic hashdecl keeps, and that each type is read once for it
+class TypeRetirementNamesWalkTest inherits QUnit::Test {
+    public {
+        #! the declarations of each Program
+        const Decls = "%modern
+hashdecl A { int a = 1; }
+hashdecl B { int b = 1; }
+class C { }
+enum E { One = 1, Two = 2 }
+class Box<T> { public { *T v; } }
+hashdecl G<T> { *T v; }
+hashdecl M<T> { *hash<A> a; *list<union<int, C>> l; *T v; }
+";
+
+        #! the declarations that are kept, by the type of a hash
+        const Names = {
+            "G<int>": ("G",),
+            "G<hash<A>>": ("A", "G"),
+            # the members of a union
+            "G<union<hash<A>, hash<B>, C, enum<E>>>": ("A", "B", "C", "E", "G"),
+            "G<union<int, list<union<string, hash<A>>>>>": ("A", "G"),
+            "G<union<list<hash<A>>, hash<string, hash<B>>>>": ("A", "B", "G"),
+            "G<hash<string, list<C>>>": ("C", "G"),
+            "G<code<hash<A>(C)>>": ("A", "C", "G"),
+            "G<Queue<? extends hash<A>>>": ("A", "G"),
+            "G<Queue<? super hash<A>>>": ("A", "G"),
+            "G<Queue<? extends union<int, hash<A>>>>": ("A", "G"),
+            # the type arguments of a class of a Program are in the base set of the type only
+            "G<Box<hash<A>>>": ("A", "Box", "G"),
+            "G<Box<list<union<int, hash<A>>>>>": ("A", "Box", "G"),
+            "G<Box<? super hash<A>>>": ("A", "Box", "G"),
+            # the members of the hashdecl
+            "M<int>": ("A", "C", "M"),
+            "M<hash<B>>": ("A", "B", "C", "M"),
+        };
+
+        #! types to nest, with the number of types that each level adds and the levels to make; "%s" is the type nested
+        /** A type name with a generic class can only have a few levels
+        */
+        const Forms = {
+            "union": {"type": "union<int, list<%s>>", "types": 2, "from": 2, "to": 6},
+            "union that names the type twice": {
+                "type": "union<list<%s>, hash<string, %s>>", "types": 3, "from": 2, "to": 6,
+            },
+            "union with code": {"type": "union<int, code<%s()>>", "types": 2, "from": 2, "to": 6},
+            "union with a lower bound": {"type": "union<int, Queue<? super %s>>", "types": 3, "from": 1, "to": 2},
+            "union with an upper bound": {"type": "union<int, Queue<? extends %s>>", "types": 3, "from": 1, "to": 2},
+            "lower bound": {"type": "Queue<? super %s>", "types": 2, "from": 1, "to": 4},
+            "upper bound": {"type": "Queue<? extends %s>", "types": 2, "from": 1, "to": 4},
+        };
+    }
+
+    constructor() : QUnit::Test("TypeRetirementNamesWalkTest", "1.0", \ARGV) {
+        addTestCase("every declaration named is kept", \namesTest());
+        addTestCase("the base set of a type gives the declarations of the types nested in it", \baseSetTest());
+        addTestCase("the number of types read grows with the number of types", \readTest());
+        addTestCase("a wildcard type and its bound are one level", \wildcardLevelTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the types read are counted");
+        }
+    }
+
+    #! returns what is kept for a hash of the type
+    private static hash<auto> names(string type, *int max_depth) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Decls + sprintf("auto sub value() { hash<%s> h(); return h; }\n", type), "names");
+        return call_function("dbg_generic_hashdecl_names", p.callFunction("value"), max_depth);
+    }
+
+    #! returns the names as a string, or NOTHING if there are none
+    private static *string str(list<auto> l) {
+        return foldl $1 + " " + $2, l;
+    }
+
+    #! returns the type nested \a n times in the form
+    private static string nest(string form, int n) {
+        string rv = "string";
+        for (int i = 0; i < n; ++i) {
+            rv = replace(form, "%s", rv);
+        }
+        return rv;
+    }
+
+    namesTest() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            hash<auto> h = names(i.key);
+            assertEq(str(i.value), str(h.kept), i.key + ": kept");
+            # the generic hashdecl is kept without being named
+            assertEq(str(select i.value, $1 != i.key[0]), str(h.named), i.key + ": named");
+        }
+    }
+
+    baseSetTest() {
+        # only the types at the root are read: what is found is in their base sets
+        foreach string type in ("G<list<union<int, hash<A>>>>", "G<list<list<hash<A>>>>") {
+            assertEq("A", str(names(type, 0).named), type);
+        }
+    }
+
+    readTest() {
+        foreach hash<auto> i in (Forms.pairIterator()) {
+            # one level more adds the same number of types each time
+            int last = names("G<" + nest(i.value.type, i.value.from) + ">").read;
+            for (int n = i.value.from + 1; n <= i.value.to; ++n) {
+                int read = names("G<" + nest(i.value.type, n) + ">").read;
+                assertEq(i.value.types, read - last, sprintf("%s: %d levels", i.key, n));
+                last = read;
+            }
+        }
+    }
+
+    wildcardLevelTest() {
+        foreach string key in ("lower bound", "upper bound") {
+            string type = "G<" + nest(Forms{key}.type, 4) + ">";
+            int all = names(type).read;
+            assertEq(all, names(type, 4).read, key + ": 4 levels");
+            assertLt(all, names(type, 3).read, key + ": 3 levels");
+        }
+    }
+}

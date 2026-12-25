@@ -52076,6 +52076,45 @@ static QoreValue f_dbg_generic_hashdecl_value(const QoreListNode* params, Runtim
     return inst ? new QoreHashNode(inst, xsink) : QoreValue();
 }
 
+//! returns what the concrete declaration of a generic hashdecl keeps, for a hash of it
+/** Returns \c kept (the sorted names of the declarations), \c named (those that a new walk of its type arguments and
+    of the types of its members finds, without types nested more deeply than the second argument, if given) and \c read
+    (the number of types that this walk read), or NOTHING if the hash is not of a concrete declaration
+*/
+static QoreValue f_dbg_generic_hashdecl_names(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    const TypedHashDecl* hd = QoreTypeInfo::getUniqueReturnHashDecl(get_param_value(params, 0).getFullTypeInfo());
+    const typed_hash_decl_private* hp = hd ? typed_hash_decl_private::get(*hd) : nullptr;
+    if (!hp || !hp->isParameterizedHashDecl()) {
+        return QoreValue();
+    }
+    type_vec_t types(hp->getTypeArgs());
+    for (auto& i : hp->getMembers().member_list) {
+        if (i.second) {
+            types.push_back(i.second->getTypeInfo());
+        }
+    }
+    QoreValue max_depth = get_param_value(params, 1);
+    std::set<std::string> named, kept;
+    size_t read = qore_dbg_type_owner_names(&hp->type_owner, types,
+        max_depth.isNothing() ? -1 : (int)max_depth.getAsBigInt(), named, kept);
+    auto get_list = [xsink] (const std::set<std::string>& names) {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), xsink);
+        for (const std::string& n : names) {
+            l->push(new QoreStringNode(n), xsink);
+        }
+        return l.release();
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("kept", get_list(kept), xsink);
+    rv->setKeyValue("named", get_list(named), xsink);
+    rv->setKeyValue("read", static_cast<int64>(read), xsink);
+    return rv.release();
+#else
+    return QoreValue();
+#endif
+}
+
 namespace {
 //! the generic hashdecl and the class that dbg_generic_instance_hold() holds (qore#8866)
 struct DbgGenericInstanceHold {
@@ -67675,6 +67714,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_generic_hashdecl_value", f_dbg_generic_hashdecl_value, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 2, autoTypeInfo, QORE_PARAM_NO_ARG, "h", autoTypeInfo, QORE_PARAM_NO_ARG, "arg");
+    qns.addBuiltinVariant("dbg_generic_hashdecl_names", f_dbg_generic_hashdecl_names, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 2, autoTypeInfo, QORE_PARAM_NO_ARG, "h", bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG,
+        "max_depth");
     qns.addBuiltinVariant("dbg_generic_instance_hold", f_dbg_generic_instance_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "gen_path", stringTypeInfo, QORE_PARAM_NO_ARG, "class_path", boolTypeInfo, QORE_PARAM_NO_ARG, "hold_class");
