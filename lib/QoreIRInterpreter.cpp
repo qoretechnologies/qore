@@ -2130,8 +2130,11 @@ static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const Qo
             save_implicit_element(static_cast<int>(values[id].getAsBigInt()));
             continue;
         }
-        // as PopImplicitArg does
+        // as PopImplicitArg does; the frame can go on after a dismissal
         thread_pop_implicit_args(values[id].template get<QoreListNode>(), xsink);
+        if (push->opcode == QoreIROpcode::PushImplicitArg || push->operands.size() == 2) {
+            values[id] = QoreValue();
+        }
     }
 }
 
@@ -22056,6 +22059,12 @@ load_local_done:
                 QoreValue old_val = getIRValue(values, inst->operands[0]);
                 // releases the current argv (keeping a list that no code kept for reuse) and restores the old context
                 thread_pop_implicit_args(old_val.get<QoreListNode>(), xsink);
+                // the slot borrowed the old arguments (PushImplicitArg): it is emptied, as the end of a block releases
+                // objects and containers that it finds in the slots; a slot with a reference of its own
+                // (SetImplicitArgv with one operand) has a cleanup entry, which releases it
+                if (inst->operands[0].id < values.size() && !hasCleanupEntry(cleanup, inst->operands[0].id)) {
+                    setValueSlotDirect(values, inst->operands[0].id, QoreValue());
+                }
                 ++ip;
                 break;
             }

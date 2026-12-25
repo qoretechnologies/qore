@@ -578,6 +578,14 @@ private:
 
     std::atomic<ReqState> req_state {ReqState::IDLE};
 
+    //! Set by a RECV_* sub-state handler when the next chunk/piece is already buffered and it has advanced
+    //! @ref req_state to the next sub-state instead of calling that handler directly
+    /** dispatchReqState()'s driver loop re-dispatches on it, so that the handlers do not call each
+        other and the use of the stack does not depend on the number of buffered chunks.
+        I/O thread only; only read inside dispatchReqState(), right after it is cleared at the top of each loop
+        turn. */
+    bool recv_dispatch_advance = false;
+
     //! The size in bytes of the part of the trailer section of the response that was read, which counts against the
     //! maximum header size of the socket (I/O thread only; qore#6867)
     size_t trailer_bytes = 0;

@@ -43,7 +43,7 @@
 %requires(reexport) DataProvider >= 3.33
 
 # supports loading files from URLs
-%requires(reexport) FileLocationHandler
+%requires(reexport) FileLocationHandler >= 3.13
 %requires Util
 
 # supports logging with the Logger module
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.13";
+    version = "2.14";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,12 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_14 RestSchemaValidator v2.14
+    - added @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()", which tells
+      the text of a schema from its location
+    - the check whether the elements of an array are unique (\c uniqueItems) takes time and memory that are linear in
+      the size of the elements
 
     @subsection restschemavalidator_2_13 RestSchemaValidator v2.13
     - @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "getBuiltDataType()" and
@@ -1096,6 +1102,85 @@ public namespace RestSchemaValidator {
         }
     }
 
+    # makes the canonical key of a value; see AbstractSchemaBaseValidator::uniqueValueKey()
+    /* INVARIANT: the key is written once, in one pass: the key of a list or hash is never quoted again as a string of
+       the list or hash that holds it, so the size of the key is linear in the size of the text of the value.  Only the
+       names of hash keys and values that are not lists, hashes, numbers or null are quoted, so that the separators are
+       unambiguous.
+    */
+    class UniqueValueKey {
+        public {
+            string key = "";
+        }
+
+        private:internal {
+            # the deepest list or hash
+            const MaxDepth = 128;
+
+            # The digits of a number from this magnitude, or below its inverse, are not all written.  Every float and
+            # every number of a JSON text whose digits are not more than this are below it.
+            const HugeNumber = 1e400n;
+            const TinyNumber = 1e-400n;
+
+            # the longest text of a number that is part of the key; a digest of a longer text is
+            const MaxNumberSize = 128;
+        }
+
+        constructor(auto value) {
+            add(value, 0);
+        }
+
+        private:internal add(auto value, int depth) {
+            if (depth > MaxDepth) {
+                throw "SCHEMA-VALIDATION-ERROR", "array element exceeds the supported nesting depth";
+            }
+            switch (value.typeCode()) {
+                # equal numbers have the same key whatever their types
+                case NT_INT: {
+                    key += "number:" + value;
+                    return;
+                }
+                case NT_FLOAT:
+                case NT_NUMBER: {
+                    number n = number(value);
+                    number a = abs(n);
+                    # the scientific format without rounding: with it, different numbers could have the same text
+                    string str = (a >= HugeNumber || (a && a < TinyNumber))
+                        ? n.toString(NF_Scientific | NF_Raw)
+                        : n.toString();
+                    # a few characters can give a number with thousands of digits
+                    key += "number:" + (str.size() > MaxNumberSize ? "sha256:" + SHA256(str) : str);
+                    return;
+                }
+                case NT_NOTHING:
+                case NT_NULL: {
+                    key += "null";
+                    return;
+                }
+                case NT_LIST: {
+                    key += "list:[";
+                    foreach auto v in (value) {
+                        add(v, depth + 1);
+                        key += ",";
+                    }
+                    key += "]";
+                    return;
+                }
+                case NT_HASH: {
+                    key += "object:{";
+                    foreach string name in (sort(keys value)) {
+                        key += make_json(name) + ":";
+                        add(value{name}, depth + 1);
+                        key += ",";
+                    }
+                    key += "}";
+                    return;
+                }
+            }
+            key += value.type() + ":" + make_json(value);
+        }
+    }
+
     #! Abstract base class for schema validation with shared check methods
     /** This class provides the common validation methods shared across
         Swagger 2.0, OpenAPI 3.0, and AsyncAPI 3.0 schema definitions.
@@ -1719,22 +1804,8 @@ public namespace RestSchemaValidator {
         }
 
         #! Canonical typed key for JSON equality without scalar coercion or quadratic list scans
-        private static string uniqueValueKey(auto value, int depth = 0) {
-            if (depth > 128) { throw "SCHEMA-VALIDATION-ERROR", "array element exceeds the supported nesting depth"; }
-            int tc = value.typeCode();
-            if (inlist(tc, (NT_INT, NT_FLOAT, NT_NUMBER))) { return "number:" + number(value).toString(); }
-            if (tc == NT_NULL || tc == NT_NOTHING) { return "null"; }
-            if (tc == NT_LIST) {
-                return "list:" + make_json(map AbstractSchemaBaseValidator::uniqueValueKey($1, depth + 1), value);
-            }
-            if (tc == NT_HASH) {
-                hash<string, string> sorted = {};
-                foreach string key in (sort(keys value)) {
-                    sorted{key} = AbstractSchemaBaseValidator::uniqueValueKey(value{key}, depth + 1);
-                }
-                return "object:" + make_json(sorted);
-            }
-            return value.type() + ":" + make_json(value);
+        private static string uniqueValueKey(auto value) {
+            return (new UniqueValueKey(value)).key;
         }
 
         #! Throws an \c SCHEMA-VALIDATION-ERROR exception
@@ -6535,6 +6606,39 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         @since RestSchemaValidator 2.4
     */
     public class RestSchemaLoader {
+        #! Returns @ref True if a string is the text of a schema and not its location
+        /** For options that take the text of a schema or its location, as the \c schema option of the data providers
+            for REST schemas.  A string is a text if
+            - it cannot be a location (see
+              @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()"),
+              as with a line break in it, or a byte order mark at its start
+            - it begins as a schema with one line can, after any white space or invisible characters: with a YAML
+              directive, a document start (\c "---") or a JSON or YAML object, also with a tag or an anchor before the
+              object
+
+            Any other string is taken for a location.  A file whose name begins in this way is given with its directory
+            (ex: \c "./{x}.json").
+
+            @param str the string to check
+
+            @return @ref True if the string is the text of a schema, @ref False if it is a location; nothing is read
+
+            @throw INVALID-ENCODING a \c data:// location has bytes that are no characters in the encoding of the string
+            @throw REGEX-ERROR the string is too long to be checked (millions of braces after a tag)
+
+            @note this decides how a string is read, not if it can be trusted: whoever gives the string can give a
+            location
+
+            @since %RestSchemaValidator 2.14
+        */
+        static bool isSchemaText(string str) {
+            return !FileLocationHandler::canBeLocation(str)
+                || str =~ /^(?:[\s\p{Z}\p{Cf}]|\x{ef}\x{bb}\x{bf})*+(?:%YAML|---|\{)/
+                # an object with a key ends the string, or a comment after it: "&a {b}.json" is the name of a file, and
+                # "&a {b=1}" has the options of a location
+                || str =~ /^[\s\p{Z}\p{Cf}]*+(?:[!&]\S*+\s++)++\{[^{}=:]*+:.*\}(?:\s++#.*+)?[\s\p{Z}\p{Cf}]*+\z/;
+        }
+
         #! Load a REST schema definition from a string, auto-detecting the format
         /**
             @param schemaSource the REST API schema specification (JSON or YAML)

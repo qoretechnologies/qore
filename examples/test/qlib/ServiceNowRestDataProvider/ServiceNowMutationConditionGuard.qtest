@@ -1,0 +1,1148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP stand-in server for ServiceNow mutation condition validation
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServiceNowRestClient
+%requires ServiceNowRestDataProvider
+
+%try-module json
+%define NoJson
+%endtry
+
+%try-module xml
+%define NoXml
+%endtry
+
+%exec-class ServiceNowMutationConditionGuardTest
+
+#! Subclass with a small page limit to test the one-above-page-limit refusal without 10,001 records
+class SmallPageServiceNowTableDataProvider inherits ServiceNowTableDataProvider {
+    private {
+        int test_page_limit;
+    }
+
+    constructor(ServiceNowRestClientIo rest, string name, hash<auto> access, hash<auto> meta, int page_limit)
+            : ServiceNowTableDataProvider(rest, name, access, meta) {
+        test_page_limit = page_limit;
+    }
+
+    private int getMutationPageLimit() {
+        return test_page_limit;
+    }
+}
+
+#! Stand-in ServiceNow Table API server following ServiceNow's documented operator table strictly
+/** - Splits encoded queries on every \c ^ (no escape character for \c ^)
+    - Recognizes only ServiceNow's documented operators (\c =, \c !=, \c <, \c <=, \c >, \c >=, \c IN,
+      \c NOT IN, \c LIKE, \c NOT LIKE, \c STARTSWITH, \c ENDSWITH, \c ISEMPTY, \c ISNOTEMPTY)
+    - Ignores unknown operators, unknown fields, and malformed predicates (evaluating them as True, matching
+      ServiceNow's default Table API behavior when \c glide.invalid_query.returns_no_rows is false)
+    - Supports fault-injection modes to verify client-side post-fetch validation and multi-page refusal
+*/
+class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<string, hash<auto>> records;
+        string fault_mode = "normal";
+        string response_format = "json";
+        *string fault_field;
+        *hash<auto> fault_extra_record;
+
+        const KnownFields = {
+            "sys_id": True,
+            "short_description": True,
+            "category": True,
+            "priority": True,
+            "cost": True,
+            "active": True,
+            "opened_at": True,
+            "due_date": True,
+            "cal_dt": True,
+            "start_date": True,
+            "work_time": True,
+            "elapsed": True,
+            "comments": True,
+            "work_notes": True,
+            "state_choice": True,
+            "custom_unknown": True,
+            "missing_type_field": True,
+            "virtual_field": True,
+            "calc_field": True,
+            "func_field": True,
+            "caller_id": True,
+            "sys_created_by": True,
+            "sys_created_on": True,
+            "sys_updated_by": True,
+            "sys_updated_on": True,
+        };
+    }
+
+    constructor(hash<string, hash<auto>> initial_records) {
+        records = initial_records;
+    }
+
+    resetRecords(hash<string, hash<auto>> initial_records, string mode = "normal", *string field,
+            *hash<auto> extra_rec, string fmt = "json") {
+        records = initial_records;
+        requests = ();
+        fault_mode = mode;
+        response_format = fmt;
+        fault_field = field;
+        fault_extra_record = extra_rec;
+    }
+
+    int mutationRequestCount() {
+        int n = 0;
+        foreach hash<auto> r in (requests) {
+            if (r.method == "PATCH" || r.method == "DELETE") {
+                ++n;
+            }
+        }
+        return n;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string raw_path = hdr.path;
+        string path_only = raw_path;
+        *string raw_qs;
+        int qpos = raw_path.find("?");
+        if (qpos >= 0) {
+            path_only = raw_path.substr(0, qpos);
+            raw_qs = raw_path.substr(qpos + 1);
+        }
+        hash<string, string> params = parseQueryString(raw_qs);
+        requests += {
+            "method": hdr.method,
+            "path": raw_path,
+            "params": params,
+        };
+
+        if (path_only == "api/now/table/incident" && hdr.method == "GET") {
+            return handleIncidentGet(params);
+        }
+        if (path_only =~ /^api\/now\/table\/incident\/([^\/]+)$/) {
+            string id = decode_url((path_only =~ x/^api\/now\/table\/incident\/([^\/]+)$/)[0]);
+            if (hdr.method == "PATCH") {
+                if (!records.hasKey(id)) {
+                    return makeJsonResponse(404, {"error": {"message": "Not found"}});
+                }
+%ifndef NoJson
+                hash<auto> patch_data = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+                foreach hash<auto> kv in (patch_data.pairIterator()) {
+                    records{id}{kv.key} = kv.value.toString();
+                }
+%endif
+                return makeJsonResponse(200, {"response": {"result": records{id}}});
+            }
+            if (hdr.method == "DELETE") {
+                if (!records.hasKey(id)) {
+                    return makeJsonResponse(404, {"error": {"message": "Not found"}});
+                }
+                remove records{id};
+                return makeJsonResponse(204, NOTHING);
+            }
+        }
+        return makeJsonResponse(404, {"error": {"message": "Unknown path: " + path_only}});
+    }
+
+    private hash<HttpResponseInfo> handleIncidentGet(hash<string, string> params) {
+        *string q = params.sysparm_query;
+        list<hash<auto>> rows = ();
+        foreach string id in (sort(keys records)) {
+            hash<auto> rec = records{id};
+            if (fault_mode == "ignore_condition" || !exists q || !q.val()
+                    || evalEncodedQuery(q, rec, fault_mode)) {
+                rows += rec;
+            }
+        }
+        if (q.val()) {
+            foreach string t in (q.split("^")) {
+                if (t =~ /^ORDERBYDESC(.+)$/) {
+                    string col = (t =~ x/^ORDERBYDESC(.+)$/)[0].split(",")[0];
+                    rows = sort_descending(rows, int sub (hash<auto> a, hash<auto> b) {
+                        return (a{col} ?? "").toString() <=> (b{col} ?? "").toString();
+                    });
+                } else if (t =~ /^ORDERBY(.+)$/) {
+                    string col = (t =~ x/^ORDERBY(.+)$/)[0].split(",")[0];
+                    rows = sort(rows, int sub (hash<auto> a, hash<auto> b) {
+                        return (a{col} ?? "").toString() <=> (b{col} ?? "").toString();
+                    });
+                }
+            }
+        }
+        if (fault_mode == "inject_one_wrong" && fault_extra_record) {
+            rows += fault_extra_record;
+        }
+        int total_count = rows.size();
+        if (exists params.sysparm_offset) {
+            int off = params.sysparm_offset.toInt();
+            if (off >= rows.size()) {
+                rows = ();
+            } else if (off > 0) {
+                rows = rows[off..];
+            }
+        }
+        if (exists params.sysparm_limit) {
+            int lim = params.sysparm_limit.toInt();
+            if (lim > 0 && rows.size() > lim) {
+                rows = rows[0..(lim - 1)];
+            }
+        }
+        if (exists params.sysparm_fields && params.sysparm_fields.val()) {
+            list<string> fields = params.sysparm_fields.split(",");
+            rows = map $1{fields}, rows;
+        }
+        if (fault_mode == "omit_field" && fault_field.val() && rows.size()) {
+            remove rows[rows.size() - 1]{fault_field};
+        } else if (fault_mode == "omit_sys_id" && rows.size()) {
+            remove rows[rows.size() - 1].sys_id;
+        } else if (fault_mode == "extra_empty_record") {
+            rows += {};
+        } else if (fault_mode == "duplicate_sys_id" && rows.size()) {
+            rows += rows[0];
+        } else if (fault_mode == "bad_sys_id" && fault_field.val() && rows.size()) {
+            rows[rows.size() - 1].sys_id = fault_field;
+        }
+
+        hash<auto> extra_hdr = {};
+        if (fault_mode == "multi_page_header") {
+            extra_hdr."X-Total-Count" = sprintf("%d", rows.size() + 5);
+            extra_hdr."Link" = "<http://127.0.0.1/api/now/table/incident?sysparm_offset=10>;rel=\"next\"";
+        } else if (params.sysparm_suppress_pagination_header != "true") {
+            extra_hdr."X-Total-Count" = sprintf("%d", total_count);
+        }
+        if (response_format == "xml") {
+            return makeXmlResponse(200, rows, extra_hdr);
+        }
+        return makeJsonResponse(200, {"response": {"result": rows}}, extra_hdr);
+    }
+
+    static hash<string, string> parseQueryString(*string qs) {
+        hash<string, string> rv = {};
+        if (!qs.val()) {
+            return rv;
+        }
+        foreach string part in (qs.split("&")) {
+            int eq = part.find("=");
+            if (eq >= 0) {
+                rv{decode_url(replace(part.substr(0, eq), "+", " "))} =
+                    decode_url(replace(part.substr(eq + 1), "+", " "));
+            } else if (part.val()) {
+                rv{decode_url(replace(part, "+", " "))} = "";
+            }
+        }
+        return rv;
+    }
+
+    static bool evalEncodedQuery(string q, hash<auto> rec, string mode = "normal") {
+        # Split on EVERY '^' (ServiceNow SDK Encoded Queries guide: no escape character for '^')
+        list<string> raw_terms = q.split("^");
+        list<string> terms = ();
+        foreach string t in (raw_terms) {
+            if (t =~ /^(ORDERBY|ORDERBYDESC|GROUPBY)/) {
+                continue;
+            }
+            push terms, t;
+        }
+        if (!terms.size()) {
+            return True;
+        }
+
+        list<list<list<string>>> blocks = ();
+        list<list<string>> cur_block = ();
+        foreach string t in (terms) {
+            if (t =~ /^NQ/) {
+                if (cur_block.size()) {
+                    push blocks, cur_block;
+                }
+                cur_block = ();
+                string rest = t.substr(2);
+                if (rest.val()) {
+                    push cur_block, (rest,);
+                }
+            } else if (t =~ /^OR/) {
+                string rest = t.substr(2);
+                if (!cur_block.size()) {
+                    push cur_block, (rest,);
+                } else {
+                    push cur_block[cur_block.size() - 1], rest;
+                }
+            } else {
+                push cur_block, (t,);
+            }
+        }
+        if (cur_block.size()) {
+            push blocks, cur_block;
+        }
+
+        foreach list<list<string>> block in (blocks) {
+            bool block_ok = True;
+            foreach list<string> or_group in (block) {
+                bool group_ok = False;
+                foreach string pred in (or_group) {
+                    if (evalPredicate(pred, rec, mode)) {
+                        group_ok = True;
+                        break;
+                    }
+                }
+                if (!group_ok) {
+                    block_ok = False;
+                    break;
+                }
+            }
+            if (block_ok) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    static bool evalPredicate(string pred, hash<auto> rec, string mode = "normal") {
+        # Only documented operators (NOT IN and NOT LIKE with space; NOTIN / NOTLIKE are unknown and ignored)
+        *list<string> m = (pred =~ x/^([A-Za-z0-9_.]+?)(ISNOTEMPTY|ISEMPTY|STARTSWITH|ENDSWITH|NOT LIKE|NOT IN|LIKE|IN|!=|<=|>=|=|<|>)(.*)$/s);
+        if (!m) {
+            return True;
+        }
+        string field = m[0];
+        string op = m[1];
+        string val = m[2];
+        if (!KnownFields{field}) {
+            return True;
+        }
+
+        auto fv = rec{field};
+        string fstr = exists fv ? fv.toString() : "";
+
+        switch (op) {
+            case "ISEMPTY":
+                return !exists fv || fstr == "";
+            case "ISNOTEMPTY":
+                return exists fv && fstr != "";
+            case "=":
+                if (mode == "case_insensitive") {
+                    return fstr.lwr() == val.lwr();
+                }
+                if (mode == "trim_blanks") {
+                    return trim(fstr) == trim(val);
+                }
+                return fstr == val;
+            case "!=":
+                return fstr != val;
+            case "<":
+                return fstr < val;
+            case "<=":
+                return fstr <= val;
+            case ">":
+                return fstr > val;
+            case ">=":
+                return fstr >= val;
+            case "LIKE":
+                return fstr.find(val) >= 0;
+            case "NOT LIKE":
+                return fstr.find(val) < 0;
+            case "STARTSWITH":
+                return fstr.find(val) == 0;
+            case "ENDSWITH":
+                return val.length() <= fstr.length() && fstr.substr(fstr.length() - val.length()) == val;
+            case "IN":
+                return inlist(fstr, val.split(","));
+            case "NOT IN":
+                return !inlist(fstr, val.split(","));
+        }
+        return True;
+    }
+
+    private static hash<HttpResponseInfo> makeJsonResponse(int code, auto doc, *hash<auto> extra_hdr) {
+        if (!exists doc) {
+            return <HttpResponseInfo>{"code": code};
+        }
+%ifndef NoJson
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson} + (extra_hdr ?? {}),
+            "body": make_json(doc),
+        };
+%else
+        throw "NO-JSON", "the json module is not available";
+%endif
+    }
+
+    private static hash<HttpResponseInfo> makeXmlResponse(int code, list<hash<auto>> rows, *hash<auto> extra_hdr) {
+%ifndef NoXml
+        string body = rows.size()
+            ? make_xml({"response": {"result": rows}})
+            : "<response/>";
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeXml} + (extra_hdr ?? {}),
+            "body": body,
+        };
+%else
+        throw "NO-XML", "the xml module is not available";
+%endif
+    }
+}
+
+public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
+    public {
+        const ID1 = "00000000000000000000000000000001";
+        const ID2 = "00000000000000000000000000000002";
+        const ID3 = "00000000000000000000000000000003";
+        const ID4 = "00000000000000000000000000000004";
+        const ID5 = "00000000000000000000000000000005";
+        const ID6 = "00000000000000000000000000000006";
+
+        const REF1 = "abcdef0123456789abcdef0123456789";
+        const REF2 = "fedcba9876543210fedcba9876543210";
+    }
+
+    private {
+        HttpServer server;
+        StrictGuideServiceNowHandler handler;
+        string url;
+    }
+
+    constructor() : Test("ServiceNowMutationConditionGuardTest", "1.0") {
+        addTestCase("accepted update and delete conditions affect only matching records", \testAcceptedMutations());
+        addTestCase("refused update and delete conditions raise WHERE-ERROR with 0 requests", \testRefusedMutations());
+        addTestCase("post-fetch verification and multi-page refusal prevent unintended mutations",
+            \testPostFetchVerificationAndPaging());
+        addTestCase("search options (max_records, limit, offset, orderby, requires_result, columns, groupby)",
+            \testSearchOptions());
+        addTestCase("XML responses (0, 1, 2 records, lying stand-in, limit/max_records) and sys_id checks",
+            \testXmlResponsesAndSysIdChecks());
+        addTestCase("normal searchRecords stays unchanged", \testSearchUnchanged());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoJson
+        return;
+%endif
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("sn-small-test", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler = new StrictGuideServiceNowHandler(makeDataset());
+        server.setHandler("sn", "", NOTHING, handler);
+        server.setDefaultHandler("sn", handler);
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private hash<string, hash<auto>> makeDataset() {
+        return {
+            ID1: {"sys_id": ID1, "short_description": "plain", "category": "net",
+                "priority": "1", "cost": "1234567.89", "active": "true",
+                "caller_id": REF1, "opened_at": "2026-01-10 08:00:00", "due_date": "2026-01-20 00:00:00"},
+            ID2: {"sys_id": ID2, "short_description": "beta&sysparm_limit=99", "category": "app",
+                "priority": "2", "cost": "123456789012.345", "active": "true",
+                "caller_id": REF2, "opened_at": "2026-02-15 12:30:00", "due_date": "2026-02-25 00:00:00"},
+            ID3: {"sys_id": ID3, "short_description": "gamma%5Eactive=true", "category": "db",
+                "priority": "3", "cost": "12345678901234567890.123456789", "active": "false",
+                "caller_id": REF2, "opened_at": "2026-03-20 16:45:00", "due_date": "2026-03-30 00:00:00"},
+            ID4: {"sys_id": ID4, "short_description": "Smith, John", "category": "net",
+                "priority": "1", "cost": "100", "active": "false",
+                "caller_id": REF2, "opened_at": "2026-04-01 09:15:00", "due_date": "2026-04-10 00:00:00"},
+            ID5: {"sys_id": ID5, "short_description": "Störung über café", "category": "app",
+                "priority": "2", "cost": "42.5", "active": "false",
+                "caller_id": REF2, "opened_at": "2026-05-05 14:00:00", "due_date": "2026-05-15 00:00:00"},
+            ID6: {"sys_id": ID6, "short_description": "delta#frag+plus space", "category": "sec",
+                "priority": "4", "cost": "0.000000125", "active": "true",
+                "caller_id": REF2, "opened_at": "2026-06-06 18:00:00", "due_date": "2026-06-16 00:00:00"},
+        };
+    }
+
+    private hash<auto> tableMeta() {
+        return {
+            "sys_id": {"internal_type": {"value": "GUID"}},
+            "short_description": {"internal_type": {"value": "string"}},
+            "category": {"internal_type": {"value": "string"}},
+            "priority": {"internal_type": {"value": "integer"}},
+            "active": {"internal_type": {"value": "boolean"}},
+            "caller_id": {"internal_type": {"value": "reference"}},
+            "cost": {"internal_type": {"value": "float"}},
+            "opened_at": {"internal_type": {"value": "glide_date_time"}},
+            "due_date": {"internal_type": {"value": "due_date"}},
+            "cal_dt": {"internal_type": {"value": "calendar_date_time"}},
+            "start_date": {"internal_type": {"value": "glide_date"}},
+            "work_time": {"internal_type": {"value": "glide_time"}},
+            "elapsed": {"internal_type": {"value": "glide_duration"}},
+            "comments": {"internal_type": {"value": "journal"}},
+            "work_notes": {"internal_type": {"value": "journal_input"}},
+            "state_choice": {"internal_type": {"value": "choice"}},
+            "custom_unknown": {"internal_type": {"value": "some_custom_type"}},
+            "missing_type_field": {},
+            "virtual_field": {"internal_type": {"value": "string"}, "virtual": "true"},
+            "calc_field": {"internal_type": {"value": "string"}, "calculated": "true"},
+            "func_field": {"internal_type": {"value": "string"}, "function_field": "true"},
+        };
+    }
+
+    private ServiceNowTableDataProvider getTable(*int page_limit) {
+        ServiceNowRestClientIo rest({"url": url, "apikey": "test-key"});
+        hash<auto> access = {
+            "read_access": True, "create_access": True, "update_access": True, "delete_access": True,
+        };
+        if (exists page_limit) {
+            return new SmallPageServiceNowTableDataProvider(rest, "incident", access, tableMeta(), page_limit);
+        }
+        return new ServiceNowTableDataProvider(rest, "incident", access, tableMeta());
+    }
+
+    private hash<DataProviderExpression> expr(string op, string field, auto val) {
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": (<DataProviderFieldReference>{"field": field}, val),
+        };
+    }
+
+    testAcceptedMutations() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        list<string> all_ids = sort(keys makeDataset());
+
+        list<hash<auto>> cases = (
+            {"label": "== plain", "cond": expr(QUERY_OP_EQ, "short_description", "plain"), "expected": (ID1,)},
+            {"label": "== &", "cond": expr(QUERY_OP_EQ, "short_description", "beta&sysparm_limit=99"), "expected": (ID2,)},
+            {"label": "== %5E", "cond": expr(QUERY_OP_EQ, "short_description", "gamma%5Eactive=true"), "expected": (ID3,)},
+            {"label": "== comma", "cond": expr(QUERY_OP_EQ, "short_description", "Smith, John"), "expected": (ID4,)},
+            {"label": "== umlaut", "cond": expr(QUERY_OP_EQ, "short_description", "Störung über café"), "expected": (ID5,)},
+            {"label": "== #+space", "cond": expr(QUERY_OP_EQ, "short_description", "delta#frag+plus space"), "expected": (ID6,)},
+            {"label": "== sys_id lower", "cond": expr(QUERY_OP_EQ, "sys_id", ID4), "expected": (ID4,)},
+            {"label": "== sys_id upper", "cond": expr(QUERY_OP_EQ, "sys_id", "ABCDEF0123456789ABCDEF0123456789"), "expected": ()},
+            {"label": "== reference lower", "cond": expr(QUERY_OP_EQ, "caller_id", REF1), "expected": (ID1,)},
+            {"label": "== reference upper", "cond": expr(QUERY_OP_EQ, "caller_id", REF1.upr()), "expected": (ID1,)},
+            {"label": "== int", "cond": expr(QUERY_OP_EQ, "priority", 3), "expected": (ID3,)},
+            {"label": "== int string", "cond": expr(QUERY_OP_EQ, "priority", "4"), "expected": (ID6,)},
+            {"label": "== int leading zeros", "cond": expr(QUERY_OP_EQ, "priority", "003"), "expected": (ID3,)},
+            {"label": "== int plus sign", "cond": expr(QUERY_OP_EQ, "priority", "+3"), "expected": (ID3,)},
+            {"label": "== bool True", "cond": expr(QUERY_OP_EQ, "active", True), "expected": (ID1, ID2, ID6)},
+            {"label": "== bool False", "cond": expr(QUERY_OP_EQ, "active", False), "expected": (ID3, ID4, ID5)},
+            {"label": "== bool 'true'", "cond": expr(QUERY_OP_EQ, "active", "true"), "expected": (ID1, ID2, ID6)},
+            {"label": "== bool 'false'", "cond": expr(QUERY_OP_EQ, "active", "false"), "expected": (ID3, ID4, ID5)},
+            {"label": "in 1 value", "cond": expr(QUERY_OP_IN, "short_description", ("gamma%5Eactive=true",)), "expected": (ID3,)},
+            {"label": "in 1 value with comma", "cond": expr(QUERY_OP_IN, "short_description", ("Smith, John",)), "expected": (ID4,)},
+            {"label": "in 1 value STANCEOFx", "cond": expr(QUERY_OP_IN, "category", ("STANCEOFx",)), "expected": ()},
+            {"label": "and(==, in 1 value)", "cond": <DataProviderExpression>{
+                "exp": DP_OP_AND,
+                "args": (
+                    expr(QUERY_OP_EQ, "active", False),
+                    expr(QUERY_OP_IN, "category", ("net",)),
+                ),
+            }, "expected": (ID4,)},
+        );
+
+        foreach hash<auto> c in (cases) {
+            list<string> exp_ids = sort(c.expected);
+            list<string> keep_ids = select all_ids, !inlist($1, exp_ids);
+
+            # UPDATE
+            handler.resetRecords(makeDataset());
+            int updated = tbl.updateRecords({"category": "changed"}, c.cond);
+            assertEq(exp_ids.size(), updated, c.label + " update count");
+            assertEq("false", handler.requests[0].params.sysparm_display_value,
+                c.label + " requests raw display value");
+            assertEq("true", handler.requests[0].params.sysparm_exclude_reference_link,
+                c.label + " requests exclude_reference_link");
+            foreach string id in (exp_ids) {
+                assertEq("changed", handler.records{id}.category, c.label + " updated " + id);
+            }
+            foreach string id in (keep_ids) {
+                assertEq(makeDataset(){id}.category, handler.records{id}.category, c.label + " kept " + id);
+            }
+
+            # DELETE
+            handler.resetRecords(makeDataset());
+            int deleted = tbl.deleteRecords(c.cond);
+            assertEq(exp_ids.size(), deleted, c.label + " delete count");
+            assertEq(keep_ids, sort(keys handler.records), c.label + " delete remaining rows");
+        }
+
+        # Verify uppercase reference value is sent in lower case
+        handler.resetRecords(makeDataset());
+        assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "caller_id", REF1.upr())));
+        assertEq("caller_id=" + REF1, handler.requests[0].params.sysparm_query,
+            "uppercase reference normalized to lowercase in query");
+
+        # Verify single-element 'in' goes out as '=' (preventing IN+STANCEOF -> INSTANCEOF)
+        handler.resetRecords(makeDataset());
+        assertEq(0, tbl.deleteRecords(expr(QUERY_OP_IN, "category", ("STANCEOFx",))));
+        assertEq("category=STANCEOFx", handler.requests[0].params.sysparm_query,
+            "single-element in emitted as '='");
+
+        # Verify integer "003" goes out normalized as "3" and compares by integer value
+        handler.resetRecords(makeDataset());
+        assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "priority", "003")));
+        assertEq("priority=3", handler.requests[0].params.sysparm_query,
+            "integer string normalized to canonical integer");
+    }
+
+    testRefusedMutations() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        list<string> all_ids = sort(keys makeDataset());
+
+        list<hash<auto>> refused = (
+            # Disallowed operators
+            {"label": "op !=", "cond": expr(QUERY_OP_NE, "category", "net")},
+            {"label": "op <", "cond": expr(QUERY_OP_LT, "priority", 3)},
+            {"label": "op <=", "cond": expr(QUERY_OP_LE, "priority", 3)},
+            {"label": "op >", "cond": expr(QUERY_OP_GT, "priority", 1)},
+            {"label": "op >=", "cond": expr(QUERY_OP_GE, "priority", 1)},
+            {"label": "op notin", "cond": expr(QUERY_OP_NOTIN, "category", ("net", "app"))},
+            {"label": "op like", "cond": expr(QUERY_OP_LIKE, "short_description", "plain")},
+            {"label": "op notlike", "cond": expr(QUERY_OP_NOTLIKE, "short_description", "plain")},
+            {"label": "op startswith", "cond": expr(QUERY_OP_STARTSWITH, "short_description", "pl")},
+            {"label": "op endswith", "cond": expr(QUERY_OP_ENDSWITH, "short_description", "in")},
+            {"label": "op isempty", "cond": <DataProviderExpression>{"exp": QUERY_OP_ISEMPTY, "args": (<DataProviderFieldReference>{"field": "category"},)}},
+            {"label": "op isnotempty", "cond": <DataProviderExpression>{"exp": QUERY_OP_ISNOTEMPTY, "args": (<DataProviderFieldReference>{"field": "category"},)}},
+            {"label": "op or", "cond": <DataProviderExpression>{"exp": DP_OP_OR, "args": (expr(QUERY_OP_EQ, "category", "net"), expr(QUERY_OP_EQ, "category", "app"))}},
+            # Refused field types (not in allowlist: string, integer, boolean, GUID, reference)
+            {"label": "type due_date", "cond": expr(QUERY_OP_EQ, "due_date", "2026-01-20 00:00:00")},
+            {"label": "type calendar_date_time", "cond": expr(QUERY_OP_EQ, "cal_dt", "2026-01-20 00:00:00")},
+            {"label": "type glide_date", "cond": expr(QUERY_OP_EQ, "start_date", "2026-01-20")},
+            {"label": "type glide_date_time", "cond": expr(QUERY_OP_EQ, "opened_at", "2026-02-15 12:30:00")},
+            {"label": "type glide_time", "cond": expr(QUERY_OP_EQ, "work_time", "08:00:00")},
+            {"label": "type glide_duration", "cond": expr(QUERY_OP_EQ, "elapsed", "1970-01-01 01:00:00")},
+            {"label": "type journal", "cond": expr(QUERY_OP_EQ, "comments", "hello")},
+            {"label": "type journal_input", "cond": expr(QUERY_OP_EQ, "work_notes", "hello")},
+            {"label": "type float", "cond": expr(QUERY_OP_EQ, "cost", 100.0)},
+            {"label": "type float number", "cond": expr(QUERY_OP_EQ, "cost", 100.5n)},
+            {"label": "type float string", "cond": expr(QUERY_OP_EQ, "cost", "100")},
+            {"label": "type choice", "cond": expr(QUERY_OP_EQ, "state_choice", "1")},
+            {"label": "type unknown", "cond": expr(QUERY_OP_EQ, "custom_unknown", "abc")},
+            {"label": "type missing", "cond": expr(QUERY_OP_EQ, "missing_type_field", "abc")},
+            {"label": "virtual field", "cond": expr(QUERY_OP_EQ, "virtual_field", "abc")},
+            {"label": "calculated field", "cond": expr(QUERY_OP_EQ, "calc_field", "abc")},
+            {"label": "function field", "cond": expr(QUERY_OP_EQ, "func_field", "abc")},
+            {"label": "sys_created_on glide_date_time", "cond": expr(QUERY_OP_EQ, "sys_created_on", "2026-01-01 00:00:00")},
+            # Invalid reference / GUID values (must be exact 32 hex digits, no trailing LF)
+            {"label": "reference non-hex", "cond": expr(QUERY_OP_EQ, "caller_id", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")},
+            {"label": "reference 31 hex", "cond": expr(QUERY_OP_EQ, "caller_id", "abcdef0123456789abcdef012345678")},
+            {"label": "reference 33 hex", "cond": expr(QUERY_OP_EQ, "caller_id", "abcdef0123456789abcdef01234567890")},
+            {"label": "reference trailing LF", "cond": expr(QUERY_OP_EQ, "caller_id", REF1 + "\n")},
+            {"label": "reference display name", "cond": expr(QUERY_OP_EQ, "caller_id", "Abel Tuter")},
+            {"label": "reference int", "cond": expr(QUERY_OP_EQ, "caller_id", 12345)},
+            {"label": "reference bool", "cond": expr(QUERY_OP_EQ, "caller_id", True)},
+            {"label": "sys_id short", "cond": expr(QUERY_OP_EQ, "sys_id", "id1")},
+            {"label": "sys_id non-hex", "cond": expr(QUERY_OP_EQ, "sys_id", "gggggggggggggggggggggggggggggggg")},
+            {"label": "sys_id trailing LF", "cond": expr(QUERY_OP_EQ, "sys_id", ID1 + "\n")},
+            # Float/number and boolean on non-boolean fields
+            {"label": "float on string field", "cond": expr(QUERY_OP_EQ, "short_description", 1.5)},
+            {"label": "number on string field", "cond": expr(QUERY_OP_EQ, "short_description", 1.5n)},
+            {"label": "bool True on string field", "cond": expr(QUERY_OP_EQ, "short_description", True)},
+            {"label": "bool False on string field", "cond": expr(QUERY_OP_EQ, "category", False)},
+            # Leading/trailing whitespace, control characters, U+00A0, blanks only, "NULL" in any case
+            {"label": "leading space", "cond": expr(QUERY_OP_EQ, "category", " net")},
+            {"label": "trailing space", "cond": expr(QUERY_OP_EQ, "category", "net ")},
+            {"label": "leading LF", "cond": expr(QUERY_OP_EQ, "category", "\nnet")},
+            {"label": "trailing LF", "cond": expr(QUERY_OP_EQ, "category", "net\n")},
+            {"label": "leading U+00A0", "cond": expr(QUERY_OP_EQ, "category", "\u00a0net")},
+            {"label": "trailing U+00A0", "cond": expr(QUERY_OP_EQ, "category", "net\u00a0")},
+            {"label": "leading control 0x07", "cond": expr(QUERY_OP_EQ, "category", "\x07net")},
+            {"label": "trailing control 0x1f", "cond": expr(QUERY_OP_EQ, "category", "net\x1f")},
+            {"label": "blanks only", "cond": expr(QUERY_OP_EQ, "category", "   ")},
+            {"label": "NUL byte", "cond": expr(QUERY_OP_EQ, "category", "ne\0t")},
+            {"label": "string NULL upper", "cond": expr(QUERY_OP_EQ, "category", "NULL")},
+            {"label": "string null lower", "cond": expr(QUERY_OP_EQ, "category", "null")},
+            {"label": "string Null mixed", "cond": expr(QUERY_OP_EQ, "category", "Null")},
+            # Caret in value / list
+            {"label": "^ in ==", "cond": expr(QUERY_OP_EQ, "short_description", "x^ORactive=true")},
+            {"label": "^ in in", "cond": expr(QUERY_OP_IN, "short_description", ("x^NQactive=true",))},
+            # Leading operator chars
+            {"label": "leading =", "cond": expr(QUERY_OP_EQ, "short_description", "=alpha")},
+            {"label": "leading !", "cond": expr(QUERY_OP_EQ, "short_description", "!alpha")},
+            {"label": "leading <", "cond": expr(QUERY_OP_EQ, "short_description", "<alpha")},
+            {"label": "leading >", "cond": expr(QUERY_OP_EQ, "short_description", ">alpha")},
+            {"label": "leading = in list", "cond": expr(QUERY_OP_IN, "short_description", ("=alpha",))},
+            # javascript: prefix
+            {"label": "javascript: lower", "cond": expr(QUERY_OP_EQ, "short_description", "javascript:gs.getUserID()")},
+            {"label": "javascript: mixed", "cond": expr(QUERY_OP_EQ, "short_description", "JavaScript:1")},
+            {"label": "javascript: in list", "cond": expr(QUERY_OP_IN, "short_description", ("JAVASCRIPT:1",))},
+            # Empty string / element
+            {"label": "empty string ==", "cond": expr(QUERY_OP_EQ, "short_description", "")},
+            {"label": "empty element in", "cond": expr(QUERY_OP_IN, "short_description", ("",))},
+            # NULL and NOTHING
+            {"label": "NULL ==", "cond": expr(QUERY_OP_EQ, "category", NULL)},
+            {"label": "NOTHING ==", "cond": expr(QUERY_OP_EQ, "category", NOTHING)},
+            {"label": "NULL in list", "cond": expr(QUERY_OP_IN, "category", (NULL,))},
+            {"label": "NOTHING in list", "cond": expr(QUERY_OP_IN, "category", (NOTHING,))},
+            # Invalid booleans
+            {"label": "bool 'TRUE'", "cond": expr(QUERY_OP_EQ, "active", "TRUE")},
+            {"label": "bool '0'", "cond": expr(QUERY_OP_EQ, "active", "0")},
+            {"label": "bool 1", "cond": expr(QUERY_OP_EQ, "active", 1)},
+            {"label": "bool NULL", "cond": expr(QUERY_OP_EQ, "active", NULL)},
+            # Dates on string field
+            {"label": "NT_DATE on string field", "cond": expr(QUERY_OP_EQ, "short_description", 2026-02-25)},
+            # Non-plain values (hash, field ref, expression, list in ==)
+            {"label": "hash value", "cond": expr(QUERY_OP_EQ, "category", {"a": 1})},
+            {"label": "field ref value", "cond": expr(QUERY_OP_EQ, "category", <DataProviderFieldReference>{"field": "short_description"})},
+            {"label": "expr value", "cond": expr(QUERY_OP_EQ, "category", expr(QUERY_OP_EQ, "priority", 1))},
+            {"label": "list in ==", "cond": expr(QUERY_OP_EQ, "category", ("net", "app"))},
+            # Invalid integer values (including trailing LF)
+            {"label": "int bool True", "cond": expr(QUERY_OP_EQ, "priority", True)},
+            {"label": "int float 1.5", "cond": expr(QUERY_OP_EQ, "priority", 1.5)},
+            {"label": "int number 1.0n", "cond": expr(QUERY_OP_EQ, "priority", 1.0n)},
+            {"label": "int string abc", "cond": expr(QUERY_OP_EQ, "priority", "abc")},
+            {"label": "int trailing LF", "cond": expr(QUERY_OP_EQ, "priority", "3\n")},
+            {"label": "int overflow", "cond": expr(QUERY_OP_EQ, "priority", "99999999999999999999999")},
+            # Linked / dotted fields & unknown plain fields
+            {"label": "dotted ref caller_id.name", "cond": expr(QUERY_OP_EQ, "caller_id.name", "Acme")},
+            {"label": "dotted ref caller_id.nofield", "cond": expr(QUERY_OP_EQ, "caller_id.nofield", "Acme")},
+            {"label": "dotted string category.foo", "cond": expr(QUERY_OP_EQ, "category.foo", "net")},
+            {"label": "dotted sys_id.foo", "cond": expr(QUERY_OP_EQ, "sys_id.foo", ID1)},
+            {"label": "unknown field", "cond": expr(QUERY_OP_EQ, "no_such_field", "x")},
+            {"label": "field trailing LF", "cond": expr(QUERY_OP_EQ, "category\n", "net")},
+            # Empty IN, multi-value IN, and empty AND
+            {"label": "empty IN", "cond": expr(QUERY_OP_IN, "category", ())},
+            {"label": "multi-value IN (3 values)", "cond": expr(QUERY_OP_IN, "category", ("net", "app", "db"))},
+            {"label": "empty AND", "cond": <DataProviderExpression>{"exp": DP_OP_AND, "args": ()}},
+        );
+
+        foreach hash<auto> r in (refused) {
+            handler.resetRecords(makeDataset());
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(), ({"category": "x"}, r.cond),
+                r.label + " update refused");
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(), (r.cond,),
+                r.label + " delete refused");
+            assertEq(0, handler.requests.size(), r.label + " sends 0 HTTP requests");
+            assertEq(all_ids, sort(keys handler.records), r.label + " keeps all records");
+        }
+
+        # Missing condition on deleteRecords(NOTHING) refused with WHERE-ERROR and 0 HTTP requests
+        handler.resetRecords(makeDataset());
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(), (NOTHING,));
+        assertEq(0, handler.requests.size(), "deleteRecords(NOTHING) sends 0 HTTP requests");
+        assertEq(all_ids, sort(keys handler.records), "deleteRecords(NOTHING) keeps all records");
+    }
+
+    testPostFetchVerificationAndPaging() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        list<string> all_ids = sort(keys makeDataset());
+
+        # 1. Stand-in ignores the condition and returns all records -> error and 0 PATCH/DELETE
+        handler.resetRecords(makeDataset(), "ignore_condition");
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+            ({"category": "changed"}, expr(QUERY_OP_EQ, "category", "net")));
+        assertEq(0, handler.mutationRequestCount(), "ignore_condition update sends 0 PATCH");
+        assertEq(makeDataset(), handler.records, "ignore_condition update changes nothing");
+
+        handler.resetRecords(makeDataset(), "ignore_condition");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "ignore_condition delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "ignore_condition delete removes nothing");
+
+        # 2. One wrong record among 3 right ones -> error and 0 PATCH/DELETE (not even the 3 right ones!)
+        hash<auto> wrong_rec = {
+            "sys_id": "00000000000000000000000000000099",
+            "short_description": "wrong",
+            "category": "net",
+            "priority": "1",
+            "active": "false",
+        };
+        handler.resetRecords(makeDataset(), "inject_one_wrong", NOTHING, wrong_rec);
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+            ({"category": "changed"}, expr(QUERY_OP_EQ, "active", True)));
+        assertEq(0, handler.mutationRequestCount(), "1 wrong among 3 right update sends 0 PATCH");
+        assertEq(makeDataset(), handler.records, "1 wrong among 3 right update changes nothing");
+
+        handler.resetRecords(makeDataset(), "inject_one_wrong", NOTHING, wrong_rec);
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "active", True),));
+        assertEq(0, handler.mutationRequestCount(), "1 wrong among 3 right delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "1 wrong among 3 right delete removes nothing");
+
+        # 3. Missing condition field in response -> error naming field (not value), 0 PATCH/DELETE
+        handler.resetRecords(makeDataset(), "omit_field", "category");
+        try {
+            tbl.updateRecords({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net"));
+            fail("expected exception for missing field");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UPDATE-RECORDS-ERROR", ex.err);
+            assertRegex("WHERE-ERROR", ex.desc);
+            assertRegex("category", ex.desc);
+            assertFalse(ex.desc.find("\"net\"") >= 0, "missing field error does not leak value");
+        }
+        assertEq(0, handler.mutationRequestCount(), "missing field update sends 0 PATCH");
+
+        handler.resetRecords(makeDataset(), "omit_field", "category");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "missing field delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "missing field delete removes nothing");
+
+        # 4. Missing sys_id or extra empty record in response -> error, 0 PATCH/DELETE
+        handler.resetRecords(makeDataset(), "omit_sys_id");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "missing sys_id sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "missing sys_id removes nothing");
+
+        handler.resetRecords(makeDataset(), "extra_empty_record");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "extra empty record sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "extra empty record removes nothing");
+
+        # 5. Case mismatch (stand-in compares case-insensitively) -> error says case differs, names field not value
+        handler.resetRecords(makeDataset(), "case_insensitive");
+        try {
+            tbl.updateRecords({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "Net"));
+            fail("expected exception for case mismatch");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UPDATE-RECORDS-ERROR", ex.err);
+            assertRegex("WHERE-ERROR", ex.desc);
+            assertRegex("case", ex.desc.lwr());
+            assertRegex("category", ex.desc);
+            assertFalse(ex.desc.find("Net") >= 0, "case mismatch error does not contain query value");
+            assertFalse(ex.desc.find("\"net\"") >= 0, "case mismatch error does not contain record value");
+        }
+        assertEq(0, handler.mutationRequestCount(), "case mismatch update sends 0 PATCH");
+
+        handler.resetRecords(makeDataset(), "case_insensitive");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "Net"),));
+        assertEq(0, handler.mutationRequestCount(), "case mismatch delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "case mismatch delete removes nothing");
+
+        # 6. Whitespace mismatch (stand-in trims blanks: DB record has trailing space "net ", query is "net")
+        hash<string, hash<auto>> ds_padded = makeDataset();
+        ds_padded{ID4}.category = "net ";
+        handler.resetRecords(ds_padded, "trim_blanks");
+        try {
+            tbl.updateRecords({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net"));
+            fail("expected exception for whitespace mismatch");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UPDATE-RECORDS-ERROR", ex.err);
+            assertRegex("WHERE-ERROR", ex.desc);
+            assertRegex("category", ex.desc);
+            assertFalse(ex.desc.find("\"net\"") >= 0, "whitespace mismatch error does not contain value");
+        }
+        assertEq(0, handler.mutationRequestCount(), "whitespace mismatch update sends 0 PATCH");
+
+        handler.resetRecords(ds_padded, "trim_blanks");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "whitespace mismatch delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "whitespace mismatch delete removes nothing");
+
+        # 7. More than one page: record one above page limit (3 matching records, page limit = 2 -> asks for 3, gets 3 > 2)
+        ServiceNowTableDataProvider small_tbl = getTable(2);
+        handler.resetRecords(makeDataset());
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \small_tbl.updateRecords(),
+            ({"category": "changed"}, expr(QUERY_OP_EQ, "active", True)));
+        assertEq("3", handler.requests[0].params.sysparm_limit, "requests page_limit + 1");
+        assertEq(0, handler.mutationRequestCount(), "over-page-limit update sends 0 PATCH");
+        assertEq(makeDataset(), handler.records, "over-page-limit update changes nothing");
+
+        handler.resetRecords(makeDataset());
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \small_tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "active", True),));
+        assertEq(0, handler.mutationRequestCount(), "over-page-limit delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "over-page-limit delete removes nothing");
+
+        # 8. More than one page: X-Total-Count / Link rel="next" header
+        handler.resetRecords(makeDataset(), "multi_page_header");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "multi-page header delete sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "multi-page header delete removes nothing");
+
+        # 9. Post-fetch comparison by value for every accepted type (string, integer, boolean, GUID, reference)
+        list<hash<auto>> per_type_mismatch = (
+            {"label": "string mismatch", "cond": expr(QUERY_OP_EQ, "category", "net")},
+            {"label": "integer mismatch", "cond": expr(QUERY_OP_EQ, "priority", 1)},
+            {"label": "boolean mismatch", "cond": expr(QUERY_OP_EQ, "active", True)},
+            {"label": "GUID mismatch", "cond": expr(QUERY_OP_EQ, "sys_id", ID1)},
+            {"label": "reference mismatch", "cond": expr(QUERY_OP_EQ, "caller_id", REF1)},
+        );
+        foreach hash<auto> tm in (per_type_mismatch) {
+            handler.resetRecords(makeDataset(), "ignore_condition");
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(), (tm.cond,),
+                tm.label + " refused by post-fetch value check");
+            assertEq(0, handler.mutationRequestCount(), tm.label + " sends 0 DELETE");
+            assertEq(all_ids, sort(keys handler.records), tm.label + " removes nothing");
+        }
+
+        # Integer value equivalence on post-fetch check: DB returns "003" while condition is integer 3
+        hash<string, hash<auto>> ds_zero_int = makeDataset();
+        ds_zero_int{ID3}.priority = "003";
+        handler.resetRecords(ds_zero_int, "ignore_condition");
+        # Narrow dataset to only ID3 so ignore_condition returns only ID3 with priority="003"
+        handler.resetRecords({ID3: ds_zero_int{ID3}}, "ignore_condition");
+        assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "priority", 3)));
+        assertEq("changed", handler.records{ID3}.category, "integer 3 matches returned '003'");
+    }
+
+    testSearchOptions() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        list<string> all_ids = sort(keys makeDataset());
+
+        # max_records: 3 records match (active == True: ID1, ID2, ID6); test 1, 2, 3, 4 for update and delete
+        foreach int mr in (1, 2) {
+            handler.resetRecords(makeDataset());
+            assertThrows("MAX-RECORDS-EXCEEDED", \tbl.updateRecords(),
+                ({"category": "changed"}, expr(QUERY_OP_EQ, "active", True), {"max_records": mr}),
+                sprintf("max_records=%d update refuses before any change", mr));
+            assertEq(0, handler.mutationRequestCount(), sprintf("max_records=%d update sends 0 PATCH", mr));
+            assertEq(makeDataset(), handler.records, sprintf("max_records=%d update changes nothing", mr));
+
+            handler.resetRecords(makeDataset());
+            assertThrows("MAX-RECORDS-EXCEEDED", \tbl.deleteRecords(),
+                (expr(QUERY_OP_EQ, "active", True), {"max_records": mr}),
+                sprintf("max_records=%d delete refuses before any change", mr));
+            assertEq(0, handler.mutationRequestCount(), sprintf("max_records=%d delete sends 0 DELETE", mr));
+            assertEq(all_ids, sort(keys handler.records), sprintf("max_records=%d delete removes nothing", mr));
+        }
+
+        foreach int mr in (3, 4) {
+            handler.resetRecords(makeDataset());
+            assertEq(3, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "active", True),
+                {"max_records": mr}), sprintf("max_records=%d update succeeds", mr));
+            assertEq(3, handler.mutationRequestCount(), sprintf("max_records=%d update sends 3 PATCH", mr));
+
+            handler.resetRecords(makeDataset());
+            assertEq(3, tbl.deleteRecords(expr(QUERY_OP_EQ, "active", True), {"max_records": mr}),
+                sprintf("max_records=%d delete succeeds", mr));
+            assertEq((ID3, ID4, ID5), sort(keys handler.records),
+                sprintf("max_records=%d delete removes only matching 3", mr));
+        }
+
+        # limit: 0 -> 0 requests, 0 affected
+        handler.resetRecords(makeDataset());
+        assertEq(0, tbl.updateRecords({"category": "x"}, expr(QUERY_OP_EQ, "active", True), {"limit": 0}));
+        assertEq(0, tbl.deleteRecords(expr(QUERY_OP_EQ, "active", True), {"limit": 0}));
+        assertEq(0, handler.requests.size(), "limit 0 sends no HTTP request");
+        assertEq(all_ids, sort(keys handler.records), "limit 0 keeps all records");
+
+        # limit: 2 with orderby: sys_id -> affects first 2 (ID1, ID2)
+        handler.resetRecords(makeDataset());
+        assertEq(2, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "active", True),
+            {"limit": 2, "orderby": "sys_id"}));
+        assertEq("changed", handler.records{ID1}.category);
+        assertEq("changed", handler.records{ID2}.category);
+        assertEq("sec", handler.records{ID6}.category);
+
+        handler.resetRecords(makeDataset());
+        assertEq(2, tbl.deleteRecords(expr(QUERY_OP_EQ, "active", True), {"limit": 2, "orderby": "sys_id"}));
+        assertEq((ID3, ID4, ID5, ID6), sort(keys handler.records));
+
+        # orderbydesc with limit: 1 -> affects last (ID6)
+        handler.resetRecords(makeDataset());
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "active", True), {"limit": 1, "orderbydesc": "sys_id"}));
+        assertEq((ID1, ID2, ID3, ID4, ID5), sort(keys handler.records));
+
+        # offset: 1 with limit: 1 and orderby: sys_id -> affects 2nd matching record (ID2)
+        handler.resetRecords(makeDataset());
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "active", True),
+            {"limit": 1, "offset": 1, "orderby": "sys_id"}));
+        assertEq((ID1, ID3, ID4, ID5, ID6), sort(keys handler.records));
+
+        # requires_result: True with 0 matching records -> raises error
+        handler.resetRecords(makeDataset());
+        assertThrows("UPDATE-RECORDS-ERROR", \tbl.updateRecords(),
+            ({"category": "changed"}, expr(QUERY_OP_EQ, "category", "nonexistent"), {"requires_result": True}));
+        assertThrows("DELETE-RECORDS-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "nonexistent"), {"requires_result": True}));
+
+        # Negative limit/offset/max_records, over-page limit, columns, and groupby -> refused with 0 HTTP requests
+        list<hash<auto>> bad_opts = (
+            {"label": "negative limit", "opts": {"limit": -1}},
+            {"label": "negative offset", "opts": {"offset": -1}},
+            {"label": "negative max_records", "opts": {"max_records": -1}},
+            {"label": "limit > page limit", "opts": {"limit": 10001}},
+            {"label": "columns option", "opts": {"columns": ("category",)}},
+            {"label": "groupby option", "opts": {"groupby": ("category",)}},
+        );
+        foreach hash<auto> bo in (bad_opts) {
+            handler.resetRecords(makeDataset());
+            assertThrows("UPDATE-RECORDS-ERROR", "SEARCH-OPTION-ERROR", \tbl.updateRecords(),
+                ({"category": "x"}, expr(QUERY_OP_EQ, "category", "net"), bo.opts),
+                bo.label + " update refused");
+            assertThrows("DELETE-RECORDS-ERROR", "SEARCH-OPTION-ERROR", \tbl.deleteRecords(),
+                (expr(QUERY_OP_EQ, "category", "net"), bo.opts),
+                bo.label + " delete refused");
+            assertEq(0, handler.requests.size(), bo.label + " sends 0 HTTP requests");
+            assertEq(all_ids, sort(keys handler.records), bo.label + " keeps all records");
+        }
+    }
+
+    testXmlResponsesAndSysIdChecks() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+%ifdef NoXml
+        testSkip("xml module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        list<string> all_ids = sort(keys makeDataset());
+
+        # --- XML responses: 0, 1 (arrives as hash!), and 2 records ---
+        # 0 records (<response/>)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(0, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "category", "nonexistent")));
+        assertEq(0, handler.mutationRequestCount(), "XML 0 records update sends 0 PATCH");
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(0, tbl.deleteRecords(expr(QUERY_OP_EQ, "category", "nonexistent")));
+        assertEq(0, handler.mutationRequestCount(), "XML 0 records delete sends 0 DELETE");
+
+        # 1 right record (<response><result>...</result></response> -> parses as single hash!)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.updateRecords({"category": "changed"}, expr(QUERY_OP_EQ, "short_description", "plain")));
+        assertEq("changed", handler.records{ID1}.category, "XML 1 right record updated");
+        assertEq("app", handler.records{ID2}.category, "XML 1 right record leaves others intact");
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "short_description", "plain")));
+        assertEq((ID2, ID3, ID4, ID5, ID6), sort(keys handler.records), "XML 1 right record deleted");
+
+        # 2 right records (<response><result/><result/></response> -> parses as list)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(2, tbl.updateRecords({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")));
+        assertEq("changed", handler.records{ID1}.short_description);
+        assertEq("changed", handler.records{ID4}.short_description);
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(2, tbl.deleteRecords(expr(QUERY_OP_EQ, "category", "net")));
+        assertEq((ID2, ID3, ID5, ID6), sort(keys handler.records), "XML 2 right records deleted");
+
+        # XML 1 wrong record (single hash!) -> refused, 0 PATCH/DELETE
+        hash<string, hash<auto>> one_wrong_ds = {ID2: makeDataset(){ID2}};
+        handler.resetRecords(one_wrong_ds, "ignore_condition", NOTHING, NOTHING, "xml");
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+            ({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 wrong record update sends 0 PATCH");
+
+        handler.resetRecords(one_wrong_ds, "ignore_condition", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 wrong record delete sends 0 DELETE");
+
+        # XML 1 record without condition field (single hash!) -> refused, 0 PATCH/DELETE
+        handler.resetRecords(makeDataset(), "omit_field", "short_description", NOTHING, "xml");
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+            ({"category": "changed"}, expr(QUERY_OP_EQ, "short_description", "plain")));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 record missing field update sends 0 PATCH");
+
+        handler.resetRecords(makeDataset(), "omit_field", "short_description", NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "short_description", "plain"),));
+        assertEq(0, handler.mutationRequestCount(), "XML 1 record missing field delete sends 0 DELETE");
+
+        # XML lying stand-in: ignore_condition (multi), case_insensitive, trim_blanks, multi_page_header
+        handler.resetRecords(makeDataset(), "ignore_condition", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML ignore_condition sends 0 DELETE");
+
+        handler.resetRecords(makeDataset(), "case_insensitive", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "Net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML case_insensitive sends 0 DELETE");
+
+        hash<string, hash<auto>> ds_padded = makeDataset();
+        ds_padded{ID1}.category = "net ";
+        handler.resetRecords(ds_padded, "trim_blanks", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML trim_blanks sends 0 DELETE");
+
+        handler.resetRecords(makeDataset(), "multi_page_header", NOTHING, NOTHING, "xml");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"),));
+        assertEq(0, handler.mutationRequestCount(), "XML multi_page_header sends 0 DELETE");
+
+        # XML with limit: 1 (single hash returned -> succeeds!) and max_records: 1 (1 succeeds, 2 refused)
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "category", "net"), {"limit": 1, "orderby": "sys_id"}));
+        assertEq((ID2, ID3, ID4, ID5, ID6), sort(keys handler.records), "XML limit=1 deletes first matching");
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertEq(1, tbl.deleteRecords(expr(QUERY_OP_EQ, "short_description", "plain"), {"max_records": 1}));
+        assertEq((ID2, ID3, ID4, ID5, ID6), sort(keys handler.records), "XML max_records=1 with 1 match succeeds");
+
+        handler.resetRecords(makeDataset(), "normal", NOTHING, NOTHING, "xml");
+        assertThrows("MAX-RECORDS-EXCEEDED", \tbl.deleteRecords(),
+            (expr(QUERY_OP_EQ, "category", "net"), {"max_records": 1}));
+        assertEq(0, handler.mutationRequestCount(), "XML max_records=1 with 2 matches sends 0 DELETE");
+        assertEq(all_ids, sort(keys handler.records), "XML max_records=1 with 2 matches removes nothing");
+
+        # --- Returned sys_id validation (.., with /, duplicate) in both JSON and XML ---
+        foreach string fmt in ("json", "xml") {
+            foreach string bad_id in ("..", "a/b", "../incident/1", strmul("a", 65)) {
+                handler.resetRecords(makeDataset(), "bad_sys_id", bad_id, NOTHING, fmt);
+                assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+                    ({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")),
+                    sprintf("%s bad sys_id %y update refused", fmt, bad_id));
+                assertEq(0, handler.mutationRequestCount(),
+                    sprintf("%s bad sys_id %y update sends 0 PATCH", fmt, bad_id));
+
+                handler.resetRecords(makeDataset(), "bad_sys_id", bad_id, NOTHING, fmt);
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+                    (expr(QUERY_OP_EQ, "category", "net"),),
+                    sprintf("%s bad sys_id %y delete refused", fmt, bad_id));
+                assertEq(0, handler.mutationRequestCount(),
+                    sprintf("%s bad sys_id %y delete sends 0 DELETE", fmt, bad_id));
+                assertEq(all_ids, sort(keys handler.records),
+                    sprintf("%s bad sys_id %y removes nothing", fmt, bad_id));
+            }
+
+            # Duplicate sys_id in selection -> refused before first PATCH/DELETE
+            handler.resetRecords(makeDataset(), "duplicate_sys_id", NOTHING, NOTHING, fmt);
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(),
+                ({"short_description": "changed"}, expr(QUERY_OP_EQ, "category", "net")),
+                sprintf("%s duplicate sys_id update refused", fmt));
+            assertEq(0, handler.mutationRequestCount(), sprintf("%s duplicate sys_id update sends 0 PATCH", fmt));
+
+            handler.resetRecords(makeDataset(), "duplicate_sys_id", NOTHING, NOTHING, fmt);
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(),
+                (expr(QUERY_OP_EQ, "category", "net"),),
+                sprintf("%s duplicate sys_id delete refused", fmt));
+            assertEq(0, handler.mutationRequestCount(), sprintf("%s duplicate sys_id delete sends 0 DELETE", fmt));
+            assertEq(all_ids, sort(keys handler.records), sprintf("%s duplicate sys_id removes nothing", fmt));
+        }
+    }
+
+    testSearchUnchanged() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        handler.resetRecords(makeDataset());
+        # Normal searchRecords still works with operators that mutations refuse (e.g. LIKE, !=, OR)
+        list<string> ids = sort(map $1.sys_id, tbl.searchRecords(expr(QUERY_OP_LIKE, "short_description", "plain")));
+        assertEq((ID1,), ids, "normal searchRecords with LIKE stays unchanged");
+    }
+}

@@ -998,7 +998,9 @@ telnet.setEventQueue();
                         # set feature to True
                         fh{opt} = True;
                         sendDataIntern((IAC,WILL,opt));
-                        updateWindowSizeIntern(getWindowSize());
+                        # as in windowSizeUpdated()
+                        hash wh = getWindowSize();
+                        updateWindowSizeIntern(wh);
                         break;
                     }
 

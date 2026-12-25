@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests which elements of an array with "uniqueItems", and which list and hash values of an enumeration, are equal, and
+# that the size of the key that they are compared by is linear in the size of the value
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3UniqueItemsTest
+
+#! gives the key that the values are compared by
+class KeyValidator inherits AbstractSchemaBaseValidator {
+    static string getKey(auto value) {
+        return AbstractSchemaBaseValidator::uniqueValueKey(value);
+    }
+}
+
+public class OpenApi3UniqueItemsTest inherits QUnit::Test {
+    private {
+        OpenApi3Schema schema;
+    }
+
+    constructor() : Test("OpenApi3UniqueItemsTest", "1.0") {
+        addTestCase("equal elements", \equalTest());
+        addTestCase("different elements", \differentTest());
+        addTestCase("numbers", \numberTest());
+        addTestCase("nested elements", \nestedTest());
+        addTestCase("the size of the key", \keySizeTest());
+        addTestCase("the depth", \depthTest());
+        addTestCase("enumerations", \enumTest());
+
+        # Return for compatibility with test harness that checks the process's return value
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        schema = new OpenApi3Schema("unique items", {
+            "openapi": "3.0.3",
+            "info": {"title": "unique items", "version": "1"},
+            "paths": {
+                "/x": {
+                    "post": {
+                        "requestBody": {"content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {
+                                "any": {"type": "array", "uniqueItems": True, "items": {}},
+                                "enum": {"enum": ({"a": (1, "x")}, (1, 2))},
+                                "large": {"enum": ((number("1" + strmul("0", 63) + "1"),), {"a": 1})},
+                            },
+                        }}}},
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                },
+            },
+        });
+    }
+
+    #! checks a request body; returns the error or nothing if it is accepted
+    private *string check(string body) {
+        hash<auto> hdr = {"content-type": "application/json"};
+        auto b = body;
+        try {
+            schema.parseRequest("POST", "/x", b, \hdr);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    private accepted(string str) {
+        assertEq(NOTHING, check(sprintf("{\"any\": [%s]}", str)), str.substr(0, 80));
+    }
+
+    private refused(string str) {
+        assertRegex("^SCHEMA-VALIDATION-ERROR: .*does not have unique items", check(sprintf("{\"any\": [%s]}",
+            str)), str.substr(0, 80));
+    }
+
+    equalTest() {
+        foreach string str in ("1, 2, 1", "\"a\", \"a\"", "true, true", "null, null", "[], []", "{}, {}",
+                "[1, 2], [1, 2]",
+                "{\"a\": 1, \"b\": 2}, {\"b\": 2, \"a\": 1}", "[[null]], [[null]]", "\"\\u00e4\", \"\u00e4\"",
+                "{\"a\": {\"c\": [1, {}], \"b\": \"x\"}}, {\"a\": {\"b\": \"x\", \"c\": [1, {}]}}") {
+            refused(str);
+        }
+    }
+
+    differentTest() {
+        foreach string str in ("1, 2, 3", "1, \"1\"", "1, true", "0, false, null, \"\", [], {}", "\"null\", null",
+                "[1, 2], [2, 1]", "[1, 2], [12]", "[\"1\", \"2\"], [\"1,2\"], [\"1\\\",\\\"2\"]", "[], [[]], [[], []]",
+                "{\"a\": 1}, {\"a\": \"1\"}, {\"b\": 1}, {\"a\": 1, \"b\": 1}", "{\"a\": null}, {}",
+                "[\"a\", 1], {\"a\": 1}", "{\"a\\\":1\": 2}, {\"a\": 1}", "{\"a\": [1]}, {\"a\": [[1]]}, {\"a\": 1}",
+                # text in the form of a key
+                "\"number:1\", 1", "\"list:[number:1,]\", [1]", "[\"number:1\"], [1]",
+                "[\"a\", \"b\"], [\"a\\\",string:\\\"b\"]",
+                "{\"a\": 1, \"b\": 2}, {\"a\": \"1,\\\"b\\\":number:2\"}",
+                "{\"a\": 1, \"b\": 2}, {\"a:number:1,b\": 2}", "[\"a\", \"b\"], [\"a,string:b\"]",
+                "true, \"1\", \"true\"", "false, \"0\", \"false\"") {
+            accepted(str);
+        }
+    }
+
+    numberTest() {
+        # equal numbers are equal whatever their types and forms
+        foreach string str in ("1, 1.0", "100, 1e2", "[0], [0.0]", "-1.5, -15e-1") {
+            refused(str);
+        }
+        foreach string str in ("1, 1.5", "9007199254740993, 9007199254740992", "1e300, 1e301", "1e-300, 1e-301",
+                "1, -1") {
+            accepted(str);
+        }
+        # values that a request in another format can have
+        assertEq(KeyValidator::getKey(1), KeyValidator::getKey(1n));
+        assertEq(KeyValidator::getKey(1.5), KeyValidator::getKey(1.5n));
+        assertEq(KeyValidator::getKey(1e70n), KeyValidator::getKey(number("1" + strmul("0", 70))));
+        assertEq(KeyValidator::getKey(1e70), KeyValidator::getKey(number(1e70)));
+        assertNeq(KeyValidator::getKey(1e70n), KeyValidator::getKey(-1e70n));
+        assertNeq(KeyValidator::getKey(1e70n), KeyValidator::getKey(1e71n));
+        assertNeq(KeyValidator::getKey(1e-70n), KeyValidator::getKey(1e-71n));
+        assertNeq(KeyValidator::getKey(1e-70n), KeyValidator::getKey(0));
+        assertEq(KeyValidator::getKey(1e-64n), KeyValidator::getKey(1e-65n * 10));
+        # a number has the same key after a calculation that gives the same digits
+        assertEq(KeyValidator::getKey(1e64n), KeyValidator::getKey(1e64n / 10 * 10));
+        foreach auto n in (1e100000n, -1e100000n, 1e-100000n, 1e300, number("1" + strmul("0", 2000) + "1")) {
+            assertTrue(KeyValidator::getKey(n).size() < 256, sprintf("size %d", KeyValidator::getKey(n).size()));
+        }
+        assertNeq(KeyValidator::getKey(1e100000n), KeyValidator::getKey(1e100001n));
+        assertNeq(KeyValidator::getKey(1e100000n), KeyValidator::getKey(-1e100000n));
+        assertNeq(KeyValidator::getKey(1e100000n), KeyValidator::getKey(1.0000000001e100000n));
+
+        # large integers that differ only in the last digit
+        foreach int digits in (18, 19, 38, 63, 64, 65, 100, 101, 380, 450) {
+            string start = "[1" + strmul("0", digits - 1);
+            accepted(start + "1], " + start + "2], " + start + "0]");
+            refused(start + "1], " + start + "2], " + start + "1]");
+        }
+        string large = "[1" + strmul("0", 63);
+        assertEq(NOTHING, check(sprintf("{\"large\": %s1]}", large)));
+        foreach string last in ("0", "2", "10") {
+            assertRegex("^SCHEMA-VALIDATION-ERROR", check(sprintf("{\"large\": %s%s]}", large, last)) ?? "accepted",
+                last);
+        }
+    }
+
+    #! deeply nested values are not used if the size of the key grows with each level
+    private checkKeySize() {
+        auto v = 1;
+        map v = (v,), xrange(12);
+        int size = KeyValidator::getKey(v).size();
+        assertTrue(size < 256, sprintf("size %d", size));
+    }
+
+    private string nested(int depth, string leaf) {
+        return strmul("[", depth) + leaf + strmul("]", depth);
+    }
+
+    nestedTest() {
+        checkKeySize();
+        accepted(nested(60, "1") + "," + nested(60, "2") + "," + nested(61, "1"));
+        refused(nested(60, "1") + "," + nested(60, "1"));
+        string h1 = strmul("{\"k\":", 60) + "\"x\"" + strmul("}", 60);
+        string h2 = strmul("{\"k\":", 60) + "\"y\"" + strmul("}", 60);
+        accepted(h1 + "," + h2);
+        refused(h1 + "," + h1);
+    }
+
+    keySizeTest() {
+        # each level adds the same number of bytes
+        auto l = "a\"b\\c";
+        auto h = l;
+        int l_size = KeyValidator::getKey(l).size();
+        int h_size = l_size;
+        int l_step;
+        int h_step;
+        for (int i = 0; i < 16; ++i) {
+            l = (l,);
+            h = {"k\"": h};
+            int size = KeyValidator::getKey(l).size();
+            l_step = l_step ?? size - l_size;
+            assertEq(l_step, size - l_size, sprintf("list, level %d", i));
+            l_size = size;
+            size = KeyValidator::getKey(h).size();
+            h_step = h_step ?? size - h_size;
+            assertEq(h_step, size - h_size, sprintf("hash, level %d", i));
+            h_size = size;
+        }
+    }
+
+    depthTest() {
+        checkKeySize();
+        accepted(nested(120, "1") + "," + nested(120, "2"));
+        assertRegex("^SCHEMA-VALIDATION-ERROR: array element exceeds the supported nesting depth",
+            check(sprintf("{\"any\": [%s]}", nested(130, "1"))));
+    }
+
+    enumTest() {
+        foreach string str in ("{\"a\": [1, \"x\"]}", "{\"a\": [1.0, \"x\"]}", "[1, 2]") {
+            assertEq(NOTHING, check(sprintf("{\"enum\": %s}", str)), str);
+        }
+        foreach string str in ("{\"a\": [\"x\", 1]}", "{\"a\": \"[1,\\\"x\\\"]\"}", "[2, 1]", "[1, 2, 3]", "[[1, 2]]") {
+            assertRegex("^SCHEMA-VALIDATION-ERROR", check(sprintf("{\"enum\": %s}", str)) ?? "accepted", str);
+        }
+    }
+}

@@ -7391,10 +7391,16 @@ void QoreIRToLLVM::retireHandlerIRLocals(llvm::Module& module) {
         // an owned value: the native storage takes the reference
         llvm::Value* val = emitLocalCacheLoad(key, *builder, module);
         if (native_int_locals.count(key)) {
-            builder->CreateStore(unboxInt(val), alloca);
+            // an int of more than 48 bits is a node: unboxInt() is for a value that is known to be stored in place
+            auto to_int = module.getOrInsertFunction("qore_rt_to_int",
+                    llvm::FunctionType::get(i64_type, {i64_type}, false));
+            builder->CreateStore(builder->CreateCall(to_int, {val}), alloca);
             builder->CreateCall(decref_nothrow, {val});
         } else if (native_float_locals.count(key)) {
-            builder->CreateStore(unboxFloat(val), alloca);
+            // as well as a float whose bits collide with the tags (a NaN with the sign bit)
+            auto to_float = module.getOrInsertFunction("qore_rt_to_float",
+                    llvm::FunctionType::get(double_type, {i64_type}, false));
+            builder->CreateStore(builder->CreateCall(to_float, {val}), alloca);
             builder->CreateCall(decref_nothrow, {val});
         } else if (native_bool_locals.count(key)) {
             builder->CreateStore(unboxBool(val), alloca);
@@ -50127,6 +50133,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* val = getVal(kept_id, error);
             if (!val) {
                 return false;
+            }
+            // a native int, float or bool is a copy that belongs to no scope: it is kept as it is, as its facts say
+            // (QoreIRBuilder::createDiscardTempsKeep()), so that it can be read after the enclosing scope has ended
+            if (!nanboxed_values.count(kept_id) && !val->getType()->isPointerTy()) {
+                emitDiscardTemps(module, inst->temp_scope_id, false);
+                values[inst->result.id] = val;
+                emitExceptionCheck(module, llvm_func, inst);
+                return true;
             }
             llvm::Value* boxed = boxValue(val, kept_id);
             // When this function owns the kept value's reference in a cleanup slot of the scope (defined in this

@@ -34,13 +34,14 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires Logger >= 1.7
+%requires RestSchemaValidator >= 2.14
 %requires(reexport) Swagger
 %requires(reexport) RestClientIo >= 1.9
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +77,13 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_11 SwaggerDataProvider v1.11
+    - the \c schema option takes a string with a line break or a byte order mark at its start as the text of a schema,
+      whatever it begins with; a \c "data://" location can have line breaks, and any other location with a scheme can
+      have them at its end; a file whose name has a line break is not found with this option (see
+      @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()" and
+      @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()")
 
     @subsection swaggerdataprovider_v1_10 SwaggerDataProvider v1.10
     - percent-encode \c path_vars values, query parameter names, and query parameter values once in

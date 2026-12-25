@@ -90,6 +90,15 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Static Method Cannot Be Named copy
+    A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
+    parsed; give the method another name (see @ref static_methods).
+
+    @par The Text of an API Schema Is Told from Its Location by One Rule
+    The options of data providers that take the text of an API schema or its location (\c schema, \c openapi3 and
+    \c swagger) take a string with a line break, or with a byte order mark at its start, as a text (see
+    @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()").
+
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
     external references of a document; give the directory of relative references with the \c def_path option (see

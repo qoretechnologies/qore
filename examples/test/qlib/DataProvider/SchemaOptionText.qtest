@@ -1,0 +1,266 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own --exec-mode or load compiled modules
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class SchemaOptionTextTest
+
+#! The options of the data providers for API schemas that take the text of a schema or its location
+/** The options are "schema" of the providers for a schema, and "openapi3" and "swagger" of RestClientDataProvider.  A
+    string with a line break or with a byte order mark at its start is a text, whatever it begins with, except a data://
+    location and a location with a scheme that has line breaks at its end only.  Each text of the test that can be the
+    name of a file is also the name of a file with another schema, so that the title of the schema that the provider has
+    shows which of the two was used.  Each provider runs in a process of its own in each execution mode, and with the
+    modules compiled.
+*/
+class SchemaOptionTextTest inherits QUnit::Test {
+    public {
+        #! the titles of the schema in the text, of the one in the file with this name, and of the one at the location
+        const Text = "in the text";
+        const Named = "in the file";
+        const Location = "at the location";
+
+        #! the first key of the schemas of each provider with its value, and what they need besides the title
+        const Schemas = {
+            "SwaggerDataProvider": {"key": "swagger", "version": "2.0", "body": "paths"},
+            "OpenApi3DataProvider": {"key": "openapi", "version": "3.0.0", "body": "paths"},
+            "AsyncApiDataProvider": {"key": "asyncapi", "version": "3.0.0", "body": "channels"},
+            "RestSchemaDataProvider": {"key": "openapi", "version": "3.0.0", "body": "paths"},
+            "RestClientDataProvider": {"key": "openapi", "version": "3.0.0", "body": "paths"},
+            "RestClientDataProvider swagger": {"key": "swagger", "version": "2.0", "body": "paths"},
+        };
+
+        #! the names of the files with a schema that are given as locations
+        const FileNames = ("plain.json", "with spaces and # and !.json", "# number sign.json", "!mark.json",
+            "&and.json", "&and spaces.json", "info: x.json", "-- dashes.json", "a{b.json", "caf\xC3\xA9.json",
+            "!mark {b}.json", "& {b}.json", "&and {b: c}.json", "&and {b.json", "!mark [b].json", "a\tb.json");
+    }
+
+    private {
+        TmpDir tmp("schema-option-text-");
+
+        #! by provider: the values that are texts; "error" is True if the text can have an error of its own
+        hash<string, hash<string, hash<auto>>> texts;
+        #! by provider: the values that are locations of a file with a schema
+        hash<string, hash<string, hash<auto>>> locations;
+    }
+
+    constructor() : QUnit::Test("SchemaOptionText", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode + ": texts and locations of schemas", \sourceTest(), (mode,));
+        }
+        addTestCase("compiled modules: texts and locations of schemas", \compiledTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach hash<auto> i in (Schemas.pairIterator()) {
+            string dir = tmp.path + DirSep + i.key;
+            mkdir(dir);
+            texts{i.key} = map {$1.key: {"encoding": "UTF-8"} + $1.value}, getTexts(i.value).pairIterator();
+            foreach hash<auto> t in (texts{i.key}.pairIterator()) {
+                if (t.value.no_name) {
+                    continue;
+                }
+                # the name of a file has at most 255 bytes, and a text for this has no slash
+                assertTrue(t.value.data.size() < 255, t.key);
+                writeFile(dir, t.value.data.toString("UTF-8"), make_json(getSchema(i.value, Named)));
+            }
+            list<string> names = FileNames + getOwnFileNames(i.key, i.value.key);
+            map writeFile(dir, $1, make_json(getSchema(i.value, Location))), names + ("{y}.json", "---y.json");
+            # a data:// location with a schema that has line breaks
+            string lines = make_json(getSchema(i.value, Location), JGF_ADD_FORMATTING) + "\n ";
+            assertTrue(lines.contains("\n "));
+            locations{i.key} = (map {$1: {"data": binary($1), "encoding": "UTF-8"}}, names) + {
+                "data with line breaks": {"data": binary("data://" + lines), "encoding": "UTF-8"},
+                "data in YAML with line breaks": {"data": binary(sprintf("data://%s: \"%s\"\ninfo: {title: %s, "
+                    "version: \"1\"}\n%s: {}\nx-a: b", i.value.key, i.value.version, Location, i.value.body)),
+                    "encoding": "UTF-8"},
+                "HTTP": {"data": binary("/plain.json"), "encoding": "UTF-8", "http": True},
+                "HTTP with a query and a line feed at the end": {"data": binary("/plain.json?a=b\n"),
+                    "encoding": "UTF-8", "http": True},
+                "HTTP with a query and a carriage return and a line feed at the end":
+                    {"data": binary("/plain.json?a=b\r\n"), "encoding": "UTF-8", "http": True},
+                "directory and brace": {"data": binary("./{y}.json"), "encoding": "UTF-8"},
+                "directory and document start": {"data": binary("./---y.json"), "encoding": "UTF-8"},
+                "absolute path": {"data": binary(dir + "/plain.json"), "encoding": "UTF-8"},
+                "file URL": {"data": binary("file://" + dir + "/with spaces and # and !.json"), "encoding": "UTF-8"},
+                "file URL with an option": {"data": binary("file://" + dir + "/plain.json{encoding=UTF-8}"),
+                    "encoding": "UTF-8"},
+                "variable": {"data": binary("$SCHEMA_OPTION_TEXT_DIR/" + i.key + "/plain.json"), "encoding": "UTF-8"},
+                "encoding of the string": {"data": binary("plain.json"), "encoding": "ISO-8859-1"},
+            };
+            if (i.key =~ /^RestClient/) {
+                # the options of the client have no limit for the length of a location
+                locations{i.key}."long data" = {"data": binary("data://" + lines + strmul("\n", 2000) + " "),
+                    "encoding": "UTF-8"};
+            }
+            hash<auto> values = (map {"text: " + $1.key: encode($1.value)}, texts{i.key}.pairIterator())
+                + (map {"location: " + $1.key: encode($1.value)}, locations{i.key}.pairIterator())
+                + {"empty": {"data": "", "encoding": "UTF-8"}};
+            writeFile(dir, "values.json", make_json({i.key: values}));
+        }
+    }
+
+    #! returns the texts of a schema
+    private hash<string, hash<auto>> getTexts(hash<auto> s) {
+        string version = sprintf("%s: \"%s\"", s.key, s.version);
+        string info = sprintf("info: {title: %s, version: \"1\"}", Text);
+        string body = s.body + ": {}";
+        string json = make_json(getSchema(s, Text));
+        # most texts do not end with braces, which are the options of a location: a blank follows a JSON object, and the
+        # version is on the last line
+        # the loader of the schema can refuse the texts with "error", for example as it takes the text for JSON
+        return {
+            # the AsyncApi module takes a text with a comment first for JSON
+            "comment first": {"data": binary(("# note: x", body, info, version).join("\n")),
+                "error": s.key == "asyncapi"},
+            "comment without a colon first": {"data": binary(("# note", body, info, version).join("\n")),
+                "error": True},
+            "info first": {"data": binary((info, body, version).join("\n"))},
+            "body first": {"data": binary((body, info, version).join("\n"))},
+            "blank lines first": {"data": binary(("", "", info, body, version).join("\n"))},
+            "carriage returns": {"data": binary((info, body, version).join("\r"))},
+            "carriage returns and line feeds": {"data": binary((info, body, version).join("\r\n"))},
+            "line separators": {"data": binary((info, body, version).join("\xE2\x80\xA8"))},
+            "paragraph separators": {"data": binary((info, body, version).join("\xE2\x80\xA9"))},
+            "next line characters": {"data": binary((info, body, version).join("\xC2\x85"))},
+            "next line characters in another encoding": {"data": binary((info, body, version).join("\x85")),
+                "encoding": "ISO-8859-1"},
+            "byte order mark and YAML": {"data": <efbbbf> + binary((info, body, version).join("\n")), "error": True},
+            "byte order mark and JSON": {"data": <efbbbf> + binary(json + " ")},
+            "byte order mark in another encoding": {"data": <efbbbf> + binary(json + " "), "error": True,
+                "encoding": "ISO-8859-1"},
+            "bytes that are no characters": {"data": binary("# ") + <ff> + binary("\n"
+                + (info, body, version).join("\n")), "error": True},
+            "form feed first": {"data": binary("\x0c" + json + " "), "error": True},
+            "no-break space first": {"data": <c2a0> + binary(json + " "), "error": True},
+            "zero width space first": {"data": <e2808b> + binary(json + " "), "error": True},
+            "ideographic space first": {"data": <e38080> + binary(json + " "), "error": True},
+            "space and byte order mark first": {"data": <20efbbbf> + binary(json + " "), "error": True},
+            # a first line that looks like a URL
+            "HTTP key first": {"data": binary(("http://127.0.0.1:1/x: 1", info, body, version).join("\n")),
+                "no_name": True},
+            "file key first": {"data": binary(("file://x: 1", info, body, version).join("\n")), "no_name": True},
+            "HTTP line first": {"data": binary(("http://127.0.0.1:1/x", info, body, version).join("\n")),
+                "no_name": True, "error": True},
+            "tag first": {"data": binary("!!map " + json + " "), "error": True},
+            "tag and anchor first": {"data": binary("&a !!map " + json + " "), "error": True},
+            "tag first and a comment last": {"data": binary("!!map " + json + " # c"), "error": True},
+            "tag as a URI first and a comment last": {"data": binary("!<tag:yaml.org,2002:map> " + json + " # c"),
+                "error": True},
+            "brace first": {"data": binary("{x}.json"), "error": True},
+            "document start without a blank": {"data": binary("---x.json"), "error": True},
+            "JSON": {"data": binary(json)},
+            "JSON with blanks": {"data": binary(" " + json + " ")},
+            "key first": {"data": binary((version, info, body).join("\n"))},
+            "document start first": {"data": binary(("---", info, body, version).join("\n"))},
+        };
+    }
+
+    private hash<auto> getSchema(hash<auto> s, string title) {
+        return {s.key: s.version, "info": {"title": title, "version": "1"}, s.body: {}};
+    }
+
+    #! returns the bytes as text for the JSON file that the child reads
+    private hash<auto> encode(hash<auto> value) {
+        return {"data": make_base64_string(value.data, -1), "encoding": value.encoding, "http": value.http ?? False};
+    }
+
+    #! returns the names of files that only some of the providers take for a location
+    /** The other ones take a string with one line and a first character "[", or with the first key of a schema in
+        quotes, for a text
+    */
+    private list<string> getOwnFileNames(string name, string key) {
+        list<string> rv = ();
+        if (name =~ /^Rest/) {
+            rv += "[b].json";
+        }
+        if (name != "RestSchemaDataProvider") {
+            rv += sprintf("'%s': b.json", key);
+        }
+        if (name =~ /^RestClient/) {
+            rv += (sprintf("%s: b.json", key), sprintf("\"%s\": b.json", key));
+        }
+        return rv;
+    }
+
+    private writeFile(string dir, string name, string data) {
+        File f();
+        f.open2(dir + DirSep + name, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private string qlib() {
+        return normalize_dir(get_script_dir() + "/../../../../qlib");
+    }
+
+    #! runs the child for a provider in its directory, which loads the modules of the given directory first
+    private hash<auto> run(string name, string mode, string module_dir) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s -b --exec-mode=%s '%s' '%s'", TestInterpreter::qore_interpreter(), mode,
+                normalize_dir(get_script_dir()) + "/SchemaOptionText/child.q", tmp.path + DirSep + name), NOTHING,
+            sprintf("SCHEMA_OPTION_TEXT_DIR='%s' QORE_MODULE_DIR='%s'", tmp.path,
+                (module_dir, qlib(), ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+        assertEq(0, r.rc, sprintf("%s: %s: exit status: %s", mode, name, r.stderr));
+        return parse_json(r.stdout);
+    }
+
+    sourceTest(string mode) {
+        foreach string name in (keys Schemas) {
+            check(mode + ": " + name, name, run(name, mode, qlib()).results{name});
+        }
+    }
+
+    #! a program that loads a compiled module runs the code that the module was compiled from
+    compiledTest() {
+        string dir = tmp.path + DirSep + "compiled";
+        mkdir(dir);
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string name in (select keys Schemas, $1 !~ / /) {
+            string file = dir + DirSep + name + ".qmod";
+            string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' -O0 --module -o '%s' '%s' 2>&1",
+                (qlib(), ENV.QORE_MODULE_DIR ?? "").join(PathSep), qcc, file, qlib() + DirSep + name));
+            assertTrue(is_file(file), name + " is compiled: " + out);
+            # a module reads its logo from its directory
+            foreach string logo in (glob(qlib() + DirSep + name + DirSep + "*.svg")) {
+                copy_file(logo, dir + DirSep + basename(logo));
+            }
+        }
+        foreach string name in (keys Schemas) {
+            hash<auto> output = run(name, "tiered", dir);
+            check("compiled: " + name, name, output.results{name});
+            string module_name = (name =~ x/^(\S+)/)[0];
+            assertEq(dir + DirSep + module_name + ".qmod", output.files{module_name}, name);
+        }
+    }
+
+    private check(string label, string name, hash<auto> r) {
+        foreach hash<auto> i in (texts{name}.pairIterator()) {
+            string result = r{"text: " + i.key};
+            assertNeq(Named, result, sprintf("%s: %s: the file with this name is not used", label, i.key));
+            assertFalse(result =~ /^error (FILE|LOCATION|HTTP|SOCKET|CONNECT)/ || result.contains("127.0.0.1"),
+                sprintf("%s: %s: no location is looked for: %s", label, i.key, result));
+            if (!i.value.error || !result.startsWith("error ")) {
+                assertEq(Text, result, sprintf("%s: %s", label, i.key));
+            }
+        }
+        foreach string key in (keys locations{name}) {
+            assertEq(Location, r{"location: " + key}, sprintf("%s: location: %s", label, key));
+        }
+        # a client without a schema has none with a title
+        assertRegex(name =~ /^RestClient/ ? "^error " : "^error CONSTRUCTOR-ERROR: No 'schema'", r.empty,
+            label + ": empty");
+    }
+}

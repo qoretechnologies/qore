@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.12";
+    version = "3.13";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -702,6 +702,10 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_13 FileLocationHandler v3.13
+    - added @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()", which
+      tells if a string can be a location
 
     @section filelocationhandler_v3_12 FileLocationHandler v3.12
     - the options of a location are literal values only, for every caller; any error of options that cannot be read is

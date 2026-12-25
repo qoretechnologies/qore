@@ -15770,17 +15770,17 @@ int qore_class_private::addUserMethod(const char* mname, MethodVariantBase* f, b
 
     bool dst = !strcmp(mname, "destructor");
     bool con = dst ? false : !strcmp(mname, "constructor");
+    bool cpy = dst || con ? false : !strcmp(mname, "copy");
 
     // check for illegal static method
     if (n_static) {
-        if ((con || dst || checkSpecialStaticIntern(mname))) {
+        if ((con || dst || cpy || checkSpecialStaticIntern(mname))) {
             parseException(*static_cast<UserSignature*>(f->getSignature())->getParseLocation(),
                 "ILLEGAL-STATIC-METHOD", "%s methods cannot be static", mname);
             return -1;
         }
     }
 
-    bool cpy = dst || con ? false : !strcmp(mname, "copy");
     // check for illegal method overloads
     if (sys && (con || cpy)) {
         parseException(*static_cast<UserSignature*>(f->getSignature())->getParseLocation(), "ILLEGAL-METHOD-OVERLOAD",

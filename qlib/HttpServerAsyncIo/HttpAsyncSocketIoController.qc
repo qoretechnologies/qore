@@ -3744,7 +3744,8 @@ public class HttpAsyncSocketIoController {
         # scanner can cause, do not take the socket's lock and build its info hash each time
         *string desc;
         try {
-            desc = HttpAsyncSocketIoController::describeListener(listener.getSocketInfo(False));
+            hash<auto> socket_info = listener.getSocketInfo(False);
+            desc = HttpAsyncSocketIoController::describeListener(socket_info);
         } catch () {
             # a socket that cannot tell its address is named by its hash
         }

@@ -1,0 +1,585 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class FoldOneElementTypesTest
+
+#! the type of the result of a fold: a fold over one element gives this element as it is, and one over none no value
+/** The script uses folds as arguments, behind other operators and in a foreach statement, over one element of the type
+    that the fold expression gives and of another type; with $1, which holds the result so far from the second step on;
+    and averages over one element.
+*/
+class FoldOneElementTypesTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+hashdecl Item {
+    *string name;
+}
+class Text {
+    string show(*string x) { return x.type(); }
+    static string print(*string x) { return x.type(); }
+}
+our int cnt = 1;
+our bool same = True;
+# functions that give an optional value of a type
+*string sub get_string(auto x) { return cnt ? "text " + cnt : NOTHING; }
+*hash<auto> sub get_hash(auto x) { return cnt ? {"a": cnt} : NOTHING; }
+*list<auto> sub get_list(auto x) { return cnt ? (cnt, 1) : NOTHING; }
+*date sub get_date(auto x) { return cnt ? 2020-01-01Z : NOTHING; }
+*number sub get_number(auto x) { return cnt ? 1.5n * cnt : NOTHING; }
+*int sub get_int(auto x) { return cnt ? cnt : NOTHING; }
+*float sub get_float(auto x) { return cnt ? 1.5 * cnt : NOTHING; }
+*bool sub get_bool(auto x) { return cnt ? True : NOTHING; }
+*list<string> sub get_strings(auto x) { return cnt ? ("text " + cnt,) : NOTHING; }
+*hash<Item> sub get_item(auto x) { return cnt ? <Item>{"name": "text " + cnt} : NOTHING; }
+# functions with a parameter of a type
+string sub show_string(*string x) { return x.type(); }
+string sub show_hash(*hash<auto> x) { return x.type(); }
+string sub show_list(*list<auto> x) { return x.type(); }
+string sub show_date(*date x) { return x.type(); }
+string sub show_number(*number x) { return x.type(); }
+string sub show_int(*int x) { return x.type(); }
+string sub show_float(*float x) { return x.type(); }
+string sub show_bool(*bool x) { return x.type(); }
+string sub show_text(string x) { return x.type(); }
+string sub show_plain_hash(hash<auto> x) { return x.type(); }
+string sub show_plain_number(number x) { return x.type(); }
+string sub pick(hash<auto> x) { return "hash: " + x.type(); }
+string sub pick(list<auto> x) { return "list: " + x.type(); }
+# a list with one element: of the type that the fold expression gives, or of another type
+auto sub one(auto a, auto b) { list<auto> l = (same ? a : b,); return l; }
+const Str = "text of the element";
+our Text text();
+
+# the fold as an argument
+string sub argument_string() { return show_string((foldl get_string($1), one(Str, 5))); }
+string sub argument_string_foldr() { return show_string((foldr get_string($1), one(Str, 5))); }
+string sub argument_hash() { return show_hash((foldl get_hash($1), one({"b": 1}, 5))); }
+string sub argument_list() { return show_list((foldl get_list($1), one((1, 2), 5))); }
+string sub argument_date() { return show_date((foldl get_date($1), one(2021-01-01Z, "x"))); }
+string sub argument_number() { return show_number((foldl get_number($1), one(2.5n, "x"))); }
+string sub argument_int() { return show_int((foldl get_int($1), one(2, "x"))); }
+string sub argument_float() { return show_float((foldl get_float($1), one(2.5, "x"))); }
+string sub argument_bool() { return show_bool((foldl get_bool($1), one(True, "x"))); }
+string sub argument_method() { return text.show((foldl get_string($1), one(Str, 5))); }
+string sub argument_static_method() { return Text::print((foldl get_string($1), one(Str, 5))); }
+string sub argument_text() { return show_text((foldl sprintf("%s%s", $1, $2), one(Str, 5))); }
+string sub argument_literal() { return show_text((foldl "text", one(Str, 5))); }
+string sub argument_plain_hash() { return show_plain_hash((foldl {"a": $1}, one({"b": 1}, 5))); }
+string sub argument_plain_number() { return show_plain_number((foldl number($1) + number($2), one(2.5n, "x"))); }
+string sub argument_overloaded() { return pick((foldl {"a": $1}, one({"b": 1}, (1, 2)))); }
+string sub argument_choice() { return show_plain_hash(cnt ? (foldl {"a": $1}, one({"b": 1}, 5)) : {}); }
+string sub argument_joined() { return show_string((foldl $1 + ", " + $2, one(Str, 5))); }
+# the fold behind another operator
+string sub element() { return show_string((foldl get_strings($1), one((Str,), (5,)))[0]); }
+string sub member() { return show_string((foldl get_item($1), one(<Item>{"name": Str}, {"name": 5})).name); }
+string sub selected() { return show_string((select (foldl get_string($1), one(Str, 5)), True)); }
+string sub folded() { return show_int((foldl $1, (foldl get_int($1), one(2, "x")))); }
+string sub iterated() { string r; foreach string y in (foldl get_strings($1), one((Str,), (5,))) { r = y.type();
+    } return r; }
+string sub kept() { auto y = foldl get_string($1), one(Str, 5); return y.type(); }
+# $1 is an element in the first step, and the result of the step before in the others
+our list<string> steps;
+int sub step_string(*string x) { steps += "string " + x.type(); return 1; }
+int sub step_hash(*hash<auto> x) { steps += "hash " + x.type(); return 1; }
+string sub step_int(auto x) { steps += x.type(); return "text"; }
+list<*string> sub three_strings() { list<*string> l = ("a", "b", "c"); return l; }
+list<*hash<auto>> sub three_hashes() { list<*hash<auto>> l = ({"a": 1}, {"a": 2}, {"a": 3}); return l; }
+list<int> sub three_ints() { list<int> l = (1, 2, 3); return l; }
+string sub steps_string() { steps = (); try { auto y = foldl step_string($1), three_strings();
+    } catch (hash<ExceptionInfo> ex) { steps += ex.err; } return steps.join(", "); }
+string sub steps_string_foldr() { steps = (); try { auto y = foldr step_string($1), three_strings();
+    } catch (hash<ExceptionInfo> ex) { steps += ex.err; } return steps.join(", "); }
+string sub steps_hash() { steps = (); try { auto y = foldl step_hash($1), three_hashes();
+    } catch (hash<ExceptionInfo> ex) { steps += ex.err; } return steps.join(", "); }
+string sub steps_int() { steps = (); auto y = foldl step_int($1), three_ints(); return steps.join(", "); }
+# the result of a fold over one element is the element as it is
+string sub str(auto x) { return x.type() + sprintf(" %y", x); }
+string sub average_float() { list<int> l = (7,); return str((foldl float($1) + float($2), l) / 2); }
+string sub average_converted() { list<*int> l = (7,); return str(float(foldl $1 * 1.0 + $2, l) / 2); }
+string sub average_optional() { list<*int> l = (7,); return str((foldl $1 * 1.0 + $2, l) / 2); }
+string sub average_untyped() { list<auto> l = (7,); return str((foldl $1 * 1.0 + $2, l) / 2); }
+string sub average_optional_two() { list<*int> l = (7, 8); return str((foldl $1 * 1.0 + $2, l) / 2); }
+string sub average_optional_half() { list<*int> l = (7,); return str((foldl $1 + $2 * 0.5, l) / 2); }
+string sub average_number_hash() { hash<auto> h = {"a": (foldl number($1) + number($2), (7,))}; return str(h.a / 2); }
+string sub sizes_none() { list<string> l = (); return str((foldl $1.size() + $2.size(), l) / 2); }
+string sub sizes_none_int() { list<string> l = (); int i = (foldl $1.size() + $2.size(), l) / 2; return str(i); }
+string sub sizes_two() { list<string> l = ("a", "bcd"); return str((foldl $1.size() + $2.size(), l) / 2); }
+string sub single_value() { string s = "text"; return str(foldl $1 && $2, s); }
+string sub no_element() { list<string> l = (); return str(foldl $1 + ", " + $2, l); }
+string sub no_element_hash() { list<string> l = (); return str({"a": (foldl $1 + ", " + $2, l)}.a); }
+string sub joined() { list<string> l = ("a", "b", "c"); return str(foldl $1 + ", " + $2, l); }
+
+# several steps: the result is that of the same fold over an untyped list
+list<int> sub ints(int n) { list<int> l; switch (n) { case 0: l = (7,); break; case 1: l = (7, 2, 2); break;
+    default: l = (1, 2, 4, 9); } return l; }
+list<*int> sub optional_ints(int n) { list<*int> l; switch (n) { case 0: l = (7,); break;
+    case 1: l = (1, NOTHING, 4); break; default: l = (1, 2, 4, 9); } return l; }
+list<float> sub floats(int n) { list<float> l; switch (n) { case 0: l = (7.5,); break; case 1: l = (1.5, 2.25, 4.0);
+    break; default: l = (7.5, 3.0, 8.25, 2.0); } return l; }
+list<bool> sub bools(int n) { list<bool> l; switch (n) { case 0: l = (True,); break; case 1: l = (True, False, True);
+    break; default: l = (True, True, True, True); } return l; }
+list<string> sub strings(int n) { list<string> l; switch (n) { case 0: l = ("a",); break;
+    case 1: l = ("a", "b", "c"); break; default: l = ("a", "", "a long string of a list", "d"); } return l; }
+auto sub mean(int n) { return foldl ($1 + $2) / 2.0, ints(n); }
+auto sub mean_untyped(int n) { auto l = ints(n); return foldl ($1 + $2) / 2.0, l; }
+auto sub mean_right(int n) { return foldr ($1 + $2) / 2.0, ints(n); }
+auto sub mean_right_untyped(int n) { auto l = ints(n); return foldr ($1 + $2) / 2.0, l; }
+auto sub weighted(int n) { return foldl $1 + ($2 - $1) * 0.3, ints(n); }
+auto sub weighted_untyped(int n) { auto l = ints(n); return foldl $1 + ($2 - $1) * 0.3, l; }
+auto sub weighted_right(int n) { return foldr $1 + ($2 - $1) * 0.3, ints(n); }
+auto sub weighted_right_untyped(int n) { auto l = ints(n); return foldr $1 + ($2 - $1) * 0.3, l; }
+auto sub quotient(int n) { return foldl $1 / $2 + 0.5, ints(n); }
+auto sub quotient_untyped(int n) { auto l = ints(n); return foldl $1 / $2 + 0.5, l; }
+auto sub choice(int n) { return foldl $1 > 5 ? 1.5 : $1 + $2, ints(n); }
+auto sub choice_untyped(int n) { auto l = ints(n); return foldl $1 > 5 ? 1.5 : $1 + $2, l; }
+auto sub product(int n) { float x = 0.5; return foldl $1 * $1 - x, ints(n); }
+auto sub product_untyped(int n) { float x = 0.5; auto l = ints(n); return foldl $1 * $1 - x, l; }
+auto sub half(int n) { return foldl $1 * 1.0 + $2, optional_ints(n); }
+auto sub half_untyped(int n) { auto l = optional_ints(n); return foldl $1 * 1.0 + $2, l; }
+auto sub whole(int n) { return foldl $1 + $2 / 2, ints(n); }
+auto sub whole_untyped(int n) { auto l = ints(n); return foldl $1 + $2 / 2, l; }
+auto sub sum(int n) { return foldl $1 + $2, ints(n); }
+auto sub sum_untyped(int n) { auto l = ints(n); return foldl $1 + $2, l; }
+auto sub bits(int n) { return foldl ($1 | $2) & 6, ints(n); }
+auto sub bits_untyped(int n) { auto l = ints(n); return foldl ($1 | $2) & 6, l; }
+auto sub rest(int n) { return foldl $1 % 5 + $2 * 0.5, floats(n); }
+auto sub rest_untyped(int n) { auto l = floats(n); return foldl $1 % 5 + $2 * 0.5, l; }
+auto sub both(int n) { return foldl $1 && $2, bools(n); }
+auto sub both_untyped(int n) { auto l = bools(n); return foldl $1 && $2, l; }
+auto sub joined_string(int n) { return foldl $1 + ", " + $2, strings(n); }
+auto sub joined_string_untyped(int n) { auto l = strings(n); return foldl $1 + ", " + $2, l; }
+# buffers are iterated
+*buffer<int64> sub get_buffer(int n) { return n ? new buffer<int64>((5, 6, 7)) : new buffer<int64>((5,)); }
+string sub show_buffer(*buffer<int64> x) { return x.type(); }
+string sub buffer_argument(int n) { return show_buffer((foldl $1 + $2, get_buffer(n))); }
+string sub buffer_argument_foldr(int n) { return show_buffer((foldr $1 + $2, get_buffer(n))); }
+string sub buffer_sum(int n) { return show_int((foldl $1 + $2, get_buffer(n))); }
+# joined strings: the type is string or no value
+string sub refuse(string code) {
+    try {
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "code");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "accepted";
+}
+string sub show_joined(int n) {
+    list<string> l;
+    switch (n) { case 0: l = (); break; case 1: l = ("a",); break; default: l = ("a", "b", "c"); }
+    string r = show_string((foldl $1 + ", " + $2, l));
+    try { r += " " + show_text((foldl $1 + ", " + $2, l)); } catch (hash<ExceptionInfo> ex) { r += " " + ex.err; }
+    return r;
+}
+
+# a variable, a constant or a call in the fold expression gives the fold the same type as a literal does
+const HALF = 0.5;
+const TWO = 2;
+class Values {
+    public { float half = 0.5; int two = 2; }
+    float getHalf() { return half; }
+    int getTwo() { return two; }
+}
+float sub get_half() { return HALF; }
+int sub get_two() { return TWO; }
+list<int> sub numbers(int n) { return n == 1 ? (7,) : n ? (7, 4, 9) : (); }
+auto sub half_literal(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * 0.5, numbers(n)) / 2; }
+auto sub half_variable(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * f, numbers(n)) / 2; }
+auto sub half_soft_variable(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * s, numbers(n)) / 2; }
+auto sub half_constant(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * HALF, numbers(n)) / 2; }
+auto sub half_function(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * get_half(), numbers(n)) / 2; }
+auto sub half_method(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * o.getHalf(), numbers(n)) / 2; }
+auto sub half_member(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * o.half, numbers(n)) / 2; }
+auto sub half_cast(int n) { float f = 0.5; softfloat s = 0.5; Values o();
+    return (foldl $1 + $2 * float(f), numbers(n)) / 2; }
+auto sub half_reference(int n) { float f = 0.5; reference<float> r = \f; return (foldl $1 + $2 * r, numbers(n)) / 2; }
+auto sub half_fold(int n) { return (foldl $1 + $2 * (foldl $1 * $2, (0.25, 2.0)), numbers(n)) / 2; }
+auto sub half_code(int n) { code<float (int)> c = float sub (int x) { return x * 0.5; };
+    return (foldl $1 + c($2), numbers(n)) / 2; }
+int sub int_code(int n) { code<int (int)> c = int sub (int x) { return x * 2; };
+    int v = (foldl $1 + c($2), numbers(n)) / 2; return v; }
+int sub int_reference(int n) { int i = 2; reference<int> r = \i; int v = (foldl $1 + $2 * r, numbers(n)) / 2;
+    return v; }
+int sub int_fold(int n) { int v = (foldl $1 + $2 * (foldl $1 * $2, (1, 2)), numbers(n)) / 2; return v; }
+int sub int_literal(int n) { int i = 2; softint t = 2; Values o(); int r = (foldl $1 + $2 * 2, numbers(n)) / 2;
+    return r; }
+int sub int_variable(int n) { int i = 2; softint t = 2; Values o(); int r = (foldl $1 + $2 * i, numbers(n)) / 2;
+    return r; }
+int sub int_soft_variable(int n) { int i = 2; softint t = 2; Values o(); int r = (foldl $1 + $2 * t, numbers(n)) / 2;
+    return r; }
+int sub int_constant(int n) { int i = 2; softint t = 2; Values o(); int r = (foldl $1 + $2 * TWO, numbers(n)) / 2;
+    return r; }
+int sub int_function(int n) { int i = 2; softint t = 2; Values o();
+    int r = (foldl $1 + $2 * get_two(), numbers(n)) / 2; return r; }
+int sub int_method(int n) { int i = 2; softint t = 2; Values o();
+    int r = (foldl $1 + $2 * o.getTwo(), numbers(n)) / 2; return r; }
+int sub int_member(int n) { int i = 2; softint t = 2; Values o(); int r = (foldl $1 + $2 * o.two, numbers(n)) / 2;
+    return r; }
+int sub int_cast(int n) { int i = 2; softint t = 2; Values o(); int r = (foldl $1 + $2 * int(i), numbers(n)) / 2;
+    return r; }
+# $1 of the map around the fold is an int, and $1 of the fold is not
+auto sub nested(int n) { return map (foldl ($1 ?? 0) + $2 * 0.5, numbers(n)) / 2, (1, 2); }
+# elements that can be no value
+auto sub negated(int n) { list<*int> l; if (n) { l += NOTHING; } return {"a": (foldl -$1 + $2, l)}; }
+
+# a fold whose expression has a soft type has no declared type, as its single element is not converted: a typed hash
+# refuses an element of another type, but for a soft value type or with a conversion, and each parameter converts
+# its argument
+softint sub soft_int(auto a, auto b) { return a.toInt() + b.toInt(); }
+softfloat sub soft_float(auto a, auto b) { return a.toFloat() + b.toFloat(); }
+softbool sub soft_bool(auto a, auto b) { return a.toBool() || b.toBool(); }
+softstring sub soft_string(auto a, auto b) { return a.toString() + b.toString(); }
+*softint sub optional_soft_int(auto a, auto b) { return a.toInt() + b.toInt(); }
+string sub show_soft_string(softstring x) { return x.type(); }
+string sub show_optional_soft_int(*softint x) { return x.type(); }
+# a selected element, merged hashes and an optional result have the declared type of the elements, which the
+# container that holds them takes: another value of this type can be stored there
+class Base { public { int a; } constructor(int n) { a = n; } }
+class Derived inherits Base { constructor(int n) : Base(n) {} }
+*Base sub get_optional(Base x, Base y) { return x.a > y.a ? x : y; }
+*Base sub get_none(*Base x, Base y) { return NOTHING; }
+auto sub soft_int_hash() { list<string> l = ("5",); hash<string, int> h = {"n": foldl soft_int($1, $2), l}; return h;
+    }
+auto sub soft_int_hash_two() { list<string> l = ("5", "6"); hash<string, int> h = {"n": foldl soft_int($1, $2), l};
+    return h; }
+auto sub soft_int_hash_auto() { list<auto> l = (7.5,); hash<string, int> h = {"n": foldr soft_int($1, $2), l};
+    return h; }
+auto sub soft_float_hash() { list<string> l = ("5",); hash<string, float> h = {"n": foldl soft_float($1, $2), l};
+    return h; }
+auto sub soft_bool_hash() { list<string> l = ("5",); hash<string, bool> h = {"n": foldl soft_bool($1, $2), l};
+    return h; }
+auto sub soft_int_hash_soft() { list<string> l = ("5",); hash<string, softint> h = {"n": foldl soft_int($1, $2), l};
+    return h; }
+auto sub soft_int_hash_converted() { list<string> l = ("5",);
+    hash<string, int> h = {"n": int(foldl soft_int($1, $2), l)}; return h; }
+auto sub soft_int_selected() {
+    list<string> l = ("5",);
+    int r = (select ((foldl soft_int($1, $2), l), (foldl soft_int($1, $2), l)), True)[0];
+    return r;
+}
+auto sub soft_bool_selected() {
+    list<string> l = ("5",);
+    bool r = (select ((foldl soft_bool($1, $2), l), (foldl soft_bool($1, $2), l)), True)[0];
+    return r;
+}
+auto sub soft_bool_selected_two() {
+    list<string> l = ("5", "6");
+    bool r = (select ((foldl soft_bool($1, $2), l), (foldl soft_bool($1, $2), l)), True)[0];
+    return r;
+}
+auto sub soft_int_list() { list<int> l = (); return ((foldl soft_int($1, $2), l), 1); }
+auto sub soft_float_list() { list<int> l = (); return (1.5, (foldl soft_float($1, $2), l)); }
+auto sub soft_int_fold() { list<int> l = (); return foldl $1 + $2, ((foldl soft_int($1, $2), l), 1); }
+auto sub soft_int_argument() { list<string> l = ("5",); return show_int((foldl soft_int($1, $2), l)); }
+auto sub soft_string_argument() { list<auto> l = (5,); return show_soft_string((foldl soft_string($1, $2), l)); }
+auto sub soft_string_argument_two() { list<auto> l = (5, 6); return show_soft_string((foldl soft_string($1, $2), l));
+    }
+auto sub optional_soft_int_argument() { list<auto> l = (7.5,);
+    return show_optional_soft_int((foldl optional_soft_int($1, $2), l)); }
+auto sub selected_object() { list<Base> l = (new Derived(1), new Derived(2));
+    auto h = {"a": foldl $1.a > $2.a ? $1 : $2, l}; h.b = new Base(9); return h.a.a + h.b.a; }
+auto sub selected_object_one() { list<Base> l = (new Derived(1),);
+    auto h = {"a": foldl $1.a > $2.a ? $1 : ($2.a ? $2 : $1), l}; h.b = new Base(9); return h.a.a + h.b.a; }
+auto sub selected_union() { list<union<int, string>> l = (1, 2); auto h = {"a": foldl $1 > $2 ? $1 : $2, l};
+    h.b = "text"; return h.b; }
+auto sub selected_list() { list<list<auto>> l = ((1, 2), (3,));
+    auto h = {"a": foldl $1.size() > $2.size() ? $1 : $2, l}; h.b = ("x",); return h.b; }
+auto sub merged_hashes() { list<hash<auto>> l = ({"x": 1}, {"y": 2}); auto h = {"a": foldl $1 + $2, l};
+    h.b = {"q": "r"}; return h; }
+auto sub merged_hashes_one() { list<hash<auto>> l = ({"x": 1},); auto h = {"a": foldr $1 + $2, l}; h.b = {"q": "r"};
+    return h; }
+auto sub optional_result() { list<Base> l = (new Derived(1), new Derived(2));
+    auto h = {"a": foldl get_optional($1, $2), l}; h.b = new Base(9); return h.a.a + h.b.a; }
+auto sub optional_result_none() { list<Base> l = (new Derived(1), new Derived(2));
+    auto h = {"a": foldl get_none($1, $2), l}; return h; }
+
+string sub run(string name) {
+    string r;
+    for (int i = 0; i < 3; ++i) {
+        try { r = call_function(name); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    }
+    return r;
+}
+foreach string name in ("argument_string", "argument_string_foldr", "argument_hash", "argument_list",
+    "argument_date", "argument_number", "argument_int", "argument_float", "argument_bool", "argument_method",
+    "argument_static_method", "argument_text", "argument_literal", "argument_plain_hash", "argument_plain_number",
+        "argument_overloaded", "argument_choice", "argument_joined", "element", "member", "selected", "folded",
+        "iterated", "kept") {
+    same = True;
+    string r = run(name);
+    same = False;
+    printf("%s: %s; another type: %s\n", name, r, run(name));
+}
+foreach string name in ("steps_string", "steps_string_foldr", "steps_hash", "steps_int", "average_float",
+    "average_converted", "average_optional", "average_untyped", "average_optional_two", "average_optional_half",
+        "average_number_hash",
+    "sizes_none", "sizes_none_int", "sizes_two", "single_value", "no_element", "no_element_hash", "joined") {
+    printf("%s: %s\n", name, run(name));
+}
+foreach string name in ("mean", "weighted", "quotient", "choice", "product", "half", "whole", "sum", "bits", "rest",
+    "both", "joined_string", "mean_right", "weighted_right") {
+    for (int n = 0; n < 3; ++n) {
+        string r;
+        string u;
+        for (int i = 0; i < 3; ++i) {
+            r = str(call_function(name, n));
+            u = str(call_function(name + "_untyped", n));
+        }
+        printf("%s, list %d: %s%s\n", name, n, r, r == u ? "" : ", untyped: " + u);
+    }
+}
+foreach string name in ("buffer_argument", "buffer_argument_foldr", "buffer_sum", "show_joined") {
+    for (int n = 0; n < 3; ++n) {
+        string r;
+        for (int i = 0; i < 3; ++i) {
+            try { r = call_function(name, n); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+        }
+        printf("%s %d: %s\n", name, n, r);
+    }
+}
+printf("a joined list<string> as a list: %s\n",
+    refuse("sub f(list<auto> x) { } sub t(list<string> l) { f((foldl $1 + \", \" + $2, l)); }"));
+printf("a joined list<string> as a string: %s\n",
+    refuse("sub f(*string x) { } sub t(list<string> l) { f((foldl $1 + \", \" + $2, l)); }"));
+foreach string kind in ("half", "int") {
+    foreach int n in (0, 1, 3) {
+        string r = str(call_function(kind + "_literal", n));
+        foreach string name in ("variable", "soft_variable", "constant", "function", "method", "member", "cast",
+        "reference", "fold", "code") {
+            string u;
+            for (int i = 0; i < 3; ++i) {
+                try { u = str(call_function(kind + "_" + name, n)); } catch (hash<ExceptionInfo> ex) { u = ex.err; }
+            }
+            if (u != r) {
+                r += ", " + name + ": " + u;
+            }
+        }
+        printf("%s, %d elements: %s\n", kind, n, r);
+    }
+}
+foreach int n in (0, 1, 3) {
+    printf("nested, %d elements: %s\n", n, str(nested(n)));
+}
+printf("negated: %s, %s\n", str(negated(0)), str(negated(1)));
+printf("an unknown function: %s\n", refuse("auto sub t(list<int> l) { return foldl $1 + unknown($2), l; }"));
+printf("an unknown variable: %s\n", refuse("auto sub t(list<int> l) { return foldl $1 + $2 * unknown, l; }"));
+foreach string name in ("soft_int_hash", "soft_int_hash_two", "soft_int_hash_auto", "soft_float_hash",
+    "soft_bool_hash", "soft_int_hash_soft", "soft_int_hash_converted", "soft_int_selected", "soft_bool_selected",
+        "soft_bool_selected_two", "soft_int_list", "soft_float_list", "soft_int_fold", "soft_int_argument",
+        "soft_string_argument", "soft_string_argument_two", "optional_soft_int_argument", "selected_object",
+        "selected_object_one", "selected_union", "selected_list", "merged_hashes", "merged_hashes_one",
+        "optional_result", "optional_result_none") {
+    string r;
+    for (int i = 0; i < 3; ++i) {
+        try { r = str(call_function(name)); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    }
+    printf("%s: %s\n", name, r);
+}
+';
+
+        const Expected = 'argument_string: string; another type: RUNTIME-OVERLOAD-ERROR
+argument_string_foldr: string; another type: RUNTIME-OVERLOAD-ERROR
+argument_hash: hash; another type: RUNTIME-OVERLOAD-ERROR
+argument_list: list; another type: RUNTIME-OVERLOAD-ERROR
+argument_date: date; another type: RUNTIME-OVERLOAD-ERROR
+argument_number: number; another type: RUNTIME-OVERLOAD-ERROR
+argument_int: integer; another type: RUNTIME-OVERLOAD-ERROR
+argument_float: float; another type: RUNTIME-OVERLOAD-ERROR
+argument_bool: bool; another type: RUNTIME-OVERLOAD-ERROR
+argument_method: string; another type: RUNTIME-OVERLOAD-ERROR
+argument_static_method: string; another type: RUNTIME-OVERLOAD-ERROR
+argument_text: string; another type: RUNTIME-OVERLOAD-ERROR
+argument_literal: string; another type: RUNTIME-OVERLOAD-ERROR
+argument_plain_hash: hash; another type: RUNTIME-OVERLOAD-ERROR
+argument_plain_number: number; another type: RUNTIME-OVERLOAD-ERROR
+argument_overloaded: hash: hash; another type: list: list
+argument_choice: hash; another type: RUNTIME-OVERLOAD-ERROR
+argument_joined: string; another type: RUNTIME-OVERLOAD-ERROR
+element: string; another type: RUNTIME-OVERLOAD-ERROR
+member: string; another type: RUNTIME-OVERLOAD-ERROR
+selected: string; another type: RUNTIME-OVERLOAD-ERROR
+folded: integer; another type: RUNTIME-OVERLOAD-ERROR
+iterated: string; another type: RUNTIME-TYPE-ERROR
+kept: string; another type: integer
+steps_string: string string, RUNTIME-OVERLOAD-ERROR
+steps_string_foldr: string string, RUNTIME-OVERLOAD-ERROR
+steps_hash: hash hash, RUNTIME-OVERLOAD-ERROR
+steps_int: integer, string
+average_float: float 3.5
+average_converted: float 3.5
+average_optional: float 3.5
+average_untyped: float 3.5
+average_optional_two: float 7.5
+average_optional_half: float 3.5
+average_number_hash: integer 3
+sizes_none: float 0.0
+sizes_none_int: RUNTIME-TYPE-ERROR
+sizes_two: integer 2
+single_value: string "text"
+no_element: nothing null
+no_element_hash: nothing null
+joined: string "a, b, c"
+mean, list 0: integer 7
+mean, list 1: float 3.25
+mean, list 2: float 5.875
+weighted, list 0: integer 7
+weighted, list 1: float 4.45
+weighted, list 2: float 4.177
+quotient, list 0: integer 7
+quotient, list 1: float 2.25
+quotient, list 2: float 0.569444444
+choice, list 0: integer 7
+choice, list 1: float 3.5
+choice, list 2: float 1.5
+product, list 0: integer 7
+product, list 1: float 2351.75
+product, list 2: float -0.4375
+half, list 0: integer 7
+half, list 1: float 5.0
+half, list 2: float 16.0
+whole, list 0: integer 7
+whole, list 1: integer 9
+whole, list 2: integer 8
+sum, list 0: integer 7
+sum, list 1: integer 11
+sum, list 2: integer 16
+bits, list 0: integer 7
+bits, list 1: integer 6
+bits, list 2: integer 6
+rest, list 0: float 7.5
+rest, list 1: float 4.0
+rest, list 2: float 3.0
+both, list 0: bool True
+both, list 1: bool False
+both, list 2: bool True
+joined_string, list 0: string "a"
+joined_string, list 1: string "a, b, c"
+joined_string, list 2: string "a, , a long string of a list, d"
+mean_right, list 0: integer 7
+mean_right, list 1: float 4.5
+mean_right, list 2: float 2.625
+weighted_right, list 0: integer 7
+weighted_right, list 1: float 3.5
+weighted_right, list 2: float 4.395
+buffer_argument 0: RUNTIME-OVERLOAD-ERROR
+buffer_argument 1: RUNTIME-OVERLOAD-ERROR
+buffer_argument 2: RUNTIME-OVERLOAD-ERROR
+buffer_argument_foldr 0: RUNTIME-OVERLOAD-ERROR
+buffer_argument_foldr 1: RUNTIME-OVERLOAD-ERROR
+buffer_argument_foldr 2: RUNTIME-OVERLOAD-ERROR
+buffer_sum 0: integer
+buffer_sum 1: integer
+buffer_sum 2: integer
+show_joined 0: nothing RUNTIME-OVERLOAD-ERROR
+show_joined 1: string string
+show_joined 2: string string
+a joined list<string> as a list: PARSE-TYPE-ERROR
+a joined list<string> as a string: accepted
+half, 0 elements: float 0.0
+half, 1 elements: float 3.5
+half, 3 elements: float 6.75
+int, 0 elements: integer 0
+int, 1 elements: integer 3
+int, 3 elements: integer 16
+nested, 0 elements: list [0.0, 0.0]
+nested, 1 elements: list [3, 3]
+nested, 3 elements: list [6.75, 6.75]
+negated: hash {a: null}, hash {a: null}
+an unknown function: PARSE-EXCEPTION
+an unknown variable: PARSE-EXCEPTION
+soft_int_hash: RUNTIME-TYPE-ERROR
+soft_int_hash_two: hash {n: 11}
+soft_int_hash_auto: RUNTIME-TYPE-ERROR
+soft_float_hash: RUNTIME-TYPE-ERROR
+soft_bool_hash: RUNTIME-TYPE-ERROR
+soft_int_hash_soft: hash {n: 5}
+soft_int_hash_converted: hash {n: 5}
+soft_int_selected: RUNTIME-TYPE-ERROR
+soft_bool_selected: RUNTIME-TYPE-ERROR
+soft_bool_selected_two: bool True
+soft_int_list: list [null, 1]
+soft_float_list: list [1.5, null]
+soft_int_fold: integer 1
+soft_int_argument: RUNTIME-OVERLOAD-ERROR
+soft_string_argument: string "string"
+soft_string_argument_two: string "string"
+optional_soft_int_argument: string "integer"
+selected_object: integer 11
+selected_object_one: integer 10
+selected_union: string "text"
+selected_list: list ["x"]
+merged_hashes: hash {a: {x: 1, y: 2}, b: {q: "r"}}
+merged_hashes_one: hash {a: {x: 1}, b: {q: "r"}}
+optional_result: integer 11
+optional_result_none: hash {a: null}
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("fold-one-element-types-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("FoldOneElementTypesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/fold-one-element-types.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/fold-one-element-types-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

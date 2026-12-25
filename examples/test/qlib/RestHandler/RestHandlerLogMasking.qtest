@@ -218,6 +218,20 @@ class NoLoggerRestHandler inherits RestHandler {
     }
 }
 
+#! Logs errors by itself, also with a logger
+class ErrorLogRestHandler inherits RestHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor(Logger logger) : RestHandler(logger) {
+    }
+
+    logError(string fmt, ...) {
+        push messages, vsprintf(fmt, argv);
+    }
+}
+
 #! Has no logger and says that nothing will be logged
 class NoLoggerSilentRestHandler inherits CountingRestHandler {
     constructor() : CountingRestHandler(new Logger("unused", LoggerLevel::getLevelAll())) {
@@ -256,6 +270,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             \testMultiHopMutatedArgsReMasks());
         addTestCase("multi-hop REST dispatch re-masks when handleRequest tightens query_log_mask (qore#9637)",
             \testMultiHopStrictQueryMaskReMasks());
+        addTestCase("a method that is not implemented", \testUnimplementedMethod());
+        addTestCase("arguments with many parts", \testManyParts());
         set_return_value(main());
     }
 
@@ -644,6 +660,64 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         string strict_log = foldl $1 + "\n" + $2, strict_lines;
         assertRegex("page: \"<masked>\"", strict_log);
         assertNRegex("FakeQueryV9637", strict_log);
+    }
+
+    testUnimplementedMethod() {
+        # the class has no delete method; the arguments are masked and logged only if errors are logged
+        code requests = sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json(RequestArgs), "DELETE", "/root", {"Content-Type": "application/json",
+                    "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        };
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::ERROR, appender);
+        assertTrue(rest.isLogErrorEnabled());
+        serve(rest, "^root", requests);
+        string log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", args: \\{", log);
+        assertRegex("username: \"public-request-user\", pass: \"<masked>\"", log);
+        checkNoSecrets(log);
+
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::FATAL, appender);
+        assertFalse(rest.isLogErrorEnabled());
+        serve(rest, "^root", requests);
+        assertEq(0, rest.calls.getCount(), "maskData() calls with ERROR off");
+        assertEq((), appender.messages);
+        rest.setLogger();
+        assertTrue(rest.isLogErrorEnabled());
+
+        # a handler that logs errors by itself gets the message, whatever its logger logs
+        ErrorLogRestHandler own(new Logger("own", LoggerLevel::getLevel(LoggerLevel::FATAL)));
+        own.addClass(new RootRestClass());
+        serve(own, "^root", requests);
+        assertEq(1, own.messages.size());
+        assertRegex("DISPATCH-ERROR: .* args: <omitted>: METHOD-DOES-NOT-EXIST$", own.messages[0]);
+    }
+
+    testManyParts() {
+        # the log says that parts of the arguments are omitted, and the parts that are given are masked
+        hash<auto> args = RequestArgs + {"list": map $1, xrange(1000)};
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            client.post("/root/sub", make_json(args), {"Content-Type": "application/json",
+                "Accept": "application/json"});
+        });
+        list<string> lines = select appender.messages, $1 =~ / args: /;
+        assertEq(2, lines.size());
+        foreach string line in (lines) {
+            assertRegex("\\(parts of the value are omitted\\)$", line);
+            assertRegex("args: \\{username: \"public-request-user\", pass: \"<masked>\"", line);
+            checkNoSecrets(line);
+            assertTrue(line.size() < 8192, sprintf("size: %d", line.size()));
+        }
     }
 }
 

@@ -1695,6 +1695,63 @@ public class FileLocationHandler {
         return exists cache{scheme};
     }
 
+    #! Returns False for a string that is the text of a document and cannot be a location
+    /** For code that accepts the text of a document or its location in one string.  A string can be a location if
+        - it begins with \c "data://": it can have line breaks, as its data can
+        - it begins with another scheme and \c "://" and has no line break before other characters: line breaks at its
+          end do not make it a text
+        - it has no scheme (it is the path of a file), and has no line break anywhere and no byte order mark at its start
+
+        The line breaks are the line feed, the carriage return and those that only some formats have, such as the line
+        separator in YAML; a file whose name has one of these characters cannot be given in this way.  A string with
+        bytes that are no characters in its encoding cannot be used as a location, so it cannot be one.
+
+        Code that accepts both also has to recognize the texts of its own format that have one line, such as a JSON
+        object.
+
+        @par Example:
+        @code{.py}
+string text = FileLocationHandler::canBeLocation(str) && str !~ /^\s*{/
+    ? FileLocationHandler::getTextFileFromLocation(str)
+    : str;
+        @endcode
+
+        @param str the string to check
+
+        @return @ref False if the string cannot be a location, @ref True if it can be one; no location is read, and
+        the string is not checked in any other way
+
+        @note
+        - this decides how a string is read, not if it can be trusted: whoever gives the string can give a location of
+          one line
+        - @ref True does not mean that the string has one line or that it is short, and in both cases it can hold
+          credentials: mask it before it is logged or given in an error
+        - code that decides which locations it accepts has to check the options of a location as well: braces at the end
+          of a string are options, also of a \c data:// location (see @ref filelocationhandler_options and
+          @ref FileLocationHandler::get_location_options() "get_location_options()")
+
+        @since %FileLocationHandler 3.13
+    */
+    static bool canBeLocation(string str) {
+        # compared as bytes; the location is its own data
+        if (str.startsWith("data://")) {
+            return True;
+        }
+        try {
+            if (str =~ /^[A-Za-z0-9_][A-Za-z0-9_+.-]*:\/\//) {
+                return str =~ /^[^\r\n\x{85}\x{2028}\x{2029}]*+[\r\n]*+\z/;
+            }
+            # also the bytes of a byte order mark in UTF-8 that the encoding of the string has other characters for
+            return str !~ /^(\x{feff}|\x{ef}\x{bb}\x{bf})|[\r\n\x{85}\x{2028}\x{2029}]/;
+        } catch (hash<ExceptionInfo> ex) {
+            # the location could not be read with these bytes either
+            if (ex.err == "INVALID-ENCODING" || ex.err == "ENCODING-CONVERSION-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
     #! Returns the functional domains that the handler of a location uses for the code that calls it
     /** The handler of the location's scheme decides the domains with the location's options (see
         @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains() "AbstractFileLocationHandler::getCallerDomains()");

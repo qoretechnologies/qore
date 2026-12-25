@@ -3248,8 +3248,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     // Set source identity before QoreIRBuilder lowers statements; direct-call
     // self-recursion detection requires exact variant identity because
     // overloads share the same QoreFunction family.
-    ir_func->source_qf = source_qf;
-    ir_func->source_variant = uvb->getAbstractFunctionVariant();
+    ir_func->setSource(source_qf, uvb->getAbstractFunctionVariant());
     const bool private_locals = !(uvb->getParseOptions(pgm->getParseOptions()) & PO_ALLOW_DEBUGGER);
     if (private_locals) {
         ir_func->aot_private_root_scope = statements->getLVList();
@@ -6754,6 +6753,7 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
         helper.display_name = fn.getDisplayName();
         helper.source_qf = fn.source_qf;
         helper.source_variant = fn.source_variant;
+        helper.source_class_ctx = fn.source_class_ctx;
         helper.source_statement_block = fn.source_statement_block;
         helper.source_dpgm_addr = fn.source_dpgm_addr;
         helper.pgm = fn.pgm;

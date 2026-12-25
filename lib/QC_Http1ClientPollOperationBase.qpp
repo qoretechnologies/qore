@@ -887,33 +887,95 @@ QoreHashNode* Http1ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     return dispatchReqState(xsink);
 }
 
+// The maximum number of body sub-states that dispatchReqState() advances through from already-buffered data in
+// one call before it yields a poll-info, so that the other connections of the I/O thread have their turn also
+// during a long buffered reply.  The yield is immediately
+// re-dispatched: the socket still has buffered application data (hasPendingData()) or the OS reports it readable,
+// so the controller comes straight back to this operation after giving the others a turn.
+static constexpr unsigned HTTP1_RECV_DISPATCH_YIELD_ADVANCES = 256;
+
 QoreHashNode* Http1ClientPollOperationPriv::dispatchReqState(ExceptionSink* xsink) {
-    switch (req_state) {
-        case ReqState::IDLE:
-            return handleIdle(xsink);
-        case ReqState::SENDING:
-            return handleSending(xsink);
-        case ReqState::RECV_HEADER:
-            return handleRecvHeader(xsink);
-        case ReqState::RECV_BODY_LENGTH:
-            return handleRecvBodyLength(xsink);
-        case ReqState::RECV_CHUNK_SIZE:
-            return handleRecvChunkSize(xsink);
-        case ReqState::RECV_CHUNK_DATA:
-            return handleRecvChunkData(xsink);
-        case ReqState::RECV_CHUNK_DATA_END:
-            return handleRecvChunkDataEnd(xsink);
-        case ReqState::RECV_CHUNK_CRLF:
-            return handleRecvChunkCrlf(xsink);
-        case ReqState::RECV_BODY_CLOSE:
-            return handleRecvBodyClose(xsink);
-        case ReqState::AWAIT_SEND:
-            return awaitBufferedSend(xsink);
-        case ReqState::PROTOCOL_SWITCHED:
-            return handleProtocolSwitched(xsink);
+    // Driver loop over the request sub-states.  A RECV_* handler that finds its next read already satisfiable
+    // from buffered data advances req_state and sets recv_dispatch_advance instead of calling the next handler
+    // directly, so that the use of the stack does not depend on the number of buffered chunks.  This loop
+    // re-dispatches on the advanced state.  Cancellation is checked each turn (the per-chunk body size limit stays
+    // enforced in the handlers), and after a bounded run of buffered advances the loop yields for fairness (see
+    // the constant above).  recv_dispatch_advance is cleared before every handler call, so nested advances (a handler that
+    // calls a helper such as readNextChunkSize(), which sets it) are seen here too.
+    unsigned buffered_advances = 0;
+    while (true) {
+        recv_dispatch_advance = false;
+        QoreHashNode* rv;
+        switch (req_state) {
+            case ReqState::IDLE:
+                rv = handleIdle(xsink);
+                break;
+            case ReqState::SENDING:
+                rv = handleSending(xsink);
+                break;
+            case ReqState::RECV_HEADER:
+                rv = handleRecvHeader(xsink);
+                break;
+            case ReqState::RECV_BODY_LENGTH:
+                rv = handleRecvBodyLength(xsink);
+                break;
+            case ReqState::RECV_CHUNK_SIZE:
+                rv = handleRecvChunkSize(xsink);
+                break;
+            case ReqState::RECV_CHUNK_DATA:
+                rv = handleRecvChunkData(xsink);
+                break;
+            case ReqState::RECV_CHUNK_DATA_END:
+                rv = handleRecvChunkDataEnd(xsink);
+                break;
+            case ReqState::RECV_CHUNK_CRLF:
+                rv = handleRecvChunkCrlf(xsink);
+                break;
+            case ReqState::RECV_BODY_CLOSE:
+                rv = handleRecvBodyClose(xsink);
+                break;
+            case ReqState::AWAIT_SEND:
+                rv = awaitBufferedSend(xsink);
+                break;
+            case ReqState::PROTOCOL_SWITCHED:
+                rv = handleProtocolSwitched(xsink);
+                break;
+            default:
+                setError("HTTP1-INTERNAL-ERROR", "unknown request sub-state", xsink);
+                return nullptr;
+        }
+        if (!recv_dispatch_advance) {
+            // the handler yielded a poll-info (incomplete read) or reached a terminal state (nullptr, with the
+            // error on xsink or the response delivered/connection closed)
+            return rv;
+        }
+        // the handler advanced to the next sub-state with its next read already satisfiable from buffered data;
+        // no poll-info is produced on this path
+        assert(!rv);
+        if (qore_check_cancel(xsink, "HTTP response body")) {
+            // The cancellation exception is on xsink; terminate like the other setError()/xsink paths.
+            // Clear the advance flag so it never escapes dispatchReqState(): when this loop runs nested
+            // inside handleFullDuplex() (handleSending() -> handleFullDuplex() -> dispatchReqState()) a set
+            // flag would be taken by the outer loop as a buffered advance - an assert(!rv) abort in a debug
+            // build, a lost POLLOUT and leaked poll info in a release build.
+            recv_dispatch_advance = false;
+            return nullptr;
+        }
+        if (++buffered_advances >= HTTP1_RECV_DISPATCH_YIELD_ADVANCES) {
+            // Fairness yield after a bounded run of buffered advances.  Clear the advance flag first so it
+            // never escapes dispatchReqState() into a nested handleFullDuplex() caller.  The
+            // yield is usually re-dispatched at once because the socket still has buffered/readable data,
+            // but the last advance of the run can be the chunk-size -> chunk-data step that consumed the
+            // final buffered bytes into the new receive operation's constructor
+            // (SocketRecvPollState/SocketRecvSomePollState take the bytes in their ctor), leaving buflen 0,
+            // hasPendingData() false and nothing for epoll to report: wake the I/O thread so the controller
+            // comes back once more instead of waiting for the next data or the timeout, exactly
+            // as the RECV_BODY_CLOSE/streaming header handoff does.
+            recv_dispatch_advance = false;
+            wakeIoThread(xsink);
+            return getSocketPollInfoHash(xsink, SOCK_POLLIN);
+        }
     }
-    setError("HTTP1-INTERNAL-ERROR", "unknown request sub-state", xsink);
-    return nullptr;
 }
 
 // --- Full-duplex streaming (concurrent chunked request-body send + response
@@ -3091,7 +3153,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyLength(ExceptionSink* 
             if (startStreamingBodyRecv(streaming_body_remaining, xsink)) {
                 return nullptr;
             }
-            return handleRecvBodyLength(xsink);
+            // the next streaming read is already set up (req_state stays RECV_BODY_LENGTH); re-dispatch via the
+            // driver loop instead of recursing, so a large buffered length-delimited body does not overflow
+            recv_dispatch_advance = true;
+            return nullptr;
         }
 
         // Non-streaming: store full body
@@ -3215,7 +3280,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
                 return nullptr;
             }
             req_state = ReqState::RECV_CHUNK_CRLF;
-            return handleRecvChunkCrlf(xsink);
+            // the trailer read is set up; re-dispatch via the driver loop instead of recursing
+            recv_dispatch_advance = true;
+            return nullptr;
         }
 
         streaming_chunk_pieces = streaming_active_io && streamingActionTakesPieces();
@@ -3229,7 +3296,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
                 return nullptr;
             }
             req_state = ReqState::RECV_CHUNK_DATA;
-            return handleRecvChunkData(xsink);
+            // the chunk-data read is set up; re-dispatch via the driver loop instead of recursing
+            recv_dispatch_advance = true;
+            return nullptr;
         }
 
         // a chunk of a body that is read whole is checked before it is allocated
@@ -3249,7 +3318,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
             return nullptr;
         }
         req_state = ReqState::RECV_CHUNK_DATA;
-        return handleRecvChunkData(xsink);
+        // the chunk-data read is set up; re-dispatch via the driver loop instead of recursing
+        recv_dispatch_advance = true;
+        return nullptr;
     }
 
     setError("HTTP1-RECV-ERROR", "chunk size read failed", xsink);
@@ -3310,7 +3381,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkData(ExceptionSink* x
             if (startStreamingBodyRecv(streaming_chunk_remaining, xsink)) {
                 return nullptr;
             }
-            return handleRecvChunkData(xsink);
+            // the next streaming read of this chunk is set up (req_state stays RECV_CHUNK_DATA); re-dispatch
+            // via the driver loop instead of recursing
+            recv_dispatch_advance = true;
+            return nullptr;
         }
         // the CRLF that ends the data of the chunk
         sock_obj->ref();
@@ -3321,7 +3395,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkData(ExceptionSink* x
             return nullptr;
         }
         req_state = ReqState::RECV_CHUNK_DATA_END;
-        return handleRecvChunkDataEnd(xsink);
+        // the chunk-ending CRLF read is set up; re-dispatch via the driver loop instead of recursing
+        recv_dispatch_advance = true;
+        return nullptr;
     }
 
     // the data of the chunk is followed by CRLF
@@ -3420,7 +3496,11 @@ QoreHashNode* Http1ClientPollOperationPriv::readNextChunkSize(ExceptionSink* xsi
         return nullptr;
     }
     req_state = ReqState::RECV_CHUNK_SIZE;
-    return handleRecvChunkSize(xsink);
+    // the next chunk-size read is set up; signal the driver loop to re-dispatch instead of recursing.  This
+    // function is only ever reached from a RECV_* handler that dispatchReqState() called, so the flag it sets
+    // is observed by that loop.
+    recv_dispatch_advance = true;
+    return nullptr;
 }
 
 int Http1ClientPollOperationPriv::startStreamingBodyRecv(int64_t remaining, ExceptionSink* xsink) {
@@ -3522,7 +3602,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkCrlf(ExceptionSink* x
                     "chunked body trailer", trailer_bytes), read_xsink, xsink)) {
                 return nullptr;
             }
-            return handleRecvChunkCrlf(xsink);
+            // the next trailer-line read is set up (req_state stays RECV_CHUNK_CRLF); re-dispatch via the driver
+            // loop instead of recursing, so a reply with many trailer lines does not overflow
+            recv_dispatch_advance = true;
+            return nullptr;
         }
 
         // Unexpected output type - treat as complete
@@ -3598,7 +3681,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyClose(ExceptionSink* x
             if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
                 return nullptr;
             }
-            return handleRecvBodyClose(xsink);
+            // Advance through the driver loop instead of recursing: a close-delimited body has no
+            // Content-Length and no chunk framing, so this step is repeated once per read, and the use of the
+            // stack must not depend on the number of reads.  req_state
+            // is still RECV_BODY_CLOSE, so the loop re-enters this handler on the new read op.
+            recv_dispatch_advance = true;
+            return nullptr;
         }
 
         // Empty read means EOF on a close-delimited body.  Non-ready

@@ -801,7 +801,15 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
 
         if (current_cls.isSystem()) {
             q_serializer_t serializer = current_cls.getSerializer();
-            assert(serializer);
+            if (!serializer) {
+                SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("Cannot serialize class '%s' as it is a "
+                    "builtin class with no serializer", current_cls.getName()));
+                if (&cls != &current_cls) {
+                    desc->sprintf(" (while serializing an object of class '%s')", cls.getName());
+                }
+                xsink->raiseException("SERIALIZATION-ERROR", desc.release());
+                return context.imap.end();
+            }
             RuntimeConfig& rc = rc_get_current_ref();
 
             // get class private data for serialization call
@@ -1746,6 +1754,28 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
             // make sure we use all the keys in the hash
             size_t found = 0;
 
+            // Pre-check that every non-virtual builtin class in the hierarchy has a deserializer before
+            // running any user deserializeMembers() hook or parent deserializer
+            {
+                QoreClassHierarchyIterator pre(cls);
+                while (pre.next()) {
+                    if (pre.isVirtual()) {
+                        continue;
+                    }
+                    const QoreClass& mcls = pre.get();
+                    bool priv = false;
+                    if (mcls.isSystem() && mcls.getClass(*QC_SERIALIZABLE, priv) && !mcls.getDeserializer()) {
+                        SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("Cannot deserialize class '%s' "
+                            "as it is a builtin class with no deserializer", mcls.getName()));
+                        if (&cls != &mcls) {
+                            desc->sprintf(" (while deserializing an object of class '%s')", cls.getName());
+                        }
+                        xsink->raiseException("DESERIALIZATION-ERROR", desc.release());
+                        return QoreValue();
+                    }
+                }
+            }
+
             // ensure that the serialization hash includes all classes necessary for the parsent class
             QoreClassHierarchyIterator chi(cls);
 
@@ -1792,7 +1822,15 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
                 if (mcls.isSystem()) {
                     q_deserializer_t deserializer = mcls.getDeserializer();
-                    assert(deserializer);
+                    if (!deserializer) {
+                        SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("Cannot deserialize class '%s' "
+                            "as it is a builtin class with no deserializer", mcls.getName()));
+                        if (&cls != &mcls) {
+                            desc->sprintf(" (while deserializing an object of class '%s')", cls.getName());
+                        }
+                        xsink->raiseException("DESERIALIZATION-ERROR", desc.release());
+                        return QoreValue();
+                    }
                     RuntimeConfig& rc = rc_get_current_ref();
 
                     deserializer(*obj, cmh, reinterpret_cast<QoreDeserializationContext&>(context), rc, xsink);

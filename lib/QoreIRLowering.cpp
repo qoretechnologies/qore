@@ -468,7 +468,7 @@ static bool qore_ir_type_holds_only_immediates(const QoreTypeInfo* ti, unsigned 
             || ti == softFloatTypeInfo || ti == softBoolTypeInfo || ti == softStringTypeInfo
             || ti == bigIntOrNothingTypeInfo || ti == floatOrNothingTypeInfo || ti == boolOrNothingTypeInfo
             || ti == stringOrNothingTypeInfo || ti == dateOrNothingTypeInfo || ti == binaryOrNothingTypeInfo
-            || ti == numberOrNothingTypeInfo) {
+            || ti == numberOrNothingTypeInfo || ti == timeoutTypeInfo || ti == timeoutOrNothingTypeInfo) {
         return true;
     }
     if (const QoreTypeInfo* elem = QoreTypeInfo::getReturnComplexListOrNothing(ti)) {
@@ -758,27 +758,63 @@ static bool statementMayCreateNodeTemp(const AbstractStatement* stmt) {
     return true;
 }
 
-static bool comparisonMayGiveBuffer(const QoreValue& val);
+static bool expressionGivesBool(const QoreValue& val);
 
 //! returns true if an operand of a comparison can have a buffer value (or has no type), so that the comparison can
-//! give a buffer, the result of the elementwise comparison, which the parser does not type (qore#6160); an operand
-//! that is itself such a comparison (`(b > x) == True`) is typed bool
+//! give a buffer, the result of the elementwise comparison, which the parser does not type (qore#6160)
+/** The parse type is trusted only for a constant and for an operator that gives a bool (see expressionGivesBool()): the
+    value of another expression can be of another type than its parse type, as that of a fold or a select of a single
+    value, or of a parameter that was given such a value
+*/
 static bool comparisonOperandMayBeBuffer(const QoreValue& operand) {
     const QoreTypeInfo* type_info = getExprTypeInfo(operand);
-    return !type_info || QoreTypeInfo::parseReturns(type_info, NT_BUFFER) != QTI_NOT_EQUAL
-        || comparisonMayGiveBuffer(operand);
+    if (!type_info || QoreTypeInfo::parseReturns(type_info, NT_BUFFER) != QTI_NOT_EQUAL) {
+        return true;
+    }
+    // parseReturns() does not look through a type parameter that is a member of a union
+    for (const QoreReturnSpec& r : type_info->return_vec) {
+        if (r.spec.getTypeParameterTypeInfo()) {
+            return true;
+        }
+    }
+    return !operand.isValue() && !expressionGivesBool(operand);
 }
 
-//! returns true for a comparison whose value can be a buffer although its parse type is bool (qore#6160)
-/** A ?: gives the value of one of its branches, so it gives such a value when a branch can, and the parser types it
-    as bool when both branches are
+//! returns true if every value of the expression is a bool (or no value, after an exception), in every execution mode
+/** The parse type does not tell it: the parser types a fold by its expression, but the fold of one element is that
+    element; a select of a single value has the type of the value; the comparison of buffers gives a buffer; and an
+    expression that gives the value of another one (?:, ??, an assignment, an element of a list) has the same types.  So
+    only the operators that make their value themselves, as a bool, are listed here:
+    - a bool constant
+    - !, && and ||, which convert their operands
+    - exists, instanceof, =~, !~, === and !==
+    - ==, !=, <, <=, > and >=, if no operand can be a buffer (qore#6160)
+    - ?:, if both branches are such expressions
+
+    Any other expression is converted; an expression that is missing here costs an instruction, not a wrong value.
 */
-static bool comparisonMayGiveBuffer(const QoreValue& val) {
+static bool expressionGivesBool(const QoreValue& val) {
     const AbstractQoreNode* node = val.getInternalNode();
+    if (!node) {
+        return val.getType() == NT_BOOLEAN;
+    }
     if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-        return comparisonMayGiveBuffer(q->get(1)) || comparisonMayGiveBuffer(q->get(2));
+        return expressionGivesBool(q->get(1)) && expressionGivesBool(q->get(2));
+    }
+    // the classes of ||, !== and !~ are derived from those of &&, === and =~, and that of the extraction with a regular
+    // expression, which gives a list, from that of =~
+    if (dynamic_cast<const QoreLogicalAndOperatorNode*>(node)
+            || dynamic_cast<const QoreLogicalNotOperatorNode*>(node)
+            || dynamic_cast<const QoreExistsOperatorNode*>(node)
+            || dynamic_cast<const QoreInstanceOfOperatorNode*>(node)
+            || dynamic_cast<const QoreLogicalAbsoluteEqualsOperatorNode*>(node)) {
+        return true;
+    }
+    if (dynamic_cast<const QoreRegexMatchOperatorNode*>(node)) {
+        return !dynamic_cast<const QoreRegexExtractOperatorNode*>(node);
     }
     const QoreBinaryOperatorNode<>* cmp = nullptr;
+    // also a !=, whose class is derived from that of ==
     if (auto* eq = dynamic_cast<const QoreLogicalEqualsOperatorNode*>(node)) {
         cmp = eq;
     } else if (auto* lt = dynamic_cast<const QoreLogicalLessThanOperatorNode*>(node)) {
@@ -790,15 +826,57 @@ static bool comparisonMayGiveBuffer(const QoreValue& val) {
     } else if (auto* ge = dynamic_cast<const QoreLogicalGreaterThanOrEqualsOperatorNode*>(node)) {
         cmp = ge;
     }
-    return cmp && (comparisonOperandMayBeBuffer(cmp->getLeft()) || comparisonOperandMayBeBuffer(cmp->getRight()));
+    return cmp && !comparisonOperandMayBeBuffer(cmp->getLeft()) && !comparisonOperandMayBeBuffer(cmp->getRight());
 }
 
-static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
-    // a comparison with an operand that can be a buffer gives the buffer of the elementwise comparison, a temporary
-    // that discard.temps frees, although the parser types the comparison as bool (qore#6160)
-    if (comparisonMayGiveBuffer(val)) {
+//! returns true if the instruction that made the value of a condition is a comparison of ints or floats
+/** Its value is a bool for certain, whatever its operands hold, also where their types do not prove it (see
+    expressionGivesBool()): the instruction takes an int or a float out of the value of each operand (0 for a value that
+    has none, such as a buffer) before the temporaries are released, and its result is that of the comparison of the two
+    numbers, a bool in the IR interpreter and an i1 in native code, which refers to no operand.  The comparisons of
+    values of any type (QoreIROpcode::EqAny and others), which can give a buffer, and of plugins, which can give an
+    object, are not listed, and those of strings are not needed here; a Phi or an Invoke is not a comparison.
+
+    The optimizer finds the bound of a loop in a branch on the value of such a comparison (i < l.size()), which a
+    conversion between them would hide.
+*/
+static bool conditionMadeByNativeComparison(QoreIRBuilder& builder, QoreIRValue cond) {
+    const QoreIRBasicBlock* block = builder.getBlock();
+    if (!block) {
         return false;
     }
+    for (auto i = block->instructions.rbegin(), e = block->instructions.rend(); i != e; ++i) {
+        const QoreIRInstruction* inst = i->get();
+        if (!inst || !inst->result.isValid()) {
+            continue;
+        }
+        // only the instruction that defines the value: every value is defined once
+        if (inst->result.id != cond.id) {
+            return false;
+        }
+        switch (inst->opcode) {
+            case QoreIROpcode::EqInt:
+            case QoreIROpcode::NeInt:
+            case QoreIROpcode::LtInt:
+            case QoreIROpcode::LeInt:
+            case QoreIROpcode::GtInt:
+            case QoreIROpcode::GeInt:
+            case QoreIROpcode::EqFloat:
+            case QoreIROpcode::NeFloat:
+            case QoreIROpcode::LtFloat:
+            case QoreIROpcode::LeFloat:
+            case QoreIROpcode::GtFloat:
+            case QoreIROpcode::GeFloat:
+                return true;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+//! returns true if the value \a cond of the condition \a val is a bool that the release of the temporaries leaves alone
+static bool conditionValueSurvivesDiscardTemps(QoreIRBuilder& builder, const QoreValue& val, QoreIRValue cond) {
     // A condition value survives the discard.temps emitted just before the
     // branch only if it can never be a refcounted heap temporary that
     // discard.temps would free.  Integers are deliberately excluded here even
@@ -809,14 +887,11 @@ static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
     // Treating such a value as a survivor skips the ToBool conversion and lets
     // BrIf's slow path dereference the freed node — a use-after-free (crash or
     // wrong branch).  Converting with ToBool first reads the value while it is
-    // still live, so only the genuinely never-boxed immediate types qualify:
-    // bool, float (always a native double), char, NOTHING and NULL.
-    const QoreTypeInfo* type_info = getExprTypeInfo(val);
-    return QoreTypeInfo::isType(type_info, NT_BOOLEAN)
-        || QoreTypeInfo::isType(type_info, NT_FLOAT)
-        || QoreTypeInfo::isType(type_info, NT_CHAR)
-        || QoreTypeInfo::isType(type_info, NT_NOTHING)
-        || QoreTypeInfo::isType(type_info, NT_NULL);
+    // still live, so only an operator that gives a bool qualifies, not every
+    // expression of the parse type bool: any other condition is converted, which
+    // costs one instruction, and only where the condition has temporaries.
+    return conditionMadeByNativeComparison(builder, cond)
+        || (QoreTypeInfo::isType(getExprTypeInfo(val), NT_BOOLEAN) && expressionGivesBool(val));
 }
 
 static QoreIRPluginOperationRef pluginOperationRefFromInfo(const QorePluginResolvedOperationInfo& info,
@@ -2541,7 +2616,8 @@ bool QoreIRLowering::lowerIfStatement(const IfStatement* if_stmt, std::string& e
         abandon_if_lvars();
         return false;
     }
-    QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(if_stmt->getCond())
+    QoreIRValue cond_bool = !condition_needs_cleanup
+            || conditionValueSurvivesDiscardTemps(builder, if_stmt->getCond(), cond)
         ? cond
         : builder.createUnaryOp(QoreIROpcode::ToBool, cond, if_stmt->loc)->result;
     if (condition_needs_cleanup) {
@@ -2664,7 +2740,8 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
         return false;
     }
     // Convert node values to scalar bool so the branch operand survives DiscardTemps.
-    QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(do_stmt->getCond())
+    QoreIRValue cond_bool = !condition_needs_cleanup
+            || conditionValueSurvivesDiscardTemps(builder, do_stmt->getCond(), cond)
         ? cond
         : builder.createUnaryOp(QoreIROpcode::ToBool, cond, stmt->loc)->result;
     if (condition_needs_cleanup) {
@@ -2769,7 +2846,7 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
         }
         // Convert node values to scalar bool so the branch operand survives DiscardTemps.
         QoreIRValue cond_bool = !condition_needs_cleanup
-                || conditionValueSurvivesDiscardTemps(while_stmt->getCond())
+                || conditionValueSurvivesDiscardTemps(builder, while_stmt->getCond(), cond)
             ? cond
             : builder.createUnaryOp(QoreIROpcode::ToBool, cond, while_stmt->loc)->result;
         if (condition_needs_cleanup) {
@@ -2958,7 +3035,8 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
         }
         // Convert node values to scalar bool so the branch operand survives DiscardTemps.
         QoreIRValue cond_bool = (!condition_needs_cleanup
-                || !cond_expr || cond_expr.isNothing() || conditionValueSurvivesDiscardTemps(cond_expr))
+                || !cond_expr || cond_expr.isNothing()
+                || conditionValueSurvivesDiscardTemps(builder, cond_expr, cond_value))
             ? cond_value
             : builder.createUnaryOp(QoreIROpcode::ToBool, cond_value, stmt->loc)->result;
         if (condition_needs_cleanup) {
@@ -4527,7 +4605,7 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             if (!cond.isValid()) {
                 return false;
             }
-            match_value = !cmp_needs_cleanup || conditionValueSurvivesDiscardTemps(cmp)
+            match_value = !cmp_needs_cleanup || conditionValueSurvivesDiscardTemps(builder, cmp, cond)
                 ? cond
                 : builder.createUnaryOp(QoreIROpcode::ToBool, cond, node->loc)->result;
             if (cmp_needs_cleanup) {
@@ -24462,6 +24540,22 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         // a single value is the map's only element: $# is 0, as for a list of one element
         // (QoreFunctionalMapSingleValueOperator, qore#5690)
         QoreIRValue single_index = builder.createConstInt(0, map->loc)->result;
+        // What uses the map's value releases it as a temporary of its own: the literal, the call or the operator that
+        // it is an element, an argument or an operand of (see qore_ir_expr_is_temporary()).  The value of the expression
+        // can be one that is read elsewhere too: the source ($1), a variable or a member, or what the optimizations put
+        // in place of such a read.  So the map gives a value with a reference of its own, without the facts of the
+        // original: an optimization that knew the value would read it again after that release.  The original is
+        // released when the statement ends, which cannot be observed as its type holds no object; a value that can hold
+        // an object is given as it is (see lowerWithSourceRelease())
+        auto own_value = [&](QoreIRValue value) -> QoreIRValue {
+            const QoreTypeInfo* value_type = value.id == input_val.id ? list_type : getExprTypeInfo(map->getLeft());
+            if (!qore_ir_type_holds_only_immediates(value_type)) {
+                return value;
+            }
+            QoreIRValue rv = builder.createRefSelf(value, map->loc)->result;
+            builder.getFunction()->setValueFacts(rv, QoreIRValueFacts());
+            return rv;
+        };
         if (needs_context) {
             // the value of the body, if used, is kept when its temporaries are released
             QoreIRValue body_result = lowerWithImplicitContext(input_val, single_index, map->loc, nullptr, error,
@@ -24485,7 +24579,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             if (!body_result.isValid()) {
                 return QoreIRValue();
             }
-            return need_result ? body_result : builder.createConstNothing(map->loc)->result;
+            return need_result ? own_value(body_result) : builder.createConstNothing(map->loc)->result;
         }
         VirtualImplicitContext saved = virtual_implicit;
         virtual_implicit.arg0 = input_val;
@@ -24502,7 +24596,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             createDiscardTemps(map->loc);
             return builder.createConstNothing(map->loc)->result;
         }
-        return expr_result;
+        return expr_result.isValid() ? own_value(expr_result) : expr_result;
     }
 
     bool use_direct_index = false;

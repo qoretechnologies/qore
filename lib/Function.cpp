@@ -10644,8 +10644,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     QoreIRFunction* func = new QoreIRFunction(unique_name.c_str(),
         class_name ? std::string(class_name) + "::" + name : std::string());
     func->native_throw_terminates = native_throw_terminates;
-    func->source_qf = source_qf;
-    func->source_variant = variant;
+    func->setSource(source_qf, variant);
     // the parse-time type checks of the lowering and of the analysis of its IR are made in the class context of the
     // code, not in that of the code being parsed in this thread, if any (qore#5750)
     QoreIRClassContextHelper class_ctx(*func);

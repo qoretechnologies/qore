@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the child Programs of the test use %broken-operators, which %modern does not allow
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DirectiveNamesInErrorsTest
+
+#! Checks the complete text of the parse errors that name a parse directive
+class DirectiveNamesInErrorsTest inherits QUnit::Test {
+    public {
+        #! the operators as written, with whitespace in them, and the operators that are expected
+        const Broken = (
+            ("< =", "<="), ("> =", ">="), ("! =", "!="), ("< >", "<>"), ("= =", "=="),
+            ("= ==", "==="), ("== =", "==="), ("= = =", "==="),
+            ("! ==", "!=="), ("!= =", "!=="), ("! = =", "!=="),
+            ("< =>", "<=>"), ("<= >", "<=>"), ("< = >", "<=>"),
+            ("& &", "&&"), ("| |", "||"), ("> >", ">>"), ("< <", "<<"),
+            ("+ =", "+="), ("- =", "-="), ("& =", "&="), ("| =", "|="), ("% =", "%="), ("* =", "*="),
+            ("/ =", "/="), ("^ =", "^="),
+            ("> >=", ">>="), (">> =", ">>="), ("> > =", ">>="),
+            ("< <=", "<<="), ("<< =", "<<="), ("< < =", "<<="),
+            ("=\t=", "=="), ("&  &", "&&"),
+        );
+    }
+
+    constructor() : Test("directive names in parse errors", "1.0", \ARGV) {
+        addTestCase("broken operators", \brokenOperatorTest());
+        addTestCase("time zone", \timeZoneTest());
+        set_return_value(main());
+    }
+
+    #! Returns the descriptions of all errors raised when the source is parsed
+    private list<string> getErrors(string src, int po = PO_NEW_STYLE) {
+        list<string> rv();
+        Program p(po);
+        try {
+            p.parse(src, "test");
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                assertEq("PARSE-EXCEPTION", e.err);
+                rv += e.desc;
+                e = e.next;
+            }
+        }
+        return rv;
+    }
+
+    brokenOperatorTest() {
+        foreach list<auto> op in (Broken) {
+            string src = sprintf("any sub t(any a, any b) { a %s b; }\n", op[0]);
+            string expected = "broken operator expression found; got \"" + op[0] + "\"; expected: \"" + op[1]
+                + "\"; multi-character operators separated by whitespace are only allowed if %broken-operators "
+                "(PO_BROKEN_OPERATORS) is set";
+            assertEq(expected, getErrors(src)[0], op[0]);
+            # the directive that the text names removes the error
+            assertFalse(inlist(expected, getErrors("%broken-operators\n" + src)), op[0] + " allowed");
+        }
+    }
+
+    timeZoneTest() {
+        assertEq(("missing argument to %set-time-zone",), getErrors("%set-time-zone\n"));
+        assertEq(("missing argument to %set-time-zone",), getErrors("%set-time-zone  \t\n"));
+        # an empty argument
+        assertEq(("empty argument to %set-time-zone",), getErrors("%set-time-zone " + zeroByte() + "x\n"));
+    }
+
+    private string zeroByte() {
+        return parse_hex_string("00").toString("UTF-8");
+    }
+}

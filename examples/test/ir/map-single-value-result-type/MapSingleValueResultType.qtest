@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapSingleValueResultTypeTest
+
+#! the result of map over a single value has no declared type
+/** The script has maps over hashes, strings, ints, dates and objects, with and without a condition, whose result has
+    another type than the source, and uses each result as an operand, an argument or an initializer.
+*/
+class MapSingleValueResultTypeTest inherits QUnit::Test {
+    private {
+        #! the script; each map is in a function, so that it runs as native code when the function is compiled
+        string script = get_script_dir() + "/map-single-value-result-type.q";
+        #! the output of the AST interpreter
+        string expected;
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-single-value-result-type-");
+    }
+
+    constructor() : QUnit::Test("MapSingleValueResultTypeTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        expected = run("ast", DefaultEnv);
+
+        addTestCase("the AST interpreter", \astTest());
+        foreach string mode in (("ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("a restricted Program", \sandboxTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the output that the other cases compare with has the results that the maps must give
+    astTest() {
+        list<string> lines = expected.split("\n");
+        assertGt(300, lines.size(), "the script ran");
+        foreach string line in (("hash: map int, member: null", "hash: map int, sum: 8", "hash: map object, member: 5",
+            "hash: map list, index: 4", "date: map hash, member: null", "nested map: [4, 2, 1]",
+            "condition not met: null")) {
+            assertTrue(inlist(line, lines), line);
+        }
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(expected, run(mode, run_env), mode);
+    }
+
+    private string run(string mode, string run_env) {
+        return ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script), NOTHING,
+            run_env).out;
+    }
+
+    #! the same script in a Program with a SandboxManager and restrictions
+    sandboxTest() {
+        string code = ReadOnlyFile::readTextFile(script).split("\n%disable-all-warnings\n")[1];
+        TmpFile f("map-single-value-result-type-", ".q");
+        f.file.write("%modern\nSandboxManager sm();\nsm.setFilesystemDefaultPolicy(False);\n"
+            "Program p(PO_MODERN | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_PROCESS "
+            "| PO_NO_THREAD_CONTROL);\np.setSandboxManager(sm);\n"
+            "p.parse(ReadOnlyFile::readTextFile(ARGV[0]), \"restricted\");\np.run();\n");
+        f.file.close();
+        TmpFile s("map-single-value-result-type-", ".q");
+        s.file.write(code);
+        s.file.close();
+        assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=jit %s %s", env, qore_bin, f.path,
+            s.path), NOTHING, NativeEnv).out, "restricted Program");
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-single-value-result-type-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
