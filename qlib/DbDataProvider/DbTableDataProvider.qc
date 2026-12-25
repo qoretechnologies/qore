@@ -547,37 +547,95 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     #! Returns the description of the record type, if any
     /** The record type of a search with the \c "recursive" search option has the columns of the common table
         expression of the recursive query (see @ref SearchOptions); without it, it is the record type of the table,
-        and the search options are ignored, as the record type of the table does not depend on them
+        and the search options are ignored unless \c recordRequiresSearchOptions() is @ref True
 
-        @param search_options the search options; only the \c "recursive" search option changes the record type
+        @param search_options the search options; only the \c "recursive" search option changes the record type unless
+        \c recordRequiresSearchOptions() is @ref True
 
         @return the record type of the records that a search with the given search options returns
 
         @since DbDataProvider 2.5 the record type of a search with the \c "recursive" search option
     */
     *hash<string, AbstractDataField> getRecordType(*hash<auto> search_options) {
-        if (exists search_options.recursive) {
+        if (exists search_options.recursive || recordRequiresSearchOptions()) {
             return getRecordTypeImpl(validateSearchOptions(search_options));
         }
-        return AbstractDataProvider::getRecordType(search_options);
+        return getRecordTypeImpl(NOTHING);
     }
 
     #! Returns the description of the record type in the context of the given options
     /** The record type of a search with the \c "recursive" search option has the columns of the common table
-        expression of the recursive query (see @ref SearchOptions); without it, the search options are ignored
+        expression of the recursive query (see @ref SearchOptions); without it, the search options are ignored unless
+        \c recordRequiresSearchOptions() is @ref True
 
         @param options action options that may influence the record type
-        @param search_options the search options; only the \c "recursive" search option changes the record type
+        @param search_options the search options; only the \c "recursive" search option changes the record type unless
+        \c recordRequiresSearchOptions() is @ref True
 
         @return the record type of the records that a search with the given search options returns
 
         @since DbDataProvider 2.5 the record type of a search with the \c "recursive" search option
     */
     *hash<string, AbstractDataField> getRecordTypeWithOptions(*hash<auto> options, *hash<auto> search_options) {
-        if (exists search_options.recursive) {
+        if (exists search_options.recursive || recordRequiresSearchOptions()) {
             return getRecordTypeWithOptionsImpl(options, validateSearchOptions(search_options));
         }
-        return AbstractDataProvider::getRecordTypeWithOptions(options, search_options);
+        return getRecordTypeWithOptionsImpl(options, NOTHING);
+    }
+
+    #! Returns the description of the record type in the context of the given options, if any
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getRecordTypeImpl(search_options);
+    }
+
+    #! Returns the description of the record type for creating records, if any
+    /** Overridden so that callers in a sandbox tenant reach getCreateRecordTypeImpl() without an intermediate
+        \c DataProvider frame blocking @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+        "runTenantTypeBuild()" (qore#9135).
+    */
+    *hash<string, AbstractDataField> getCreateRecordType(*hash<auto> create_options) {
+        return getCreateRecordTypeImpl(validateCreateOptions(create_options));
+    }
+
+    #! Returns the description of the record type for creating records, if any
+    private *hash<string, AbstractDataField> getCreateRecordTypeImpl(*hash<auto> create_options) {
+        return getRecordTypeImpl(NOTHING);
+    }
+
+    #! Returns the description of the record type for creating records in the context of the given options, if any
+    *hash<string, AbstractDataField> getCreateRecordTypeWithOptions(*hash<auto> options,
+            *hash<auto> create_options) {
+        return getCreateRecordTypeWithOptionsImpl(options, validateCreateOptions(create_options));
+    }
+
+    #! Returns the description of the record type for creating records in the context of the given options, if any
+    private *hash<string, AbstractDataField> getCreateRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> create_options) {
+        return getCreateRecordTypeImpl(create_options);
+    }
+
+    #! Returns the description of the record type for updating records, if any
+    *hash<string, AbstractDataField> getUpdateRecordType(*hash<auto> search_options) {
+        return getUpdateRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
+    }
+
+    #! Returns the description of the record type for updating records, if any
+    private *hash<string, AbstractDataField> getUpdateRecordTypeImpl(*hash<auto> search_options) {
+        return getRecordTypeImpl(search_options);
+    }
+
+    #! Returns the description of the record type for updating records in the context of the given options, if any
+    *hash<string, AbstractDataField> getUpdateRecordTypeWithOptions(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getUpdateRecordTypeWithOptionsImpl(options,
+            recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
+    }
+
+    #! Returns the description of the record type for updating records in the context of the given options, if any
+    private *hash<string, AbstractDataField> getUpdateRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getUpdateRecordTypeImpl(search_options);
     }
 
     #! Writes the given record to the data provider

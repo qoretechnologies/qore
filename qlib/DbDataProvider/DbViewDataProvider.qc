@@ -210,6 +210,27 @@ public class DbViewDataProvider inherits DbDataProviderBase {
     }
 
     #! Returns the description of the record type, if any
+    /** Overridden so that callers in a sandbox tenant reach getRecordTypeImpl() without an intermediate
+        \c DataProvider frame blocking @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+        "runTenantTypeBuild()" (qore#9135).
+    */
+    *hash<string, AbstractDataField> getRecordType(*hash<auto> search_options) {
+        return getRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
+    }
+
+    #! Returns the description of the record type in the context of the given options, if any
+    *hash<string, AbstractDataField> getRecordTypeWithOptions(*hash<auto> options, *hash<auto> search_options) {
+        return getRecordTypeWithOptionsImpl(options,
+            recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
+    }
+
+    #! Returns the description of the record type in the context of the given options, if any
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getRecordTypeImpl(search_options);
+    }
+
+    #! Returns the description of the record type, if any
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         return table.getRecordType();
     }
@@ -362,8 +383,33 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
     }
 
     #! Returns the request type: the refresh options of the database
+    /** Overridden so that callers in a sandbox tenant reach getRequestTypeImpl() without an intermediate
+        \c DataProvider frame blocking @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+        "runTenantTypeBuild()" (qore#9135).
+    */
+    *AbstractDataProviderType getRequestType() {
+        return getRequestTypeImpl();
+    }
+
+    #! Returns the request type in the context of the given options: the refresh options of the database
+    *AbstractDataProviderType getRequestTypeWithOptions(*hash<auto> options) {
+        return getRequestTypeWithOptionsImpl(options);
+    }
+
+    #! Returns the request type in the context of the given options: the refresh options of the database
+    private *AbstractDataProviderType getRequestTypeWithOptionsImpl(*hash<auto> options) {
+        return getRequestTypeImpl();
+    }
+
+    #! Returns the request type: the refresh options of the database
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new DbMaterializedViewRefreshRequestType(keys getDatabaseObject().getMaterializedViewRefreshOptions());
+        list<string> opts = keys getDatabaseObject().getMaterializedViewRefreshOptions();
+        if (!SandboxManager::isSandboxed() || AbstractDataProviderType::inTenantTypeBuild()) {
+            return new DbMaterializedViewRefreshRequestType(opts);
+        }
+        return AbstractDataProviderType::runTenantTypeBuild(AbstractDataProviderType sub () {
+            return new DbMaterializedViewRefreshRequestType(opts);
+        });
     }
 
     #! Returns the response type

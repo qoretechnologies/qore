@@ -572,9 +572,10 @@ gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction:
 gate - qlib/DataProvider/QoreDataType.qc assign_type_value  # decides only how the call of the type is resolved
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
-gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed
+gate - qlib/DbDataProvider/DbDataProvider.qc DbDataProvider::getRecordTypeFromDescribeHash
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
+gate - qlib/DbDataProvider/DbViewDataProvider.qc DbMaterializedViewDataProvider::getRequestTypeImpl
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::deregisterChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::registerChild

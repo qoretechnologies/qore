@@ -2346,6 +2346,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - @ref DataProvider::DataProviderActionCatalog::getAppActionEx() reports the migration message for an action
       listed in the application's \c info.removed_actions map
       (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>)
+    - added \c DbDataProvider to @ref DataProvider::DataProviderSandboxState::TenantBuildModules
+      "DataProviderSandboxState::TenantBuildModules" so record and request types built by \c DbDataProvider for a
+      sandbox tenant (directly or through @ref SqlUtil::AbstractTable::getRecordType()
+      "AbstractTable::getRecordType()") belong to the tenant instead of raising \c SANDBOX-REGISTRATION-ERROR; updated
+      @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" documentation to
+      reflect that raw-SQL actions follow connection ownership and
+      @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section dataprovider_v3_40_1 DataProvider v3.40.1
     - fixed data types and fields in a sandboxed Program that cannot use reflection
