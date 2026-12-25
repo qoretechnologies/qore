@@ -171,25 +171,47 @@ public class TypeNameLimitsTest inherits QUnit::Test {
             made.getName());
     }
 
+    #! restores a type in a thread with a stack that is large enough for a debug build that runs the module from source
+    private static AbstractDataProviderType restore(hash<auto> description, int stack_size = 64 * 1024 * 1024) {
+        Queue q();
+        int size = get_default_thread_stack_size();
+        {
+            set_default_thread_stack_size(stack_size);
+            on_exit set_default_thread_stack_size(size);
+            background sub () {
+                try {
+                    q.push(description instanceof hash<DataTypeGraphInfo>
+                        ? AbstractDataProviderType::getFromGraph(cast<hash<DataTypeGraphInfo>>(description))
+                        : AbstractDataProviderType::get(cast<hash<DataTypeInfo>>(description)));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex);
+                }
+            }();
+        }
+        auto rv = q.get(5m);
+        if (rv.typeCode() == NT_HASH) {
+            throw rv.err, rv.desc;
+        }
+        return rv;
+    }
+
     private descriptionTest() {
         foreach string kind in ("element_type", "fields", "union_types") {
             foreach list<auto> i in (((DescriptionLevels, True), (DescriptionLevels + 1, False))) {
                 hash<DataTypeInfo> info = described(kind, i[0]);
                 if (i[1]) {
-                    assertEq(True, AbstractDataProviderType::get(info) instanceof AbstractDataProviderType, kind);
+                    assertEq(True, restore(info) instanceof AbstractDataProviderType, kind);
                 } else {
-                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \AbstractDataProviderType::get(), info, kind);
+                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), info, kind);
                 }
                 # the same types in a table, where each refers to the next one
                 hash<string, hash<DataTypeInfo>> types = {};
                 hash<DataTypeInfo> first = described(kind, i[0], \types, True);
                 hash<DataTypeGraphInfo> graph = <DataTypeGraphInfo>{"type": first, "types": types};
                 if (i[1]) {
-                    assertEq(True, AbstractDataProviderType::getFromGraph(graph) instanceof AbstractDataProviderType,
-                        kind);
+                    assertEq(True, restore(graph) instanceof AbstractDataProviderType, kind);
                 } else {
-                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \AbstractDataProviderType::getFromGraph(),
-                        graph, kind);
+                    assertThrows("TYPE-ARG-ERROR", "nested too deeply", \restore(), graph, kind);
                 }
             }
         }
