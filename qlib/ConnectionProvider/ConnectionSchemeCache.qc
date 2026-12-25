@@ -604,12 +604,7 @@ public class ConnectionSchemeCache {
         }
         {
             bool needs_lock = !lck.lockOwner();
-            if (needs_lock) {
-                lck.lock();
-            }
-            on_exit if (needs_lock && lck.lockOwner()) {
-                lck.unlock();
-            }
+            *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
 
             # an initialization of the scheme whose run a change of the scheme ended registers nothing for it
             # (qore#9062)
@@ -682,12 +677,7 @@ public class ConnectionSchemeCache {
             });
         }
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
 
         # an initialization of the scheme whose run a change of the scheme ended registers nothing for it: a host that
         # changed the scheme while it ran keeps its change (qore#9062)
@@ -977,9 +967,10 @@ public class ConnectionSchemeCache {
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
                 # runs first: the thread no longer waits for the run; cannot fail
                 on_exit active.dec();
-                run_lock.lock();
-                # cannot fail
-                run_lock.unlock();
+                # waits until the lock of the run is released, and releases it at once for the other threads that wait
+                {
+                    AutoLock wait_guard(run_lock);
+                }
                 continue;
             }
             # after a run that another thread's new pending initialization replaced, that initialization is looked up
@@ -1021,9 +1012,10 @@ public class ConnectionSchemeCache {
             bool keep = sandboxed || (Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)
                 || !ImplicitModuleTransaction::hasOpenSavepoint();
-            # the lock of the run (see @ref running): no other thread can hold it yet, so this does not block
+            # the lock of the run (see @ref running): no other thread can hold it yet, so this does not block; the guard
+            # releases it if the cleanup below cannot
             Mutex run_lock();
-            defer_thread_cancel(sub () { run_lock.lock(); });
+            AutoLock run_guard = defer_thread_cancel(AutoLock sub () { return new AutoLock(run_lock); });
             int id = ++run_seq;
             running{scheme} = {"tid": tid, "id": id, "token": id, "lock": run_lock};
             # the token of an outer run of the scheme on this thread, restored at the end; the tokens of the other
@@ -1255,12 +1247,7 @@ public class ConnectionSchemeCache {
         }
 
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
 
         # an initialization of the scheme whose run a change of the scheme ended removes nothing for it: a host that
         # changed the scheme while it ran keeps its change (qore#9062)
@@ -1289,12 +1276,7 @@ public class ConnectionSchemeCache {
     */
     static int getRegistryRevision() {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         return registry_revision;
     }
 
@@ -1350,12 +1332,7 @@ public class ConnectionSchemeCache {
         }
 
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         ConnectionSchemeCache::checkRevisionLocked(revision, False);
         return publisher();
     }
@@ -1386,10 +1363,7 @@ public class ConnectionSchemeCache {
         @throw CONNECTION-SCHEME-SNAPSHOT-STALE the registry changed
     */
     private:internal static checkSnapshotRevision(int revision, bool after) {
-        lck.lock();
-        on_exit if (lck.lockOwner()) {
-            lck.unlock();
-        }
+        AutoLock guard(lck);
         ConnectionSchemeCache::checkRevisionLocked(revision, after);
     }
 
@@ -1448,12 +1422,7 @@ public class ConnectionSchemeCache {
             list<string> schemes = ();
             {
                 bool needs_lock = !lck.lockOwner();
-                if (needs_lock) {
-                    lck.lock();
-                }
-                on_exit if (needs_lock && lck.lockOwner()) {
-                    lck.unlock();
-                }
+                *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
                 if (load_all) {
                     return cache;
                 }
@@ -1501,12 +1470,7 @@ public class ConnectionSchemeCache {
     #! Runs the initialization of a pending scheme (see initPending()), taking the lock of the registry if needed
     private:internal static initPendingScheme(string scheme) {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         ConnectionSchemeCache::initPending(scheme, needs_lock);
     }
 
@@ -1514,36 +1478,21 @@ public class ConnectionSchemeCache {
     #! Returns the entire cache
     static hash<string, hash<ConnectionSchemeInfo>> get() {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         return cache;
     }
 
     #! Returns the number of types in the cache
     static int size() {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         return cache.size();
     }
 
     #! Returns True if the cache is empty, False if not
     static bool empty() {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         return cache.empty();
     }
 
@@ -1552,12 +1501,7 @@ public class ConnectionSchemeCache {
     */
     static *list<string> listSchemes() {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         return keys cache;
     }
 
@@ -1566,12 +1510,7 @@ public class ConnectionSchemeCache {
     */
     static list<string> listAllSchemeNames() {
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
 
         hash<auto> schemes = (map {$1: True}, keys SchemeMap);
         schemes += (map {$1: True}, keys cache);
@@ -1637,12 +1576,7 @@ public class ConnectionSchemeCache {
     static *hash<ConnectionSchemeInfo> getSchemeImpl(string scheme, bool throw_exception, *code scheme_loader) {
         # we have to grab the write lock if there is a scheme_loader
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
         ConnectionSchemeCache::initPending(scheme, needs_lock);
 
         *hash<ConnectionSchemeInfo> rv = cache{scheme};
@@ -2045,12 +1979,7 @@ public class ConnectionSchemeCache {
     private:internal static deregisterSchemeIntern(string scheme, int serial) {
         # the rollback can run on a thread that holds the lock
         bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        *AutoLock guard = needs_lock ? new AutoLock(lck) : NOTHING;
 
         if (reg_serial{scheme} === serial) {
             remove cache{scheme};
