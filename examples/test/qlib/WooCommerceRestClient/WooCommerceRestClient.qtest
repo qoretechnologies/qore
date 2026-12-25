@@ -84,6 +84,8 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
         addTestCase("option tests", \optionTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("selectEndpointUrl and store_url protocol validation (qore#10098)",
+            \selectEndpointUrlProtocolTest());
 
         set_return_value(main());
     }
@@ -190,5 +192,96 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
             assertEq("woocommerce_rest_cannot_view", ex.arg.body.code);
         }
         assertEq("Basic " + make_base64_string("ck_test:wrong"), handler.requests.last().authorization);
+    }
+
+    selectEndpointUrlProtocolTest() {
+        # 1. Exact repro from qore#10098: store_url without protocol, with connection url having its own host
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "url": "https://127.0.0.1:1/x",
+                "store_url": "shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient with url rejects schemeless store_url with clear error naming store_url");
+
+        # 2. Without connection url of its own: must still reject schemeless store_url
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "store_url": "shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient without url rejects schemeless store_url");
+
+        # 3. WooCommerceRestClientIo and WooCommerceRestConnection also reject schemeless store_url
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClientIo({
+                "store_url": "shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            });
+        }, NOTHING, "WooCommerceRestClientIo rejects schemeless store_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestConnection({
+                "name": "wc-bad",
+                "desc": "wc-bad",
+                "url": "woocommerces://x",
+                "opts": {
+                    "store_url": "shop.example.com",
+                    "consumer_key": "a",
+                    "consumer_secret": "b",
+                },
+            });
+        }, NOTHING, "WooCommerceRestConnection rejects schemeless store_url");
+
+        # 4. Unsupported scheme and missing host in store_url
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "store_url": "ftp://shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient rejects ftp:// store_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "store_url": "https://",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient rejects hostless https:// store_url");
+
+        # 5. Direct RestConnection::selectEndpointUrl() checks (with and without url / endpoint_option)
+        assertThrows("CONNECTION-URL-ERROR", "http://.*https://", sub () {
+            RestConnection::selectEndpointUrl("https://127.0.0.1:1/x", "shop.example.com");
+        }, NOTHING, "selectEndpointUrl rejects schemeless endpoint when url is set");
+
+        assertThrows("CONNECTION-URL-ERROR", "http://.*https://", sub () {
+            RestConnection::selectEndpointUrl(NOTHING, "shop.example.com");
+        }, NOTHING, "selectEndpointUrl rejects schemeless endpoint when url is unset");
+
+        assertThrows("CONNECTION-URL-ERROR", "custom_opt.*http://.*https://", sub () {
+            RestConnection::selectEndpointUrl(NOTHING, "shop.example.com", NOTHING, "myconn", "custom_opt");
+        }, NOTHING, "selectEndpointUrl names endpoint_option when provided");
+
+        # Password in invalid endpoint must never appear in exception message
+        try {
+            RestConnection::selectEndpointUrl(NOTHING, "user:s3cr3tpass@shop.example.com", NOTHING, "myconn",
+                "store_url");
+            assertTrue(False, "expected CONNECTION-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-URL-ERROR", ex.err);
+            assertFalse(ex.desc.find("s3cr3tpass") >= 0, "error message does not leak password");
+        }
+
+        # Valid http:// and https:// endpoints still work
+        assertEq("https://127.0.0.1:1/x",
+            RestConnection::selectEndpointUrl("https://127.0.0.1:1/x", "https://shop.example.com/wp-json/wc/v3/",
+                NOTHING, NOTHING, "store_url"));
+        assertEq("https://shop.example.com/wp-json/wc/v3/",
+            RestConnection::selectEndpointUrl(NOTHING, "https://shop.example.com/wp-json/wc/v3/",
+                NOTHING, NOTHING, "store_url"));
     }
 }
