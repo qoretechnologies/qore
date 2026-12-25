@@ -397,6 +397,10 @@ public:
                 {
                     JSONCONS_ASSERT(!typed_array_stack_.empty());
                     read_typed_array_item(visitor, ec);
+                    if (JSONCONS_UNLIKELY(ec))
+                    {
+                        return;
+                    }
                     auto iter = typed_array_stack_.back();
                     if (iter->done())
                     {
@@ -2052,6 +2056,12 @@ private:
                 case 256: // stringref-namespace
                     other_tags_[stringref_namespace_tag] = true;
                     break;
+                case 40: // multi-dimensional array, row-major storage
+                case 1040: // multi-dimensional array, column-major storage
+                    // refused before anything is made of them; read_mdarray_header() is never reached
+                    ec = cbor_errc::mdarray_not_accepted;
+                    more_ = false;
+                    return;
                 default:
                     other_tags_[item_tag] = true;
                     raw_tag_ = val;
