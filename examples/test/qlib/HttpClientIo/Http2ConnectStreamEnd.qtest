@@ -35,6 +35,10 @@
     qore#8139: when the response header, the data and the reset (or the GOAWAY that excludes the tunnel) arrived in
     one read, before the tunnel was dispatched, the reader got only the error: the header and the data were lost.
 
+    qore#9096: a Queue registered for a stream got no end when the connection failed with an error, and none when it was
+    registered after the connection had ended, so its reader waited for ever; it gets a hash with "error" and
+    "end_stream" now, as after an abort of the connection.
+
     The server is RawHttp2TestServer, which sends the frames of the test as they are.
 */
 
@@ -74,6 +78,14 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
         }
         addTestCase("h2 CONNECT: the responses of other requests are not taken for a pending CONNECT response",
             \pendingConnectTest());
+        foreach string how in (("close", "reset", "late")) {
+            foreach string mode in (("queue", "frame")) {
+                if (mode == "queue" || how != "late") {
+                    addTestCase(sprintf("h2 CONNECT (%s): the registered Queue gets the failure of the connection: %s",
+                        mode, how), \failureTest(), (mode, how));
+                }
+            }
+        }
         set_return_value(main());
     }
 
@@ -463,6 +475,65 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             # (a read right after a clean end can wait for the close and return NOTHING)
             assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), HangGuard);
         }
+    }
+
+    #! The connection of a tunnel with a registered Queue ends or fails: the Queue gets the failure once (qore#9096)
+    /** @param mode \c "queue": only the Queue is registered; \c "frame": a WebSocket frame state decodes the tunnel
+        into it as well, and adds its own error and end
+        @param how \c "close": the server closes the connection; \c "reset": the server resets it, so that reading it
+        raises an exception; \c "late": the Queue is registered after the connection has ended
+    */
+    failureTest(string mode, string how) {
+        if (how == "reset" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the reset of the connection needs a debug build of the library");
+        }
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquire(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        stream.startStreaming("CONNECT", "/ws", {":protocol": "websocket"}, True);
+        int sid = Http2ConnectStreamEndTest::readRequestHeaders(s.conn);
+        s.conn.respondHeaders(sid, "application/octet-stream");
+        assertEq(200, stream.readData(HangGuard).status_code, "the tunnel is accepted");
+
+        Queue q();
+        HttpClientConnectionView view = stream.getConnectionView();
+        if (how != "late") {
+            view.registerStreamQueue(sid, q);
+        }
+        if (mode == "frame") {
+            stream.installFrameState(q);
+            # the registration has been applied when the message has arrived
+            s.conn.sendFrame(FrameData, 0, sid, WsTextFrame);
+            assertEq("text", q.get(HangGuard).type, "a message before the failure");
+        } else {
+            # the data is read as the stream's: the registration has been applied then
+            s.conn.sendFrame(FrameData, 0, sid, binary("x"));
+            assertEq(binary("x"), stream.readData(HangGuard), "data before the failure");
+        }
+        if (how == "reset") {
+            s.conn.reset();
+        } else {
+            s.conn.close();
+        }
+        if (mode == "queue") {
+            # the request fails after the Queue has its end
+            assertEq(NT_STRING, stream.readData(HangGuard).error.err.typeCode(), "the request fails");
+        }
+        if (how == "late") {
+            view.registerStreamQueue(sid, q);
+        }
+        assertEq({"error": True, "end_stream": True}, q.get(HangGuard), "the Queue gets the failure of the connection");
+        if (mode == "frame") {
+            auto v = q.get(HangGuard);
+            assertEq(NT_HASH, v.typeCode(), "the error of the stream follows");
+            assertEq(NT_STRING, v.err.typeCode(), "the error has an error code");
+            assertNothing(q.get(HangGuard), "NOTHING follows the error");
+        }
+        assertEq(0, q.size(), "the Queue ends once");
     }
 
     #! Returns the frames of the end of a tunnel

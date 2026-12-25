@@ -1815,6 +1815,9 @@ void Http2ClientPollOperationPriv::setError(const char* err, const char* desc,
     // it with the error stored just above, without reaching the wire.  See
     // Http1ClientPollOperationPriv::setError() for the full rationale.
     closeConnectionPriv(xsink);
+    // the readers of the registered queues are told of the failure, as after an abort(); before the listeners of the
+    // streams, which read the queues, are notified (qore#9096)
+    clearStreamQueues(xsink);
     notifyPendingStreams(err, desc, xsink);
 #ifdef DEBUG
     // reports that the close was recorded and pending streams were notified (qore#9387)
@@ -1996,6 +1999,14 @@ void Http2ClientPollOperationPriv::registerStreamQueue(int32_t stream_id, Queue*
     // continuePoll() → drainStreamQueues()
     ExceptionSink wake_xsink;
     wakeIoThread(&wake_xsink);
+
+    // no drain follows the end of the connection: a registration made after it gets the failure here.  The operation is
+    // closed before the registrations are cleared, so one that the clear did not see finds it closed; the locks of
+    // clearStreamQueues() have each registration ended once (qore#9096)
+    if (isClosed()) {
+        ExceptionSink clear_xsink;
+        clearStreamQueues(&clear_xsink);
+    }
 }
 
 void Http2ClientPollOperationPriv::releaseStreamQueueInfos(std::vector<StreamQueueInfo>& infos,
@@ -4175,12 +4186,13 @@ nothing Http2ClientPollOperationBase::sendStreamData(int stream_id, data data,
     is reset)
 
     @note The Queue gets the stream's data and then one end item: \c NOTHING when the stream has ended, or a hash
-    with \c error and \c end_stream set when the connection fails (also for the registrations that
-    clearStreamQueues() ends).  \c NOTHING is pushed for a stream that the server ended with \c END_STREAM, and also
-    for one that it reset with \c RST_STREAM or that a \c GOAWAY excluded: the Queue does not tell them apart; the
-    stream's response (or the stream handle's \c readData()) gives the error of a reset or refused stream.  A Queue
-    that a frame state decodes the stream into (installFrameState()) gets the end of the stream from the frame state
-    instead, which tells a reset stream from a complete one: the registration then adds no \c NOTHING of its own.
+    with \c error and \c end_stream set when the connection fails or had failed already when the Queue was registered
+    (also for the registrations that clearStreamQueues() ends).  \c NOTHING is pushed for a stream that the server
+    ended with \c END_STREAM, and also for one that it reset with \c RST_STREAM or that a \c GOAWAY excluded: the
+    Queue does not tell them apart; the stream's response (or the stream handle's \c readData()) gives the error of a
+    reset or refused stream.  A Queue that a frame state decodes the stream into (installFrameState()) gets the end of
+    the stream from the frame state instead, which tells a reset stream from a complete one: the registration then
+    adds no \c NOTHING of its own.
 
     @since %Qore 3.0
 */
