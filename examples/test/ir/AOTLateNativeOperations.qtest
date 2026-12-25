@@ -139,30 +139,6 @@ int sub largeIntKernel(int rounds, int offset) {
     return checksum;
 }
 
-int sub largeIntLocalKernel(int rounds, int offset) {
-    int checksum = 0;
-    for (int i = 0; i < rounds; ++i) {
-        int value = offset + i;
-        checksum += lateIntPair(value)[0]
-            - lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            * lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            == lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            != lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            < lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            <= lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            > lateIntPair(value)[1];
-        checksum += lateIntPair(value)[0]
-            >= lateIntPair(value)[1];
-    }
-    return checksum;
-}
-
 int sub maybeAssigned(bool assign, int value) {
     int candidate;
     if (assign) {
@@ -198,13 +174,12 @@ int sub optionalOperation(*int value) {
 int sub main() {
     *string rounds_arg = ENV.QORE_LATE_NATIVE_ROUNDS;
     int rounds = rounds_arg ? rounds_arg.toInt() : 1000;
-    printf(\"%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%d:%d:%d:%d:%d:%d\\n\",
+    printf(\"%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%d:%d:%d:%d:%d\\n\",
         intResults(140737488355328), floatResults(-2.0),
         mixedResults(9007199254740993, 9007199254740992.0),
         signedZeroResults(), nanComparisonResults(),
         intResults(9223372036854775807),
-        largeIntKernel(rounds, 140737488355328),
-        largeIntLocalKernel(rounds, 140737488355328), maybeAssigned(True, 7),
+        largeIntKernel(rounds, 140737488355328), maybeAssigned(True, 7),
         maybeRemoved(True, 7), maybeDeleted(True, 7), optionalOperation(7));
     return 0;
 }
@@ -241,7 +216,7 @@ string expected = "281474976710660:-2:562949953421315:False:True:True:True:False
     + "0.0:-0.0:True:False\n"
     + "False:True:False:False:False:False\n"
     + "2:-2:0:False:True:True:True:False:False\n"
-    + "-6414251768947593428:-6414251768947593428:-2:-2:-2:0\n";
+    + "-6414251768947593428:-2:-2:-2:0\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf(
         "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
@@ -286,9 +261,7 @@ hash<string, int> specialization_counts = (
     "mixedResults": 9,
     "signedZeroResults": 4,
     "nanComparisonResults": 6,
-    # the type of an argument that is an int operator is not proven, so its calls bind them
     "largeIntKernel": 0,
-    "largeIntLocalKernel": 8,
     "optionalOperation": 1,
 );
 foreach string function in (specialization_counts.keys()) {

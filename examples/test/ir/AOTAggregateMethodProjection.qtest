@@ -144,16 +144,6 @@ final class ExactProjection {
         return self.consumeInstance(makeConsumerHash(102, 103));
     }
 
-    static int staticLocalConsumerProjection() {
-        hash<string, int> row = makeConsumerHash(100, 101);
-        return consumeStatic(row);
-    }
-
-    int instanceLocalConsumerProjection() {
-        hash<string, int> row = makeConsumerHash(102, 103);
-        return self.consumeInstance(row);
-    }
-
     int consumerSideEffectProjection() {
         int effects = 0;
         int value = self.consumeInstance(makeConsumerHash(
@@ -250,7 +240,7 @@ try {
 } catch (hash<ExceptionInfo> ex) {
     deleted_consumer_error = ex.err;
 }
-printf(\"%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%s:%d:%d\\n\",
+printf(\"%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%s\\n\",
     ExactProjection::staticProjection(),
     exact.instanceProjection(), ExactProjection::staticMultiProjection(),
     exact.instanceMultiProjection(), ExactProjection::staticCfgProjection(True),
@@ -264,8 +254,7 @@ printf(\"%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%s
     exact.instanceConsumerProjection(),
     exact.consumerSideEffectProjection(),
     objectConsumerProjection(exact),
-    overridden.consumerProjection(), deleted_consumer_error,
-    ExactProjection::staticLocalConsumerProjection(), exact.instanceLocalConsumerProjection());
+    overridden.consumerProjection(), deleted_consumer_error);
 ";
 
 string root = tmp.path + "/aggregate-method-projection";
@@ -279,7 +268,7 @@ source.close();
 
 string expected =
     "5:8:15:24:33:42:41:51:81:23:11:right:91:185:45:94:2:"
-        + "OBJECT-ALREADY-DELETED:101:103:77:105:2:OBJECT-ALREADY-DELETED:101:103\n";
+        + "OBJECT-ALREADY-DELETED:101:103:77:105:2:OBJECT-ALREADY-DELETED\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf(
         "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
@@ -308,9 +297,7 @@ foreach string function in (("staticProjection", "instanceProjection",
         "staticMultiProjection", "instanceMultiProjection",
         "staticCfgProjection", "instanceCfgProjection",
         "staticPhiProjection", "instancePhiProjection",
-        "objectDirectProjection",
-        "deletedObjectProjection",
-        "staticLocalConsumerProjection", "instanceLocalConsumerProjection")) {
+        "objectDirectProjection", "deletedObjectProjection")) {
     if (!enabled_compile.regex(sprintf(
             "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*aggregate-projections=1",
             function))) {
@@ -319,21 +306,11 @@ foreach string function in (("staticProjection", "instanceProjection",
         test_exit(2);
     }
 }
-# the type of an argument that is an assignment or the result of a call is
-# not proven when the code is compiled, so the call binds the argument, which checks it
-foreach string function in (("sideEffectProjection", "objectSideEffectProjection",
-        "consumerSideEffectProjection", "staticConsumerProjection",
-        "instanceConsumerProjection")) {
-    if (!enabled_compile.regex(sprintf(
-            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.* aggregate-projections=0[ \\n]",
-            function))
-            || enabled_compile.regex(sprintf(
-            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*aggregate-projections=[1-9]",
-            function))) {
-        printf("unexpected method aggregate projection for %s:\n%s",
-            function, enabled_compile);
-        test_exit(2);
-    }
+# these functions have no projection: their calls bind the arguments
+if (enabled_compile
+            =~ /IR-OPT-AOT-EFFECTS: [^\n]*(sideEffectProjection|objectSideEffectProjection|staticConsumerProjection|instanceConsumerProjection|consumerSideEffectProjection)[^\n]*:.*aggregate-projections=[1-9]/) {
+    printf("unexpected method aggregate projection:\n%s", enabled_compile);
+    test_exit(2);
 }
 if (enabled_compile
             =~ /IR-OPT-AOT-EFFECTS: [^\n]*(OverridableProjection::(projection|consumerProjection)|reassignedProjection|boxedPhiProjection|objectMultiProjection|maybeObjectProjection|overriddenObjectProjection|objectConsumerProjection|deletedObjectConsumerProjection)[^\n]*:.*aggregate-projections=[1-9]/

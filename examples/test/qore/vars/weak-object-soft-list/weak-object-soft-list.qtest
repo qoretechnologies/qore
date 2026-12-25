@@ -183,7 +183,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         addTestCase("compiled program", \testCompiledProgram());
         addTestCase("no leak under valgrind", \testValgrind());
         addTestCase("compiled guard of deleted objects and freed containers", \testCompiledGuard());
-        addTestCase("compiled call with a weakly assigned local", \testWeakLocalCall());
+        addTestCase("the compiled call in weak_loop()", \testCompiledCall());
 
         set_return_value(main());
     }
@@ -241,10 +241,8 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         string out = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe, src));
         assertTrue(is_file(exe), out);
         list<string> guards = (map $1, out.split("\n"), $1 =~ /live-value guard/);
-        # the type of a local assigned with := is not known: its call goes through the runtime, which checks the value
-        # (see testWeakLocalCall())
-        assertEq(0, (select guards, $1 =~ /'weak_call'/).size(), "the call with a weakly assigned local has no guard: "
-            + out);
+        # the call goes through the runtime, as that of testCompiledCall()
+        assertEq(0, (select guards, $1 =~ /'weak_call'/).size(), "weak_call() has no guard: " + out);
         assertEq(0, (select guards, $1 =~ /'fresh_call'/).size(), "a list that the function makes is not checked");
         # any reference to an object can see it deleted
         # (traced for each lowering of the function: its generic and its fast entry)
@@ -257,9 +255,8 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "QORE_JIT_TIMING=1").out));
     }
 
-    #! the call with a local assigned with := goes through the runtime, which checks the value, and never to the
-    #! function's fast entry
-    testWeakLocalCall() {
+    #! the call in weak_loop() goes through the runtime
+    testCompiledCall() {
         TmpDir tmp("qore-weak-object-soft-list-slots-");
         string src = tmp.path + DirSep + "slots.q";
         File f();
@@ -279,7 +276,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         assertTrue(exists fn[0], "the optimized function is dumped: " + out);
         string body = fn[0] ?? "";
         assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\(", body, "the call goes through the runtime");
-        assertFalse(body =~ /@size_of_[^\n]*_fast_/, "the call never goes to the function's fast entry: " + body);
+        assertFalse(body =~ /@size_of_[^\n]*_fast_/, "the call does not go to the fast entry: " + body);
         assertEq("6", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
             "QORE_JIT_TIMING=1").out));
     }

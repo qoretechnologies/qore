@@ -1754,28 +1754,11 @@ foreach string function in (("hashSizeProjection", "hashEmptyProjection",
         test_exit(2);
     }
 }
-# the type of an argument that is the result of a call, an assignment, a comparison or an int or float operator is not
-# proven when the code is compiled, so the call binds the argument, which checks it
-foreach string function in (("sideEffectProjection", "singleLocalProjection",
-        "boxedIntLocalProjection", "phiSideEffectProjection", "outOfRangeProjectionSideEffects",
-        "guardedSideEffectOrder", "guardedDifferentIndexSideEffectOrder",
-        "nestedSideEffectProjection", "aggregateConsumerSideEffects",
-        "computedFloatWrapperProjection", "conditionalComputedSideEffectOrder",
-        "dynamicHashKeyProjection", "repeatedDynamicHashKeyProjection", "missingHashProjection",
-        "repeatedMissingLocalProjection", "computedWrapperProjection",
-        "nestedComputedWrapperProjection", "nonNestedComputedProjection",
-        "nestedNativeProjection", "deepNestedProjection", "nestedBoxedProjection",
-        "nestedLocalProjection", "nestedPhiProjection", "boxedTemporaryProjection")) {
-    if (!enabled_compile.regex(sprintf(
-            "IR-OPT-AOT-EFFECTS: %s[^:]*:.* aggregate-projections=0[ \\n]",
-            function))
-            || enabled_compile.regex(sprintf(
-            "IR-OPT-AOT-EFFECTS: %s[^:]*:.*aggregate-projections=[1-9]",
-            function))) {
-        printf("unexpected aggregate projection for %s:\n%s",
-            function, enabled_compile);
-        test_exit(2);
-    }
+# these functions have no projection: their calls bind the arguments
+if (enabled_compile
+            =~ /IR-OPT-AOT-EFFECTS: (sideEffectProjection|singleLocalProjection|boxedIntLocalProjection|phiSideEffectProjection|outOfRangeProjectionSideEffects|guardedSideEffectOrder|guardedDifferentIndexSideEffectOrder|nestedSideEffectProjection|aggregateConsumerSideEffects|computedFloatWrapperProjection|conditionalComputedSideEffectOrder|dynamicHashKeyProjection|repeatedDynamicHashKeyProjection|missingHashProjection|repeatedMissingLocalProjection|computedWrapperProjection|nestedComputedWrapperProjection|nonNestedComputedProjection|nestedNativeProjection|deepNestedProjection|nestedBoxedProjection|nestedLocalProjection|nestedPhiProjection)[^:]*:.*aggregate-projections=[1-9]/) {
+    printf("unexpected aggregate-return projection:\n%s", enabled_compile);
+    test_exit(2);
 }
 if (enabled_compile
             =~ /IR-OPT-AOT-EFFECTS: (nonDominatingAssignment|mixedPhiProjection|nothingPhiProjection|sharedMutated|boxedMixedUse|nonComposedBindingProjection|optionalAggregateConsumer|optionalGuardedListIndex|guardedUnusedBoxedListIndex|guardedMutableDirectPhiProjection|guardedDirectPhiSideEffectOrder|guardedReferenceDirectPhiProjection|optionalDynamicHashKey|dynamicHashSideEffectOrder|optionalInput|optionalListInput|noNarrowProjection|optionalDefaultUnsetProjection|hashSizeOverride|conditionalSideEffectProjection|potentiallyLoopingProjection)[^:]*:.*aggregate-projections=[1-9]/

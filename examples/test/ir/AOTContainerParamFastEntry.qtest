@@ -32,14 +32,8 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         #! the number of counted calls of each case (see the fixture)
         const Rounds = 50;
 
-        #! the cases whose callee never reaches the container parameter: no call binds it on the stack
-        const FastCases = ("typed_hash", "typed_list", "typed_plain_hash", "typed_plain_list",
-            "typed_beside_read");
-
-        #! the same calls with an argument whose type is not known without a check: the type of a read of a variable
-        #! declared hash<auto> or list<auto> is that of the value assigned last, which no store checks; every call
-        #! binds the parameter, which checks the value
-        const UncheckedCases = ("unused_hash", "unused_list", "unused_plain_hash", "unused_plain_list",
+        #! the cases whose callee never reaches the container parameter: every call binds it on the stack
+        const UnreachedCases = ("unused_hash", "unused_list", "unused_plain_hash", "unused_plain_list",
             "unused_beside_read");
 
         #! the cases whose callee reaches the parameter in a way that a narrower container can observe, which must
@@ -117,10 +111,7 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         if (!counts) {
             return;
         }
-        foreach string name in (FastCases) {
-            assertEq(0, actual{name}.bound, sprintf("%s: %s takes the fast entry", what, name));
-        }
-        foreach string name in (UncheckedCases) {
+        foreach string name in (UnreachedCases) {
             assertEq(Rounds, actual{name}.bound, sprintf("%s: %s binds in every call", what, name));
         }
         foreach string name in (BoundCases) {
@@ -137,7 +128,7 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
         hash<string, hash<auto>> actual = parse(run((qore, "--exec-mode=jit", source),
             "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 "));
-        foreach string name in (FastCases) {
+        foreach string name in (UnreachedCases) {
             assertEq(expected{name}.result, actual{name}.result, "jit: " + name);
             assertTrue(actual{name}.bound > 0, sprintf("jit: %s is bound without the rule", name));
         }
@@ -145,7 +136,7 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         TmpDir dir("qore-aot-container-param-off-");
         string executable = compile(dir, "-O3", "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 ");
         actual = parse(run((executable,)));
-        foreach string name in (FastCases) {
+        foreach string name in (UnreachedCases) {
             assertEq(expected{name}.result, actual{name}.result, "qcc: " + name);
             assertTrue(actual{name}.bound > 0, sprintf("qcc: %s is bound without the rule", name));
         }

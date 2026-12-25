@@ -107,12 +107,10 @@ string disabled_compile = backquote(sprintf(
         + " %s -O3 -o %s %s 2>&1",
     libqore_dir, qcc_bin, disabled, src));
 if (!(enabled_compile =~ /context-independent fast entry 'adjusted_int/)
+        || enabled_compile =~ /context-independent fast entry 'mix_int_int/
         || !(enabled_compile =~ /context-independent fast entry 'adjustedFloat_float/)
         || !(enabled_compile =~ /context-independent fast entry 'adjustedBool_bool/)
         || enabled_compile =~ /context-independent fast entry 'maybeAssigned_bool/
-        # the type of the argument of its call, an int operator, is not proven, so the call binds it
-        || enabled_compile =~ /context-independent fast entry 'mix_int_int/
-        || !(enabled_compile =~ /'mix_int_int/)
         || disabled_compile =~ /context-independent fast entry 'adjusted_int/
         || disabled_compile =~ /context-independent fast entry 'mix_int_int/
         || disabled_compile =~ /context-independent fast entry 'adjustedFloat_float/

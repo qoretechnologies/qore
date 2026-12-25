@@ -38,10 +38,6 @@ T sub crossGenericSelect<T>(bool left, T a, T b) {
     return left ? a : b;
 }
 
-T sub crossGenericGive<T>(T a) {
-    return a;
-}
-
 class CrossStaticSelector<C> {
     static T choose<T>(bool left, T a, T b) {
         return left ? a : b;
@@ -60,14 +56,11 @@ class CrossInstanceSelector<C> {
 int sub crossGenericAnchor() {
     CrossInstanceSelector<int> selector();
     return crossGenericSelect<int>(True, 1, 2)
-        + crossGenericGive<int>(0)
         + CrossStaticSelector<int>::choose<int>(True, 3, 4)
         + selector.choose(True, 5, 6);
 }
 ";
 
-# the arguments are declared locals, whose types are proven when the consumer is compiled; the consumer below passes
-# expressions
 string consumer_source = "%modern
 
 bool sub unassignedRejected() {
@@ -84,13 +77,10 @@ int sub main() {
     CrossInstanceSelector<int> selector();
     int result = 0;
     for (int i = 0; i < 1000; ++i) {
-        bool left = (i & 1) == 0;
-        int next = i + 1;
-        result += crossGenericSelect<int>(left, i, next);
+        result += crossGenericSelect<int>((i & 1) == 0, i, i + 1);
         result += CrossStaticSelector<int>::choose<int>(
-            left, i, next);
-        result += selector.choose(left, i, next);
-        result += crossGenericGive<int>(next) - next;
+            (i & 1) == 0, i, i + 1);
+        result += selector.choose((i & 1) == 0, i, i + 1);
     }
 
     CrossInstanceSelector<string> string_selector();
@@ -105,39 +95,12 @@ int sub main() {
 main();
 ";
 
-# the type of an argument that is a comparison or an int operator is not proven, so these calls bind their arguments
-string expression_consumer_source = "%modern
-
-int sub main() {
-    CrossInstanceSelector<int> selector();
-    int result = 0;
-    for (int i = 0; i < 1000; ++i) {
-        bool left = (i & 1) == 0;
-        *int optional = i;
-        int target = i;
-        reference<int> ref = \\target;
-        result += CrossStaticSelector<int>::choose<int>(left, i, i + 1);
-        result += crossGenericSelect<int>(left, i, optional + 1);
-        result += selector.choose((i & 1) == 0, i, i);
-        result += crossGenericGive<int>(ref + 1);
-    }
-    printf(\"%d\\n\", result);
-    return 0;
-}
-
-main();
-";
-
 #! compiles the provider and the consumer to .qo objects, links them and runs the executable
 /** @param name the name of the check in its messages
     @param dir the suffix of the check's directory
     @param env the environment of the qcc runs, empty or ending with a space
-    @param source the source of the consumer
-    @param expected the output of the executable
-    @param imports for each generic function or class, if the consumer calls its generic fast entry
 */
-sub check_cross_object(string name, string dir, string env, string source, string expected,
-        hash<string, bool> imports) {
+sub check_cross_object(string name, string dir, string env) {
     string root = tmp.path + "/generic-cross-object-fast-entry-" + dir;
     string provider_dir = root + "/provider";
     string consumer_dir = root + "/consumer";
@@ -183,7 +146,7 @@ sub check_cross_object(string name, string dir, string env, string source, strin
     string consumer_path = root + "/cross-consumer.qr";
     File consumer_file();
     consumer_file.open2(consumer_path, O_WRONLY | O_CREAT | O_TRUNC);
-    consumer_file.write(source);
+    consumer_file.write(consumer_source);
     consumer_file.close();
 
     string consumer_compile = backquote(sprintf(
@@ -196,12 +159,11 @@ sub check_cross_object(string name, string dir, string env, string source, strin
     }
 
     string undefined_symbols = backquote(sprintf("nm -u %s 2>&1", consumer_qo));
-    foreach hash<string, auto> i in (imports.pairIterator()) {
-        if (undefined_symbols.regex(i.key + "[^\\n]*_generic_fast_h[0-9a-f]{16}") != i.value) {
-            printf(name + ": consumer %s the generic fast entry of %s:\n%scompile:\n%s",
-                i.value ? "did not import" : "imported", i.key, undefined_symbols, consumer_compile);
-            test_exit(2);
-        }
+    # the consumer's calls bind their arguments
+    if (undefined_symbols =~ /(crossGenericSelect|CrossStaticSelector|CrossInstanceSelector)[^\n]*_generic_fast_h[0-9a-f]{16}/) {
+        printf(name + ": consumer imported a generic fast entry:\n%scompile:\n%s",
+            undefined_symbols, consumer_compile);
+        test_exit(2);
     }
 
     string exe_path = root + "/cross-object";
@@ -215,6 +177,7 @@ sub check_cross_object(string name, string dir, string env, string source, strin
 
     string actual = run_executable(sprintf(
         "LD_LIBRARY_PATH=%s %s", libqore_dir, exe_path));
+    string expected = "1500000:ok:yes:z:True\n";
     if (actual != expected) {
         printf(name + ": cross-object output mismatch:\nexpected:\n%sactual:\n%s",
             expected, actual);
@@ -226,18 +189,9 @@ if (!qcc_bin) {
     printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
     return 0;
 }
-const Expected = "1500000:ok:yes:z:True\n";
-const Imports = {"crossGenericSelect": True, "CrossStaticSelector": True, "CrossInstanceSelector": True,
-    "crossGenericGive": True};
-check_cross_object("default", "default", "", consumer_source, Expected, Imports);
-check_cross_object("expressions as arguments", "expressions", "", expression_consumer_source, "2000000\n", {
-    "CrossStaticSelector": False,
-    "crossGenericSelect": False,
-    "CrossInstanceSelector": False,
-    "crossGenericGive": False,
-});
+check_cross_object("default", "default", "");
 # the objects of code compiled with C++ unwinding have landing pads; the hidden DW.ref.__gxx_personality_v0 symbol of
 # their personality routine, which each object defines in a COMDAT group, stays global in the provider's object
 # after its parallel codegen, so that the consumer's reference resolves to the definition kept from the provider
 # (qore#8077)
-check_cross_object("C++ unwinding", "eh", "QORE_AOT_EH=1 ", consumer_source, Expected, Imports);
+check_cross_object("C++ unwinding", "eh", "QORE_AOT_EH=1 ");

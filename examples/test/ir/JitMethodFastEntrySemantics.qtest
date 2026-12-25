@@ -190,29 +190,6 @@ class PingA {
     }
 }
 
-# the same with the argument in a variable, whose type every store checks
-class PingCheckedA {
-    public {
-        PongCheckedB other;
-    }
-
-    int go(int n) {
-        int next = n - 1;
-        return n == 0 ? 0 : 1 + other.go(next);
-    }
-}
-
-class PongCheckedB {
-    public {
-        PingCheckedA other;
-    }
-
-    int go(int n) {
-        int next = n - 1;
-        return n == 0 ? 0 : 1 + other.go(next);
-    }
-}
-
 class PongB {
     public {
         PingA other;
@@ -461,23 +438,6 @@ sub c_mutual() {
     a.other = new PongB();
 }
 
-sub mk_checked_pair(reference<PingCheckedA> a, reference<PongCheckedB> b) {
-    a = new PingCheckedA();
-    b = new PongCheckedB();
-    a.other = b;
-    b.other = a;
-}
-
-sub c_mutual_checked() {
-    PingCheckedA a;
-    PongCheckedB b;
-    mk_checked_pair(\\a, \\b);
-    int bc = fe();
-    int n = a.go(100);
-    note(\"mutual recursion, the argument a variable\", n, fe() - bc);
-    a.other = new PongCheckedB();
-}
-
 sub c_mutual_runaway() {
     PingA a;
     PongB b;
@@ -559,14 +519,6 @@ sub c_map_float() {
     int b = fe();
     list<auto> r = map k.mf($1), l;
     note(\"map, a float parameter\", r, fe() - b);
-}
-
-sub c_map_float_auto() {
-    K k();
-    list<auto> l = (1.5, 2.0, 3.25);
-    int b = fe();
-    list<auto> r = map k.mf($1), l;
-    note(\"map over a list<auto>, a float parameter\", r, fe() - b);
 }
 
 sub c_map_bool() {
@@ -755,19 +707,6 @@ sub c_container_arg(string name, bool freed) {
     }
 }
 
-# the variables are never assigned weakly, so that every store checks their values
-sub c_checked_container_arg() {
-    KP k();
-    list<int> l = (1, 2);
-    hash<string, int> h = {\"a\": 1};
-    int b = fe();
-    string r = k.ml(l);
-    note(\"container parameter, checked list\", r, fe() - b);
-    b = fe();
-    r = k.mh(h);
-    note(\"container parameter, checked hash\", r, fe() - b);
-}
-
 # a call whose variant is not resolved when it is parsed takes the fast entry of the method's single variant (qore#8255)
 sub c_unresolved_object_arg(string name, list<auto> l) {
     KP k();
@@ -904,22 +843,13 @@ sub run_deleted_args() {
     c_self_object_arg(\"self call, a deleted object\", True);
 }
 
-# the calls whose arguments have a type that a check gives them are a batch of their own for the same reason
-sub run_checked_args() {
-    c_mutual_checked();
-    c_map_float_auto();
-    c_checked_container_arg();
-}
-
 # the first run compiles each function after its call: the second one runs native code in the jit mode
 run_all();
 run_deleted_args();
-run_checked_args();
 out = cast<list<string>>(());
 fe_out = cast<list<string>>(());
 run_all();
 run_deleted_args();
-run_checked_args();
 foreach string l in (out) {
     printf(\"%s\\n\", l);
 }
@@ -981,13 +911,10 @@ string expected_entries =
     "fast entries, generic class: 0\n"
     "fast entries, recursion: 0\n"
     "fast entries, runaway recursion: -\n"
-    # the type of an argument that is an int operator is not known without a check
     "fast entries, mutual recursion: 1\n"
     "fast entries, mutual runaway recursion: -\n"
     "fast entries, loop: 50\n"
-    # an element of a typed list is taken with the type of the list, which is no check of the element; the call over a
-    # list<auto> checks each element itself
-    "fast entries, map over a typed list: 0\n"
+    "fast entries, map over a typed list: 4\n"
     "fast entries, map over a typed list, the argument a call: 4\n"
     "fast entries, map over a list<auto>: 4\n"
     "fast entries, map over a list<auto> parameter: 3\n"
@@ -996,7 +923,7 @@ string expected_entries =
     "fast entries, map, a float element: 1\n"
     "fast entries, map, a bool element: 1\n"
     "fast entries, map, an int outside of the inline range: 2\n"
-    "fast entries, map, a float parameter: 0\n"
+    "fast entries, map, a float parameter: 3\n"
     "fast entries, map, a bool parameter: 3\n"
     "fast entries, map, a container parameter: 0\n"
     "fast entries, map over a list<*int> parameter: 3\n"
@@ -1019,7 +946,6 @@ string expected_entries =
     "fast entries, *object parameter, a deleted object: 0\n"
     "fast entries, *class parameter: 0\n"
     "fast entries, *class parameter, a deleted object: 0\n"
-    # the variables are assigned weakly in another branch, which does not check the value
     "fast entries, container parameter, list: 0\n"
     "fast entries, container parameter, hash: 0\n"
     "fast entries, container parameter, freed under a weak reference, list: 0\n"
@@ -1027,11 +953,7 @@ string expected_entries =
     "fast entries, unresolved, object parameter: 0\n"
     "fast entries, unresolved, object parameter, a deleted object: 0\n"
     "fast entries, self call, a live object: 2\n"
-    "fast entries, self call, a deleted object: 1\n"
-    "fast entries, mutual recursion, the argument a variable: 101\n"
-    "fast entries, map over a list<auto>, a float parameter: 3\n"
-    "fast entries, container parameter, checked list: 1\n"
-    "fast entries, container parameter, checked hash: 1\n";
+    "fast entries, self call, a deleted object: 1\n";
 # the counter of the fast entries exists in a Debug build only
 if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "

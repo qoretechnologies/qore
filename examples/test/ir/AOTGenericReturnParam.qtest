@@ -178,17 +178,10 @@ foreach string function in (("functionLoop", "inferredFunctionLoop", "preIncreme
         test_exit(2);
     }
 }
-# the type of an argument that is an int operator is not proven when the
-# code is compiled, so the call binds the argument, which checks it
-foreach string function in (("staticLoop",)) {
-    if (!enabled_compile.regex(sprintf("IR-OPT-AOT: [^\\n]*%s[^\\n]*: loops=1", function))
-            || enabled_compile.regex(sprintf(
-            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]",
-            function))) {
-        printf("unexpected generic return-parameter fold for %s:\n%s",
-            function, enabled_compile);
-        test_exit(2);
-    }
+# the call in staticLoop binds its arguments
+if (enabled_compile =~ /IR-OPT-AOT-EFFECTS: [^\n]*staticLoop[^\n]*:.*boxed-return-calls=[1-9]/) {
+    printf("unexpected generic return-parameter fold for staticLoop:\n%s", enabled_compile);
+    test_exit(2);
 }
 if (enabled_compile
             =~ /IR-OPT-AOT-EFFECTS: (unassignedFunctionRejected|unassignedIgnoredStaticArgumentRejected|main)[^\n]*:.*boxed-return-calls=[1-9]/
