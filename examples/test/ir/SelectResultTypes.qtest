@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class SelectResultTypesTest
+
+#! qore#9881: the result of select over one value has no wrong declared type
+/** A select over one value gives no value if the condition is not met, and a list if the value is an iterator.  The
+    script uses such results as operands, in literals and in assignments.
+*/
+class SelectResultTypesTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Item { public { int a = 5; } }
+class ItemIterator inherits Item, AbstractIterator {
+    private { int i = 0; }
+    bool next() { if (++i > 2) { i = 0; } return i > 0; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0; }
+}
+string sub str(auto v) {
+    return sprintf("%s %s", v.fullType(), v.typeCode() == NT_OBJECT ? v.className() : sprintf("%y", v));
+}
+auto sub e2(Item x) { return {"a": (select x, True)}; }
+# select over one value
+auto sub c1(int x) { return (1, (select x, $1 > 9)); }
+auto sub c2(int x) { return (select x, $1 > 9) + 1; }
+auto sub c3(float x) { return (select x, $1 > 9) + 1; }
+auto sub c4(string x) { return (select x, $1 == "z").size(); }
+auto sub c5(int x) { return exists (select x, $1 > 9); }
+auto sub c6(int x) { return -(select x, $1 > 9); }
+auto sub c7(Item x) { return (select x, True); }
+auto sub c9(int x) { return {"a": (select x, $1 > 9)}; }
+auto sub d1(int x) { int i = select x, $1 > 9; return i; }
+
+sub show(string n, code c, auto v) {
+    auto r;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            r = str(c(v));
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+    }
+    printf("%s: %s\n", n, r);
+}
+
+foreach int v in ((5, 50)) {
+    foreach hash<auto> i in ({
+        "c1": \c1(), "c2": \c2(), "c5": \c5(), "c6": \c6(), "c9": \c9(), "d1": \d1(),
+    }.pairIterator()) {
+        show(i.key + " " + v, i.value, v);
+    }
+}
+foreach float v in ((5.5, 50.5)) { show("c3 " + v, \c3(), v); }
+foreach string v in (("abc", "z")) { show("c4 " + v, \c4(), v); }
+show("c7 item", \c7(), new Item());
+show("c7 iterator", \c7(), new ItemIterator());
+show("e2 item", \e2(), new Item());
+show("e2 iterator", \e2(), new ItemIterator());
+';
+
+        const Expected = 'c1 5: list<*int> [1, null]
+c2 5: integer 1
+c5 5: bool False
+c6 5: integer 0
+c9 5: hash<string, *int> {a: null}
+d1 5: RUNTIME-TYPE-ERROR
+c1 50: list<int> [1, 50]
+c2 50: integer 51
+c5 50: bool True
+c6 50: integer -50
+c9 50: hash<string, *int> {a: 50}
+d1 50: integer 50
+c3 5.5: integer 1
+c3 50.5: float 51.5
+c4 abc: integer 0
+c4 z: integer 1
+c7 item: object<Item> Item
+c7 iterator: list<int> [1, 2]
+e2 item: hash<string, object<Item>> {a: {<Item object>: {a: 5}}}
+e2 iterator: hash<string, list<int>> {a: [1, 2]}
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("select-result-types-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("SelectResultTypesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/select-result-types.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/select-result-types-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

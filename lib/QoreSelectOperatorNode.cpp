@@ -153,15 +153,15 @@ int QoreSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
             const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(iteratorTypeInfo);
             if (qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR)) {
                 parse_context.typeInfo = listType;
-            } else if ((QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL)
-                && (QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL)) {
-                // the elements of a slice of a buffer are iterated, so the result can be a list, while the slice itself
-                // is a buffer: it has no declared type
-                parse_context.typeInfo = QoreSquareBracketsRangeOperatorNode::isSlice(left)
-                    && QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_BUFFER) != QTI_NOT_EQUAL
-                    ? nullptr : iteratorTypeInfo;
-            } else {
+            } else if (!QoreTypeInfo::returnsOnlySingleValues(iteratorTypeInfo)
+                || (QoreSquareBracketsRangeOperatorNode::isSlice(left)
+                    && QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_BUFFER) != QTI_NOT_EQUAL)) {
+                // an object can be an iterator, whose result is a list; the elements of a slice of a buffer are
+                // iterated, so the result can be a list, while the slice itself is a buffer: no declared type
                 parse_context.typeInfo = nullptr;
+            } else {
+                // a single value is the result, or there is none if the select expression does not accept it
+                parse_context.typeInfo = get_or_nothing_type_check(iteratorTypeInfo);
             }
         }
     } else {
