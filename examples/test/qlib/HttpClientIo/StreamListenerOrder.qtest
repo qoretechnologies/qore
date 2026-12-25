@@ -1,0 +1,391 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class StreamListenerOrderTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! A listener that reads all data that is there in each call
+class ReadingListener {
+    public {
+        #! the data to read
+        Queue data();
+
+        #! what was read, in order
+        list<auto> found();
+
+        #! the number of calls, and of those in progress; the highest number of calls in progress
+        int calls = 0;
+        int active = 0;
+        int most = 0;
+
+        #! run in each call, with the number of the call
+        *code<nothing(int)> hook;
+
+        #! counted down when the listener is destroyed
+        *Counter destroyed;
+    }
+
+    private {
+        Mutex m();
+    }
+
+    destructor() {
+        if (destroyed) {
+            destroyed.dec();
+        }
+    }
+
+    notifyIo() {
+        int call;
+        {
+            AutoLock al(m);
+            call = ++calls;
+            most = max(most, ++active);
+        }
+        on_exit {
+            AutoLock al(m);
+            --active;
+        }
+        while (!data.empty()) {
+            push found, data.get();
+        }
+        if (hook) {
+            hook(call);
+        }
+    }
+}
+
+#! A listener whose destructor raises an exception
+class ThrowingListener inherits ReadingListener {
+    destructor() {
+        throw "DESTRUCTOR-ERROR", "raised by the destructor of a listener";
+    }
+}
+
+#! A listener whose first two calls return after their threads have been cancelled; the third raises an exception
+class InterruptedListener {
+    public {
+        const Interrupted = 3;
+
+        Queue entered();
+        Queue gate();
+        Counter last(1);
+        int calls = 0;
+    }
+
+    notifyIo() {
+        int call = ++calls;
+        if (call > Interrupted) {
+            # the end of the connection can make one more call
+            if (call == Interrupted + 1) {
+                last.dec();
+            }
+            return;
+        }
+        entered.push(call);
+        gate.get();
+        if (call == Interrupted) {
+            throw "LISTENER-ERROR", "raised in a task";
+        }
+        # a thread cannot cancel itself
+        int tid = gettid();
+        Counter cancelled(1);
+        background sub () {
+            on_exit cancelled.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(\cancelled.waitForZero());
+    }
+}
+
+#! holds the only reference to a stream
+class StreamHolder {
+    public {
+        *HttpClientStreamHandle stream;
+    }
+}
+
+#! answers "/held" only when the test releases it
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.url.path =~ /held/) {
+            release.get(60s);
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! The listener of a stream of an HTTP/2 or HTTP/3 connection is called once at a time and misses no notification
+/** The test makes the notifications itself, as the I/O controller does, so that they come at known times: while a call
+    is in progress, before the listener is registered, and after its stream has been released.
+*/
+class StreamListenerOrderTest inherits QUnit::Test {
+    constructor() : Test("StreamListenerOrder", "1.0", \ARGV) {
+        foreach string protocol in ("h2", "h3") {
+            addTestCase(protocol + ": notifications during a call", \run(), (protocol, \duringTest()));
+            addTestCase(protocol + ": a call that raises an exception", \run(), (protocol, \errorTest()));
+            addTestCase(protocol + ": a call in a thread that is cancelled", \run(), (protocol, \cancelTest()));
+            addTestCase(protocol + ": a notification before the registration", \run(), (protocol, \beforeTest()));
+            addTestCase(protocol + ": notifications during the registration", \run(), (protocol, \registrationTest()));
+            addTestCase(protocol + ": a listener that registers another one", \run(), (protocol, \replaceTest()));
+            addTestCase(protocol + ": a listener that is released after its call", \run(),
+                (protocol, \replaceReleaseTest()));
+            addTestCase(protocol + ": the listener of a released stream", \run(), (protocol, \releaseTest()));
+        }
+        set_return_value(main());
+    }
+
+    #! Runs a test with a stream of a request that the server holds
+    private run(string protocol, code test) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port;
+        if (protocol == "h3") {
+            try {
+                port = server.addQuicListener(info).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            info.http_version = "2.0";
+            info.enable_h3 = False;
+            port = server.addListener(info).port;
+        }
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        StreamHolder holder();
+        holder.stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port));
+        int id = holder.stream.submitAsync("GET", "/held").stream_id;
+        # not in the call: the stream would be referenced until the call returns
+        HttpClientConnection conn = holder.stream.getConnection();
+        test(conn, id, holder);
+    }
+
+    private static register(HttpClientConnection conn, int id, object listener) {
+        if (conn.getProtocol() == "h2") {
+            cast<Http2ClientConnection>(conn).registerStreamListener(id, listener);
+        } else {
+            cast<Http3ClientConnection>(conn).registerStreamNotifyAndListener(id, listener);
+        }
+    }
+
+    #! Makes a notification in a thread of its own; returns a queue with the error that it raised, if any
+    private static Queue notify(HttpClientConnection conn, int id) {
+        Queue rv();
+        background sub () {
+            try {
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                rv.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex.err);
+            }
+        }();
+        return rv;
+    }
+
+    #! Makes the first call of the listener wait while the notifications of the data are made
+    /** @return the result of the first notification
+    */
+    private auto notifyDuringCall(HttpClientConnection conn, int id, ReadingListener listener, list<auto> values,
+            *code<nothing()> last) {
+        Counter entered(1);
+        Counter gate(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                if (last) {
+                    last();
+                }
+            }
+        };
+        register(conn, id, listener);
+        Queue first = notify(conn, id);
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "the listener is called");
+            foreach auto v in (values) {
+                listener.data.push(v);
+                # returns while the call is in progress
+                assertEq(NOTHING, notify(conn, id).get(HangGuard), "notification " + v);
+            }
+        }
+        return first.get(HangGuard);
+    }
+
+    duringTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        assertEq(NOTHING, notifyDuringCall(conn, id, listener, (1, 2, 3, 4, 5)));
+        assertEq((1, 2, 3, 4, 5), listener.found, "all data in order");
+        assertEq(1, listener.most, "one call at a time");
+        assertEq(2, listener.calls, "one more call for all notifications during the first one");
+        listener.data.push(6);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq((1, 2, 3, 4, 5, 6), listener.found, "a notification after the calls");
+    }
+
+    errorTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        Counter second(1);
+        assertEq("LISTENER-ERROR", notifyDuringCall(conn, id, listener, (1, 2), sub () {
+            # the call that is made for the later notifications raises one, too, which is logged
+            listener.hook = sub (int call) {
+                if (call == 2) {
+                    second.dec();
+                }
+                throw "OTHER-ERROR", "raised by a later call";
+            };
+            throw "LISTENER-ERROR", "raised by the first call";
+        }), "the error of the first call is raised");
+        assertEq(0, second.waitForZero(HangGuard), "the call is made again");
+        assertEq((1, 2), listener.found, "the data of the notifications during the first call");
+        # the second call can still be ending: this notification is served by it or by a call of its own
+        Counter third(1);
+        listener.hook = sub (int call) {
+            if (listener.found.last() == 3 && third.getCount()) {
+                third.dec();
+            }
+        };
+        listener.data.push(3);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq(0, third.waitForZero(HangGuard), "a notification after the error");
+        assertEq((1, 2, 3), listener.found, "all data in order");
+    }
+
+    #! A notification during a call is served without another one if the call's thread is cancelled, also in a task
+    cancelTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        InterruptedListener listener();
+        on_exit map listener.gate.push(True), xrange(InterruptedListener::Interrupted);
+        register(conn, id, listener);
+        Queue first = notify(conn, id);
+        # the first call is made here, the others by tasks
+        for (int call = 1; call <= InterruptedListener::Interrupted; ++call) {
+            assertEq(call, listener.entered.get(HangGuard), "the listener is called");
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "a notification during call " + call);
+            listener.gate.push(True);
+        }
+        assertEq("THREAD-CANCELLED", first.get(HangGuard), "the thread of the first call is cancelled");
+        assertEq(0, listener.last.waitForZero(HangGuard), "the call is made again each time");
+        assertEq(InterruptedListener::Interrupted + 1, listener.calls, "one more call");
+    }
+
+    beforeTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        ReadingListener listener();
+        listener.data.push(1);
+        register(conn, id, listener);
+        assertEq((1,), listener.found, "the registration notifies the listener");
+        assertEq(1, listener.calls, "once");
+    }
+
+    registrationTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        ReadingListener listener();
+        int tid = gettid();
+        # the calls in the registering thread
+        int own = 0;
+        Counter served(1);
+        listener.hook = sub (int call) {
+            if (gettid() == tid) {
+                ++own;
+            }
+            if (call < 6) {
+                listener.data.push(call);
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+            } else if (call == 6) {
+                served.dec();
+            }
+        };
+        register(conn, id, listener);
+        assertEq(1, own, "the registration makes one call");
+        assertEq(0, served.waitForZero(HangGuard), "the other calls are made elsewhere");
+        assertEq((1, 2, 3, 4, 5), listener.found, "all data in order");
+        assertEq(1, listener.most, "one call at a time");
+    }
+
+    replaceTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        ReadingListener next_listener();
+        listener.hook = sub (int call) {
+            register(conn, id, next_listener);
+        };
+        register(conn, id, listener);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard), "the listener registers another one");
+        next_listener.data.push(1);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq((1,), next_listener.found, "the other listener is called");
+        assertEq(1, listener.calls, "the first listener is not called again");
+    }
+
+    #! The data that arrives for a new listener is read, also if the release of the one before raises an exception
+    replaceReleaseTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener next_listener();
+        Counter called(1);
+        next_listener.hook = sub (int call) {
+            if (call == 1) {
+                called.dec();
+            }
+        };
+        {
+            ThrowingListener listener();
+            # does not reference the listener, so that the connection has the last reference to it
+            listener.hook = sub (int call) {
+                register(conn, id, next_listener);
+                next_listener.data.push(1);
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+            };
+            register(conn, id, listener);
+        }
+        assertEq("DESTRUCTOR-ERROR", notify(conn, id).get(HangGuard), "the error of the destructor is raised");
+        assertEq(0, called.waitForZero(HangGuard), "the new listener is called without another notification");
+        assertEq((1,), next_listener.found, "it reads the data");
+        assertEq(1, next_listener.calls, "in one call");
+    }
+
+    releaseTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        Counter destroyed(1);
+        {
+            ReadingListener listener();
+            listener.destroyed = destroyed;
+            register(conn, id, listener);
+        }
+        assertEq(1, destroyed.getCount(), "the connection holds the listener of the stream");
+        remove holder.stream;
+        assertEq(0, destroyed.waitForZero(HangGuard), "the listener is released with its stream");
+        assertEq(NOTHING, notify(conn, id).get(HangGuard), "a late notification");
+        # nothing is recorded for the released stream: a registration would make the call
+        ReadingListener late();
+        register(conn, id, late);
+        assertEq(0, late.calls, "the late notification leaves nothing behind");
+    }
+}
