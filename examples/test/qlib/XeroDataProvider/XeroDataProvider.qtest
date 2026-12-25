@@ -328,6 +328,7 @@ public class XeroDataProviderTest inherits QUnit::Test {
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
         addTestCase("read-only record tables", \readOnlyTableTest());
+        addTestCase("numbers in a filter", \filterNumberTest());
         set_return_value(main());
     }
 
@@ -947,6 +948,40 @@ public class XeroDataProviderTest inherits QUnit::Test {
     /** A table is reached by an **action**; declaring the providers is only half of it, and a table no
         action reaches is offered to nobody.
     */
+    #! The records to change are found by numbers that are equal in all digits
+    private filterNumberTest() {
+        FakeXeroRestClient rest();
+        rest.default_response = {"body": {"Invoices": ()}, "headers": {}};
+        XeroDataProvider::XeroDataProvider dp(rest);
+        AbstractDataProvider table = dp.getChildProviderEx(XeroDataProvider::XeroDataProvider::TablesChildName)
+            .getChildProviderEx("invoices");
+        code run = string sub (auto val) {
+            rest.reset();
+            try {
+                assertEq(0, table.updateRecords({"Reference": "x"}, {"Total": dp_op_eq(val)}));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq((), rest.requests, "nothing is sent");
+                return "refused: " + ex.desc;
+            }
+            return parse_uri_query(rest.last().path).params."where";
+        };
+        float inf = 1e308 * 10;
+        list<list<auto>> rows = (
+            (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.12, "-123456789.12"),
+            (123456789.13n, "123456789.13"), (0.1, "0.1"), (1.0 / 3, "0.3333333333333333"), (5, "5"), (5.0, "5"),
+            (1.5e20, "150000000000000000000"), (1.5e-7, "0.00000015"),
+            (inf, NOTHING), (-inf, NOTHING), (inf - inf, NOTHING), (1e400n, NOTHING),
+        );
+        foreach list<auto> row in (rows) {
+            string got = run(row[0]);
+            if (exists row[1]) {
+                assertEq("Total == " + row[1], got);
+            } else {
+                assertRegex("^refused: WHERE-ERROR: field \"Total\"", got);
+            }
+        }
+    }
+
     private recordTableTest() {
         assertEq("REST client",
             XeroDataProvider::XeroDataProvider::ConstructorOptions{"restclient"}.display_name);
