@@ -2342,6 +2342,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::AbstractDataProvider::deregisterChild() "AbstractDataProvider::deregisterChild()", which
       removes a child that was added to an extensible data provider, and the \a owner argument of
       @ref DataProvider::AbstractDataProvider::registerChild() "AbstractDataProvider::registerChild()" that it needs
+    - the lock of the owners of registration scopes is released in every case
 
     @section dataprovider_v3_40_1 DataProvider v3.40.1
     - fixed data types and fields in a sandboxed Program that cannot use reflection
