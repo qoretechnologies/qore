@@ -347,6 +347,8 @@ sub add_through(code host_add, Queue ran) {
             \domainCallbackTest());
         addPartCase(2, "each registration of a scheme decides itself whether its initialization has the authority of "
             "the host", \registrantOrderTest());
+        addPartCase(2, "an initialization that code a sandbox governs registers for the same scheme while the host's "
+            "initialization runs is governed by the isolation domain of a later lookup", \registeredAgainInRunTest());
         foreach string registrant in (GovernedRegistrants) {
             addPartCase(2, registrant + ": an initialization that code a sandbox governs registered is governed by the "
                 "isolation domain of a lookup", bindCase(\governedRegistrantInitTest(), registrant));
@@ -759,6 +761,41 @@ sub add_through(code host_add, Queue ran) {
                 checkGovernedProbe(l, s, domainLookup(makeDomainProgram(kind), way, s));
             }
         }
+    }
+
+    #! the host's initialization of a scheme lets the code of a trusted sandbox register an initialization of the host
+    #! for the same scheme again, on the same thread (qore#9620)
+    /** - run by a tenant's lookup, the registration is refused, as the tenant is restricted, and the host's
+          initialization stays pending
+        - run by the host's lookup, the registration replaces the host's while that runs, and a later lookup of a tenant
+          runs it governed by the domain
+    */
+    registeredAgainInRunTest() {
+        string label = "registered again in run";
+        string scheme = newScheme(label);
+        code again = authorityProbeInit(scheme);
+        Program rp = makeProgram("uncontrolled", NOTHING, RegistrantSource);
+        list<string> reg_res = ();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            try {
+                rp.callFunction("register_pending", scheme, again);
+                reg_res += "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                reg_res += ex.err;
+            }
+        });
+
+        assertEq({"ok": True, "val": False}, domainLookup(makeDomainProgram("isolation-domain"), "program", scheme),
+            label + ": the tenant's lookup finds no scheme");
+        assertEq(("DATA-PROVIDER-REGISTRATION-DENIED",), reg_res, label + ": refused in the tenant's lookup");
+        checkPending(label + " tenant", scheme);
+
+        assertNothing(ConnectionSchemeCache::getScheme(scheme), label + ": the host's lookup finds no scheme");
+        assertEq(("DATA-PROVIDER-REGISTRATION-DENIED", "ok"), reg_res, label + ": registered in the host's lookup");
+        checkPending(label + " host", scheme);
+
+        checkGovernedProbe(label, scheme, domainLookup(makeDomainProgram("workspace"), "program", scheme));
+        assertEq(2, reg_res.size(), label + ": the last lookup runs the new initialization");
     }
 
     #! registers the initialization of a pending scheme through code that a sandbox governs (see
