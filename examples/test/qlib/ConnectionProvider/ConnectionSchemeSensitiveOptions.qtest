@@ -545,6 +545,12 @@ class ConnectionSchemeSensitiveOptionsTest inherits QUnit::Test {
             "db": <ConnectionSchemeAuditCreateInfo>{
                 "url": "db://audit:audit@audit",
             },
+            "woocommerce": <ConnectionSchemeAuditCreateInfo>{
+                "opts": {"store_url": "https://localhost", "consumer_key": "audit", "consumer_secret": "audit"},
+            },
+            "woocommerces": <ConnectionSchemeAuditCreateInfo>{
+                "opts": {"store_url": "https://localhost", "consumer_key": "audit", "consumer_secret": "audit"},
+            },
         };
         list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkRegisteredSchemes(filter,
             NOTHING, create);

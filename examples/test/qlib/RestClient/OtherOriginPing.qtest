@@ -342,6 +342,16 @@ class OtherOriginPingTest inherits QUnit::Test {
     #! one and refuses the handshake
     connectionCert() {
         checkPki();
+        # premise (qore#10021): the mTLS ping server owns UDP on its port too, so another process's QUIC server
+        # cannot answer Happy Eyeballs probes on the same port number
+        {
+            int mtls_port = parse_url(png.mtls_url).port;
+            Socket udp_probe();
+            on_exit try { udp_probe.close(); } catch () {}
+            assertThrows("SOCKET-BIND-ERROR", \udp_probe.bindINET(),
+                ("127.0.0.1", string(mtls_port), False, AF_INET, SOCK_DGRAM),
+                "mTLS ping server holds UDP on its port");
+        }
         # the CA certificates of both servers: the synchronous client connects to the API server when it is created
         TmpDir tmp("other-origin-ping-");
         string ca_file = tmp.path + "/ca.pem";

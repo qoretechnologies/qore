@@ -15,7 +15,8 @@
 #! for the client to close the connection
 /** The server reports, for each connection, whether the client closed it (\c "closed") or left it open until the
     server gave up waiting (\c "open").  A response that is read to its end (\c /ok) keeps the connection, so that a
-    client can reuse it.
+    client can reuse it.  A connection that ends before the server has received a request on it, as when the client's
+    timeout elapses before it sends the request, is reported without a path.
 */
 class StallingServer {
     public {
@@ -28,8 +29,15 @@ class StallingServer {
         int port;
         bool quit;
         Counter running(1);
-        #! one event per connection whose response does not end: {"path": ..., "closed": bool}
+        #! one event per connection whose response does not end, and per connection that ends without a request, which
+        #! has no path: {"path": ..., "closed": bool}
         Queue events();
+        #! how long a connection is waited for to send a request or to be closed by the client
+        timeout close_wait;
+        #! the path whose next request is lost (see loseRequest())
+        *string lost;
+        #! the number of requests lost
+        int lost_requests = 0;
         #! the number of connections accepted
         int connections = 0;
         #! the number of requests received
@@ -37,7 +45,8 @@ class StallingServer {
         Mutex m();
     }
 
-    constructor() {
+    constructor(timeout close_wait = CloseWait) {
+        self.close_wait = close_wait;
         listener.bindINET("127.0.0.1", "0", True);
         listener.listen();
         port = listener.getSocketInfo().port;
@@ -56,6 +65,17 @@ class StallingServer {
     int getRequests() {
         AutoLock al(m);
         return requests;
+    }
+
+    int getLostRequests() {
+        AutoLock al(m);
+        return lost_requests;
+    }
+
+    #! treats the next request to the path as not received, as if the client's timeout had elapsed before it was sent
+    loseRequest(string path) {
+        AutoLock al(m);
+        lost = path;
     }
 
     #! returns the next event, or NOTHING if no connection is reported within the time
@@ -105,26 +125,46 @@ class StallingServer {
         }
     }
 
+    #! returns True once if the request is the one to be lost
+    private bool isLost(string head) {
+        *string path = (head =~ x/^[A-Z]+ ([^ ]+) /)[0];
+        AutoLock al(m);
+        if (!exists lost || path != lost) {
+            return False;
+        }
+        remove lost;
+        ++lost_requests;
+        return True;
+    }
+
     private handle(Socket s) {
         on_exit {
             s.close();
             running.dec();
         }
+        bool first = True;
         while (True) {
             string head;
             try {
                 while (head !~ /\r\n\r\n/) {
-                    head += s.recv(-1, CloseWait);
+                    head += s.recv(-1, close_wait);
+                    if (isLost(head)) {
+                        head = "";
+                    }
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the client closed the connection or sent nothing more
+                if (first) {
+                    events.push({"path": NOTHING, "closed": ex.err != "SOCKET-TIMEOUT"});
+                }
                 return;
             }
+            first = False;
             *string length = (head =~ x/\r\ncontent-length:\s*([0-9]+)/i)[0];
             if (length) {
                 int remaining = length.toInt() - (head.size() - (head.find("\r\n\r\n") + 4));
                 while (remaining > 0) {
-                    remaining -= s.recvBinary(-1, CloseWait).size();
+                    remaining -= s.recvBinary(-1, close_wait).size();
                 }
             }
             string path = (head =~ x/^[A-Z]+ ([^ ]+) /)[0];
@@ -170,7 +210,7 @@ class StallingServer {
             if (!closed) {
                 # the response does not end: the client must close the connection
                 try {
-                    closed = !s.recv(1, CloseWait).val();
+                    closed = !s.recv(1, close_wait).val();
                 } catch (hash<ExceptionInfo> ex) {
                     closed = ex.err != "SOCKET-TIMEOUT";
                 }
@@ -205,6 +245,8 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
         addTestCase("a receive callback that raises an exception", \callbackErrorTest());
         addTestCase("an output stream that fails", \outputStreamErrorTest());
         addTestCase("a timeout while the response is received", \timeoutTest());
+        addTestCase("timeouts before the server has a request", \lostRequestTest());
+        addTestCase("a connection left open without a request", \noRequestTest());
         addTestCase("a redirect whose body does not end", \redirectTest());
         addTestCase("a timeout while waiting for the response headers of a stream", \streamHeaderTimeoutTest());
         addTestCase("a response read to its end keeps its connection", \completedTest());
@@ -225,6 +267,36 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
         hc.send(os, NOTHING, "GET", "/ok");
         assertEq(binary("ok"), os.getData(), path + ": the next request is served");
         assertEq(connections + 1, server.getConnections(), path + ": the next request has a new connection");
+    }
+
+    #! asserts that the client released the connection of a request that timed out, and that it serves another request
+    /** The timeout can elapse in any state of the request: before the client has a connection, before it has sent the
+        request, or later.  The next request is made first: the server accepts connections in their order, so once
+        it has answered on a new connection, it has counted the one of the request that timed out, if there was one,
+        whose end is then reported.  So nothing here depends on how far the request came in its time.
+
+        @param server the server
+        @param hc the client
+        @param path the path of the request that timed out
+        @param connections the number of connections that the server had accepted before that request
+
+        @return True if the server had received the request
+    */
+    private bool assertTimeoutReleased(StallingServer server, HTTPClient hc, string path, int connections) {
+        BinaryOutputStream os();
+        hc.send(os, NOTHING, "GET", "/ok");
+        assertEq(binary("ok"), os.getData(), path + ": the next request is served");
+        int count = server.getConnections() - connections;
+        assertTrue(count == 1 || count == 2, sprintf("%s: at most one connection for each request: %d", path, count));
+        if (count < 2) {
+            # the client had not connected, had sent nothing on the connection, which the next request uses, or had
+            # closed it before the server accepted it (see TestConnectionCount::rejectForeign())
+            return False;
+        }
+        *hash<auto> ev = server.getEvent();
+        bool received = exists ev.path;
+        assertEq({"path": received ? path : NOTHING, "closed": True}, ev, path + ": the client closed the connection");
+        return received;
     }
 
     tooLargeTest() {
@@ -263,10 +335,26 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
     timeoutTest() {
         StallingServer server();
         on_exit server.shutdown();
+        timeoutTestIntern(server);
+    }
+
+    #! a timeout elapses before the server has the request
+    lostRequestTest() {
+        StallingServer server();
+        on_exit server.shutdown();
+        server.loseRequest("/chunked");
+        timeoutTestIntern(server);
+        assertEq(1, server.getLostRequests(), "the first request to /chunked was lost");
+        server.loseRequest("/silent");
+        streamHeaderTimeoutTestIntern(server);
+        assertEq(2, server.getLostRequests(), "the first request to /silent was lost");
+    }
+
+    private timeoutTestIntern(StallingServer server) {
         # A single sendWithRecvCallback() timeout applies to connect, response headers, the first chunk, and the wait
         # for the next chunk.  If a pass times out before the first chunk arrives (e.g. on a busy host), that pass
-        # exercises the pre-body timeout state and still verifies that the connection is released; the next pass uses a
-        # longer timeout (all below CloseWait) until the timeout fires mid-body after the first chunk.
+        # exercises an earlier state of the request and still verifies that the connection is released; the next pass
+        # uses a longer timeout (all below CloseWait) until the timeout fires mid-body after the first chunk.
         bool got_chunk = False;
         foreach timeout t in ((500ms, 1s, 2s, 4s, 8s)) {
             HTTPClient hc = getClient(server, {"timeout": t});
@@ -277,16 +365,28 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
                     ++chunks;
                 }
             };
+            int connections = server.getConnections();
             assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendWithRecvCallback(), (recv, NOTHING, "GET", "/chunked"));
             hc.setTimeout(30s);
-            assertReleased(server, hc, "/chunked");
+            bool received = assertTimeoutReleased(server, hc, "/chunked", connections);
             if (chunks > 0) {
+                assertTrue(received, "the server had received the request");
                 assertEq(1, chunks, "the part of the body that was sent was received");
                 got_chunk = True;
                 break;
             }
         }
         assertTrue(got_chunk, "received the first chunk before timing out mid-body");
+    }
+
+    #! the server reports a connection that the client leaves open without a request, which the tests above fail on
+    noRequestTest() {
+        StallingServer server(100ms);
+        on_exit server.shutdown();
+        Socket s();
+        on_exit s.close();
+        s.connectINET("127.0.0.1", server.getPort(), 30s);
+        assertEq({"path": NOTHING, "closed": False}, server.getEvent());
     }
 
     redirectTest() {
@@ -304,11 +404,24 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
     streamHeaderTimeoutTest() {
         StallingServer server();
         on_exit server.shutdown();
-        HTTPClient hc = getClient(server, {"timeout": 500ms});
-        on_exit hc.disconnect();
-        assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendAndStream(), ("GET", "/silent"));
-        hc.setTimeout(30s);
-        assertReleased(server, hc, "/silent");
+        streamHeaderTimeoutTestIntern(server);
+    }
+
+    private streamHeaderTimeoutTestIntern(StallingServer server) {
+        # a longer timeout until the server has received the request when it elapses (see timeoutTestIntern())
+        bool received = False;
+        foreach timeout t in ((500ms, 1s, 2s, 4s, 8s)) {
+            HTTPClient hc = getClient(server, {"timeout": t});
+            on_exit hc.disconnect();
+            int connections = server.getConnections();
+            assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendAndStream(), ("GET", "/silent"));
+            hc.setTimeout(30s);
+            received = assertTimeoutReleased(server, hc, "/silent", connections);
+            if (received) {
+                break;
+            }
+        }
+        assertTrue(received, "the server had received the request when the timeout elapsed");
     }
 
     completedTest() {

@@ -29319,10 +29319,11 @@ private:
 };
 
 //! Merges into the object \a o after the lvalue that holds it has released its lock
-/** For an object with members held in external storage, whose setters run without any lock, and for a merge whose
-    target or source object is the object whose member is the lvalue (`t.o = t; t.o += h`, `t.o += t`): the lvalue
-    holds that object's lock for writing, which the merge takes itself, and the merge can replace the lvalue's own
-    member (qore#7107).  The merge is then that of the object held by the lvalue, as with a local variable.
+/** For an object with members held in external storage, whose setters run without any lock, and for every lvalue that
+    holds a lock: the merge takes the lock of the object, which is not taken with another one held, as two threads
+    could then wait for each other (qore#9672), or could be the lock that the lvalue holds (`t.o = t; t.o += h`,
+    `t.o += t`), whose member the merge can replace (qore#7107).  The merge is then that of the object held by the
+    lvalue, as with a local variable.
 */
 template <bool Lexical>
 static __attribute__((noinline)) QoreValue mergeObjectMembersUnlocked(LValueHelper& v, QoreObject* o,
@@ -29399,15 +29400,10 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
     v.releaseWeakWriteForObject(o);
     if (merge) {
         // as for an object that the lvalue holds (doPlusEqualsOnLValueImpl()): the merge is made after the lvalue has
-        // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
-        // setters of members held in external storage run
-        const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
-        // a merge into an object that a process-wide registration accepted marks what host code merges with no lock
-        // of an object held (qore#7882)
+        // released its lock, as it takes the locks of the objects merged into and merged from (qore#7107, qore#9672),
+        // and before the setters of members held in external storage run
         if (qore_class_private::get(*o->getClass())->mayHaveMemberAccessors()
-                || (vl_lock && (vl_lock == &qore_object_private::get(*o)->rml
-                    || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
-                    || qore_object_private::get(*o)->isRegistered()))) {
+                || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL()) {
             // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
             // which becomes the value of the operator, and is released with no lock held
             v.finishForCallback();
@@ -29521,8 +29517,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     if (vtype == NT_NOTHING || vtype == NT_NULL) {
         const QoreTypeInfo* typeInfo = v.getTypeInfo();
         // the members of an object are added to the hash that the operation makes: copied first, before the lvalue is
-        // given the hash, if a change through a weak reference holds its lock (see the hash branch below, qore#9641)
-        if (v.holdsWeakWrite() && right.getType() == NT_OBJECT && qore_plus_equals_changes_hash(v)
+        // given the hash, if the lvalue holds a lock (see the hash branch below, qore#9641, qore#9672)
+        if (v.holdsAnyLock() && right.getType() == NT_OBJECT && qore_plus_equals_changes_hash(v)
                 && qore_auto_vlock_ops(&v.getAutoVLock()).getRWL()
                     != &qore_object_private::get(*right.get<QoreObject>())->rml) [[unlikely]] {
             v.deferOperandCopy(right.get<QoreObject>());
@@ -29715,11 +29711,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 } else {
                     hp->merge(*qore_hash_private::get(**members), sdh, xsink);
                 }
-            } else if (v.holdsWeakWrite()) [[unlikely]] {
-                // the hash is changed through a weak reference, whose lock is held: no lock of an object is taken
-                // with it held, so the store is made again with a copy of the members, which is made with no lock
-                // held; the hash can be an element of the container locked, which can change once the lock is
-                // released, so the lock is not released and taken again here (qore#9641)
+            } else if (v.holdsAnyLock()) [[unlikely]] {
+                // the lvalue holds the lock of the changes through weak references, or that of the object or the
+                // variable that holds the hash: no lock of an object is taken with it held, so the store is made again
+                // with a copy of the members, which is made with no lock held; the hash can be an element of the
+                // container locked, which can change once the lock is released, so the lock is not released and taken
+                // again here (qore#9641, qore#9672)
                 v.deferOperandCopy(right.get<QoreObject>());
                 return QoreValue();
             } else if (v.needsRegisteredDetach()) [[unlikely]] {
@@ -29755,23 +29752,17 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         QoreObject* o = v.getValue().get<QoreObject>();
         // the object is locked below: not with the lock of the weak container that holds it held (qore#9641)
         v.releaseWeakWriteForObject(o);
-        // the lock that the lvalue holds: that of the object whose member is the lvalue (qore#7107); the operand's
-        // type is needed only with accessor members or such a lock, so a merge into an object in a local variable
-        // costs nothing more
+        // the lock that the lvalue holds: that of the object whose member is the lvalue, or of a variable that threads
+        // share; the merge takes the locks of the objects merged into and merged from, never with this one held
+        // (qore#7107, qore#9672); the operand's type is needed only with accessor members or such a lock, so a merge
+        // into an object in a local variable costs nothing more
         const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
         bool accessors = qore_class_private::get(*o->getClass())->mayHaveMemberAccessors();
         if (accessors || vl_lock) {
             qore_type_t rtype = right.getType();
-            // a merge that can bind a reference element binds it before it takes the object's lock, and with no
-            // lvalue lock held either (qore#7391)
-            if ((rtype == NT_HASH || rtype == NT_OBJECT)
-                    && (accessors || vl_lock == &qore_object_private::get(*o)->rml
-                        || (rtype == NT_OBJECT
-                            && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
-                        || qore_object_private::get(*o)->mergeMayBindReference(right)
-                        // what host code merges into a registered object is marked with no lock of an object held
-                        // (qore#7882)
-                        || (vl_lock && qore_object_private::get(*o)->isRegistered()))) {
+            // a reference element is bound (qore#7391), and what host code merges into a registered object is marked
+            // (qore#7882), with no lvalue lock held either
+            if (rtype == NT_HASH || rtype == NT_OBJECT) {
                 return mergeObjectMembersUnlocked<Lexical>(v, o, right, xsink, policy);
             }
         }
@@ -30034,9 +30025,9 @@ static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHel
         v.startContainerRemoval();
         const qore_class_private* cls = qore_class_private::get(*o->getClass());
         // as for an object that the lvalue holds (doMinusEqualsOnLValue()): the members are removed after the lvalue
-        // has released the object's lock when it holds it (qore#7107), and before a member gate or an accessor runs
+        // has released its lock (qore#7107, qore#9672), and before a member gate or an accessor runs
         if (cls->mayHaveMemberAccessors() || cls->member_write_gate
-                || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
+                || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL()) {
             // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
             // which becomes the value of the operator, and is released with no lock held
             v.finishForCallback();
@@ -30225,10 +30216,11 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             QoreObject* o = v.getValue().get<QoreObject>();
 
             const qore_class_private* cls = qore_class_private::get(*o->getClass());
-            // the lvalue holds the object's lock when it is a member of the object itself (`t.o = t; t.o -= "a"`):
-            // the members are then removed after the lvalue has released it (qore#7107)
+            // the lock of the object is not taken while the lvalue holds another one, which can be that of the object
+            // itself (`t.o = t; t.o -= "a"`): the members are removed after the lvalue has released it (qore#7107,
+            // qore#9672)
             if (cls->mayHaveMemberAccessors() || cls->member_write_gate
-                    || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
+                    || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL()) {
                 return removeExternalObjectMembers(v, o, right, xsink);
             }
             removeObjectMembers(v, o, right, xsink);

@@ -262,27 +262,34 @@ string sub generatedSource(int seed, int count) {
         + sprintf("for (int round = 0; round < %d; ++round) {\n", Rounds) + (foldl $1 + "\n" + $2, calls) + "\n}\n";
 }
 
+# A program can print the expected output and still fail at shutdown.
+string sub checkedOutput(string command, *string env) {
+    hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command, NOTHING, env);
+    if (result.rc) {
+        fail(sprintf("%s exited with status %d, output %y", command, result.rc, result.out));
+    }
+    return result.out;
+}
+
 #! the runs of a program: name -> its output
 hash<string, string> sub runModes(string source_path) {
     hash<string, string> rv;
     string base = sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, qore_bin);
-    rv.ast = ExecModeHarness::run_command(sprintf("%s --exec-mode=ast %s", base, source_path)).out;
-    rv.ir = ExecModeHarness::run_command(sprintf("%s --exec-mode=ir %s", base, source_path)).out;
-    rv.jit = ExecModeHarness::run_command(sprintf("%s --exec-mode=jit %s", base, source_path), NOTHING,
-        "QORE_JIT_SYNC_COMPILE=1").out;
-    rv."tiered" = ExecModeHarness::run_command(sprintf("%s --exec-mode=tiered --jit-ir-threshold=1 "
-        "--jit-jit-threshold=2 %s", base, source_path), NOTHING, "QORE_JIT_SYNC_COMPILE=1").out;
+    rv.ast = checkedOutput(sprintf("%s --exec-mode=ast %s", base, source_path));
+    rv.ir = checkedOutput(sprintf("%s --exec-mode=ir %s", base, source_path));
+    rv.jit = checkedOutput(sprintf("%s --exec-mode=jit %s", base, source_path), "QORE_JIT_SYNC_COMPILE=1");
+    rv."tiered" = checkedOutput(sprintf("%s --exec-mode=tiered --jit-ir-threshold=1 "
+        "--jit-jit-threshold=2 %s", base, source_path), "QORE_JIT_SYNC_COMPILE=1");
     if (qcc_bin) {
         foreach string opt in ("-O0", "-O3") {
             string exe_path = source_path + opt;
-            string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin,
-                opt, exe_path, source_path));
+            checkedOutput(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s", libqore_dir, qcc_bin, opt, exe_path,
+                source_path));
             if (!is_file(exe_path)) {
-                rv{"qcc" + opt} = "compile failed: " + compile_out;
+                fail(sprintf("qcc %s did not create %s", opt, exe_path));
                 continue;
             }
-            rv{"qcc" + opt} = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir,
-                exe_path)).out;
+            rv{"qcc" + opt} = checkedOutput(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe_path));
         }
     }
     return rv;
@@ -293,6 +300,92 @@ sub writeSource(string path, string source) {
     f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
     f.write(source);
 }
+
+# Each loop needs its own program. An earlier loop in the same top-level block can mask the stale load (qore#9889).
+# Before dc8fefcda9, function-for, call-function, method-while and call-reference failed, while the other rows
+# covered neighbouring paths that already worked.
+sub checkReassignment(string name, string source, string expected) {
+    string path = tmp.path + "/" + name + ".qr";
+    writeSource(path, "%modern\n" + source);
+    hash<string, string> out = runModes(path);
+    if (out.ast != expected) {
+        fail(sprintf("%s, ast: %y, expected %y", name, out.ast, expected));
+    }
+    foreach hash<auto> i in (out.pairIterator()) {
+        if (i.key != "ast" && i.value != out.ast) {
+            fail(sprintf("%s, %s: %y, ast: %y", name, i.key, i.value, out.ast));
+        }
+    }
+}
+
+# The original program.
+const ClosureSetup = "code c = int sub () { return 1; };
+sub change(int i) { c = int sub () { return i; }; }
+";
+const ClosureLoop = "string out;
+for (int i = 2; i < 5; ++i) {
+    out += c() + \" \";
+    change(i);
+}
+printf(\"%s\\n\", out);
+";
+checkReassignment("function-for", ClosureSetup + ClosureLoop, "1 2 3 \n");
+
+checkReassignment("call-function", ClosureSetup + replace(ClosureLoop, "change(i)", "call_function(\"change\", i)"),
+    "1 2 3 \n");
+
+# Also call the loop owner enough times for tiered execution to promote it.
+checkReassignment("promoted", ClosureSetup + "sub runLoop() {
+" + ClosureLoop + "}
+for (int round = 0; round < 3; ++round) {
+    runLoop();
+}
+", "1 2 3 \n4 2 3 \n4 2 3 \n");
+
+checkReassignment("method-while", "code<int()> c = int sub () { return 1; };
+class Writer {
+    static change(int n) { c = int sub () { return n; }; }
+}
+string out;
+int i = 2;
+while (i < 5) {
+    out += c() + \" \";
+    Writer::change(i++);
+}
+printf(\"%s\\n\", out);
+", "1 2 3 \n");
+
+checkReassignment("closure-foreach", "code<int(int)> c = int sub (int x) { return x; };
+code change = sub (int n) { c = int sub (int x) { return n + x; }; };
+string out;
+foreach int i in (1, 2, 3) {
+    out += c(10) + \" \";
+    change(i);
+}
+printf(\"%s\\n\", out);
+", "10 11 12 \n");
+
+checkReassignment("direct", "code c = int sub () { return 1; };
+string out;
+for (int i = 2; i < 5; ++i) {
+    out += c() + \" \";
+    int saved = i;
+    c = int sub () { return saved; };
+}
+printf(\"%s\\n\", out);
+", "1 2 3 \n");
+
+checkReassignment("call-reference", "int sub one() { return 1; }
+int sub two() { return 2; }
+code c = \\one();
+sub change(int n) { c = n % 2 ? \\one() : \\two(); }
+string out;
+for (int i = 2; i < 5; ++i) {
+    out += c() + \" \";
+    change(i);
+}
+printf(\"%s\\n\", out);
+", "1 2 1 \n");
 
 # the shapes of qore#9688
 {

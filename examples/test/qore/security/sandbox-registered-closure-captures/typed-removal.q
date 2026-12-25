@@ -14,7 +14,9 @@
     native code remove the variable through its lvalue, whose registered write is committed when the lvalue ends.
     Each row is run with new variables of the same closures several times, so that the closures run on each tier that
     the execution mode gives them.  The closures run in a Program that a sandbox governs (the tenant) and in code that
-    no sandbox governs (the host).  The script prints one line for each row: "ok", or the first wrong result.
+    no sandbox governs (the host); the tenant's variables are registered by the host, which stores references to them
+    in a registered object of its own (qore#9117).  The script prints one line for each row: "ok", or the first wrong
+    result.
 */
 
 #! an object whose destruction is counted: a value removed that is not released is never destroyed
@@ -25,6 +27,13 @@ class Tracked {
 
     destructor() {
         ++destroyed;
+    }
+}
+
+#! an object of the host that the host registers; its member holds references to the variables of the tenant
+class Box {
+    public {
+        auto m;
     }
 }
 
@@ -75,53 +84,60 @@ hash<auto> sub host_typed_closures(string tname) {
 const TenantSource = "
 our hash<auto> kept;
 
-#! keeps closures over a new variable of the fixed scalar type given that remove it, delete it and return the value
-#! that they remove; returns the getter of the variable, which the host registers
-code sub typed_closures(string key, string tname) {
+#! keeps closures over a new variable of the type given that remove it, delete it, return the value that they remove
+#! and read it; returns a list with a reference to the variable, which the host stores in a registered object
+list<auto> sub typed_closures(string key, string tname) {
     switch (tname) {
         case 'int': {
             int v = 5;
             kept{key} = {'remove': sub () { remove v; }, 'delete': sub () { delete v; },
-                'value': auto sub () { return remove v; }};
-            return auto sub () { return v; };
+                'value': auto sub () { return remove v; }, 'get': auto sub () { return v; }};
+            list<auto> refs = ();
+            push refs, \\v;
+            return refs;
         }
         case 'float': {
             float v = 2.5;
             kept{key} = {'remove': sub () { remove v; }, 'delete': sub () { delete v; },
-                'value': auto sub () { return remove v; }};
-            return auto sub () { return v; };
+                'value': auto sub () { return remove v; }, 'get': auto sub () { return v; }};
+            list<auto> refs = ();
+            push refs, \\v;
+            return refs;
         }
         case 'bool': {
             bool v = True;
             kept{key} = {'remove': sub () { remove v; }, 'delete': sub () { delete v; },
-                'value': auto sub () { return remove v; }};
-            return auto sub () { return v; };
+                'value': auto sub () { return remove v; }, 'get': auto sub () { return v; }};
+            list<auto> refs = ();
+            push refs, \\v;
+            return refs;
         }
         case '*int': {
             *int v = 5;
             kept{key} = {'remove': sub () { remove v; }, 'delete': sub () { delete v; },
-                'value': auto sub () { return remove v; }};
-            return auto sub () { return v; };
+                'value': auto sub () { return remove v; }, 'get': auto sub () { return v; }};
+            list<auto> refs = ();
+            push refs, \\v;
+            return refs;
         }
         case 'list': {
             list<auto> v = (1, 'a');
             kept{key} = {'remove': sub () { remove v; }, 'delete': sub () { delete v; },
-                'value': auto sub () { return remove v; }};
-            return auto sub () { return v; };
+                'value': auto sub () { return remove v; }, 'get': auto sub () { return v; }};
+            list<auto> refs = ();
+            push refs, \\v;
+            return refs;
         }
         case 'auto': {
             auto v = {'a': 1};
             kept{key} = {'remove': sub () { remove v; }, 'delete': sub () { delete v; },
-                'value': auto sub () { return remove v; }};
-            return auto sub () { return v; };
+                'value': auto sub () { return remove v; }, 'get': auto sub () { return v; }};
+            list<auto> refs = ();
+            push refs, \\v;
+            return refs;
         }
     }
     throw 'TEST-ERROR', sprintf('unknown type %y', tname);
-}
-
-#! typed_closures() in SandboxManager::callDetached() (qore#6948)
-code sub typed_closures_detached(string key, string tname) {
-    return SandboxManager::callDetached(code sub () { return typed_closures(key, tname); });
 }
 
 #! runs the closure of kind what that typed_closures() kept, and returns what it returns
@@ -155,16 +171,14 @@ string sub typed_removals(*Program p, string key, string tname, string what) {
         code get;
         auto rv;
         if (p) {
-            # a closure of the tenant's code is code that its sandbox governs, which no registration accepts, also when
-            # it is created in a detached call (qore#6948; the removal checks of these rows move to host closures in
-            # qore#9117)
-            get = p.callFunction("typed_closures_detached", key, tname);
-            try {
-                set_app_registry(key, get);
-                return "registered";
-            } catch (hash<ExceptionInfo> ex) {
-                return ex.err == "SANDBOX-REGISTRATION-ERROR" && !exists get_app_registry(key) ? "refused" : ex.err;
-            }
+            # a closure of the tenant's code is code that its sandbox governs, which no registration accepts
+            # (qore#6948): the host registers the tenant's variable by storing a reference to it in a registered
+            # object of its own (qore#9117)
+            Box b();
+            set_app_registry(key, b);
+            b.m = p.callFunction("typed_closures", key, tname);
+            get = auto sub () { return p.callFunction("typed_remove", key, "get"); };
+            rv = p.callFunction("typed_remove", key, what);
         } else {
             hash<auto> h = host_typed_closures(tname);
             get = h.get;

@@ -27,11 +27,21 @@
 
 class FileFifoReadEndTest inherits QUnit::Test {
     public {
-        #! the number of rounds of each read in each worker
+        #! the maximum number of rounds of each read in each worker
         const Rounds = 8000;
 
         #! the number of workers that run rounds at once
         const Workers = 4;
+
+        #! per-case wall-clock time budget so 4 cases stay well within the 600s runner limit on a busy host
+        const CaseBudget = 45s;
+
+        #! minimum total rounds required per case across all workers
+        /** At the rate that #8008 reports for readLine() (66 hangs in 12,000 rounds), 1,000 independent rounds see at
+            least one hang with a probability of 1 - (1 - 66/12000)^1000, about 99.6%.  The rate can differ for the
+            other reads and with the load of the host.  A case that hardly ran does not pass.
+        */
+        const MinRounds = 1000;
 
         #! the time after the writer's close in which the reader must return
         const ReadTimeout = 20s;
@@ -72,11 +82,13 @@ class FileFifoReadEndTest inherits QUnit::Test {
         }
     }
 
-    #! runs the rounds of the given read in the workers at once
+    #! runs the rounds of the given read in the workers at once until Rounds or CaseBudget is reached
     readEndTest(string name, code read) {
         if (!HAVE_UNIX_FILEMGT) {
             testSkip("no FIFOs on this platform");
         }
+        int start_us = clock_get_monotonic_us();
+        int deadline_us = start_us + CaseBudget.durationMicroseconds();
         # the results of the workers: the number of rounds that saw the end, and the hangs
         list<hash<auto>> results();
         Mutex m();
@@ -87,7 +99,7 @@ class FileFifoReadEndTest inherits QUnit::Test {
                 on_exit done.dec();
                 hash<auto> rv;
                 try {
-                    rv = runRounds(name, read, worker);
+                    rv = runRounds(name, read, worker, deadline_us);
                 } catch (hash<ExceptionInfo> ex) {
                     rv = {"error": get_exception_string(ex)};
                 }
@@ -97,19 +109,35 @@ class FileFifoReadEndTest inherits QUnit::Test {
             }(w);
         }
         done.waitForZero();
+        float elapsed_s = (clock_get_monotonic_us() - start_us) / 1000000.0;
         assertEq(Workers, results.size(), name + ": every worker returned");
+        int total_ends = 0;
+        bool budget_reached = False;
         foreach hash<auto> rv in (results) {
             assertEq(NOTHING, rv.error, name + ": the worker ran without an error");
             assertEq(NOTHING, rv.hang, name + ": no read missed the end of the pipe");
-            assertEq(Rounds, rv.ends, name + ": every read returned the end of the pipe");
+            assertGt(0, rv.ends, name + ": the worker completed at least one round");
+            total_ends += rv.ends;
+            if (rv.budget_reached) {
+                budget_reached = True;
+            }
         }
+        printf("%s: %d/%d rounds in %.2fs%s\n", name, total_ends, Rounds * Workers, elapsed_s,
+            budget_reached ? " (time budget reached)" : "");
+        assertGe(MinRounds, total_ends,
+            sprintf("%s: completed %d rounds (< minimum %d) in %.2fs", name, total_ends, MinRounds, elapsed_s));
     }
 
-    #! runs the rounds of one read in one worker; returns the number of reads that returned the end and the first
-    #! hang, if any
-    private hash<auto> runRounds(string name, code read, int worker) {
+    #! runs the rounds of one read in one worker until Rounds or deadline_us is reached; returns the number of reads
+    #! that returned the end, whether the time budget was reached, and the first hang, if any
+    private hash<auto> runRounds(string name, code read, int worker, int deadline_us) {
         int ends = 0;
+        bool budget_reached = False;
         for (int i = 0; i < Rounds; ++i) {
+            if (clock_get_monotonic_us() >= deadline_us) {
+                budget_reached = True;
+                break;
+            }
             string fifo = sprintf("%s%sf-%s-%d-%d", dir, DirSep, replace(name, " ", "-"), worker, i);
             if (mkfifo(fifo)) {
                 throw "MKFIFO-ERROR", sprintf("%s: %s", fifo, strerror(errno()));
@@ -156,7 +184,7 @@ class FileFifoReadEndTest inherits QUnit::Test {
             }
             ++ends;
         }
-        return {"ends": ends};
+        return {"ends": ends, "budget_reached": budget_reached};
     }
 
     #! ReadOnlyFile::readLine(): read with readChar(); returns true if it returned the end

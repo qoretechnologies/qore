@@ -907,6 +907,9 @@ public hashdecl DataProviderActionInfo inherits DataProviderActionBaseInfo {
     /** The closure is called with a reference to the action, which it completes; see
         DataProviderActionCatalog::checkAppActionOptions()
 
+        The closure can also add a \c get_output_type closure to the action, which then gives the action's output type
+        in place of any output type that it has, as one that the action was registered with does
+
         A reader that may not publish what it builds gets a closure of the catalog that acts for it in place of the
         registered one; that closure replaces the referenced action with the catalog's built action and ignores what
         the caller put in it; see @ref dataprovider_reader_callbacks
@@ -5474,6 +5477,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         *hash<ExceptionInfo> options_failure;
         # the registration as given, if a callback completed it now: registering it again is a duplicate registration
         *hash<DataProviderActionInfo> completed_registration;
+        # whether the options callback added an output-type callback, which ran as well
+        bool output_type_added = False;
         # whether the callbacks run now, on this thread
         bool callbacks_ran = !lazy_worker_start || governed;
         if (callbacks_ran) {
@@ -5505,7 +5510,22 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     get_dynamic_options(\built);
                 });
                 if (!options_failure) {
+                    # an output-type callback that the options callback added runs now as well (qore#9018)
+                    if (DataProviderActionCatalog::checkAddedOutputType(action, \built)) {
+                        output_type_added = True;
+                        # a failure of the callback that it replaces does not matter any more
+                        output_type_failure = DataProviderActionCatalog::runForFailure(sub () {
+                            code added = built.get_output_type;
+                            built.output_type = added();
+                        });
+                        if (!output_type_failure) {
+                            remove built.get_output_type;
+                        } else if (governed) {
+                            throw output_type_failure.err, output_type_failure.desc, output_type_failure.arg;
+                        }
+                    }
                     action = built;
+                    has_get_output_type = exists action.get_output_type;
                 } else {
                     # what the callback built before it failed is not used
                     DataProviderActionCatalog::releaseQuietly(\built);
@@ -5528,7 +5548,26 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             "output_type_failure": output_type_failure,
             "options_failure": options_failure,
             "completed_registration": completed_registration,
+            "output_type_added": output_type_added,
         };
+    }
+
+    #! Checks if a \c get_dynamic_options callback added an output-type callback to the action that it completed
+    /** The callback added gives the output type of the action: an output type that the action has already is removed, as
+        an action has either an output type or a callback that gives it (qore#9018)
+
+        @param before the action that the callback was called with
+        @param info the action that the callback completed
+
+        @return @ref True if the callback added \c get_output_type
+    */
+    private:internal static bool checkAddedOutputType(hash<DataProviderActionInfo> before,
+            reference<hash<DataProviderActionInfo>> info) {
+        if (!info.get_output_type || info.get_output_type == before.get_output_type) {
+            return False;
+        }
+        remove info.output_type;
+        return True;
     }
 
     #! Checks where a prepared action goes in the catalog, and what its registration publishes; lck is held
@@ -5584,7 +5623,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         # the definition of an action whose deferred output type was resolved carries the callback that
         # resolved it, and is the same action
-        if (registered.get_output_type && !act.get_output_type
+        # (the action can have another callback, which its options callback added; see checkAddedOutputType())
+        if (registered.get_output_type && act.get_output_type != registered.get_output_type
                 && registered.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
             remove registered.get_output_type;
             if (current.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
@@ -5722,8 +5762,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (entry.publish_options) {
             hash<DataProviderActionInfo> current_action = app_actionmap{action.app}{action.action};
             hash<DataProviderActionInfo> info = action;
-            # the output type in the catalog, also one that a reader resolved before
-            if (!current_action.get_output_type) {
+            # the output type in the catalog, also one that a reader resolved before, unless the options callback added
+            # a callback that gives it
+            if (!current_action.get_output_type && !entry.output_type_added) {
                 remove info.get_output_type;
                 info.output_type = current_action.output_type;
             }
@@ -7783,6 +7824,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             rethrow;
         }
+        # an output-type callback that it added is resolved on demand, as one that the action was registered with
+        # (qore#9018)
+        DataProviderActionCatalog::checkAddedOutputType(registered, \info);
         DataProviderActionCatalog::clearOptionsFailure(app, action, generation);
         # the catalog is shared by every caller of the process: it gets no value built for code that may not publish
         # it; on this path, only the catalog worker and callers that may publish call the callback
@@ -8947,14 +8991,19 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove app_action.get_output_type;
         DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
         DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{app}{action});
-        DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
         top_actionmap{key} = top_action;
         app_actionmap{app}{action} = app_action;
         remove resolve_output_types{app}{action};
         if (!resolve_output_types{app}) {
             remove resolve_output_types{app};
         }
-        resolved_output_type_callbacks{app}{action} = get_output_type;
+        # not a callback that the options callback added: it is not part of a registration of the action, which is
+        # compared with the callback that the action was registered with (qore#9018)
+        *hash<DataProviderActionInfo> completed = completed_registrations{app}{action};
+        if (!completed || completed.get_output_type == get_output_type) {
+            DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
+            resolved_output_type_callbacks{app}{action} = get_output_type;
+        }
         ++catalog_revision;
         DataProviderActionCatalog::replaceSchemeAction(app_action);
         # a failure retained from an earlier attempt no longer applies
@@ -8993,6 +9042,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # a registration kept already is the one that the action came from: every change of the action drops it
         if (!completed_registrations{app}{action}) {
             completed_registrations{app}{action} = registered;
+        }
+        # an output-type callback that the options callback added is called for the readers that need the output type,
+        # by the catalog worker for those that may not publish it (qore#9018); a failure of another callback, which
+        # no longer gives the output type, is not one of the action
+        if (info.get_output_type != registered.get_output_type) {
+            if (info.get_output_type) {
+                resolve_output_types{app}{action} = True;
+            } else {
+                remove resolve_output_types{app}{action};
+                if (!resolve_output_types{app}) {
+                    remove resolve_output_types{app};
+                }
+            }
+            DataProviderActionCatalog::clearSuccessfulInitializationState(app, action);
         }
         ++catalog_revision;
         DataProviderActionCatalog::replaceSchemeAction(info);
@@ -11209,6 +11272,8 @@ hashdecl DataProviderPreparedActionInfo {
     *hash<ExceptionInfo> options_failure;
     #! the registration as given, if its callbacks completed it at registration
     *hash<DataProviderActionInfo> completed_registration;
+    #! @ref True if the \c get_dynamic_options callback added a \c get_output_type callback at registration
+    bool output_type_added = False;
     #! where the action goes: \c "new", \c "replace" or \c "duplicate"; set by checkActionDestination()
     *string kind;
     #! for a duplicate: the action registered

@@ -57,9 +57,10 @@ public class TlsClientOptionsServer {
         ServiceTlsPki pki;
         #! The URL of the server that requires no client certificate (\c https://127.0.0.1:port)
         string url;
-        #! The URL of the server that requires a client certificate, over TCP only (HTTP/1.1 and HTTP/2)
-        /** The server offers no HTTP/3, so a client without a certificate is always refused in the TLS handshake of
-            a TCP connection, whichever transport would otherwise win the client's protocol race
+        #! The URL of the server that requires a client certificate (TCP and HTTP/3)
+        /** Both TCP and UDP on this port belong to the test server, so an automatic-protocol client's HTTP/3 probe
+            cannot reach a QUIC server of another process on the same port number (qore#10021).  Kept on a distinct
+            port from @ref mtls_h3_url so tests can use the two as different origins.
         */
         string mtls_url;
         #! The URL of the server that requires a client certificate, also over HTTP/3 (QUIC)
@@ -107,7 +108,6 @@ public class TlsClientOptionsServer {
             "node": "127.0.0.1", "service": 0, "cert": cert, "key": key,
             "get_remote_certs": True,
             "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
-            "enable_h3": False,
         }).port;
         mtls_url = sprintf("https://127.0.0.1:%d", mtls_port);
         int mtls_h3_port = server.addListener(<HttpListenerOptionInfo>{
@@ -248,7 +248,10 @@ public class TlsClientOptionsMatrix {
     #! The client certificate: refused without one, accepted by path, by data and with an encrypted key
     clientCertificate() {
         hash<auto> trust = {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file};
-        refused(s.mtls_url, trust, "without a client certificate");
+        # with TLS 1.3 the client has ended its handshake when the server refuses it, and can see the refusal as the end
+        # of the connection
+        refused(s.mtls_url, trust, "without a client certificate",
+            "remote end closed the connection|Broken pipe|reset by peer");
         accepted(s.mtls_url, trust + {"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file},
             "client certificate by path");
         accepted(s.mtls_url, trust + {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key},
@@ -305,7 +308,12 @@ public class TlsClientOptionsMatrix {
     }
 
     #! Checks that a call fails in the TLS handshake
-    refused(string url, hash<auto> opts, string what) {
+    /** @param url the URL to call
+        @param opts the TLS options
+        @param what the case, for messages
+        @param other a regular expression for another error that the refusal can have
+    */
+    refused(string url, hash<auto> opts, string what, *string other) {
         # the failure is checked outside the try block, whose regular expression matches its message
         bool reached = False;
         try {
@@ -313,7 +321,7 @@ public class TlsClientOptionsMatrix {
             reached = True;
         } catch (hash<ExceptionInfo> ex) {
             string msg = sprintf("%s: %s", ex.err, ex.desc);
-            t.assertRegex("(?i)certificate|verif|ssl|tls|handshake|alert|pinned", msg,
+            t.assertRegex("(?i)certificate|verif|ssl|tls|handshake|alert|pinned" + (other ? "|" + other : ""), msg,
                 sprintf("%s: %s: refused in the TLS handshake", label, what));
         }
         t.assertFalse(reached, sprintf("%s: %s: accepted", label, what));

@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -94,6 +94,9 @@ public:
     /** Returns false after a failed binding, after removeHashObjKey() invokes a native member gate or accessor, or
         after it removes a member of an object that the reference reaches through a member of the object itself.
         After such a removal, use reset() before accessing a value again, or close() when finished.
+
+        After the removal of another member of an object this can resolve the reference again, and returns false if that
+        was not possible; see removeHashObjKey().
     */
     DLLEXPORT operator bool() const;
 
@@ -223,6 +226,16 @@ public:
         \c t.o and \c t.o is \c t) invalidates the helper in the same way: its lock is the object's lock, which
         the removal takes itself.  Ordinary hash keys and the other ordinary Qore members do not invalidate the
         helper.
+
+        @note The removal of an ordinary member of an object that the reference reaches through a lock releases that
+        lock before it takes the object's.  The reference is resolved again when its value is used with this helper
+        the next time, or when this helper is checked with operator bool() or isLocked(); the \c ReferenceNode, or
+        the object that was given to setObjKey(), must still exist then.  The helper then holds the value that the
+        reference reaches at that time, which another thread can have changed, and a value read before the removal
+        is no longer valid. As with a new helper, entries that are missing on the way to the value are created, a
+        value on the way that is not a container is replaced by one, and an exception can be raised. If the
+        reference cannot be resolved, or while an exception of the removal has not been handled, the helper is
+        empty: operator bool() returns false. The removed value is returned in any case.
     */
     DLLEXPORT QoreValue removeHashObjKey(const char* key);
 

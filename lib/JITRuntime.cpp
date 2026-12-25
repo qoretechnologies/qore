@@ -26738,8 +26738,20 @@ extern "C" DLLEXPORT QoreAOTContext* qore_rt_get_aot_call_target_context(
     return target_ctx;
 }
 
+//! Returns the AOT context of the callee for a direct call of its fast entry, or nullptr for the ordinary call
+/** The native code that makes the direct call pushes the frame of the call, but it does not set the class that the callee
+    runs in.  A static method, or a method called on the current object, is therefore called directly only by code that
+    runs in the class of the method already; the ordinary call sets the class of the method.
+*/
 extern "C" DLLEXPORT QoreAOTContext* qore_rt_try_get_aot_call_target_context(
         QoreAOTContext* ctx, int32_t slot) {
+    if (ctx && ctx->call_targets && slot >= 0 && slot < ctx->num_exprs) {
+        const QoreAOTCallTarget& target = ctx->call_targets[slot];
+        if (target.method && (target.is_self_method || target.method->isStatic())
+                && qore_class_private::get(*target.method->getClass()) != runtime_get_class()) {
+            return nullptr;
+        }
+    }
     return qore_rt_get_aot_call_target_context(ctx, slot, nullptr);
 }
 

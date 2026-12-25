@@ -303,8 +303,12 @@ lock.
 
 In a child process, only the forking thread exists. `qore_program_private::fixupAfterFork()` calls
 `ProgramThreadHub::forkChild()`, which reinitializes the hub lock, drops the records of the other threads without
-events (with the hub references they held), sets the activity state to the child's, and publishes `CLOSED` if the
-Program was being destroyed and none of its threads remain. `ThreadEntry::abandonAfterFork()` clears the entries'
+events (with the hub references they held), sets the activity state to the child's, counts the interest in `ACTIVITY`
+events anew from the subscriptions (a thread of the parent may have changed one but not the other yet), and publishes
+`CLOSED` if the Program was being destroyed and none of its threads remain (also if a thread of the parent was
+publishing it, so that a queue can have it twice in the child, but never not at all). `fork()` waits for the changes of
+the records in progress, which are made under a stripe lock as well (`ProgramThreadHub::recordLock()`).
+`ThreadEntry::abandonAfterFork()` clears the entries'
 hub fields. Subscriptions are kept: the queues are the child's copies.
 
 ## Implementation
@@ -315,8 +319,8 @@ hub fields. Subscriptions are kept: the queues are the child's copies.
 owned by `qore_program_private` (created with the Program). Each background thread references it from
 `BGThreadParams` until it has published `FINISHED`. It holds:
 
-- a mutex that is a leaf lock: no other lock is taken while it is held but the lock of a subscription's queue, and
-  no Qore code runs while it is held;
+- a mutex: no other lock is taken while it is held but the lock of a subscription's queue and the stripe lock of the
+  records, and no Qore code runs while it is held;
 - the sequence counter;
 - the live set: `thread_id` → `{tid, identity, name, start, zone, cancel_requested}`, maintained whether or not
   there are subscribers so that a late subscription gets a correct snapshot (one insert and one remove per

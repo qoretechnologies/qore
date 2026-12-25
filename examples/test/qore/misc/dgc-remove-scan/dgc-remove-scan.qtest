@@ -59,12 +59,10 @@ class DgcRemoveScanTest inherits QUnit::Test {
             "remove-list-range-with-object": 1,
             "remove-shared-list-scalar-element": 1,
             "remove-shared-list-scalar-element-original": 4,
-            # the check at the holder is deferred by the real reference that the frame of the closure-bound
-            # variable lends it, as for a plain local variable; the second scan is the removed member's release
-            # rescanning its recursive set (RSet::canDelete(), scan_refs)
-            "remove-object-slice-with-object": 2,
-            # as for remove-object-slice-with-object
-            "remove-object-object-member": 2,
+            # the object is scanned after the members are removed and before the removed values are released
+            "remove-object-slice-with-object": 1,
+            # the removal of one member scans the object itself, which is not counted here
+            "remove-object-object-member": 0,
             "api-remove-hash-scalar-key-value": 1,
             "api-remove-hash-scalar-key": 0,
             "api-remove-hash-missing-key": 0,
@@ -73,8 +71,8 @@ class DgcRemoveScanTest inherits QUnit::Test {
             "api-set-unique-remove-hash-scalar-key": 1,
             "api-set-unique-remove-hash-scalar-key-added": 1,
             "api-remove-hash-object-key": 1,
-            # as for remove-object-slice-with-object
-            "api-remove-object-object-member": 2,
+            # as for remove-object-object-member
+            "api-remove-object-object-member": 0,
             "delete-hash-object-key": 1,
             "delete-hash-object-key-destroyed": 1,
         };
@@ -92,6 +90,12 @@ class DgcRemoveScanTest inherits QUnit::Test {
             "cycle-broken-by-hash-remove-early": 1,
             "cycle-broken-by-hash-remove": 2,
             "cycle-broken-by-member-remove": 2,
+            "cycle-broken-by-member-slice-remove-early": 1,
+            "cycle-broken-by-member-slice-remove": 2,
+            "cycle-kept-member-slice-held": 0,
+            "cycle-kept-member-slice": 2,
+            "cycle-kept-member-held": 0,
+            "cycle-kept-member": 2,
             "cycle-delete-object-key-early": 1,
             "cycle-delete-object-key": 2,
         };

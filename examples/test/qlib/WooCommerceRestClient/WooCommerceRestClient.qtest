@@ -34,6 +34,9 @@
 %requires RestClient
 %requires RestClientIo
 %requires WooCommerceRestClient
+%requires UnstructuredRestClient
+%requires SalesforceRestClient
+%requires ConfluenceRestClient
 
 %requires json
 
@@ -84,6 +87,8 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
         addTestCase("option tests", \optionTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("selectEndpointUrl and store_url protocol validation (qore#10098)",
+            \selectEndpointUrlProtocolTest());
 
         set_return_value(main());
     }
@@ -190,5 +195,152 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
             assertEq("woocommerce_rest_cannot_view", ex.arg.body.code);
         }
         assertEq("Basic " + make_base64_string("ck_test:wrong"), handler.requests.last().authorization);
+    }
+
+    selectEndpointUrlProtocolTest() {
+        # 1. Exact repro from qore#10098: store_url without protocol, with connection url having its own host
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "url": "https://127.0.0.1:1/x",
+                "store_url": "shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient with url rejects schemeless store_url with clear error naming store_url");
+
+        # 2. Without connection url of its own: must still reject schemeless store_url
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "store_url": "shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient without url rejects schemeless store_url");
+
+        # 3. WooCommerceRestClientIo and WooCommerceRestConnection also reject schemeless store_url
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClientIo({
+                "store_url": "shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            });
+        }, NOTHING, "WooCommerceRestClientIo rejects schemeless store_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestConnection({
+                "name": "wc-bad",
+                "desc": "wc-bad",
+                "url": "woocommerces://x",
+                "opts": {
+                    "store_url": "shop.example.com",
+                    "consumer_key": "a",
+                    "consumer_secret": "b",
+                },
+            });
+        }, NOTHING, "WooCommerceRestConnection rejects schemeless store_url");
+
+        # 4. Unsupported scheme and missing host in store_url
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "store_url": "ftp://shop.example.com",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient rejects ftp:// store_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "store_url.*http://.*https://", sub () {
+            new WooCommerceRestClient({
+                "store_url": "https://",
+                "consumer_key": "a",
+                "consumer_secret": "b",
+            }, True);
+        }, NOTHING, "WooCommerceRestClient rejects hostless https:// store_url");
+
+        # 5. Direct RestConnection::selectEndpointUrl() checks (with and without url / endpoint_option)
+        assertThrows("CONNECTION-URL-ERROR", "http://.*https://", sub () {
+            RestConnection::selectEndpointUrl("https://127.0.0.1:1/x", "shop.example.com");
+        }, NOTHING, "selectEndpointUrl rejects schemeless endpoint when url is set");
+
+        assertThrows("CONNECTION-URL-ERROR", "http://.*https://", sub () {
+            RestConnection::selectEndpointUrl(NOTHING, "shop.example.com");
+        }, NOTHING, "selectEndpointUrl rejects schemeless endpoint when url is unset");
+
+        assertThrows("CONNECTION-URL-ERROR", "custom_opt.*http://.*https://", sub () {
+            RestConnection::selectEndpointUrl(NOTHING, "shop.example.com", NOTHING, "myconn", "custom_opt");
+        }, NOTHING, "selectEndpointUrl names endpoint_option when provided");
+
+        # Password in invalid endpoint (both schemeless and complete address) must never appear in exception message
+        foreach string bad_ep in (("user:s3cr3tpass@shop.example.com", "ftp://user:s3cr3tpass@shop.example.com",
+                "https://user:s3cr3tpass@shop.example.com:badport")) {
+            try {
+                RestConnection::selectEndpointUrl(NOTHING, bad_ep, NOTHING, "myconn", "store_url");
+                fail("expected CONNECTION-URL-ERROR for " + bad_ep);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-URL-ERROR", ex.err);
+                assertFalse(ex.desc.find("s3cr3tpass") >= 0, "error message does not leak password");
+            }
+        }
+
+        # Nameless connection must not say "the connection null"
+        try {
+            RestConnection::selectEndpointUrl(NOTHING, "shop.example.com");
+            fail("expected CONNECTION-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-URL-ERROR", ex.err);
+            assertFalse(ex.desc.find("null") >= 0, "nameless connection error does not say null");
+        }
+
+        # Sibling modules (qore#10098): UnstructuredRestClient platform_url, SalesforceRestClient instance_url /
+        # id_service_url, and ConfluenceRestClient site error redaction
+        assertThrows("CONNECTION-URL-ERROR", "platform_url.*http://.*https://", sub () {
+            UnstructuredPlatformRestClientIo::getPlatformOptions({"platform_url": "platform.example.com"});
+        }, NOTHING, "UnstructuredRestClient rejects schemeless platform_url");
+        # the schemes of an Unstructured connection stand for the transport's
+        map assertEq($1.value, UnstructuredPlatformRestClientIo::getPlatformOptions({"platform_url": $1.key}).url,
+            $1.key), {
+                "unstructured://platform.example.com": "https://platform.example.com",
+                "https://platform.example.com": "https://platform.example.com",
+                "unstructuredhttp://127.0.0.1:8000": "http://127.0.0.1:8000",
+                "http://127.0.0.1:8000": "http://127.0.0.1:8000",
+            }.pairIterator();
+
+        assertThrows("CONNECTION-URL-ERROR", "instance_url.*http://.*https://", sub () {
+            new SalesforceRestClient({
+                "username": "u", "password": "p", "oauth2_client_id": "id", "oauth2_client_secret": "sec",
+                "instance_url": "my.salesforce.com",
+            }, True);
+        }, NOTHING, "SalesforceRestClient rejects schemeless instance_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "id_service_url.*http://.*https://", sub () {
+            new SalesforceRestClient({
+                "username": "u", "password": "p", "oauth2_client_id": "id", "oauth2_client_secret": "sec",
+                "id_service_url": "login.salesforce.com",
+            }, True);
+        }, NOTHING, "SalesforceRestClient rejects schemeless id_service_url");
+
+        try {
+            ConfluenceRestClientBase::getUrlForSite(NOTHING, "ftp://user:s3cr3tpass@example.atlassian.net");
+            fail("expected CONFLUENCE-SITE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONFLUENCE-SITE-ERROR", ex.err);
+            assertFalse(ex.desc.find("s3cr3tpass") >= 0, "Confluence site error does not repeat raw site value");
+        }
+
+        try {
+            ConfluenceRestClientBase::getUrlForSite("cloud-1", "https://user:s3cr3tpass@example.atlassian.net");
+            fail("expected CONFLUENCE-SITE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONFLUENCE-SITE-ERROR", ex.err);
+            assertRegex("both.*cloud-1.*site", ex.desc);
+            assertFalse(ex.desc.find("s3cr3tpass") >= 0, "Confluence error for two sites does not repeat the site");
+        }
+
+        # Valid http:// and https:// endpoints still work
+        assertEq("https://127.0.0.1:1/x",
+            RestConnection::selectEndpointUrl("https://127.0.0.1:1/x", "https://shop.example.com/wp-json/wc/v3/",
+                NOTHING, NOTHING, "store_url"));
+        assertEq("https://shop.example.com/wp-json/wc/v3/",
+            RestConnection::selectEndpointUrl(NOTHING, "https://shop.example.com/wp-json/wc/v3/",
+                NOTHING, NOTHING, "store_url"));
     }
 }

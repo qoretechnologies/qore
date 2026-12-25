@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -455,6 +455,15 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_16 v2.16
+    - added protected hooks (\c getPollConnectUrl(), \c pollConnectUsesHttpToken(), and
+      \c getPollConnectDefaultHeaders()) on @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject"
+      so subclasses with custom URL schemes or non-HTTP token authentication can implement
+      @ref WebSocketClient::WebSocketConnectionObject::startPollConnect() "startPollConnect()" cleanly
+      (<a href="https://github.com/qoretechnologies/qore/issues/10097">issue 10097</a>)
+    - an HTTP/1.1 handshake that gets no valid response, for example because the server closes the connection, raises
+      \c WEBSOCKET-ERROR with the error of the connection; the error reported the status code \c 0 before
 
     @section wsc_v2_15 v2.15
     - the handshake sends the basic authentication login of the URL or of the \c username and \c password options
@@ -6669,6 +6678,22 @@ ws.setEventQueue();
         return rv;
     }
 
+    #! Raises the error of an HTTP/1.1 handshake that got no valid response
+    /** @param rh the event that the stream returned in place of a response; an error in it is given in the description
+
+        @throw WEBSOCKET-ERROR always thrown
+
+        @since WebSocketClient 2.16
+    */
+    private raiseNoHandshakeResponse(hash<auto> rh) {
+        string url = http_mask_url(get_masked_url(http_opts.url));
+        if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
+            raiseError("no valid response to our WebSocket request was received from the HTTP server at URL %y (%s: %s)",
+                url, rh.error.err, rh.error.desc);
+        }
+        raiseError("no valid response to our WebSocket request was received from the HTTP server at URL %y", url);
+    }
+
     #! Raises \c WEBSOCKET-ERROR if the destructor canceled the handshakes, else records the connection manager
     /** Called before each step of a connect that could wait for the network (acquiring a connection, starting a
         request), so a connect started or continued after the destructor began does not go on.
@@ -7640,6 +7665,9 @@ ws.setEventQueue();
         }
 
         int status_code = rh.status_code ?? 0;
+        if (!status_code) {
+            raiseNoHandshakeResponse(rh);
+        }
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'", http_mask_url(get_masked_url(http_opts.url)),
@@ -7871,6 +7899,9 @@ ws.setEventQueue();
         }
 
         int status_code = rh.status_code ?? 0;
+        if (!status_code) {
+            raiseNoHandshakeResponse(rh);
+        }
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'",
@@ -8890,21 +8921,29 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         # change: for such code, from a private copy with its creator's target (qore#7327)
         WebSocketConnectionObject src = cast<WebSocketConnectionObject>(getLentTargetSource());
         hash<auto> http_opts = src.opts{keys HttpConnection::ConnectionScheme.options};
-        http_opts.url = src.url;
+        string url = getPollConnectUrl(src);
+        http_opts.url = url;
         hash<auto> headers;
         headers += src.opts.headers;
+        if (*hash<auto> def_hdr = getPollConnectDefaultHeaders()) {
+            foreach hash<auto> i in (def_hdr.pairIterator()) {
+                if (!wsc_has_header(headers, i.key.lwr())) {
+                    headers{i.key} = i.value;
+                }
+            }
+        }
         # the headers option is given only in the headers merged here, so that a field set below replaces a field of
         # the option of the same name in another case (qore#9832)
         remove http_opts.headers;
         # add token-based auth if present (mirrors WebSocketClient constructor logic)
-        if (src.opts.token && !wsc_has_header(headers, "authorization")) {
+        if (pollConnectUsesHttpToken() && src.opts.token && !wsc_has_header(headers, "authorization")) {
             headers = wsc_set_header(headers, "Authorization", sprintf("%s %s", src.opts.token_type ?? "Bearer",
                 src.opts.token));
         }
         # the basic authentication login, as the handshake of the client sends it (qore#9832)
         if (!wsc_has_header(headers, "authorization")) {
-            *hash<HttpClientIo::HttpClientCredentials> login = wsc_get_basic_login(src.url, src.opts.username,
-                src.opts.password, src.url);
+            *hash<HttpClientIo::HttpClientCredentials> login = wsc_get_basic_login(url, src.opts.username,
+                src.opts.password, url);
             if (login) {
                 headers = wsc_set_header(headers, "Authorization",
                     HttpAuthenticator::getBasicAuthorization(login.username, login.password));
@@ -8912,7 +8951,6 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         }
         # the ping sends the login that the handshake sends and no other: the poll operation would add a login of its
         # own from a partial login of the URL or of the options, which the handshake does not send (qore#9832)
-        string url = src.url;
         if (!wsc_has_header(headers, "authorization")) {
             remove http_opts.username;
             remove http_opts.password;
@@ -8923,6 +8961,40 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             headers.Cookie = src.opts.cookie;
         }
         return WebSocketPingPollOperation::create(url, http_opts, headers, logger ?? self.logger);
+    }
+
+    #! Returns the URL (\c ws://, \c wss://, \c http://, or \c https://) for @ref startPollConnect()
+    /** Subclasses with custom connection schemes override this method to map \a src.url to the transport URL.
+
+        @param src the connection source (possibly a lent-target copy)
+
+        @return the transport URL for @ref WebSocketPingPollOperation::create()
+
+        @since WebSocketClient 2.16
+    */
+    private string getPollConnectUrl(WebSocketConnectionObject src) {
+        return src.url;
+    }
+
+    #! Returns @ref True if @ref startPollConnect() should send \c opts.token as an HTTP \c Authorization header
+    /** Subclasses that use \c opts.token for application-layer authentication after the WebSocket handshake rather
+        than as an HTTP header override this method to return @ref False.
+
+        @return @ref True by default
+
+        @since WebSocketClient 2.16
+    */
+    private bool pollConnectUsesHttpToken() {
+        return True;
+    }
+
+    #! Returns default HTTP headers for @ref startPollConnect() that do not override caller-supplied headers
+    /** @return default headers, or @ref nothing
+
+        @since WebSocketClient 2.16
+    */
+    private *hash<auto> getPollConnectDefaultHeaders() {
+        return NOTHING;
     }
 
     private hash<PingInfo> pingIntern(hash<PingInfo> rv) {
@@ -9007,6 +9079,9 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         @see hasDataProvider()
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (!hasDataProvider()) {
+            return AbstractConnection::getDataProvider(constructor_options);
+        }
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);

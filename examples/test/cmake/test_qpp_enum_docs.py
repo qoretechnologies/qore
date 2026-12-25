@@ -6,6 +6,7 @@
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = Path(os.environ.get("QORE_TEST_BUILD_DIR", ROOT / "build")).resolve()
 QPP = Path(os.environ.get("QORE_QPP_EXECUTABLE", BUILD / "qpp")).resolve()
+DOXYGEN = os.environ.get("DOXYGEN_EXECUTABLE") or shutil.which("doxygen")
 WRAPPER = shlex.split(os.environ.get("QPP_TEST_WRAPPER", ""))
 
 
@@ -23,6 +25,7 @@ class EnumDocumentationTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return result
 
+    @unittest.skipUnless(DOXYGEN, "doxygen is required")
     def test_documented_and_undocumented_values_have_resolvable_anchors(self):
         with tempfile.TemporaryDirectory(prefix="qore-enum-doc-") as directory:
             root = Path(directory)
@@ -66,7 +69,7 @@ EXTRACT_ALL = YES
 QUIET = YES
 WARN_AS_ERROR = FAIL_ON_WARNINGS
 ''')
-            result = self.invoke(["doxygen", str(root / "Doxyfile")], cwd=root)
+            result = self.invoke([DOXYGEN, str(root / "Doxyfile")], cwd=root)
             self.assertEqual("", result.stderr)
             values = ET.parse(root / "enums.tag").findall(".//member[@kind='enumvalue']")
             self.assertEqual({"Reject", "Trust", "Undocumented", "Compact"},
