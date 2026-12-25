@@ -483,10 +483,10 @@ public class DpqlSerializer {
         }
         string lhs = serializeArg(args[0], DpqlSerializer::getArgumentContext(op, 0));
         string rhs = serializeArg(args[1], DpqlSerializer::getArgumentContext(op, 1));
-        # An identifier comparison operator followed by '(' (e.g. a structured list literal "(a,b)" / "(a,)" or a
-        # parenthesized expression) is not tokenized as a list literal after a word, and one followed by '-' (a
-        # negative number) reads the '-' as a subtraction after a word; emit call syntax, where a '(' or ',' comes
-        # before the argument, so it parses back to the same expression
+        # Not every operator word takes a list literal after it (DpqlParser::checkInfixList()), and a '-' (a
+        # negative number) is read as a subtraction after a word; emit call syntax for an operand that starts with
+        # '(' or '-', where a '(' or ',' comes before the argument, so it parses back to the same expression for
+        # every operator
         if (symbol =~ /^[\p{L}_]/ && rhs =~ /^[(\-]/) {
             return serializeFunctionCall(op, args);
         }
@@ -541,7 +541,8 @@ public class DpqlSerializer {
     /** Such a word is \c between, its \c and, or the name of a prefix operator (\c map, \c take, ...).
 
         The tokenizer reads a \c '-' that follows a word as a subtraction, not as the sign of a number, and a \c '('
-        that follows a word as the start of a group, never of a list literal.  An operand whose text starts with a
+        that follows the name of a prefix operator as the start of a group, never of a list literal; a list literal
+        that is a bound of \c between is refused.  An operand whose text starts with a
         negative number or with a list literal is therefore written in parentheses: <tt>(-1)</tt>, <tt>((1,2))</tt>.
         An operand that starts with a group is not, as its \c '(' is read as it is meant.
 
@@ -1432,6 +1433,11 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
 
         if (value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
             return serializeStructuredLiteral(value);
+        }
+
+        # "<0a0b>" is the binary literal of an expression, but text in a list or a hash literal
+        if (value.typeCode() == NT_BINARY) {
+            return "$hexdata<" + value.toHex() + ">";
         }
 
         return serializeLiteral(value);

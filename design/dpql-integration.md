@@ -28,7 +28,11 @@ expression, with these rules for the places where the tokenizer reads the text b
 
 - A comparison operator written as a word (`contains`, `like`, `containsAny`, ...) takes its second operand in
   call syntax (`contains(@x, -1)`, `containsAny(@x, (a,b))`) when that operand starts with `(` or `-`: after a
-  word a `(` is not a list literal and a `-` is a subtraction, but after the `(` or `,` of a call neither is.
+  word a `-` is a subtraction, and a list is refused if the operator takes none, but neither is so in a call.
+- After such a word the parser reads a list literal as it does after an operator symbol
+  (`@x containsAny ("a", "b")`): the tokenizer gets the words from the expression map
+  (`DpqlParser::getOperatorWords()`) and knows one by the value before it, which can be an unquoted word.  After any
+  other word a `(` starts a call or a group.
 - An operand right after `between`, its `and`, or a prefix operator's name (`map`, `take`, ...) that starts with `-` or
   a list literal is written in parentheses, for the same reason: `@x between (-1) and (-2)`, `take (-1), @x`,
   `map (()), @x`.  An operand that starts with a group is not (`map (@x || @y) && @z, @l`).  All of them use
@@ -581,7 +585,7 @@ All methods are static on the `DataProvider` class:
 | `parseDpqlExpression` | `hash<DataProviderExpression>(string text, *hash<string, hash<DataProviderExpressionInfo>> expressions)` | Parse DPQL text into an expression tree; throws `DPQL-PARSE-ERROR` on syntax error |
 | `parseDpqlExpressionWithInfo` | `hash<DpqlParseResult>(string text, *hash<string, hash<DataProviderExpressionInfo>> expressions)` | Parse with full result (expression, diagnostics, tokens, success flag) |
 | `serializeDpqlExpression` | `string(hash<DataProviderExpression> exp, *hash<string, hash<DataProviderExpressionInfo>> expressions)` | Serialize an expression tree back to DPQL text |
-| `getDpqlTokens` | `list<hash<DpqlTokenInfo>>(string text)` | Tokenize DPQL text for syntax highlighting |
+| `getDpqlTokens` | `list<hash<DpqlTokenInfo>>(string text, *hash<string, hash<DataProviderExpressionInfo>> expressions)` | Tokenize DPQL text for syntax highlighting |
 | `getDpqlCompletions` | `list<hash<DpqlCompletionItem>>(string text, int position, hash<string, AbstractDataField> fields, *hash<string, hash<DataProviderExpressionInfo>> expressions, *hash<auto> template_context)` | Get completions at a cursor position |
 | `validateDpqlExpression` | `list<hash<DpqlDiagnostic>>(string text, hash<string, AbstractDataField> fields, *hash<string, hash<DataProviderExpressionInfo>> expressions)` | Validate expression against field schema; returns diagnostics |
 | `setTemplateCallbacks` | `bool(code expand, *code resolve_type, *code list_contexts, *code list_values)` | Register template resolution callbacks; all callbacks receive a trailing `*hash<auto> template_context` argument |

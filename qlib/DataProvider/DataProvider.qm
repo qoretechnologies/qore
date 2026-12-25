@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.36";
+    version = "3.37";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1136,6 +1136,20 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - \c between - range comparison (\c \@age \c between \c 18 \c and \c 65)
     - \c in - set membership (\c \@status \c in <tt>(&quot;active&quot;, &quot;pending&quot;)</tt>)
     - \c =~ - regex match (\c \@email \c =~ <tt>/example.com$/i</tt>)
+
+    @anchor dpql_word_operators
+    A comparison operator with a name (\c contains, \c containsAny, \c listContainsAny, \c like ...) is written between
+    its two arguments or as a call: <tt>\@name contains &quot;Ltd&quot;</tt> is
+    <tt>contains(\@name, &quot;Ltd&quot;)</tt>.  A list after the name is read as after an operator symbol:
+    <tt>\@name containsAny (&quot;Ltd&quot;, &quot;Inc&quot;)</tt> is
+    <tt>containsAny(\@name, (&quot;Ltd&quot;, &quot;Inc&quot;))</tt>.  One value in parentheses is that value; a list
+    with one value has a \c ',' after it (<tt>(&quot;Ltd&quot;,)</tt>), and <tt>()</tt> is the empty list.  A list after
+    the name of an operator that takes one value (\c contains, \c startsWith, \c endsWith, \c like, \c regex) or that
+    needs more than two arguments (\c inRange), or as a bound of \c between, is refused with \c DPQL-E013.  The list
+    holds literal values (see the literals below); a field reference, a template or a call in it, also as a part of an
+    expression, is refused as well.
+    An operator that takes any number of values gets other expressions as arguments of the call:
+    <tt>containsAny(\@name, &quot;Ltd&quot;, \@suffix)</tt>.
 
     @par Logical Operators
     These are standard DPQL operators; individual data providers can expose additional or different operators.
@@ -2323,6 +2337,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_37 DataProvider v3.37
+    - DPQL reads a list after a comparison operator with a name, such as
+      <tt>\@name containsAny (&quot;Ltd&quot;, &quot;Inc&quot;)</tt>, as after an operator symbol, and refuses it with a
+      clear error after an operator that takes no list (@ref dpql_word_operators);
+      @ref DataProvider::DataProvider::getDpqlTokens() "DataProvider::getDpqlTokens()" takes the expressions that give
+      the operators; binary data in a list or hash is written so that it is read back as binary data, and a call of a
+      function whose name ends in \c 0 is read as any other call
+      (<a href="https://github.com/qoretechnologies/qore/issues/10031">issue 10031</a>)
 
     @section dataprovider_v3_36 DataProvider v3.36
     - added @ref DataProvider::AbstractDataProvider::getFetchLimit() "AbstractDataProvider::getFetchLimit()",
