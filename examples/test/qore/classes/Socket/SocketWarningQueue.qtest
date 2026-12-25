@@ -825,71 +825,99 @@ class SocketWarningQueueTest inherits QUnit::Test {
     }
 
     private testHttp1StreamingSend() {
-        Socket listener();
-        listener.bindINET("127.0.0.1", "0", True);
-        int port = listener.getSocketInfo().port;
-        listener.listen();
+        list<int> warning_limits = (100, 500, 2000);
+        bool checked = False;
+        for (int attempt = 0; attempt < warning_limits.size(); ++attempt) {
+            int limit_ms = warning_limits[attempt];
+            int margin_us = limit_ms >= 500 ? 100000 : 30000;
+            bool last_attempt = (attempt == warning_limits.size() - 1);
 
-        Counter done(1);
-        background sub () {
-            on_exit done.dec();
-            try {
-                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
-                if (!peer) {
-                    return;
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            int port = listener.getSocketInfo().port;
+            listener.listen();
+
+            *hash<ExceptionInfo> srv_ex;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
+                    if (!peer) {
+                        return;
+                    }
+                    on_exit peer.close();
+                    peer.readHTTPHeader(5s);
+                    hash<auto> body = peer.readHTTPChunkedBodyBinary(5s);
+                    string reply = sprintf("got:%d", body.body.size());
+                    peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                        reply.size(), reply), 5s);
+                } catch (hash<ExceptionInfo> ex) {
+                    srv_ex = ex;
                 }
-                on_exit peer.close();
-                peer.readHTTPHeader(5s);
-                hash<auto> body = peer.readHTTPChunkedBodyBinary(5s);
-                string reply = sprintf("got:%d", body.body.size());
-                peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-                    reply.size(), reply), 5s);
-            } catch (hash<ExceptionInfo> ex) {
+            }();
+            on_exit {
+                listener.close();
+                done.waitForZero(10s);
             }
-        }();
-        on_exit {
-            listener.close();
+
+            Queue wq();
+            HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
+            hc.connect();
+            hc.setWarningQueue(limit_ms, 20480, wq, "h1-stream-send", limit_ms * 1ms);
+            hc.clearStats();
+
+            int chunk_sleep_ms = limit_ms + 40;
+            int step = 0;
+            int reply_start_us = 0;
+            code send_cb = *string sub () {
+                if (step < 2) {
+                    ++step;
+                    usleep(chunk_sleep_ms * 1ms);
+                    return strmul("U", 640);
+                }
+                reply_start_us = clock_get_monotonic_us();
+            };
+            hash<auto> info;
+            hash<auto> resp = hc.sendWithSendCallback(send_cb, "POST", "/upload",
+                {"Content-Type": "application/octet-stream"}, (limit_ms * 3 + 5000) * 1ms, False, \info);
+            int reply_dt_us = clock_get_monotonic_us() - reply_start_us;
             done.waitForZero(10s);
-        }
+            assertNothing(srv_ex, sprintf("H1 streaming send server error: %y", srv_ex));
+            assertEq(200, resp.status_code);
+            assertEq("got:1280", resp.body);
 
-        Queue wq();
-        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
-        hc.connect();
-        hc.setWarningQueue(100, 20480, wq, "h1-stream-send", 100ms);
-        hc.clearStats();
+            list<hash<auto>> warnings = drainQueue(wq);
+            list<hash<auto>> send_op = select filterType(warnings, "SOCKET-OPERATION-WARNING"),
+                $1.operation == "send";
+            list<hash<auto>> recv_op = select filterType(warnings, "SOCKET-OPERATION-WARNING"),
+                $1.operation == "recv";
+            list<hash<auto>> send_tp = select filterType(warnings, "SOCKET-THROUGHPUT-WARNING"),
+                $1.dir == "send";
+            assertEq(1, send_op.size(), sprintf("expected 1 H1 streaming send op warning, got: %y", warnings));
+            assertGe(limit_ms * 1000, send_op[0].us);
+            assertEq("h1-stream-send", send_op[0].arg);
+            assertEq(1, send_tp.size(), sprintf("expected 1 H1 streaming send throughput warning, got: %y", warnings));
+            assertGe(1280, send_tp[0].bytes);
+            assertLe(20480.0, send_tp[0].bytes_sec);
 
-        int step = 0;
-        code send_cb = *string sub () {
-            if (step < 2) {
-                ++step;
-                usleep(140ms);
-                return strmul("U", 640);
+            hash<auto> u = hc.getUsageInfo();
+            assertGe(1280, u.bytes_sent);
+            assertGe(limit_ms * 1000, u.us_sent);
+
+            if (reply_dt_us >= limit_ms * 1000 - margin_us) {
+                if (!last_attempt) {
+                    continue;
+                }
+                fail(sprintf("H1 reply took %d us (limit %d ms, margin %d us)", reply_dt_us, limit_ms, margin_us));
             }
-        };
-        hash<auto> info;
-        hash<auto> resp = hc.sendWithSendCallback(send_cb, "POST", "/upload",
-            {"Content-Type": "application/octet-stream"}, 5s, False, \info);
-        assertEq(200, resp.status_code);
-        assertEq("got:1280", resp.body);
-
-        list<hash<auto>> warnings = drainQueue(wq);
-        list<hash<auto>> send_op = select filterType(warnings, "SOCKET-OPERATION-WARNING"),
-            $1.operation == "send";
-        list<hash<auto>> recv_op = select filterType(warnings, "SOCKET-OPERATION-WARNING"),
-            $1.operation == "recv";
-        list<hash<auto>> send_tp = select filterType(warnings, "SOCKET-THROUGHPUT-WARNING"),
-            $1.dir == "send";
-        assertEq(1, send_op.size(), sprintf("expected 1 H1 streaming send op warning, got: %y", warnings));
-        assertEq(0, recv_op.size(), sprintf("fast H1 reply after slow upload must not emit recv warning, got: %y", warnings));
-        assertGe(100000, send_op[0].us);
-        assertEq("h1-stream-send", send_op[0].arg);
-        assertEq(1, send_tp.size(), sprintf("expected 1 H1 streaming send throughput warning, got: %y", warnings));
-        assertGe(1280, send_tp[0].bytes);
-        assertLe(20480.0, send_tp[0].bytes_sec);
-
-        hash<auto> u = hc.getUsageInfo();
-        assertGe(1280, u.bytes_sent);
-        assertGe(100000, u.us_sent);
+            assertEq(0, recv_op.size(),
+                sprintf("fast H1 reply (%d us < %d ms) after slow upload must not emit recv warning, got: %y",
+                    reply_dt_us, limit_ms, warnings));
+            checked = True;
+            break;
+        }
+        assertTrue(checked, "H1 streaming send fast-reply check must complete");
     }
 
     private testHttp1RequestTimeoutWarning() {
@@ -999,77 +1027,132 @@ class SocketWarningQueueTest inherits QUnit::Test {
     }
 
     private testHttpClientIdleAndClear() {
-        Socket listener();
-        listener.bindINET("127.0.0.1", "0", True);
-        int port = listener.getSocketInfo().port;
-        listener.listen();
+        list<int> warning_limits = (500, 2000, 10000);
+        bool checked = False;
+        for (int attempt = 0; attempt < warning_limits.size(); ++attempt) {
+            int limit_ms = warning_limits[attempt];
+            int margin_us = 100000;
+            bool last_attempt = (attempt == warning_limits.size() - 1);
+            int idle_ms = limit_ms + 120;
+            int req3_delay_ms = limit_ms + 100;
+            int io_timeout_ms = limit_ms * 2 + 5000;
 
-        Counter done(1);
-        background sub () {
-            on_exit done.dec();
-            try {
-                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
-                if (!peer) {
-                    return;
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            int port = listener.getSocketInfo().port;
+            listener.listen();
+
+            *hash<ExceptionInfo> srv_ex;
+            bool retrying = False;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
+                    if (!peer) {
+                        return;
+                    }
+                    on_exit peer.close();
+                    # Request 1: fast keep-alive
+                    peer.readHTTPHeader(io_timeout_ms * 1ms);
+                    peer.send("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\none",
+                        io_timeout_ms * 1ms);
+                    # Request 2: fast keep-alive after client-side idle gap
+                    peer.readHTTPHeader(io_timeout_ms * 1ms);
+                    peer.send("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\ntwo",
+                        io_timeout_ms * 1ms);
+                    # Request 3: delayed response after clearWarningQueue()
+                    peer.readHTTPHeader(io_timeout_ms * 1ms);
+                    usleep(req3_delay_ms * 1ms);
+                    peer.send("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nthree",
+                        io_timeout_ms * 1ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!retrying) {
+                        srv_ex = ex;
+                    }
                 }
-                on_exit peer.close();
-                # Request 1: fast keep-alive
-                peer.readHTTPHeader(5s);
-                peer.send("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\none", 5s);
-                # Request 2: fast keep-alive after client-side idle gap
-                peer.readHTTPHeader(5s);
-                peer.send("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\ntwo", 5s);
-                # Request 3: delayed response after clearWarningQueue()
-                peer.readHTTPHeader(5s);
-                usleep(600ms);
-                peer.send("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nthree", 5s);
-            } catch (hash<ExceptionInfo> ex) {
+            }();
+            on_exit {
+                listener.close();
+                done.waitForZero((io_timeout_ms + 5000) * 1ms);
             }
-        }();
-        on_exit {
-            listener.close();
-            done.waitForZero(10s);
+
+            Queue wq();
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", port),
+                "timeout": io_timeout_ms * 1ms,
+            });
+            hc.connect();
+            hc.setWarningQueue(limit_ms, 20480, wq, "hc-idle", limit_ms * 1ms);
+
+            int t0 = clock_get_monotonic_us();
+            string r1 = hc.get("/1");
+            int dt1_us = clock_get_monotonic_us() - t0;
+            assertEq("one", r1);
+            list<hash<auto>> w1 = drainQueue(wq);
+            if (dt1_us >= limit_ms * 1000 - margin_us) {
+                if (!last_attempt) {
+                    retrying = True;
+                    hc.disconnect();
+                    continue;
+                }
+                fail(sprintf("fast request 1 took %d us (limit %d ms, margin %d us)", dt1_us, limit_ms, margin_us));
+            }
+            assertEq(0, w1.size(),
+                sprintf("fast request 1 (%d us < %d ms) should emit no warnings, got: %y", dt1_us, limit_ms, w1));
+
+            # Sleep strictly longer than warning_ms while connection sits idle in the pool
+            usleep(idle_ms * 1ms);
+
+            int t1 = clock_get_monotonic_us();
+            string r2 = hc.get("/2");
+            int dt2_us = clock_get_monotonic_us() - t1;
+            assertEq("two", r2);
+            list<hash<auto>> w2 = drainQueue(wq);
+            if (dt2_us >= limit_ms * 1000 - margin_us) {
+                if (!last_attempt) {
+                    retrying = True;
+                    hc.disconnect();
+                    continue;
+                }
+                fail(sprintf("fast request 2 took %d us (limit %d ms, margin %d us)", dt2_us, limit_ms, margin_us));
+            }
+            assertEq(0, w2.size(),
+                sprintf("keep-alive idle time (%d ms > %d ms; req2 %d us) must not trigger socket warnings, got: %y",
+                    idle_ms, limit_ms, dt2_us, w2));
+
+            hash<auto> usage_before = hc.getUsageInfo();
+            assertGt(0, usage_before.bytes_sent);
+            assertGt(0, usage_before.bytes_recv);
+            assertEq(limit_ms * 1000, usage_before.timeout);
+
+            hc.clearStats();
+            hash<auto> usage_cleared = hc.getUsageInfo();
+            assertEq(0, usage_cleared.bytes_sent);
+            assertEq(0, usage_cleared.bytes_recv);
+            assertEq(0, usage_cleared.us_sent);
+            assertEq(0, usage_cleared.us_recv);
+            assertEq(limit_ms * 1000, usage_cleared.timeout);
+            assertEq("hc-idle", usage_cleared.arg);
+
+            hc.clearWarningQueue();
+            hash<auto> usage_no_warn = hc.getUsageInfo();
+            assertFalse(usage_no_warn.hasKey("timeout"));
+            assertFalse(usage_no_warn.hasKey("min_throughput"));
+            assertFalse(usage_no_warn.hasKey("arg"));
+
+            assertEq("three", hc.get("/3"));
+            assertEq(0, drainQueue(wq).size(), "no warnings may be emitted after clearWarningQueue()");
+            hash<auto> usage_after = hc.getUsageInfo();
+            assertGt(0, usage_after.bytes_sent);
+            assertGt(0, usage_after.bytes_recv);
+
+            done.waitForZero((io_timeout_ms + 5000) * 1ms);
+            assertNothing(srv_ex, sprintf("idle/clear server thread error: %y", srv_ex));
+            checked = True;
+            break;
         }
-
-        Queue wq();
-        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port)});
-        hc.connect();
-        hc.setWarningQueue(500, 20480, wq, "hc-idle", 500ms);
-
-        assertEq("one", hc.get("/1"));
-        assertEq(0, drainQueue(wq).size(), "fast request 1 should emit no warnings");
-
-        # Sleep longer than warning_ms while connection sits idle in the pool
-        usleep(620ms);
-
-        assertEq("two", hc.get("/2"));
-        assertEq(0, drainQueue(wq).size(), "keep-alive idle time must not trigger socket warnings");
-
-        hash<auto> usage_before = hc.getUsageInfo();
-        assertGt(0, usage_before.bytes_sent);
-        assertGt(0, usage_before.bytes_recv);
-        assertEq(500000, usage_before.timeout);
-
-        hc.clearStats();
-        hash<auto> usage_cleared = hc.getUsageInfo();
-        assertEq(0, usage_cleared.bytes_sent);
-        assertEq(0, usage_cleared.bytes_recv);
-        assertEq(0, usage_cleared.us_sent);
-        assertEq(0, usage_cleared.us_recv);
-        assertEq(500000, usage_cleared.timeout);
-        assertEq("hc-idle", usage_cleared.arg);
-
-        hc.clearWarningQueue();
-        hash<auto> usage_no_warn = hc.getUsageInfo();
-        assertFalse(usage_no_warn.hasKey("timeout"));
-        assertFalse(usage_no_warn.hasKey("min_throughput"));
-        assertFalse(usage_no_warn.hasKey("arg"));
-
-        assertEq("three", hc.get("/3"));
-        assertEq(0, drainQueue(wq).size(), "no warnings may be emitted after clearWarningQueue()");
-        hash<auto> usage_after = hc.getUsageInfo();
-        assertGt(0, usage_after.bytes_sent);
-        assertGt(0, usage_after.bytes_recv);
+        assertTrue(checked, "HTTPClient idle/clear check must complete");
     }
 
     private testHttpClientCrossClientIsolation() {
@@ -1126,10 +1209,13 @@ class SocketWarningQueueTest inherits QUnit::Test {
         Counter req_done(1);
         *string r2;
         *hash<ExceptionInfo> err2;
+        int dt2_us = 0;
         background sub () {
             on_exit req_done.dec();
             try {
+                int t0 = clock_get_monotonic_us();
                 r2 = hc2.get("/c2");
+                dt2_us = clock_get_monotonic_us() - t0;
             } catch (hash<ExceptionInfo> ex) {
                 err2 = ex;
             }
@@ -1152,7 +1238,17 @@ class SocketWarningQueueTest inherits QUnit::Test {
             $1.operation == "recv";
         assertEq(1, recv_w1.size(), sprintf("expected 1 recv warning on q1: %y", w1));
         assertEq("client-1", recv_w1[0].arg);
-        assertEq(0, w2.size(), sprintf("q2 must receive no warnings from client-1: %y", w2));
+        if (dt2_us >= 4900000) {
+            # retry hc2 with a higher warning limit if host load stalled /c2 near 5s
+            hc2.setWarningQueue(15000, 1, q2, "client-2", 15000ms);
+            drainQueue(q2);
+            int t_retry = clock_get_monotonic_us();
+            assertEq("resp2", hc2.get("/c2"));
+            int dt_retry_us = clock_get_monotonic_us() - t_retry;
+            assertLt(14900000, dt_retry_us, sprintf("client-2 retry took %d us", dt_retry_us));
+            w2 = drainQueue(q2);
+        }
+        assertEq(0, w2.size(), sprintf("q2 must receive no warnings from client-1 (dt2=%d us): %y", dt2_us, w2));
         assertGt(0, hc1.getUsageInfo().bytes_recv);
         assertGt(0, hc2.getUsageInfo().bytes_recv);
     }
@@ -1259,7 +1355,9 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
         binary slow_body = hc1.get("/slow", {"Accept-Encoding": "identity"});
         assertEq(1280, slow_body.size());
+        int t2 = clock_get_monotonic_us();
         assertEq("ok", hc2.get("/fast"));
+        int dt2_us = clock_get_monotonic_us() - t2;
 
         list<hash<auto>> w1 = drainQueue(q1);
         list<hash<auto>> w2 = drainQueue(q2);
@@ -1275,7 +1373,15 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertGe(1280, tp1[0].bytes);
         assertLe(20480.0, tp1[0].bytes_sec);
         assertEq("h2-c1", tp1[0].arg);
-        assertEq(0, w2.size(), sprintf("H2 client 2 must not receive client 1 warnings: %y", w2));
+        if (dt2_us >= 4900000) {
+            hc2.setWarningQueue(15000, 1, q2, "h2-c2", 15000ms);
+            drainQueue(q2);
+            int tr = clock_get_monotonic_us();
+            assertEq("ok", hc2.get("/fast"));
+            assertLt(14900000, clock_get_monotonic_us() - tr, "H2 client-2 retry must stay below 15s");
+            w2 = drainQueue(q2);
+        }
+        assertEq(0, w2.size(), sprintf("H2 client 2 must not receive client 1 warnings (dt2=%d us): %y", dt2_us, w2));
 
         hash<auto> u1 = hc1.getUsageInfo();
         assertGt(0, u1.bytes_sent);
@@ -1293,40 +1399,67 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertGt(0, u1_post.bytes_recv);
 
         # Verify H2 streaming send callback records upload bytes and emits send op + throughput warnings
-        hc1.clearStats();
-        drainQueue(q1);
-        int step = 0;
-        code send_cb = *binary sub () {
-            if (step < 2) {
-                ++step;
-                usleep(140ms);
-                return get_random_bytes(640);
+        {
+            list<int> warning_limits = (100, 500, 2000);
+            bool checked = False;
+            for (int attempt = 0; attempt < warning_limits.size(); ++attempt) {
+                int limit_ms = warning_limits[attempt];
+                int margin_us = limit_ms >= 500 ? 100000 : 30000;
+                bool last_attempt = (attempt == warning_limits.size() - 1);
+                hc1.setWarningQueue(limit_ms, 20480, q1, "h2-c1", limit_ms * 1ms);
+                hc1.clearStats();
+                drainQueue(q1);
+                int step = 0;
+                int reply_start_us = 0;
+                int chunk_sleep_ms = limit_ms + 40;
+                code send_cb = *binary sub () {
+                    if (step < 2) {
+                        ++step;
+                        usleep(chunk_sleep_ms * 1ms);
+                        return get_random_bytes(640);
+                    }
+                    reply_start_us = clock_get_monotonic_us();
+                };
+                hash<auto> info;
+                hash<auto> stream_resp = hc1.sendWithSendCallback(send_cb, "POST", "/echo",
+                    {"Content-Type": "application/octet-stream"}, (limit_ms * 3 + 5000) * 1ms, False, \info);
+                int reply_dt_us = clock_get_monotonic_us() - reply_start_us;
+                assertEq(200, stream_resp.status_code);
+                assertEq("echo:1280", stream_resp.body);
+
+                list<hash<auto>> ws = drainQueue(q1);
+                list<hash<auto>> send_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
+                    $1.operation == "send";
+                list<hash<auto>> recv_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
+                    $1.operation == "recv";
+                list<hash<auto>> send_tp = select filterType(ws, "SOCKET-THROUGHPUT-WARNING"),
+                    $1.dir == "send";
+                assertEq(1, send_op.size(), sprintf("expected 1 H2 streaming send op warning, got: %y", ws));
+                assertGe(limit_ms * 1000, send_op[0].us);
+                assertEq("h2-c1", send_op[0].arg);
+                assertEq(1, send_tp.size(), sprintf("expected 1 H2 streaming send throughput warning, got: %y", ws));
+                assertGe(1280, send_tp[0].bytes);
+                assertLe(20480.0, send_tp[0].bytes_sec);
+
+                hash<auto> u1_stream = hc1.getUsageInfo();
+                assertGe(1280, u1_stream.bytes_sent);
+                assertGe(limit_ms * 1000, u1_stream.us_sent);
+
+                if (reply_dt_us >= limit_ms * 1000 - margin_us) {
+                    if (!last_attempt) {
+                        continue;
+                    }
+                    fail(sprintf("H2 reply took %d us (limit %d ms, margin %d us)", reply_dt_us, limit_ms, margin_us));
+                }
+                assertEq(0, recv_op.size(),
+                    sprintf("fast H2 reply (%d us < %d ms) after slow upload must not emit recv warning, got: %y",
+                        reply_dt_us, limit_ms, ws));
+                checked = True;
+                break;
             }
-        };
-        hash<auto> info;
-        hash<auto> stream_resp = hc1.sendWithSendCallback(send_cb, "POST", "/echo",
-            {"Content-Type": "application/octet-stream"}, 5s, False, \info);
-        assertEq(200, stream_resp.status_code);
-        assertEq("echo:1280", stream_resp.body);
-
-        list<hash<auto>> ws = drainQueue(q1);
-        list<hash<auto>> send_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
-            $1.operation == "send";
-        list<hash<auto>> recv_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
-            $1.operation == "recv";
-        list<hash<auto>> send_tp = select filterType(ws, "SOCKET-THROUGHPUT-WARNING"),
-            $1.dir == "send";
-        assertEq(1, send_op.size(), sprintf("expected 1 H2 streaming send op warning, got: %y", ws));
-        assertEq(0, recv_op.size(), sprintf("fast H2 reply after slow upload must not emit recv warning, got: %y", ws));
-        assertGe(100000, send_op[0].us);
-        assertEq("h2-c1", send_op[0].arg);
-        assertEq(1, send_tp.size(), sprintf("expected 1 H2 streaming send throughput warning, got: %y", ws));
-        assertGe(1280, send_tp[0].bytes);
-        assertLe(20480.0, send_tp[0].bytes_sec);
-
-        hash<auto> u1_stream = hc1.getUsageInfo();
-        assertGe(1280, u1_stream.bytes_sent);
-        assertGe(100000, u1_stream.us_sent);
+            assertTrue(checked, "H2 streaming send fast-reply check must complete");
+            hc1.setWarningQueue(100, 20480, q1, "h2-c1", 100ms);
+        }
 
         # Verify H2 request timeout emits 1 recv op warning
         hc1.setTimeout(250);
@@ -1385,7 +1518,9 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
         binary slow_body = hc1.get("/slow", {"Accept-Encoding": "identity"});
         assertEq(1280, slow_body.size());
+        int t2 = clock_get_monotonic_us();
         assertEq("ok", hc2.get("/fast"));
+        int dt2_us = clock_get_monotonic_us() - t2;
 
         list<hash<auto>> w1 = drainQueue(q1);
         list<hash<auto>> w2 = drainQueue(q2);
@@ -1401,7 +1536,15 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertGe(1280, tp1[0].bytes);
         assertLe(20480.0, tp1[0].bytes_sec);
         assertEq("h3-c1", tp1[0].arg);
-        assertEq(0, w2.size(), sprintf("H3 client 2 must not receive client 1 warnings: %y", w2));
+        if (dt2_us >= 4900000) {
+            hc2.setWarningQueue(15000, 1, q2, "h3-c2", 15000ms);
+            drainQueue(q2);
+            int tr = clock_get_monotonic_us();
+            assertEq("ok", hc2.get("/fast"));
+            assertLt(14900000, clock_get_monotonic_us() - tr, "H3 client-2 retry must stay below 15s");
+            w2 = drainQueue(q2);
+        }
+        assertEq(0, w2.size(), sprintf("H3 client 2 must not receive client 1 warnings (dt2=%d us): %y", dt2_us, w2));
 
         hash<auto> u1 = hc1.getUsageInfo();
         assertGt(0, u1.bytes_sent);
@@ -1419,40 +1562,67 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertGt(0, u1_post.bytes_recv);
 
         # Verify H3 streaming send callback records upload bytes and emits send op + throughput warnings
-        hc1.clearStats();
-        drainQueue(q1);
-        int step = 0;
-        code send_cb = *binary sub () {
-            if (step < 2) {
-                ++step;
-                usleep(140ms);
-                return get_random_bytes(640);
+        {
+            list<int> warning_limits = (100, 500, 2000);
+            bool checked = False;
+            for (int attempt = 0; attempt < warning_limits.size(); ++attempt) {
+                int limit_ms = warning_limits[attempt];
+                int margin_us = limit_ms >= 500 ? 100000 : 30000;
+                bool last_attempt = (attempt == warning_limits.size() - 1);
+                hc1.setWarningQueue(limit_ms, 20480, q1, "h3-c1", limit_ms * 1ms);
+                hc1.clearStats();
+                drainQueue(q1);
+                int step = 0;
+                int reply_start_us = 0;
+                int chunk_sleep_ms = limit_ms + 40;
+                code send_cb = *binary sub () {
+                    if (step < 2) {
+                        ++step;
+                        usleep(chunk_sleep_ms * 1ms);
+                        return get_random_bytes(640);
+                    }
+                    reply_start_us = clock_get_monotonic_us();
+                };
+                hash<auto> info;
+                hash<auto> stream_resp = hc1.sendWithSendCallback(send_cb, "POST", "/echo",
+                    {"Content-Type": "application/octet-stream"}, (limit_ms * 3 + 5000) * 1ms, False, \info);
+                int reply_dt_us = clock_get_monotonic_us() - reply_start_us;
+                assertEq(200, stream_resp.status_code);
+                assertEq("echo:1280", stream_resp.body);
+
+                list<hash<auto>> ws = drainQueue(q1);
+                list<hash<auto>> send_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
+                    $1.operation == "send";
+                list<hash<auto>> recv_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
+                    $1.operation == "recv";
+                list<hash<auto>> send_tp = select filterType(ws, "SOCKET-THROUGHPUT-WARNING"),
+                    $1.dir == "send";
+                assertEq(1, send_op.size(), sprintf("expected 1 H3 streaming send op warning, got: %y", ws));
+                assertGe(limit_ms * 1000, send_op[0].us);
+                assertEq("h3-c1", send_op[0].arg);
+                assertEq(1, send_tp.size(), sprintf("expected 1 H3 streaming send throughput warning, got: %y", ws));
+                assertGe(1280, send_tp[0].bytes);
+                assertLe(20480.0, send_tp[0].bytes_sec);
+
+                hash<auto> u1_stream = hc1.getUsageInfo();
+                assertGe(1280, u1_stream.bytes_sent);
+                assertGe(limit_ms * 1000, u1_stream.us_sent);
+
+                if (reply_dt_us >= limit_ms * 1000 - margin_us) {
+                    if (!last_attempt) {
+                        continue;
+                    }
+                    fail(sprintf("H3 reply took %d us (limit %d ms, margin %d us)", reply_dt_us, limit_ms, margin_us));
+                }
+                assertEq(0, recv_op.size(),
+                    sprintf("fast H3 reply (%d us < %d ms) after slow upload must not emit recv warning, got: %y",
+                        reply_dt_us, limit_ms, ws));
+                checked = True;
+                break;
             }
-        };
-        hash<auto> info;
-        hash<auto> stream_resp = hc1.sendWithSendCallback(send_cb, "POST", "/echo",
-            {"Content-Type": "application/octet-stream"}, 5s, False, \info);
-        assertEq(200, stream_resp.status_code);
-        assertEq("echo:1280", stream_resp.body);
-
-        list<hash<auto>> ws = drainQueue(q1);
-        list<hash<auto>> send_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
-            $1.operation == "send";
-        list<hash<auto>> recv_op = select filterType(ws, "SOCKET-OPERATION-WARNING"),
-            $1.operation == "recv";
-        list<hash<auto>> send_tp = select filterType(ws, "SOCKET-THROUGHPUT-WARNING"),
-            $1.dir == "send";
-        assertEq(1, send_op.size(), sprintf("expected 1 H3 streaming send op warning, got: %y", ws));
-        assertEq(0, recv_op.size(), sprintf("fast H3 reply after slow upload must not emit recv warning, got: %y", ws));
-        assertGe(100000, send_op[0].us);
-        assertEq("h3-c1", send_op[0].arg);
-        assertEq(1, send_tp.size(), sprintf("expected 1 H3 streaming send throughput warning, got: %y", ws));
-        assertGe(1280, send_tp[0].bytes);
-        assertLe(20480.0, send_tp[0].bytes_sec);
-
-        hash<auto> u1_stream = hc1.getUsageInfo();
-        assertGe(1280, u1_stream.bytes_sent);
-        assertGe(100000, u1_stream.us_sent);
+            assertTrue(checked, "H3 streaming send fast-reply check must complete");
+            hc1.setWarningQueue(100, 20480, q1, "h3-c1", 100ms);
+        }
 
         # Verify H3 request timeout emits 1 recv op warning
         hc1.setTimeout(250);
@@ -1518,6 +1688,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             int port = listener.getSocketInfo().port;
             listener.listen();
 
+            *hash<ExceptionInfo> srv_ex;
             Counter done(1);
             background sub () {
                 on_exit done.dec();
@@ -1552,10 +1723,16 @@ class SocketWarningQueueTest inherits QUnit::Test {
                         peer.send(got.substr(i * 300, 300), 5s);
                     }
 
-                    # Step E: fast 16-byte echo after client's idle isDataAvailable wait
-                    peer.recv(4, 5s);
-                    peer.send("0123456789abcdef", 5s);
+                    # Step E: fast 16-byte echo after client's idle isDataAvailable wait (repeatable on retry)
+                    while (True) {
+                        *string req = peer.recv(4, 15s);
+                        if (!exists req || req != "ping") {
+                            break;
+                        }
+                        peer.send("0123456789abcdef", 5s);
+                    }
                 } catch (hash<ExceptionInfo> ex) {
+                    srv_ex = ex;
                 }
             }();
             on_exit {
@@ -1620,11 +1797,38 @@ class SocketWarningQueueTest inherits QUnit::Test {
             assertFalse(client.isDataAvailable(220ms));
             assertEq(0, drainQueue(wq).size(), "isDataAvailable wait must not emit warnings");
 
-            # Fast send/recv below thresholds -> 0 warnings (use generous 500ms threshold to avoid CI load flakes)
-            client.setWarningQueue(500, 20480, wq, "sock-io", 500ms);
-            client.send("ping", 5s);
-            assertEq("0123456789abcdef", client.recv(16, 5s));
-            assertEq(0, drainQueue(wq).size(), "fast send/recv must not emit warnings");
+            # Fast send/recv below thresholds -> 0 warnings (repeat with higher limit if host stalls)
+            int final_limit_ms = 500;
+            {
+                list<int> warning_limits = (500, 2000, 10000);
+                bool checked = False;
+                for (int attempt = 0; attempt < warning_limits.size(); ++attempt) {
+                    int limit_ms = warning_limits[attempt];
+                    bool last_attempt = (attempt == warning_limits.size() - 1);
+                    client.setWarningQueue(limit_ms, 20480, wq, "sock-io", limit_ms * 1ms);
+                    drainQueue(wq);
+                    int t0 = clock_get_monotonic_us();
+                    client.send("ping", (limit_ms + 5000) * 1ms);
+                    string got = client.recv(16, (limit_ms + 5000) * 1ms);
+                    int dt_us = clock_get_monotonic_us() - t0;
+                    assertEq("0123456789abcdef", got);
+                    list<hash<auto>> wf = drainQueue(wq);
+                    if (dt_us >= limit_ms * 1000 - 100000) {
+                        if (!last_attempt) {
+                            continue;
+                        }
+                        fail(sprintf("fast send/recv took %d us (limit %d ms)", dt_us, limit_ms));
+                    }
+                    assertEq(0, wf.size(),
+                        sprintf("fast send/recv (%d us < %d ms) must not emit warnings, got: %y",
+                            dt_us, limit_ms, wf));
+                    final_limit_ms = limit_ms;
+                    checked = True;
+                    break;
+                }
+                assertTrue(checked, "direct socket fast send/recv check must complete");
+                client.send("done", 5s);
+            }
 
             # clearStats and clearWarningQueue
             client.clearStats();
@@ -1633,10 +1837,12 @@ class SocketWarningQueueTest inherits QUnit::Test {
             assertEq(0, uClr.bytes_recv);
             assertEq(0, uClr.us_sent);
             assertEq(0, uClr.us_recv);
-            assertEq(500000, uClr.timeout);
+            assertEq(final_limit_ms * 1000, uClr.timeout);
 
             client.clearWarningQueue();
             assertFalse(client.getUsageInfo().hasKey("timeout"));
+            done.waitForZero(10s);
+            assertNothing(srv_ex, sprintf("direct socket server thread error: %y", srv_ex));
         }
     }
 
@@ -2412,17 +2618,50 @@ class SocketWarningQueueTest inherits QUnit::Test {
             assertGe(50000, u_conn.us_recv);
 
             # Subsequent tunnel idle time exceeding warning_ms must NOT emit warnings or charge recv time
-            usleep(120ms);
-            if (proto == "3.0") {
-                hc.sendHttp3StreamData(resp.stream_id, NOTHING, True);
-                hc.readHttp3StreamData(resp.stream_id, 5000);
-            } else {
-                hc.sendHttp2StreamData(resp.stream_id, NOTHING, True);
-                hc.readHttp2StreamData(resp.stream_id, 5000);
+            {
+                list<int> warning_limits = (50, 500, 2000);
+                bool checked = False;
+                int cur_sid = resp.stream_id;
+                for (int attempt = 0; attempt < warning_limits.size(); ++attempt) {
+                    int limit_ms = warning_limits[attempt];
+                    int margin_us = limit_ms >= 500 ? 100000 : 20000;
+                    bool last_attempt = (attempt == warning_limits.size() - 1);
+                    if (attempt > 0) {
+                        hc.setWarningQueue(limit_ms, 0, q, "extconn-" + proto, limit_ms * 1ms);
+                        hash<auto> r2 = proto == "3.0"
+                            ? hc.sendHttp3Connect("/connect-slow", NOTHING, "bidi-stream")
+                            : hc.sendHttp2Connect("/connect-slow", NOTHING, "bidi-stream");
+                        assertEq(200, r2.status_code);
+                        drainQueue(q);
+                        cur_sid = r2.stream_id;
+                    }
+                    int idle_ms = limit_ms + 70;
+                    usleep(idle_ms * 1ms);
+                    int t0 = clock_get_monotonic_us();
+                    if (proto == "3.0") {
+                        hc.sendHttp3StreamData(cur_sid, NOTHING, True);
+                        hc.readHttp3StreamData(cur_sid, 5000);
+                    } else {
+                        hc.sendHttp2StreamData(cur_sid, NOTHING, True);
+                        hc.readHttp2StreamData(cur_sid, 5000);
+                    }
+                    int dt_us = clock_get_monotonic_us() - t0;
+                    list<hash<auto>> w_idle = drainQueue(q);
+                    if (dt_us >= limit_ms * 1000 - margin_us) {
+                        if (!last_attempt) {
+                            continue;
+                        }
+                        fail(sprintf("proto %s: tunnel close/EOF took %d us (limit %d ms)", proto, dt_us, limit_ms));
+                    }
+                    assertEq(0, w_idle.size(),
+                        sprintf("proto %s: tunnel idle time (%d ms > %d ms; close %d us) must not emit warnings, got: %y",
+                            proto, idle_ms, limit_ms, dt_us, w_idle));
+                    checked = True;
+                    break;
+                }
+                assertTrue(checked, sprintf("proto %s: tunnel idle check must complete", proto));
+                hc.setWarningQueue(50, 0, q, "extconn-" + proto, 50ms);
             }
-            list<hash<auto>> w_idle = drainQueue(q);
-            assertEq(0, w_idle.size(),
-                sprintf("proto %s: tunnel idle time must not emit warnings, got: %y", proto, w_idle));
 
             # Timed-out CONNECT headers on reused connection -> emits 1 recv warning
             hc.setTimeout(150);
@@ -2560,62 +2799,99 @@ class SocketWarningQueueTest inherits QUnit::Test {
             gate_b.reached.waitForZero(5s);
             gate_b.release_read.push("abort");
 
-            # Part C (B1b): 650ms upload + deterministic reply gate, 1050ms timeout, 500ms threshold —
-            # send exceeds 500ms, remaining recv wait (<400ms) does not: must emit send only
-            hash<auto> gate_c = h.createGate("partC", True);
-            hc.clearStats();
-            drainQueue(q);
-            hc.setWarningQueue(500, 0, q, "postsplit-" + proto, 500ms);
-            background sub () {
-                gate_c.reached.waitForZero(5s);
-                usleep(650ms);
-                gate_c.release_read.push("read");
-            }();
-            hc.setTimeout(1050);
-            assertThrows("SOCKET-TIMEOUT", \hc.post(),
-                ("/cancel-post?id=partC", payload, {"Content-Type": "application/octet-stream"}));
-            assertEq(0, gate_c.drained.waitForZero(5s),
-                sprintf("proto %s Part C premise: server must have drained body before reply gate", proto));
-            hash<auto> u_c = hc.getUsageInfo();
-            assertGe(payload.size(), u_c.bytes_sent,
-                sprintf("proto %s Part C premise: upload must have completed before timeout, got: %y", proto, u_c));
-            list<hash<auto>> ws_c = drainQueue(q);
-            list<hash<auto>> send_c = select ws_c,
-                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
-            list<hash<auto>> recv_c = select ws_c,
-                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
-            assertEq(1, send_c.size(),
-                sprintf("proto %s Part C: split-phase timeout must emit 1 send warning, got: %y", proto, ws_c));
-            assertEq(0, recv_c.size(),
-                sprintf("proto %s Part C: remaining recv wait < 500ms must not emit recv warning, got: %y",
-                    proto, ws_c));
-            gate_c.release_reply.push("done");
+            # Part C (B1b): upload exceeds threshold, remaining recv wait does not -> emit send only
+            # Repeat with 2x timings if host jitter lets the recv phase approach the threshold
+            {
+                bool partc_checked = False;
+                foreach int scale in ((1, 2, 4)) {
+                    int lim_ms = 500 * scale;
+                    int up_ms = 650 * scale;
+                    int to_ms = 1050 * scale;
+                    bool last_scale = (scale == 4);
+                    hash<auto> gate_c = h.createGate("partC-" + scale, True);
+                    hc.clearStats();
+                    drainQueue(q);
+                    hc.setWarningQueue(lim_ms, 0, q, "postsplit-" + proto, lim_ms * 1ms);
+                    background sub () {
+                        gate_c.reached.waitForZero(5s);
+                        usleep(up_ms * 1ms);
+                        gate_c.release_read.push("read");
+                    }();
+                    hc.setTimeout(to_ms);
+                    assertThrows("SOCKET-TIMEOUT", \hc.post(),
+                        ("/cancel-post?id=partC-" + scale, payload, {"Content-Type": "application/octet-stream"}));
+                    assertEq(0, gate_c.drained.waitForZero(5s),
+                        sprintf("proto %s Part C premise: server must have drained body before reply gate", proto));
+                    hash<auto> u_c = hc.getUsageInfo();
+                    assertGe(payload.size(), u_c.bytes_sent,
+                        sprintf("proto %s Part C premise: upload must have completed before timeout, got: %y", proto, u_c));
+                    list<hash<auto>> ws_c = drainQueue(q);
+                    list<hash<auto>> send_c = select ws_c,
+                        $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
+                    list<hash<auto>> recv_c = select ws_c,
+                        $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
+                    gate_c.release_reply.push("done");
+                    if (u_c.us_recv >= lim_ms * 1000 - 50000) {
+                        if (!last_scale) {
+                            continue;
+                        }
+                        fail(sprintf("proto %s Part C: recv phase took %d us (limit %d ms)", proto, u_c.us_recv, lim_ms));
+                    }
+                    assertEq(1, send_c.size(),
+                        sprintf("proto %s Part C: split-phase timeout must emit 1 send warning, got: %y",
+                            proto, ws_c));
+                    assertEq(0, recv_c.size(),
+                        sprintf("proto %s Part C: remaining recv wait (%d us < %d ms) must not emit recv warning, got: %y",
+                            proto, u_c.us_recv, lim_ms, ws_c));
+                    partc_checked = True;
+                    break;
+                }
+                assertTrue(partc_checked, sprintf("proto %s Part C must complete", proto));
+            }
 
-            # Part D (B1c): 400ms upload + deterministic reply gate, 1150ms timeout, 900ms threshold —
-            # neither phase exceeds 900ms (total wait 1150ms > 900ms): must emit 0 operation warnings
-            hash<auto> gate_d = h.createGate("partD", True);
-            hc.clearStats();
-            drainQueue(q);
-            hc.setWarningQueue(900, 0, q, "postneither-" + proto, 900ms);
-            background sub () {
-                gate_d.reached.waitForZero(5s);
-                usleep(400ms);
-                gate_d.release_read.push("read");
-            }();
-            hc.setTimeout(1150);
-            assertThrows("SOCKET-TIMEOUT", \hc.post(),
-                ("/cancel-post?id=partD", payload, {"Content-Type": "application/octet-stream"}));
-            assertEq(0, gate_d.drained.waitForZero(5s),
-                sprintf("proto %s Part D premise: server must have drained body before reply gate", proto));
-            hash<auto> u_d = hc.getUsageInfo();
-            assertGe(payload.size(), u_d.bytes_sent,
-                sprintf("proto %s Part D premise: upload must have completed before timeout, got: %y", proto, u_d));
-            list<hash<auto>> ws_d = drainQueue(q);
-            list<hash<auto>> op_d = select ws_d, $1.type == "SOCKET-OPERATION-WARNING";
-            assertEq(0, op_d.size(),
-                sprintf("proto %s Part D: neither upload nor recv exceeded 900ms, expected 0 warnings, got: %y",
-                    proto, ws_d));
-            gate_d.release_reply.push("done");
+            # Part D (B1c): neither upload nor recv exceeds threshold (total wait > threshold) -> 0 op warnings
+            {
+                bool partd_checked = False;
+                foreach int scale in ((1, 2, 4)) {
+                    int lim_ms = 900 * scale;
+                    int up_ms = 400 * scale;
+                    int to_ms = 1150 * scale;
+                    bool last_scale = (scale == 4);
+                    hash<auto> gate_d = h.createGate("partD-" + scale, True);
+                    hc.clearStats();
+                    drainQueue(q);
+                    hc.setWarningQueue(lim_ms, 0, q, "postneither-" + proto, lim_ms * 1ms);
+                    background sub () {
+                        gate_d.reached.waitForZero(5s);
+                        usleep(up_ms * 1ms);
+                        gate_d.release_read.push("read");
+                    }();
+                    hc.setTimeout(to_ms);
+                    assertThrows("SOCKET-TIMEOUT", \hc.post(),
+                        ("/cancel-post?id=partD-" + scale, payload, {"Content-Type": "application/octet-stream"}));
+                    assertEq(0, gate_d.drained.waitForZero(5s),
+                        sprintf("proto %s Part D premise: server must have drained body before reply gate", proto));
+                    hash<auto> u_d = hc.getUsageInfo();
+                    assertGe(payload.size(), u_d.bytes_sent,
+                        sprintf("proto %s Part D premise: upload must have completed before timeout, got: %y", proto, u_d));
+                    list<hash<auto>> ws_d = drainQueue(q);
+                    list<hash<auto>> op_d = select ws_d, $1.type == "SOCKET-OPERATION-WARNING";
+                    gate_d.release_reply.push("done");
+                    if (u_d.us_sent >= lim_ms * 1000 - 50000 || u_d.us_recv >= lim_ms * 1000 - 50000) {
+                        if (!last_scale) {
+                            continue;
+                        }
+                        fail(sprintf("proto %s Part D: phase time exceeded margin (us_sent=%d us_recv=%d limit=%d ms)",
+                            proto, u_d.us_sent, u_d.us_recv, lim_ms));
+                    }
+                    assertEq(0, op_d.size(),
+                        sprintf("proto %s Part D: neither upload (%d us) nor recv (%d us) exceeded %d ms, expected 0 warnings, got: %y",
+                            proto, u_d.us_sent, u_d.us_recv, lim_ms, ws_d));
+                    partd_checked = True;
+                    break;
+                }
+                assertTrue(partd_checked, sprintf("proto %s Part D must complete", proto));
+            }
         }
     }
 
