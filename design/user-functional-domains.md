@@ -448,10 +448,10 @@ WebhookSupport declare `[dom=PROCESS_CONTROL]` (those with `isSandboxed()`/`chec
 refusals, `registerFactory()`, and the builder/scheme setters guarded in module init); the `isSandboxed()` refusals
 stay (a sandbox does not imply `PO_NO_PROCESS_CONTROL`).  The 150 modules that call them declare
 `domains = "PROCESS_CONTROL"`.
-The base and concrete static `registerChild()` methods and both catalog change listener mutations declare
-`PROCESS_CONTROL` (#5844). Static methods do not inherit the base declaration. `registerLazyValue()` remains a
-module-initialization API: governed initializers build the value eagerly. Read-only catalog lookups keep their
-existing domains.
+The base and concrete static `registerChild()` methods, the `deregisterChild()` methods beside those that register a
+generator, and both catalog change listener mutations declare `PROCESS_CONTROL` (#5844). Static methods do not inherit
+the base declaration. `registerLazyValue()` remains a module-initialization API: governed initializers build the value
+eagerly. Read-only catalog lookups keep their existing domains.
 
 ### qlib module audit (PO_NO_LOCALE_CONTROL, PO_NO_UNCONTROLLED_APIS; qore#6954)
 
