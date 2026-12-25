@@ -49961,30 +49961,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 slot = element_it->second;
             } else if (ref_read_it != reference_read_slots.end() && ref_read_it->second) {
                 // a read through a reference keeps its reference in the slot of its read site, which is released if
-                // it still holds the value (see releaseConsumedCallArgs())
+                // it still holds the value (see releaseConsumedCallArgs()); load the value from the entry-block slot
+                // rather than reading values[value_id] directly, because a ReleaseOwnedTemp in an exception-cleanup
+                // or merge block (such as a conditional map/hash-map inside a try block, qore#10034) is not dominated
+                // by the conditional LoadLocal that defined value_id
+                llvm::LoadInst* expected = builder->CreateLoad(i64_type, ref_read_it->second);
+                expected->setMetadata(llvm::LLVMContext::MD_noundef, llvm::MDNode::get(ctx, {}));
                 if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
                     // a value whose lifetime can be observed stays a temporary of the statement, as the AST
                     // interpreter keeps a value read through a reference in the statement's temp scope
                     // (QoreStatementTempScope::holdRead()); one that cannot be observed is released (qore#8702)
-                    auto val_it = values.find(value_id);
-                    if (val_it != values.end() && val_it->second) {
-                        auto release_fn = module.getOrInsertFunction("qore_rt_release_unobservable_reference_read",
-                            llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
-                        builder->CreateCall(release_fn, {ref_read_it->second, boxValue(val_it->second, value_id)});
-                    }
+                    auto release_fn = module.getOrInsertFunction("qore_rt_release_unobservable_reference_read",
+                        llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
+                    builder->CreateCall(release_fn, {ref_read_it->second, expected});
+                } else if (inst->element_type) {
+                    release_replaced(ref_read_it->second, expected, 0);
                 } else {
-                    auto val_it = values.find(value_id);
-                    if (val_it == values.end() || !val_it->second) {
-                        return true;
-                    }
-                    llvm::Value* expected = boxValue(val_it->second, value_id);
-                    if (inst->element_type) {
-                        release_replaced(ref_read_it->second, expected, 0);
-                    } else {
-                        auto release_fn = module.getOrInsertFunction("qore_rt_release_reference_read",
-                            llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
-                        builder->CreateCall(release_fn, {ref_read_it->second, expected, xsink_arg});
-                    }
+                    auto release_fn = module.getOrInsertFunction("qore_rt_release_reference_read",
+                        llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
+                    builder->CreateCall(release_fn, {ref_read_it->second, expected, xsink_arg});
                 }
                 // the reference of its own that a read overwritten before its last use took (overwritten_local_reads)
                 auto alloca_it = invoke_alloca_map.find(value_id);
