@@ -24,8 +24,8 @@ class UnsetFileVariable inherits QUnit::Test {
         TmpDir tmp();
     }
 
-    private string writeFile(binary data) {
-        string path = tmp.path + DirSep + "input.json";
+    private string writeFile(binary data, string name = "input.json") {
+        string path = tmp.path + DirSep + name;
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
         f.write(data);
@@ -33,32 +33,64 @@ class UnsetFileVariable inherits QUnit::Test {
         return path;
     }
 
+    #! An unset variable in a location that the caller gives is replaced with an empty string
     fileUrl() {
         string path = writeFile(<6162>);
         assertEq("ab", string(Util::get_file_from_url("file://" + path + "$QORE_9160_MISSING")));
     }
 
-    OpenApi3Ref() {
+    #! Checks a reference with a variable: its location is taken as written, whether the variable is set or not
+    /** @param load loads a document whose response has the schema with the given reference, and resolves the reference
+        "ref" of the document: returns the name of the schema's type
+    */
+    private checkRef(code<string (string)> load) {
         string path = writeFile(binary(make_json({"S": {"type": "string"}})));
-        string spec = make_json({
-            "openapi": "3.0.0",
-            "info": {"title": "t", "version": "1"},
-            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {
-                "schema": {"$ref": path + "$QORE_9160_MISSING#/S"},
-            }}}}}}},
+        string name = "QORE_9160_REF";
+        on_exit unsetenv(name);
+        string ref = path + "$" + name;
+        # the files that the reference would name with the values of the variable have other types
+        writeFile(binary(make_json({"S": {"type": "boolean"}})), "input.json-set");
+
+        foreach *string value in ((NOTHING, "", "-set")) {
+            if (exists value) {
+                setenv(name, value);
+            } else {
+                unsetenv(name);
+            }
+            string label = sprintf("value %y", value);
+            assertEq(value, getenv(name), label);
+            # there is no file with the name that the reference has: the error has the text of the reference
+            unlink(ref);
+            assertThrows("FILE-OPEN2-ERROR", "input\\.json\\$" + name + "'", load, (ref + "#/S",), label);
+            # a file with this name is read
+            writeFile(binary(make_json({"S": {"type": "integer"}})), "input.json$" + name);
+            assertEq("integer", load(ref + "#/S"), label);
+            # and a reference without a variable works as before
+            assertEq("string", load(path + "#/S"), label);
+        }
+    }
+
+    OpenApi3Ref() {
+        checkRef(string sub (string ref) {
+            OpenApi3::OpenApi3Schema schema = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.0",
+                "info": {"title": "t", "version": "1"},
+                "paths": {"/x": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {
+                    "schema": {"$ref": ref},
+                }}}}}}},
+            }), True);
+            return schema.resolveSchemaObject("s", ref, {}).type;
         });
-        assertTrue(exists OpenApi3::OpenApi3Loader::fromString(spec, True));
     }
 
     SwaggerRef() {
-        string path = writeFile(binary(make_json({"S": {"type": "string"}})));
-        string spec = make_json({
-            "swagger": "2.0",
-            "info": {"title": "t", "version": "1"},
-            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok",
-                "schema": {"$ref": path + "$QORE_9160_MISSING#/S"},
-            }}}}},
+        checkRef(string sub (string ref) {
+            Swagger::SwaggerSchema schema = Swagger::SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "t", "version": "1"},
+                "paths": {"/x": {"get": {"responses": {"200": {"description": "ok", "schema": {"$ref": ref}}}}}},
+            }), True);
+            return schema.resolveSchemaObject("s", ref, {}).type;
         });
-        assertTrue(exists Swagger::SwaggerLoader::fromString(spec, True));
     }
 }

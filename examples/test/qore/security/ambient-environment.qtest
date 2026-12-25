@@ -17,9 +17,9 @@
 %exec-class AmbientEnvironmentTest
 
 #! Library code gives code restricted from external information no values of the host's environment (qore#6844)
-/** The environment variables that library code expands for its caller (substitute_env_vars(), file URLs, the
-    external references of schemas, the \c %E{} field of the Logger file appenders) are empty for such code, as they
-    are in its own code, and the proxy of the environment is not used for it
+/** The environment variables that library code expands for its caller (substitute_env_vars(), file URLs, the \c %E{}
+    field of the Logger file appenders) are empty for such code, as they are in its own code, and the proxy of the
+    environment is not used for it; those in the references of API documents are expanded for no code
 */
 class AmbientEnvironmentTest inherits QUnit::Test {
     public {
@@ -91,8 +91,6 @@ auto sub download(string url) {
             "file_url": "host data",
             "file_url_explicit": "host data",
             "log_files": (full, full, full),
-            "openapi3": "OK",
-            "swagger": "OK",
         };
         # code that may not read the environment sees an empty one
         hash<string, auto> may_not = may + {
@@ -107,16 +105,21 @@ auto sub download(string url) {
                 foreach hash<auto> i in ((k.value.read ? may : may_not).pairIterator()) {
                     expected{key + "_" + i.key} = sprintf("%y", i.value);
                 }
-                # the file URL "file:///data.txt" and the schema reference "/ext.json" of an empty environment are
-                # not found
+                # the file URL "file:///data.txt" of an empty environment is not found
                 if (!k.value.read) {
-                    foreach string e in (("file_url", "openapi3", "swagger")) {
-                        string ek = key + "_" + e;
-                        assertNeq(expected{ek}, r{ek}, ek);
-                        assertRegex("^\"[A-Z0-9-]+\"$", r{ek} ?? "", ek + ": an error");
-                        expected{ek} = r{ek};
-                    }
+                    string ek = key + "_file_url";
+                    assertNeq(expected{ek}, r{ek}, ek);
+                    assertRegex("^\"[A-Z0-9-]+\"$", r{ek} ?? "", ek + ": an error");
+                    expected{ek} = r{ek};
                 }
+            }
+        }
+        # the references of an API document are taken as written for every caller (see api-document-locations.qtest)
+        foreach string prefix in (map regex_subst($1, "_subst$", ""), keys expected, $1 =~ /_subst$/) {
+            foreach string e in (("openapi3", "swagger")) {
+                string key = prefix + "_" + e;
+                assertEq("\"FILE-OPEN2-ERROR\"", r{key}, key);
+                expected{key} = r{key};
             }
         }
         assertEq(expected, r, out);
