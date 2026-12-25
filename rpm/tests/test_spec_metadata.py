@@ -270,6 +270,20 @@ class SpecMetadataTest(unittest.TestCase):
         self.assertIn("/usr/share/qore/metadata", runtime_test)
         self.assertIn("QppDocIndex::buildFromDirectory", runtime_test)
 
+    def test_ca_certificates_in_build_requires(self):
+        for defines, expected in (
+            (["--define", "fedora 44"], "ca-certificates"),
+            (["--define", "rhel 10"], "ca-certificates"),
+            (["--define", "suse_version 1600"], "ca-certificates-mozilla"),
+        ):
+            with self.subTest(defines=defines):
+                requirements = subprocess.check_output(
+                    ["rpmspec", *defines, "-q", "--buildrequires", str(SPEC)], text=True
+                ).splitlines()
+                self.assertIn(expected, requirements)
+        for alias in ("qore.spec-fedora", "qore.spec-opensuse"):
+            self.assertEqual(SPEC.resolve(), (SPEC.parent / alias).resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

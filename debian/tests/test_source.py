@@ -63,6 +63,11 @@ class SourcePreparationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.prepare("qore (3.0.0-1) unstable; urgency=medium\n")
 
+    def test_ca_certificates_in_build_depends(self):
+        control = (ROOT / "debian/control").read_text()
+        source_stanza = control.split("\n\n", 1)[0]
+        self.assertIn("ca-certificates", source_stanza)
+
 
 if __name__ == "__main__":
     unittest.main()
