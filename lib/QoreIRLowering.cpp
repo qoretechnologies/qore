@@ -28406,12 +28406,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             break;
         }
     }
-    // the elements of an enum type are not plain ints or floats (qore#6236)
-    bool result_is_int = qore_ir_returns_plain(builder.getFunction(), root.list_element_type, NT_INT);
-    bool result_is_float = qore_ir_returns_plain(builder.getFunction(), root.list_element_type, NT_FLOAT);
-    bool use_typed_list_sink = build_result_list && functional_stages_only
-        && QoreTypeInfo::getUniqueReturnComplexList(base_source_type)
-        && (result_is_int || result_is_float);
+    // each value is appended to the result list: the number of values that the iterator gives is not known when the
+    // loop starts, and the value's own type decides the type of the list, as in the AST interpreter
+
     // take, drop, takewhile and takeuntil give a list, also in a chain that begins with a map or select over a single value
     // (qore#9904)
     bool needs_runtime_unwrap_check = root.kind == LazyPipelineRoot::List
@@ -28633,10 +28630,6 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         if (stages[i].kind == LazyPipelineStage::Map || stages[i].kind == LazyPipelineStage::MapSelect) {
             root_ast_element_type = stages[i].ast_element_type;
             fold_root_type = !qore_ir_map_value_type_is_exact(root_ast_element_type);
-            if (fold_root_type) {
-                // the typed list sink stores scalars without folding their types (for example for softint values)
-                use_typed_list_sink = false;
-            }
         } else {
             assert(stages.back().kind == LazyPipelineStage::Select);
             scan_root_type = true;
@@ -28701,18 +28694,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
             }
         }
-        QoreIRInstruction* result_inst;
-        if (use_typed_list_sink) {
-            QoreIRValue source_size = builder.createListSize(source, loc)->result;
-            result_inst = withExceptionTarget(builder.createSizedList(source_size, loc, elem_type));
-            result_inst->list_reserve_only = true;
-        } else {
-            // a list whose values are converted when they are stored has the type that the AST interpreter creates
-            // it with
-            result_inst = withExceptionTarget(
-                builder.createEmptyList(loc, fold_root_type ? root_ast_element_type
-                    : checked_root_type ? checked_root_type : elem_type));
-        }
+        // a list whose values are converted when they are stored has the type that the AST interpreter creates it with
+        QoreIRInstruction* result_inst = withExceptionTarget(
+            builder.createEmptyList(loc, fold_root_type ? root_ast_element_type
+                : checked_root_type ? checked_root_type : elem_type));
         result_list = result_inst->result;
         if (object_root_type) {
             withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
@@ -28814,7 +28799,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     QoreIRValue root_index;
     QoreIRValue count_value;
     bool first_value = root_terminal && op->getKind() == QoreStreamingOperatorNode::First && !op->hasPredicate();
-    if ((root_terminal && !first_value) || use_typed_list_sink) {
+    if (root_terminal && !first_value) {
         root_index_phi = builder.createPhi({}, loc, QoreIRPhiValueKind::NativeInt);
         root_index = root_index_phi->result;
         if (root_terminal && op->getKind() == QoreStreamingOperatorNode::Count) {
@@ -29235,16 +29220,6 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         assert(!type_state_phi || need_result);
         if (!need_result) {
             add_continue(state, loc);
-        } else if (use_typed_list_sink) {
-            auto* store = builder.createListSetValue(result_list, state.root_index,
-                element_val, loc, root.list_element_type);
-            if (!exception_stack.empty()) {
-                store->exception_target = exception_stack.back();
-            }
-            FusedLoopState next_state = state;
-            next_state.root_index = builder.createBinaryOp(QoreIROpcode::AddInt,
-                state.root_index, one, loc)->result;
-            add_continue(next_state, loc);
         } else {
             if (type_state_phi) {
                 // the type of the value is folded before it is converted
@@ -29673,9 +29648,6 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     add_final(null_result, loc);
 
     builder.setBlock(exit_block);
-    if (use_typed_list_sink) {
-        builder.createListSetLength(result_list, root_index_phi->result, loc);
-    }
     if (type_state_phi) {
         // every path to the exit leaves the loop before the value of the element is folded
         withExceptionTarget(
