@@ -7609,8 +7609,15 @@ bool sub lp_is_already_masked(binary b, int s, int e) {
     return b[s + 8] == LP_DOT && b[s + 9] == LP_DOT && b[s + 10] == LP_DOT;
 }
 
+const LogPassUserLineRe = "^[ \\t]*+(?:(?:>++|-++>|=++>|(?:[A-Za-z]++)?+<<|[A-Za-z0-9_.@\\[\\]-]++[:>]"
+    "|\\[[A-Za-z0-9]{1,5}\\])[ \\t]*+){0,8}USER[ \\t]++\\S";
+const LogPassReplyLineRe = "^[ \\t]*+(?:(?:>++|-++>|=++>|(?:[A-Za-z]++)?+<<|[A-Za-z0-9_.@\\[\\]-]++[:>]"
+    "|\\[[A-Za-z0-9]{1,5}\\])[ \\t]*+){0,8}[0-9]{3}(?:[ \\t-]|$)";
+
 # masks Rules 1-3 (FTP/POP3 PASS, wire/prompt/post-USER pass, and CLI/setting pass/password options) in a single
 # strictly-O(n) byte-level pass over msg (qore#9755):
+# - only scans lines that contain pass/password followed by horizontal white space; other lines only update
+#   after_user (USER line, empty line, or 3-digit FTP/POP3 reply)
 # - carries open_quote, bracket_stack, and has_escaped_eol left-to-right across each line (never rescans from 0)
 # - carries after_user across empty lines and 3-digit FTP/POP3 server reply lines
 # - uses a monotonic forward pointer per quote type and an on-demand O(line_len) bracket match table so unclosed
@@ -7622,6 +7629,7 @@ string sub log_mask_pass_commands(string msg) {
     string work = convert ? convert_encoding(msg, "UTF-8") : msg;
     binary b = work.toBinary();
     int n = b.size();
+    string work_enc = convert ? "UTF-8" : enc;
     list<binary> out = ();
     int copy_from = 0;
     bool changed = False;
@@ -7640,6 +7648,25 @@ string sub log_mask_pass_commands(string msg) {
                 next_line += 2;
             } else {
                 ++next_line;
+            }
+        }
+
+        # for multi-line messages, skip the byte-by-byte scanner on lines without pass/password + horizontal space;
+        # only update cross-line USER state (USER line, empty line, or 3-digit reply)
+        if (line_start > 0 || line_end < n) {
+            string line_s = b.substr(line_start, line_end - line_start).toString(work_enc);
+            if (line_s !~ /pass(?:word)?[ \t]/i) {
+                if (line_s =~ /^[ \t]*$/) {
+                    # empty/whitespace line preserves after_user
+                } else if (line_s =~ /user[ \t]/i && regex(line_s, LogPassUserLineRe, RE_Caseless)) {
+                    after_user = True;
+                } else if (regex(line_s, LogPassReplyLineRe)) {
+                    # 3-digit FTP/POP3 reply preserves after_user
+                } else {
+                    after_user = False;
+                }
+                line_start = next_line;
+                continue;
             }
         }
 
@@ -7683,6 +7710,15 @@ string sub log_mask_pass_commands(string msg) {
                         seg_is_3digit = False;
                         line_nonempty = False;
                         i += 2;
+                        continue;
+                    }
+                    if (i + 4 < line_end && b[i + 1] == 0x50 && b[i + 2] == 0x41
+                            && b[i + 3] == 0x53 && b[i + 4] == 0x53) {
+                        # single backslash immediately before uppercase PASS (e.g. "log\PASS x"): advance by 1
+                        line_nonempty = True;
+                        at_seg_start = False;
+                        saw_wire_prefix = False;
+                        ++i;
                         continue;
                     }
                     line_nonempty = True;
@@ -7873,12 +7909,15 @@ string sub log_mask_pass_commands(string msg) {
                 int after_tok = b[tok_end];
                 if (after_tok == LP_COLON) {
                     if (tok_end + 1 == line_end || b[tok_end + 1] == LP_SPACE || b[tok_end + 1] == LP_TAB) {
-                        # label: at segment start (e.g. "ftp:", "FTP:", "127.0.0.1:21:") or "C:" after whitespace
-                        bool is_c_colon = (tok_len == 1 && (b[tok_start] == 0x43 || b[tok_start] == 0x63));
+                        # label: at segment start (e.g. "ftp:", "FTP:", "127.0.0.1:21:") or "C:" / protocol label
+                        # (e.g. "2026-12-25 10:00:00 ftp: pass ...") after whitespace
+                        bool is_wire_lbl = (tok_len == 1 && (b[tok_start] == 0x43 || b[tok_start] == 0x63))
+                            || (tok_len >= 3 && tok_len <= 4
+                                && LogPassWireBracketTags{b.substr(tok_start, tok_len).toString("US-ASCII").lwr()});
                         bool after_ws_or_start = at_seg_start || tok_start == line_start
                             || b[tok_start - 1] == LP_SPACE || b[tok_start - 1] == LP_TAB;
                         line_nonempty = True;
-                        if (at_seg_start || (is_c_colon && after_ws_or_start)) {
+                        if (at_seg_start || (is_wire_lbl && after_ws_or_start)) {
                             saw_wire_prefix = True;
                             at_seg_start = False;
                         } else {
@@ -7896,8 +7935,9 @@ string sub log_mask_pass_commands(string msg) {
                     }
                 }
                 if (after_tok == LP_GT && (tok_end + 1 == line_end
-                        || b[tok_end + 1] == LP_SPACE || b[tok_end + 1] == LP_TAB)) {
-                    # prompt such as "ftp>", "sftp>", "pop3>"
+                        || b[tok_end + 1] == LP_SPACE || b[tok_end + 1] == LP_TAB
+                        || lp_is_alpha(b[tok_end + 1]))) {
+                    # prompt such as "ftp> pass ..." or "ftp>pass ..."
                     bool after_ws_or_start = at_seg_start || tok_start == line_start
                         || b[tok_start - 1] == LP_SPACE || b[tok_start - 1] == LP_TAB;
                     line_nonempty = True;
@@ -7970,12 +8010,13 @@ string sub log_mask_pass_commands(string msg) {
                         && (b[b8 + 4] | 0x20) == 0x77 && (b[b8 + 5] | 0x20) == 0x6f
                         && (b[b8 + 6] | 0x20) == 0x72 && (b[b8 + 7] | 0x20) == 0x64);
                 }
-                if (tok_len == 4 && ends_pass_ci) {
-                    # Rule 1: exact uppercase PASS anywhere (not preceded by [A-Za-z0-9_])
-                    if (b[tok_start] == 0x50 && b[tok_start + 1] == 0x41
-                            && b[tok_start + 2] == 0x53 && b[tok_start + 3] == 0x53) {
-                        is_cmd = True;
-                    } else if (saw_wire_prefix) {
+                bool exact_upper_pass = ends_pass_ci && b[b4] == 0x50 && b[b4 + 1] == 0x41
+                    && b[b4 + 2] == 0x53 && b[b4 + 3] == 0x53;
+                if (exact_upper_pass && (tok_len == 4 || b[b4 - 1] == LP_DOT || b[b4 - 1] == LP_DASH)) {
+                    # Rule 1: exact uppercase PASS anywhere not preceded by [A-Za-z0-9_] (including after '.' or '-')
+                    is_cmd = True;
+                } else if (tok_len == 4 && ends_pass_ci) {
+                    if (saw_wire_prefix) {
                         # Rule 2a: case-insensitive pass after wire/prompt prefix
                         is_cmd = True;
                     } else if (at_seg_start && after_user) {
@@ -8266,7 +8307,7 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
     # value only if its opening one stands before the command on the same line, and a value beginning with a quote or
     # bracket runs to its matching closer (if present on a boundary) or to the end of the line; written \r/\n ends the
     # value only when an enclosing quote or an earlier written \r/\n stands before the command on the same line
-    if ((msg.find(" ") >= 0 || msg.find("\t") >= 0) && msg =~ /pass/i) {
+    if ((msg.find(" ") >= 0 || msg.find("\t") >= 0) && msg =~ /pass(?:word)?[ \t]/i) {
         msg = log_mask_pass_commands(msg);
     }
 

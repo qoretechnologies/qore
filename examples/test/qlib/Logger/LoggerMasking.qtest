@@ -492,6 +492,9 @@ public class LoggerMaskingTest inherits QUnit::Test {
 
         # Lowercase pass after wire prompts, protocol tags and arrows; generic timestamps and log tags stay unmasked
         assertEq("ftp> pass <masked>...", log_mask_data("ftp> pass ZqXw"), "ftp> pass");
+        assertEq("ftp>pass <masked>...", log_mask_data("ftp>pass ZqXw"), "ftp>pass without space");
+        assertEq("2026-12-25 10:00:00 ftp: pass <masked>...",
+            log_mask_data("2026-12-25 10:00:00 ftp: pass ZqXw"), "timestamp + ftp: pass");
         assertEq("[ftp] pass <masked>...", log_mask_data("[ftp] pass ZqXw"), "[ftp] pass");
         assertEq("S<< pass <masked>...", log_mask_data("S<< pass ZqXw"), "S<< pass");
         assertEq("=> pass <masked>...", log_mask_data("=> pass ZqXw"), "=> pass");
@@ -501,6 +504,27 @@ public class LoggerMaskingTest inherits QUnit::Test {
             log_mask_data("[INFO] pass the parameter on"), "[INFO] prose not masked");
         assertEq("10:00:00 pass <masked>",
             log_mask_data("10:00:00 pass Fake9755Secret"), "timestamp + digit credential masked");
+
+        # Uppercase PASS directly after every printable ASCII character that is not a letter, digit or "_"
+        assertEq("conn1.PASS <masked>...", log_mask_data("conn1.PASS ZqgXw"), "dot before PASS");
+        assertEq("331 ok-PASS <masked>...", log_mask_data("331 ok-PASS ZqgXw"), "dash before PASS");
+        assertEq("2026-12-25T10:00:00.123-PASS <masked>...",
+            log_mask_data("2026-12-25T10:00:00.123-PASS ZqgXw"), "timestamp-PASS");
+        assertEq("log\\PASS <masked>...", log_mask_data("log\\PASS ZqgXw"), "single backslash before PASS");
+        for (int code = 0x20; code <= 0x7e; ++code) {
+            string ch = chr(code);
+            if (ch =~ /^[A-Za-z0-9_]$/) {
+                continue;
+            }
+            string inp = "log" + ch + "PASS ZqgXw";
+            assertEq("log" + ch + "PASS <masked>...", log_mask_data(inp),
+                sprintf("PASS after ASCII 0x%02x (%y)", code, ch));
+        }
+
+        # Ordinary 100 KB text containing "compassion" must not trigger pass-command masking
+        string comp100k = "{\"items\":[" + strmul("{\"k\":\"v\"},", 10000) + "{\"note\":\"compassion\"}]}";
+        assertFalse(comp100k =~ /pass(?:word)?[ \t]/i, "compassion 100 KB does not match scanner guard");
+        assertEq(comp100k, log_mask_data(comp100k), "compassion 100 KB unchanged");
         # Ordinary prose with dash/dot names stays unmasked (narrower Rule 3)
         assertEq("low-pass filter enabled", log_mask_data("low-pass filter enabled"), "low-pass prose");
         assertEq("two-pass encoder started", log_mask_data("two-pass encoder started"), "two-pass prose");
