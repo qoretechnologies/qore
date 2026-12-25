@@ -1145,7 +1145,8 @@ public:
 
         @return true if a frame for the peer was queued (STOP_SENDING for a request that the handler did not read
         to the end, or the connection credit of data that it did not read), which is only written once the I/O thread
-        handles the session, so the caller must wake it
+        handles the session, or if a tunnel that this side cancelled was released, whose registrations the poll
+        operation releases then; the caller must wake it
     */
     DLLLOCAL bool cleanupStream(int64_t stream_id);
 
@@ -1185,9 +1186,47 @@ public:
     */
     DLLLOCAL void eraseClosedServerTunnelLocked(StreamMap::iterator it);
 
-    //! Returns true if a stream of a server has closed; called with the session's mutex held
+    //! Ends the Queue and frame state registrations of a CONNECT tunnel, with the end of the stream pushed to them
+    /** Called with the session's mutex held
+
+        @param stream_id the HTTP/3 stream ID
+    */
+    DLLLOCAL void endConnectRegistrationsLocked(int64_t stream_id);
+
+    //! Releases what is kept for a server CONNECT tunnel that has ended and whose dispatch has returned
+    /** Called with the session's mutex held, without the tunnel's stream record; records the tunnel in
+        @ref released_server_tunnels_
+
+        @param stream_id the HTTP/3 stream ID
+    */
+    DLLLOCAL void releaseServerTunnelLocked(int64_t stream_id);
+
+    //! Ends a server CONNECT tunnel that this side cancelled or reset, without waiting for the close of its stream
+    /** Called with the session's mutex held, after the tunnel's stream record was erased; the tunnel is released now
+        or, if its dispatch still runs, when that returns (@ref cleanupStream())
+
+        @param stream_id the HTTP/3 stream ID
+        @param returned true if the tunnel's dispatch has returned
+        @param cancelled true if nothing more is sent on the stream (@ref cancelStream()), false if only the client's
+        side was ended (@ref resetStream())
+    */
+    DLLLOCAL void endServerTunnelLocked(int64_t stream_id, bool returned, bool cancelled);
+
+    //! Returns true if a server ended this tunnel (@ref cancelStream(), @ref resetStream()) or the stream has closed
+    /** Nothing more can arrive then, and a consumer registered then gets the end at once.  A cancelled request that is
+        not a tunnel is not recorded, so this is false for it until its stream closes.  Called with the session's mutex
+        held
+    */
     DLLLOCAL bool isServerStreamEndedLocked(int64_t stream_id) const {
-        return is_server_ && isClosedStreamLocked(stream_id);
+        return is_server_ && (cancelled_server_tunnels_.count(stream_id) || isClosedStreamLocked(stream_id));
+    }
+
+    //! Returns true if a server cancelled this tunnel, so that nothing more is sent on it
+    /** Called with the session's mutex held
+    */
+    DLLLOCAL bool isCancelledServerTunnelLocked(int64_t stream_id) const {
+        auto it = cancelled_server_tunnels_.find(stream_id);
+        return it != cancelled_server_tunnels_.end() && it->second.cancelled;
     }
 
     //! Reset an HTTP/3 stream by shutting down the read side and cleaning up
@@ -1361,6 +1400,29 @@ public:
         return rv;
     }
 
+    //! Returns the CONNECT tunnels of a server whose Queue has got its end but is still registered with the operation
+    /** The client has ended its side, or the tunnel was cancelled, reset or closed while its dispatch still runs; the
+        H3 server poll operation has the Queue registered until the tunnel is released
+        (@ref takeReleasedServerTunnels()).  When the session closes before that, the operation releases these instead
+        of giving them a second end
+    */
+    DLLLOCAL std::vector<int64_t> getEndedServerTunnels() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::vector<int64_t> rv;
+        for (const auto& [stream_id, tunnel] : cancelled_server_tunnels_) {
+            if (!tunnel.returned) {
+                rv.push_back(stream_id);
+            }
+        }
+        for (const auto& [stream_id, info] : streams_) {
+            // the client has ended its side, or the stream has closed
+            if (info->connect_tunnel_active && info->body_complete) {
+                rv.push_back(stream_id);
+            }
+        }
+        return rv;
+    }
+
     //! Watches the response on a server request stream so that the result of its transmission is reported
     /** Must be called before the response is submitted.  One result is reported per watched stream by
         takeResponseSendResults() when ngtcp2 closes the stream: @c true if it was closed without an application
@@ -1375,7 +1437,7 @@ public:
     DLLLOCAL void watchResponseSend(int64_t stream_id) {
         std::lock_guard<std::recursive_mutex> lock(mtx_);
         if (isClosed() || isClosedStreamLocked(stream_id) || peer_reset_streams_.count(stream_id)
-                || locally_cancelled_streams_.count(stream_id)) {
+                || locally_cancelled_streams_.count(stream_id) || isCancelledServerTunnelLocked(stream_id)) {
             response_send_results_.emplace_back(stream_id, false);
             return;
         }
@@ -2410,7 +2472,7 @@ private:
     */
     DLLLOCAL bool canTakeDatagramLocked(int64_t stream_id, bool queued) const;
 
-    //! Records that this side cancelled a request, or reset a tunnel; must be called with mtx_ held
+    //! Records that this side cancelled a request that is not a tunnel; must be called with mtx_ held
     /** No more datagrams are taken for it, and a Queue registered for them from now on gets the end at once.  If memory
         runs out, they are taken until its stream closes or its dispatch returns
     */
@@ -2431,6 +2493,21 @@ private:
         @param queue takes the Queue that was registered for the datagrams, to be released without the locks
     */
     DLLLOCAL void releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue);
+
+    //! Returns true if a WebSocket connection can still use the stream of this record (hasHandlerStreams())
+    /** The session holds one reference, and the stream context of the connection another; called with mtx_ held
+    */
+    DLLLOCAL static bool isCloseRecordInUse(const WebSocketCloseRecordRef& rec) {
+        return !rec->is_unique() && !rec->isHandlerDone();
+    }
+
+    //! Releases the record of the close frame of a released stream (@ref ws_close_records_); mtx_ held
+    /** A record in use stays, as it also keeps a closed session for its connection (hasHandlerStreams(), qore#9740): it
+        goes when the connection ends its stream (noteHandlerDone()).  If the connection is destroyed without that, it
+        goes when a later stream with a record is released, so the number is bounded by the streams that the session
+        may have open, the connections in use and the connections that ended since the last release.
+    */
+    DLLLOCAL void releaseCloseRecordLocked(int64_t stream_id);
 
     //! Removes the registration of a Queue for a stream's datagrams, if any, without a sentinel
     /** @return the Queue with the reference of the registration, to be released without the locks, or nullptr
@@ -2997,9 +3074,10 @@ private:
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> released_open_streams_;
 
-    //! The streams of requests that this side cancelled (cancelStream()), and of the tunnels that a server reset
-    /** For their datagrams (canTakeDatagramLocked()); @ref application_streams_ tells it for a client whose application
-        releases its streams.
+    //! The streams of requests that this side cancelled (cancelStream()), on a server except those of tunnels
+    /** For their datagrams (canTakeDatagramLocked()); a server's cancelled tunnels are in
+        @ref cancelled_server_tunnels_, and @ref application_streams_ tells it for a client whose application releases
+        its streams.
         Released when ngtcp2 closes the stream (streamCloseCallback()); a subset of @ref open_bidi_streams_, so bounded
         the same way.  Protected by mtx_.
     */
@@ -3068,10 +3146,23 @@ private:
     */
     std::vector<int64_t> pending_peer_reset_reports_;
 
-    //! The server CONNECT tunnel streams whose records eraseClosedServerTunnelLocked() released
-    /** The stream has closed and its dispatch has returned, so nothing uses the stream any more: the H3 server poll
-        operation releases its registrations of the stream (its Queue, its listener, qore#7802), which it otherwise
-        kept until the session closed or, for its Queue, for the life of the listener.  Drained by
+    //! A server CONNECT tunnel that this side ended
+    struct EndedServerTunnel {
+        bool returned = false;   //!< true once the tunnel's dispatch has returned (or none was made)
+        bool cancelled = false;  //!< true if both sides were ended (cancelStream()), so that nothing more is sent
+    };
+
+    //! The server CONNECT tunnels that this side cancelled or reset
+    /** An entry is erased when the stream has closed and the dispatch has returned, so the number is bounded by the
+        streams that the session may have open and the running dispatches; the tunnel is released before that, as the
+        client need not let the stream close (endServerTunnelLocked()).  Protected by mtx_.
+    */
+    std::unordered_map<int64_t, EndedServerTunnel> cancelled_server_tunnels_;
+
+    //! The server CONNECT tunnel streams that releaseServerTunnelLocked() released
+    /** The stream has closed or was cancelled, and its dispatch has returned, so nothing uses the stream any more: the
+        H3 server poll operation releases its registrations of the stream (its Queue, its listener, qore#7802), which it
+        otherwise kept until the session closed or, for its Queue, for the life of the listener.  Drained by
         @ref takeReleasedServerTunnels(); bounded by the tunnels released between two polls.  Protected by mtx_.
     */
     std::vector<int64_t> released_server_tunnels_;
@@ -3346,15 +3437,20 @@ private:
     DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
 
     //! The records of the close frames of the WebSocket streams, created when their frame state is registered and
-    //! kept for the session's life (getWebSocketCloseRecord(), #6077); protected by mtx_
-    /** Unlike an HTTP/2 socket (one connection), the listener socket of a QUIC session serves every session, so it
-        does not keep the records of a session that was removed: that would keep a record for every WebSocket stream
-        the listener ever served.  A stream context takes its record when it is created, right after the stream is
-        dispatched, and a session is removed only after its drain period, so a context finds its session unless its
-        handler thread is delayed past that period; it then gets no record, and a send fails for the removed session
-        (QUIC-ERROR) instead of with WEBSOCKET-CLOSING-ERROR.  The context's reference otherwise outlives the session.
+    //! kept until the application has released the stream and its connection does not use it any more
+    //! (getWebSocketCloseRecord(), #6077; releaseCloseRecordLocked()); protected by mtx_
+    /** A stream can close before its stream context is created, which then learns from the record that a close frame
+        was sent.  On a server the stream is released when its dispatch, which creates the context, has returned
+        (releaseServerTunnelLocked()); a connection that has not ended its stream by then keeps the record, and with it
+        a closed session (hasHandlerStreams()), until it does.  Unlike an HTTP/2 socket (one connection), the listener
+        socket of a QUIC session serves every session, so it does not keep the records of a session that was removed:
+        that would keep a record for every WebSocket stream the listener ever served.  A stream context takes its
+        record when it is created, right after the stream is dispatched, and a session is removed only after its drain
+        period, so a context finds its session unless its handler thread is delayed past that period; it then gets no
+        record, and a send fails for the removed session (QUIC-ERROR) instead of with WEBSOCKET-CLOSING-ERROR.  The
+        context's reference otherwise outlives the session.
     */
-    // an ordered map: it keeps a record of each WebSocket stream of the session (qore#7750)
+    // an ordered map, as the stream IDs are the peer's (qore#7750)
     std::map<int64_t, WebSocketCloseRecordRef> ws_close_records_;
 
     //! Per-stream WebSocket frame state for tunnels that want C++ frame parsing

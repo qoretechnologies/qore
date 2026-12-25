@@ -1,8 +1,38 @@
-# The Datagrams of a QUIC Connection
+# The End of an HTTP/3 Server Stream and the Datagrams of a QUIC Connection
 
-How `QuicSession` (`lib/QuicSession.cpp`) limits the received datagrams that have not been read. The API is
-`Socket::registerQuicDatagramQueue()`, `readQuicDatagram()`, `cancelQuicStream()`, `resetQuicStream()` and
-`cleanupQuicStream()`.
+How `QuicSession` (`lib/QuicSession.cpp`) releases what is registered for a stream, and how it limits the received
+datagrams that have not been read. The API is `Socket::registerQuicConnectStreamQueue()`,
+`registerQuicConnectStreamFrameState()`, `registerQuicDatagramQueue()`, `readQuicDatagram()`, `cancelQuicStream()`,
+`resetQuicStream()` and `cleanupQuicStream()`.
+
+## The end of a tunnel on a server
+
+ngtcp2 closes a cancelled stream only once the client has ended its side and acknowledged the reset, which a client
+need not do. Nothing of a tunnel (an extended CONNECT stream) therefore waits for the close of the stream:
+
+- `cancelStream()` and `resetStream()` end its consumers at once (`endServerTunnelLocked()`): each registered Queue and
+  frame state gets the data that waits for room, then the end, and its registration is released.
+- `cancelled_server_tunnels_` notes the stream until it has closed and its dispatch has returned (`cleanupStream()`). A
+  consumer registered meanwhile gets the end at once, nothing more is sent after a cancel, and the client's answer to
+  the cancel is not reported as a reset by the client. A send then reports the closed stream or, once the connection
+  has closed, the closed connection.
+- The record of a WebSocket stream's close frame (`ws_close_records_`) is released with the tunnel, unless a connection
+  still uses it: it also keeps a closed session in the socket's map for that connection (`hasHandlerStreams()`). It then
+  goes when the connection ends its stream (`noteHandlerDone()`) or, if it never does, with a later release
+  (`releaseCloseRecordLocked()`).
+- A consumer registered after the client has ended its side gets the data that arrived before, then the end.
+- The HTTP/3 server's operation has the Queue of a tunnel registered until the dispatch has returned and the stream has
+  closed. When the connection closes before that, the operation releases the Queues of the tunnels that have ended
+  (`getEndedServerTunnels()`) without another end. The reverse order is not covered: when a handler cancels or resets a
+  tunnel after the operation has ended its Queue for the close of the connection, the session, which does not know
+  that, gives the Queue another end. A consumer therefore stops at the first one.
+
+The close of the connection is not an end of its tunnels: a Queue or frame state gets nothing then. The HTTP server
+ends its WebSocket connections itself when the listener's operation reports the close; other code that registers a
+consumer on the `Socket` waits with a timeout.
+
+A cancelled request that is not a tunnel is noted only for its datagrams (`cancelled_requests_`, see below); its
+dispatch releases it when it returns.
 
 ## Datagrams
 
@@ -81,8 +111,8 @@ released with it:
 | server | the dispatch of a request that is not a tunnel returns |
 
 A Queue registered after one of these gets the end at once; on a client that uses only the socket, after its cancel only
-until the stream has closed, as the note of the cancel goes then. A cancelled request and a tunnel that was reset are
-noted for that in `cancelled_requests_` until the stream closes.
+until the stream has closed, as the note of the cancel goes then. A cancelled request that is not a tunnel is
+noted for that in `cancelled_requests_` until its stream closes.
 
 `readQuicDatagram()` returns nothing when no datagram is left and `datagramsEnded()` is true: no more are taken for a
 stream that was opened. A read that waits has to run again when the datagrams of its stream end:
@@ -121,3 +151,6 @@ last reference.  Other locks are still held there in these cases:
   the close of a session.
 
 The operation of a client releases them without its locks when it sees the close.
+
+The Queues of tunnels are released with both `mtx_` and `connect_data_mutex_` held, by the same functions
+(`endConnectRegistrationsLocked()`).

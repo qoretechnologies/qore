@@ -72,9 +72,20 @@ public:
         return handler_done.load(std::memory_order_acquire);
     }
 
+    //! Records that a QUIC session has released the stream; the record goes once the connection does not use it
+    DLLLOCAL void setStreamReleased() {
+        stream_released.store(true, std::memory_order_release);
+    }
+
+    //! Returns true if a QUIC session has released the stream
+    DLLLOCAL bool isStreamReleased() const {
+        return stream_released.load(std::memory_order_acquire);
+    }
+
 private:
     std::atomic<bool> close_sent{false};
     std::atomic<bool> handler_done{false};
+    std::atomic<bool> stream_released{false};
 };
 
 //! A counted reference to a WebSocketCloseRecord

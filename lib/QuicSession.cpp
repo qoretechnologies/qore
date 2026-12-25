@@ -4325,7 +4325,7 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
     // Check locally_cancelled BEFORE peer_reset_streams_ so a peer's response to our cancelStream() does not flip
     // the error from QUIC-STREAM-CLOSED to QUIC-STREAM-RESET (qore#9829).
     auto it = streaming_body_data_.find(stream_id);
-    if (locally_cancelled_streams_.count(stream_id)
+    if (locally_cancelled_streams_.count(stream_id) || isCancelledServerTunnelLocked(stream_id)
             || (it != streaming_body_data_.end() && it->second.locally_cancelled)) {
         if (closed_.load(std::memory_order_acquire) || isClosed()) {
             return sendOnClosedConnection(stream_id, xsink);
@@ -4704,7 +4704,8 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
     // (cancelStreamOnIoThreadLocked()) can still be waiting, and is made again after each of its waits: it is refused
     // as before, so that it ends with its own error (STREAM-SEND-TIMEOUT), until the stream or the connection has
     // closed (qore#9740).
-    if ((locally_cancelled_streams_.count(stream_id)
+    // A cancelled server tunnel that has been released already is not in locally_cancelled_streams_ any more.
+    if ((locally_cancelled_streams_.count(stream_id) || isCancelledServerTunnelLocked(stream_id)
             || (it != streaming_body_data_.end()
                 && (it->second.locally_cancelled || it->second.engine_cancelled)))
             && !(over_limit && it->second.engine_cancelled && it->second.send_refused)) {
@@ -4957,7 +4958,8 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
     {
         std::lock_guard<std::recursive_mutex> lock(mtx_);
         auto it = streaming_body_data_.find(stream_id);
-        if (it == streaming_body_data_.end() || it->second.locally_cancelled || it->second.engine_cancelled) {
+        if (it == streaming_body_data_.end() || it->second.locally_cancelled || it->second.engine_cancelled
+                || isCancelledServerTunnelLocked(stream_id)) {
             // stream not found or cancelled by this side: it will not drain (qore#9829, qore#9740)
             return -1;
         }
@@ -4983,9 +4985,10 @@ int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
     // a connection that the peer closed, or that is closing, takes nothing more, and its streams are gone, as for
     // waitForStreamDrain(): their data records stay until the session is deleted, as the connection's close closes no
     // stream (ngtcp2 calls no stream close callback for it), so a stream whose close the peer's close overtook (its
-    // answer to a reset was not sent before the peer closed the connection) still had its record (qore#8066)
+    // answer to a reset was not sent before the peer closed the connection) still had its record (qore#8066).  A stream
+    // that this side cancelled is gone too: its record stays until the client lets the stream close
     if (it == streaming_body_data_.end() || it->second.locally_cancelled
-            || closed_.load(std::memory_order_acquire) || isClosed()) {
+            || closed_.load(std::memory_order_acquire) || isClosed() || isCancelledServerTunnelLocked(stream_id)) {
         return -1;
     }
     int64_t acked = static_cast<int64_t>(it->second.acked_total);
@@ -5308,7 +5311,7 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
     bool already_complete = false;
     {
         auto sit = streams_.find(stream_id);
-        if (sit != streams_.end() && sit->second->body_complete) {
+        if ((sit != streams_.end() && sit->second->body_complete) || isServerStreamEndedLocked(stream_id)) {
             already_complete = true;
         }
     }
@@ -5691,6 +5694,14 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
         }
     }
     eraseConnectStreamDataLocked(stream_id);
+
+    // no more data arrives, as the client has ended its side already or the stream has ended (the same test as in
+    // registerConnectStreamQueueIntern()): the consumer gets the end after the data, and the registration is released
+    auto sit = streams_.find(stream_id);
+    if ((sit != streams_.end() && sit->second->body_complete) || isServerStreamEndedLocked(stream_id)) {
+        frame_state->pushCloseSentinel();
+        connect_stream_frame_states_.erase(stream_id);
+    }
 
     // Ownership: the caller transferred ONE reference of msg_queue to us;
     // that reference now lives inside `frame_state` (which derefs it in
@@ -6129,6 +6140,7 @@ void QuicSession::releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>&
     // first, so that no datagram is taken for the stream after those that are kept are dropped
     application_streams_.erase(stream_id);
     releaseStreamRecords(stream_id);
+    releaseCloseRecordLocked(stream_id);
     if (!is_server_) {
         // a Queue that the application registered itself and did not unregister; one that is registered after this is
         // released at once (registerDatagramQueue())
@@ -6137,6 +6149,22 @@ void QuicSession::releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>&
     dropDatagrams(stream_id);
     // a thread that waits for the datagrams of the stream (datagramsEnded())
     notifyDatagramData();
+}
+
+void QuicSession::releaseCloseRecordLocked(int64_t stream_id) {
+    auto it = ws_close_records_.find(stream_id);
+    if (it == ws_close_records_.end()) {
+        return;
+    }
+    it->second->setStreamReleased();
+    // also those of streams that were released before, whose connection has gone since without ending its stream
+    for (auto i = ws_close_records_.begin(); i != ws_close_records_.end();) {
+        if (i->second->isStreamReleased() && !isCloseRecordInUse(i->second)) {
+            i = ws_close_records_.erase(i);
+        } else {
+            ++i;
+        }
+    }
 }
 
 void QuicSession::releaseStreamRecordsLocked(int64_t stream_id) {
@@ -6260,6 +6288,19 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
     // the dispatch of the stream has returned, also of one that the I/O thread cancelled meanwhile (qore#9740)
     engine_cancelled_streams_.erase(stream_id);
     bool queued_frame = false;
+    // a tunnel that was cancelled or reset while its dispatch ran: what the dispatch registered since is ended too; the
+    // caller wakes the I/O thread, which releases the poll operation's registrations
+    if (auto ct = cancelled_server_tunnels_.find(stream_id);
+            ct != cancelled_server_tunnels_.end() && !ct->second.returned) {
+        if (open_bidi_streams_.count(stream_id)) {
+            ct->second.returned = true;
+        } else {
+            cancelled_server_tunnels_.erase(ct);
+        }
+        endConnectRegistrationsLocked(stream_id);
+        releaseServerTunnelLocked(stream_id);
+        return true;
+    }
     auto it = streams_.find(stream_id);
     if (it != streams_.end()) {
         // RFC 9220: active extended-CONNECT tunnels (WebSocket, CONNECT-UDP,
@@ -6362,31 +6403,82 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
     return queued_frame;
 }
 
-void QuicSession::eraseClosedServerTunnelLocked(StreamMap::iterator it) {
-    assert(is_server_);
-    int64_t stream_id = it->first;
-    bool dispatched = it->second->dispatched;
-    streams_.erase(it);
-    {
-        std::lock_guard<std::mutex> lg(connect_data_mutex_);
-        // the data that no consumer took: the tunnel is closed and its handler has returned
+void QuicSession::endConnectRegistrationsLocked(int64_t stream_id) {
+    ExceptionSink xsink;
+    std::lock_guard<std::mutex> lg(connect_data_mutex_);
+    // Push NOTHING sentinel to registered Queue if still active, then release ref
+    auto qit = connect_stream_queues_.find(stream_id);
+    if (qit != connect_stream_queues_.end()) {
+        // the data that waits for room is pushed first, then the end (issue #5877)
+        endConnectQueueLocked(qit->second, &xsink);
+        connect_stream_queues_.erase(qit);
+        printd(5, "QuicSession::endConnectRegistrationsLocked() stream_id=" QLLD
+            " pushed sentinel to Queue\n", (int64)stream_id);
+    }
+    // Drop frame-state registration (if any); push a NOTHING sentinel onto its msg_queue first so the handler notices
+    // the end of the stream even without a WS close frame.  The last shared_ptr ref (when h3RecvDataCallback's local
+    // copy goes out of scope) releases the msg_queue via the frame state's destructor.
+    auto fit = connect_stream_frame_states_.find(stream_id);
+    if (fit != connect_stream_frame_states_.end()) {
+        fit->second->pushCloseSentinel();
+        connect_stream_frame_states_.erase(fit);
+    }
+    // Clean up fallback buffer — only erase if empty (data may still be needed by readConnectStreamData callers)
+    auto cit = connect_stream_data_.find(stream_id);
+    if (cit != connect_stream_data_.end() && cit->second.empty()) {
         eraseConnectStreamDataLocked(stream_id);
     }
-    if (dispatched) {
-        dispatched_stream_count_.fetch_sub(1, std::memory_order_release);
-        notifyStreamData();
+}
+
+void QuicSession::releaseServerTunnelLocked(int64_t stream_id) {
+    {
+        std::lock_guard<std::mutex> lg(connect_data_mutex_);
+        // the data that no consumer took: the tunnel has ended and its handler has returned
+        eraseConnectStreamDataLocked(stream_id);
     }
     // the stream's record of a reset by the peer is released as for every stream that the application is done with,
     // so that the session's records stay bounded by the streams it has open (qore#7750): a later send on the tunnel
     // reports the stream as closed
     releaseStream(stream_id);
-    updateKeepAliveAfterStreamStateChangeLocked();
     // the H3 server poll operation releases its registrations of the stream (qore#7802); a failure to record it only
     // leaves them to the close of the session, as before
     try {
         released_server_tunnels_.push_back(stream_id);
-    } catch (std::bad_alloc&) {
+    } catch (const std::bad_alloc&) {
     }
+}
+
+void QuicSession::endServerTunnelLocked(int64_t stream_id, bool returned, bool cancelled) {
+    assert(is_server_);
+    // recorded while the stream is open or its dispatch runs; a failure to record it only leaves the registrations of a
+    // tunnel whose dispatch runs to the close of the session
+    if (!returned || open_bidi_streams_.count(stream_id)) {
+        try {
+            cancelled_server_tunnels_[stream_id] = {returned, cancelled};
+        } catch (const std::bad_alloc&) {
+        }
+    }
+    // ngtcp2 closes the stream only when the client has ended its side and acknowledged the reset, which a client need
+    // not do, so nothing of the tunnel waits for that
+    endConnectRegistrationsLocked(stream_id);
+    if (returned) {
+        releaseServerTunnelLocked(stream_id);
+    }
+}
+
+void QuicSession::eraseClosedServerTunnelLocked(StreamMap::iterator it) {
+    assert(is_server_);
+    int64_t stream_id = it->first;
+    bool dispatched = it->second->dispatched;
+    streams_.erase(it);
+    // first, as the release below can run out of memory
+    if (dispatched) {
+        dispatched_stream_count_.fetch_sub(1, std::memory_order_release);
+        notifyStreamData();
+    }
+    endConnectRegistrationsLocked(stream_id);
+    releaseServerTunnelLocked(stream_id);
+    updateKeepAliveAfterStreamStateChangeLocked();
 }
 
 void QuicSession::stopReadingStreamLocked(int64_t stream_id) {
@@ -6448,6 +6540,7 @@ int QuicSession::resetStream(int64_t stream_id) {
     printd(5, "QuicSession::resetStream() stream_id=" QLLD "\n", (int64)stream_id);
     int result = 0;
     bool tunnel = false;
+    bool returned = false;
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
     }
@@ -6480,6 +6573,9 @@ int QuicSession::resetStream(int64_t stream_id) {
             notify_data = true;
         }
         tunnel = is_server_ && it->second->connect_tunnel_active;
+        // a tunnel counts as dispatched when its headers have ended (h3EndHeadersCallback()), also if its dispatch has
+        // not started; no caller ends one between the two
+        returned = it->second->tunnel_released || !it->second->dispatched;
         streams_.erase(it);
         updateKeepAliveAfterStreamStateChangeLocked();
         if (notify_data) {
@@ -6495,9 +6591,11 @@ int QuicSession::resetStream(int64_t stream_id) {
     if (tunnel) {
         // no more datagrams are taken for it (canTakeDatagramLocked()); those of a request that is not a tunnel are
         // taken until its dispatch returns, which ends its Queue (cleanupStream())
-        noteCancelledRequestLocked(stream_id);
         endDatagramQueue(stream_id, ended);
         // the caller wakes the socket's I/O thread, which also runs the reads that wait for its datagrams again
+        endServerTunnelLocked(stream_id, returned, false);
+        // the I/O thread releases the poll operation's registrations
+        pending_write_.store(true, std::memory_order_release);
     }
     return result;
 }
@@ -6937,12 +7035,15 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         }
     }
     endSendRateWaitUnlocked(stream_id);
+    // the threads that wait for room on the stream test it with mtx_ held, so when all below is done
     notifyStreamDrain();
 
     ASYNC_IO_TRACE("QuicSession::cancelStream ERASE session=%lld stream_id=%lld app_error=%llu\n",
         (long long)getSessionId(), (long long)stream_id,
         (unsigned long long)app_error_code);
     // Remove from tracking
+    bool tunnel = false;
+    bool returned = false;
     auto sit = streams_.find(stream_id);
     if (sit != streams_.end()) {
         if (sit->second) {
@@ -6953,11 +7054,12 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
         }
+        tunnel = is_server_ && sit->second->connect_tunnel_active;
+        // see resetStream()
+        returned = sit->second->tunnel_released || !sit->second->dispatched;
         streams_.erase(sit);
     }
-    updateKeepAliveAfterStreamStateChangeLocked();
-
-    // Signal that packets need to be written (RESET_STREAM frame)
+    // Signal that packets need to be written (RESET_STREAM frame), also if the release below runs out of memory
     pending_write_.store(true, std::memory_order_release);
 
 #ifdef DEBUG
@@ -6973,12 +7075,23 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         releaseStreamRecordsLocked(stream_id);
     } else {
         dropDatagrams(stream_id);
-        noteCancelledRequestLocked(stream_id);
+        if (!tunnel) {
+            noteCancelledRequestLocked(stream_id);
+        }
     }
     endDatagramQueue(stream_id, ended);
+    if (tunnel) {
+        endServerTunnelLocked(stream_id, returned, true);
+    } else if (auto ct = cancelled_server_tunnels_.find(stream_id); ct != cancelled_server_tunnels_.end()) {
+        // resetStream() ended the tunnel before and erased its record; now nothing more is sent either
+        ct->second.cancelled = true;
+        // the client's answer to that reset: whether it arrived before this cancel makes no difference for a send
+        peer_reset_streams_.erase(stream_id);
+    }
     // a thread that waits for the datagrams of the stream (datagramsEnded()): a poll operation on the I/O thread that
     // cancels its stream wakes nothing itself
     notifyDatagramData();
+    updateKeepAliveAfterStreamStateChangeLocked();
 
     return 0;
 }
@@ -7018,6 +7131,8 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
         set("queued_datagram_bytes", queued_datagram_bytes_);
         set("dropped_datagrams", dropped_datagrams_);
     }
+    set("cancelled_server_tunnels", cancelled_server_tunnels_.size());
+    set("ws_close_records", ws_close_records_.size());
     return h.release();
 }
 #endif
@@ -7413,6 +7528,11 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             session->open_bidi_streams_.erase(stream_id);
             session->stop_sending_streams_.erase(stream_id);
             session->cancelled_requests_.erase(stream_id);
+            // a cancelled tunnel whose dispatch still runs is released by cleanupStream()
+            if (auto ct = session->cancelled_server_tunnels_.find(stream_id);
+                    ct != session->cancelled_server_tunnels_.end() && ct->second.returned) {
+                session->cancelled_server_tunnels_.erase(ct);
+            }
             // the application released the stream before ngtcp2 closed it: a reset that arrived since is not needed
             if (session->released_open_streams_.erase(stream_id)) {
                 session->peer_reset_streams_.erase(stream_id);
@@ -7455,37 +7575,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         }
 
         // Clean up extended CONNECT tunnel data, Queue, and notify callback
-        {
-            ExceptionSink xsink;
-            std::lock_guard<std::mutex> lg(session->connect_data_mutex_);
-            // Push NOTHING sentinel to registered Queue if still active, then release ref
-            auto qit = session->connect_stream_queues_.find(stream_id);
-            if (qit != session->connect_stream_queues_.end()) {
-                // the data that waits for room is pushed first, then the end (issue #5877)
-                session->endConnectQueueLocked(qit->second, &xsink);
-                session->connect_stream_queues_.erase(qit);
-                printd(5, "QuicSession::streamCloseCallback() stream_id=" QLLD
-                    " pushed sentinel to Queue on stream close\n", (int64)stream_id);
-            }
-            // Drop frame-state registration (if any); push a NOTHING
-            // sentinel onto its msg_queue first so the handler notices the
-            // transport-level close even without a WS close frame.  The
-            // last shared_ptr ref (when h3RecvDataCallback's local copy
-            // goes out of scope) releases the msg_queue via the frame
-            // state's destructor.
-            auto fit = session->connect_stream_frame_states_.find(stream_id);
-            if (fit != session->connect_stream_frame_states_.end()) {
-                fit->second->pushCloseSentinel();
-                session->connect_stream_frame_states_.erase(fit);
-            }
-            // Close and clean up the notifier so the watcher thread exits
-            // Clean up fallback buffer — only erase if empty (data may still
-            // be needed by readConnectStreamData callers)
-            auto cit = session->connect_stream_data_.find(stream_id);
-            if (cit != session->connect_stream_data_.end() && cit->second.empty()) {
-                session->eraseConnectStreamDataLocked(stream_id);
-            }
-        }
+        session->endConnectRegistrationsLocked(stream_id);
 
         // the datagrams of a stream that no dispatch reads; those of others are dropped when the dispatch returns, and
         // on a client when the application releases the stream
@@ -8775,6 +8865,18 @@ int QuicSession::h3DeferredConsumeCallback(nghttp3_conn* conn, int64_t stream_id
 
 void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_code) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
+    // a reset of a tunnel that this side ended answers that: the tunnel has ended for the application, and a report
+    // would leave a record of a stream whose registrations are released
+    if (auto ct = cancelled_server_tunnels_.find(stream_id); ct != cancelled_server_tunnels_.end()) {
+        // the server can still send on a tunnel that it only stopped reading (resetStream()), until the client answers:
+        // its RESET_STREAM has the code of the STOP_SENDING, and the sends after that report the reset.  The record
+        // goes when the stream closes if the tunnel was released before (released_open_streams_), and when the dispatch
+        // returns otherwise (releaseStream())
+        if (!ct->second.cancelled) {
+            peer_reset_streams_[stream_id] = app_error_code;
+        }
+        return;
+    }
     // Mark the stream so subsequent sendStreamData() raises a typed
     // QUIC-STREAM-RESET exception instead of silently appending to a buffer
     // that nghttp3 will discard.  Without this, a tight producer loop on
@@ -9546,8 +9648,7 @@ bool QuicSession::hasHandlerStreams() const {
         return true;
     }
     for (const auto& i : ws_close_records_) {
-        // the session holds one reference, and the stream context of the connection another
-        if (!i.second->is_unique() && !i.second->isHandlerDone()) {
+        if (isCloseRecordInUse(i.second)) {
             return true;
         }
     }
@@ -9559,6 +9660,10 @@ void QuicSession::noteHandlerDone(int64_t stream_id) {
     auto it = ws_close_records_.find(stream_id);
     if (it != ws_close_records_.end()) {
         it->second->setHandlerDone();
+        // the stream was released while the connection still used it (releaseCloseRecordLocked())
+        if (it->second->isStreamReleased()) {
+            ws_close_records_.erase(it);
+        }
 #ifdef DEBUG
         // dbg_quic_wait_session() (qore#9740)
         qore_dbg_quic_notify_idle_waiters();
@@ -10142,7 +10247,8 @@ bool QuicSession::canTakeDatagramLocked(int64_t stream_id, bool queued) const {
     // apart from a closed stream: if stream 8 has opened before the first packet of stream 4, a datagram for stream 4
     // is dropped, as the network may drop it
     return stream_id / 4 < client_bidi_stream_limit_ && !isClosedStreamLocked(stream_id)
-        && !cancelled_requests_.count(stream_id) && !released_open_streams_.count(stream_id);
+        && !cancelled_server_tunnels_.count(stream_id) && !cancelled_requests_.count(stream_id)
+        && !released_open_streams_.count(stream_id);
 }
 
 void QuicSession::dropDatagrams(int64_t stream_id) {
@@ -10422,6 +10528,15 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
     if (stream_id < 0 || (stream_id & 3) != 0) {
         xsink->raiseException("QUIC-DATAGRAM-ERROR",
             "invalid stream_id " QLLD " for datagram: must be a non-negative multiple of 4",
+            (int64)stream_id);
+        return -1;
+    }
+    // nothing more is sent on a tunnel that this side cancelled, as for its data (sendStreamData())
+    if (isCancelledServerTunnelLocked(stream_id)) {
+        if (closed_.load(std::memory_order_acquire) || isClosed()) {
+            return sendOnClosedConnection(stream_id, xsink);
+        }
+        xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send a datagram on stream " QLLD ": the stream is closed",
             (int64)stream_id);
         return -1;
     }

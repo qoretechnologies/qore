@@ -2996,6 +2996,11 @@ private:
     //! Takes the transmission results of watched responses from a session; sock->priv->m held
     DLLLOCAL void collectResponseSendResults(int64_t session_id, QuicSession& session);
 
+    //! Reports the tunnels of a closed session that have got their end already as released; sock->priv->m held
+    /** See QuicSession::getEndedServerTunnels()
+    */
+    DLLLOCAL void collectEndedTunnels(int64_t session_id, const QuicSession& session);
+
     //! Poll cycle counter for periodic cleanup scheduling
     //! With up to 10K sessions, iterating all sessions every poll cycle is O(n);
     //! running cleanup every CLEANUP_INTERVAL cycles amortizes the cost.

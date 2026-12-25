@@ -3211,6 +3211,7 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             // delivered before the close fails the session's remaining watches.
             collectResponseSendResults(it->first, *it->second);
             if (it->second->reportCloseIfNew()) {
+                collectEndedTunnels(it->first, *it->second);
                 it->second->endDatagrams();
                 lifecycle_closed_sessions_.push_back(it->first);
             }
@@ -3301,6 +3302,13 @@ void SocketQuicServerPollOperation::collectResponseSendResults(int64_t session_i
     }
 }
 
+void SocketQuicServerPollOperation::collectEndedTunnels(int64_t session_id, const QuicSession& session) {
+    // reported before the close of the session, which would give the Queues of these tunnels a second end
+    for (int64_t stream_id : session.getEndedServerTunnels()) {
+        lifecycle_released_tunnels_.emplace_back(session_id, stream_id);
+    }
+}
+
 void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
     // Called on the I/O thread with sock->priv->m held.  Folds two cheap
     // per-session checks: drain peer-reset reports and detect newly-closed
@@ -3319,6 +3327,7 @@ void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
         if (entry.second->reportCloseIfNew()) {
             ASYNC_IO_TRACE("SocketQuicServerPollOperation::collectSessionLifecycleEvents "
                 "session closed=%lld\n", (long long)entry.first);
+            collectEndedTunnels(entry.first, *entry.second);
             entry.second->endDatagrams();
             entry.second->cleanupStreamInputStreams();
             lifecycle_closed_sessions_.push_back(entry.first);

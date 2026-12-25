@@ -11124,7 +11124,8 @@ int Socket::submitQuicStreamingResponseWithStream(int session_id, int stream_id,
     @param stream_id the HTTP/3 stream ID
     @param timeout_ms maximum wait time in milliseconds (0 = no wait, -1 = infinite)
 
-    @return 0 if buffer drained, 1 if timed out, -1 if stream not found or closed
+    @return 0 if buffer drained, 1 if timed out, -1 if stream not found, closed or, for an extended CONNECT stream of
+    a server, cancelled
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active; the exception's \c arg is then the session ID, and
     @ref nothing for other errors with this code
@@ -11637,6 +11638,9 @@ nothing Socket::cleanupQuicStream(int session_id, int stream_id) [flags=NAMED_AR
     immediately.  When END_STREAM arrives, a @ref nothing sentinel is pushed
     and the registration is automatically removed.
 
+    The close of the connection pushes no @ref nothing sentinel to the Queue: a consumer that has to notice it waits
+    with a timeout.
+
     A Queue with a maximum size is pushed to without waiting: the data that it has no room for waits on the
     connection without the stream's flow-control credit, so that the client sends no more than the stream's window
     beyond what the Queue holds, and is given to the Queue, in order, as it gets room, when the credit is granted.
@@ -11706,6 +11710,9 @@ nothing Socket::deregisterQuicConnectStreamQueue(int session_id, int stream_id) 
     WebSocket message, even if the underlying transport delivered it in
     many small chunks.  Control frames (PING / CLOSE) are auto-handled
     by the state machine.
+
+    The close of the connection pushes no @ref nothing sentinel to the Queue: a consumer that has to notice it waits
+    with a timeout.
 
     @param session_id the QUIC session ID
     @param stream_id  the HTTP/3 stream ID
@@ -11838,6 +11845,8 @@ nothing Socket::setQuicStreamSendLimit(int session_id, int stream_id, int limit)
     @throw QUIC-ERROR if no QUIC session with the given ID is active or parameters are invalid
     @throw QUIC-DATAGRAM-NOT-SUPPORTED if the remote peer does not support QUIC datagrams
     @throw QUIC-DATAGRAM-SIZE-ERROR if the payload exceeds the maximum datagram size
+    @throw QUIC-STREAM-CLOSED if the stream is an extended CONNECT stream that this server cancelled with
+    @ref cancelQuicStream()
 
     @since %Qore 3.0
 
