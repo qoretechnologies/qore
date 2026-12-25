@@ -19,13 +19,12 @@ that way and none of them were predicted in advance.
 
 ## OpenAI: Responses and Conversations
 
-The Assistants API was deprecated on 2025-08-26 and is removed on **2026-08-26**. The
-`assistants` / `threads` / `runs` providers are still registered and still work, but the
-Responses API surface is what new work should use.
+OpenAI retired the Assistants API on 2026-08-26. OpenAiDataProvider 1.10 removes its providers and actions.
+Use the Responses API for model calls and the Conversations API for persistent state.
 
 | Assistants API | Responses API replacement |
 |---|---|
-| Assistants | Prompts (versioned config: model, tools, instructions) |
+| Assistants | Model, tools and instructions in the Responses request |
 | Threads | Conversations (`/v1/conversations`) |
 | Messages | Items |
 | Runs | Responses |
@@ -37,14 +36,9 @@ Implemented under `qlib/OpenAiDataProvider/`: `OpenAiConversations*`,
 `OpenAiResponseCancelDataProvider`, alongside the pre-existing
 `OpenAiModelCreateResponseDataProvider` and `OpenAiResponseStreamDataProvider`.
 
-**Deprecated, not deleted.** Every `OpenAiAssistant*` / `OpenAiThread*` / `OpenAiRun*` provider
-carries a `@deprecated` tag naming its replacement and emits a one-shot warning when the
-Assistants API header is used. They can be removed once the sunset has passed; removing them
-earlier would be a breaking change for deployments that have not migrated.
-
-**Known limit of the mapping.** A Prompt is a config object, not a stateful agent. Anything
-that relied on assistant-side state — file attachments, per-assistant vector stores — has to
-be carried by the caller. This is documented rather than emulated.
+Vector stores and [file search](https://developers.openai.com/api/docs/guides/tools-file-search)
+remain available. The Files API still accepts the `assistants` purpose for vector store files.
+Migrate existing thread history explicitly when creating a conversation.
 
 **Interop defects found by checking the spec.** The repo's own vendored `openai.yaml` predates
 Conversations and cannot be trusted; the upstream `openai-openapi` schema is the reference.

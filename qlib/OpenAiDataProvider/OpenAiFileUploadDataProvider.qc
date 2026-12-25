@@ -120,14 +120,14 @@ public class OpenAiFileUploadRequestType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "display_name": "Assistants",
-                        "short_desc": "For assistants and message files",
-                        "desc": "For assistants and message files",
+                        "short_desc": "For vector store file search",
+                        "desc": "For vector store file search",
                         "value": "assistants",
                     },
                     <AllowedValueInfo>{
                         "display_name": "Vision",
-                        "short_desc": "For assistants for image file inputs",
-                        "desc": "For assistants for image file inputs",
+                        "short_desc": "For image inputs",
+                        "desc": "For image inputs",
                         "value": "vision",
                     },
                     <AllowedValueInfo>{

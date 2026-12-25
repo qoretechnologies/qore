@@ -145,6 +145,10 @@
     <tt>h{"name"}()</tt> calls the stored code, and is an error without it (see @ref hash_code_member_calls;
     <a href="https://github.com/qoretechnologies/qore/issues/9710">issue 9710</a>).
 
+    @par OpenAI Assistants API Removed
+    OpenAiDataProvider removes the retired Assistants API providers and actions. See @ref openaidataprovidermigration
+    for migration to Responses and Conversations (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>).
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
@@ -4382,14 +4386,14 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref openaidataproviderintro "OpenAiDataProvider" module
-      - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
+      - the \c transcribe-audio action and the Conversations API, replacing the retired Assistants API
       - the \c multipart/form-data boundary of a file upload is random
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - the conversation context store of a provider is changed only by its owner, under tenant isolation
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
       - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
         (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
-      - see @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
+      - see @ref openaidataprovider_v1_11, @ref openaidataprovider_v1_10, @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
