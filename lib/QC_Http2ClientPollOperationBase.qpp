@@ -50,6 +50,8 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_url_authority.h"
 
+#include <openssl/ssl.h>
+
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -427,6 +429,31 @@ QoreHashNode* Http2ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
     }
 }
 
+// returns true if the argument of a failed TLS handshake gives the alert no_application_protocol: a server that
+// supports none of the protocols offered with ALPN ends the handshake with it (RFC 7301 section 3.2); the HTTP/2
+// connection, which offers "h2" only, then fails with HTTP2-ALPN-ERROR, as for a server that completes the handshake
+// and selects another protocol or none, so that an automatic protocol selection uses HTTP/1.1; the alert is
+// recognized by its number in the "ssl_alert" key of the argument of SOCKET-SSL-ERROR (qore#10086)
+static bool q_h2_no_alpn_alert(const char* err, QoreValue arg) {
+    if (!err || strcmp(err, "SOCKET-SSL-ERROR") || arg.getType() != NT_HASH) {
+        return false;
+    }
+    QoreValue alert = arg.get<const QoreHashNode>()->getKeyValue("ssl_alert");
+    return alert.getType() == NT_INT && alert.getAsBigInt() == TLS1_AD_NO_APPLICATION_PROTOCOL;
+}
+
+void Http2ClientPollOperationPriv::setTlsError(const char* err, const char* desc, ExceptionSink* xsink,
+        QoreValue arg) {
+    if (q_h2_no_alpn_alert(err, arg)) {
+        SimpleRefHolder<QoreStringNode> alpn_desc(new QoreStringNodeMaker("HTTP/2 not negotiated via ALPN: the server "
+            "ended the TLS handshake with the alert no_application_protocol, as it supports no protocol offered (h2): "
+            "%s", desc));
+        setError("HTTP2-ALPN-ERROR", alpn_desc->c_str(), xsink, arg);
+        return;
+    }
+    setError(err, desc, xsink, arg);
+}
+
 bool Http2ClientPollOperationPriv::recordStartError(const char* dflt_err, const char* dflt_desc,
         ExceptionSink* xsink) {
     if (!*xsink) {
@@ -443,7 +470,8 @@ bool Http2ClientPollOperationPriv::recordStartError(const char* dflt_err, const 
     // the exception's argument is referenced before the exception is cleared
     ValueHolder arg(xsink->getExceptionArg().refSelf(), nullptr);
     xsink->clear();
-    setError(err.c_str(), desc.c_str(), xsink, *arg);
+    // the handshake with the server can fail when the operation starts
+    setTlsError(err.c_str(), desc.c_str(), xsink, *arg);
     return true;
 }
 
@@ -799,7 +827,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleSslUpgrade(ExceptionSink* xsin
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
-        setError(*err_str ? err_str->c_str() : "HTTP2-SSL-ERROR",
+        setTlsError(*err_str ? err_str->c_str() : "HTTP2-SSL-ERROR",
             *desc_str ? desc_str->c_str() : "SSL upgrade failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
         poll_info = nullptr;
@@ -3383,6 +3411,14 @@ void Http2ClientPollOperationPriv::installSseState(int32_t stream_id, Queue* que
     @ref Qore::Http2ClientPollOperationBase::continuePoll() "continuePoll()" while
     @ref Qore::Http2ClientPollOperationBase::isReady() "isReady()" returns @ref False must read the error with
     @ref Qore::Http2ClientPollOperationBase::getError() "getError()"
+
+    @par Refusal of HTTP/2 via ALPN
+    The TLS handshake offers the ALPN protocols that the connection was created with.  A server that selects another
+    protocol or none, and a server that ends the handshake with the TLS alert \c no_application_protocol because it
+    supports none of the protocols offered (RFC 7301 section 3.2; the alert is recognized by its number, \c ssl_alert
+    \c 120 in the argument of \c SOCKET-SSL-ERROR, see @ref Qore::Socket::setAlpnProtocols() "Socket::setAlpnProtocols()"),
+    give the error \c HTTP2-ALPN-ERROR, whose argument is the hash of the original error, if any; a client with an
+    automatic protocol selection then uses HTTP/1.1.  Every other TLS error is recorded as it is
 
     @since %Qore 3.0
 */

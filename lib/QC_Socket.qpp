@@ -7115,13 +7115,18 @@ sock.setAlpnProtocols(("h2", "http/1.1"));
 
     @note This method must be called before connecting or upgrading to SSL/TLS
 
+    @note A server that supports none of the protocols offered can end the handshake with the TLS alert
+    \c no_application_protocol (RFC 7301 section 3.2); as for every TLS alert that the peer sends, the connection then
+    fails with \c SOCKET-SSL-ERROR with a hash argument whose \c ssl_alert key is the number of the alert (\c 120 for
+    \c no_application_protocol), so that a caller can recognize the refusal without parsing the error description
+
     @throw SOCKET-ALPN-ERROR the list is empty or has no non-empty protocol name, or a protocol name contains a NUL
     character
 
     @since
     - %Qore 2.2
     - %Qore 3.0 a protocol name with a NUL character raises \c SOCKET-ALPN-ERROR; previously it was cut at the NUL
-      character
+      character; a TLS alert of the peer gives \c ssl_alert in the argument of \c SOCKET-SSL-ERROR
 */
 nothing Socket::setAlpnProtocols(list<string> protocols) [flags=NAMED_ARGS] {
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)

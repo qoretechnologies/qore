@@ -14719,6 +14719,15 @@ void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, i
             ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
             arg->setKeyValue("ssl_verify_error", static_cast<int64>(SSL_get_verify_result(ssl)), xsink);
             xsink->raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), errstr.release());
+        } else if (ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) >= SSL_AD_REASON_OFFSET
+                && ERR_GET_REASON(e) < SSL_AD_REASON_OFFSET + 256) {
+            // the peer sent a TLS alert, whose number OpenSSL gives as the reason after SSL_AD_REASON_OFFSET: the
+            // alert is the argument, so that callers can tell it from other failures without parsing the
+            // description, such as no_application_protocol (120), with which a server ends the handshake if it
+            // supports none of the protocols offered with ALPN (RFC 7301 section 3.2; qore#10086)
+            ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
+            arg->setKeyValue("ssl_alert", static_cast<int64>(ERR_GET_REASON(e) - SSL_AD_REASON_OFFSET), xsink);
+            xsink->raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), errstr.release());
         } else if (ERR_GET_LIB(e) == ERR_LIB_SYS) {
             // a system call failed under OpenSSL - the transport write or read - and the reason is its errno: it is
             // the argument, as for a plain socket's SOCKET-SEND-ERROR
