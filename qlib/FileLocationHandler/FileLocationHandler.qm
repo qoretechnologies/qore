@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.10";
+    version = "3.11";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -75,6 +75,8 @@ module FileLocationHandler {
     - @ref FileLocationHandler::FileLocationHandler::getResourceFromLocation() "FileLocationHandler::getResourceFromLocation()"
     - @ref FileLocationHandler::FileLocationHandler::getResourcePollerForLocation() "FileLocationHandler::getResourcePollerForLocation()"
       to retrieve it without blocking a thread
+    - @ref FileLocationHandler::FileLocationHandler::getTextResourceFromLocation() "FileLocationHandler::getTextResourceFromLocation()"
+      to retrieve text, decoded as with \c getTextFileFromLocation()
 
     See @ref filelocationhandler_resources.
 
@@ -682,6 +684,13 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_11 FileLocationHandler v3.11
+    - added @ref FileLocationHandler::FileLocationHandler::getTextResourceFromLocation() "FileLocationHandler::getTextResourceFromLocation()"
+      and @ref FileLocationHandler::AbstractFileLocationHandler::getTextResource() "AbstractFileLocationHandler::getTextResource()",
+      which return the text of a location and the redirects followed, and
+      @ref FileLocationHandler::FileLocationHandler::isHttpsOnly() "FileLocationHandler::isHttpsOnly()", which tells if
+      an answer came over HTTPS all the way
 
     @section filelocationhandler_v3_10 FileLocationHandler v3.10
     - a write to a location can be given up: with the new

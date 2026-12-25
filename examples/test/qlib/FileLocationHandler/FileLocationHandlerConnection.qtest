@@ -52,6 +52,9 @@ class TlsFileServer inherits AbstractHttpRequestHandler {
         m.lock();
         on_exit m.unlock();
         push requests, sprintf("%s %s", hdr.method, cx.raw_path);
+        if (cx.raw_path =~ /\/moved\//) {
+            return makeResponse(302, "", {"Location": replace(cx.raw_path, "/moved/", "/")});
+        }
         push auths, hdr.authorization ?? "";
         if (hdr.method == "GET") {
             return makeResponse(200, contents, {"Content-Type": "text/plain"});
@@ -653,6 +656,11 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         });
         FileLocationHandler::getTextFileFromLocation(p("filtered.txt"));
         assertEq(("files",), seen);
+        assertEq(FileContents, FileLocationHandler::getTextResourceFromLocation(p("filtered.txt")).text);
+        assertEq(("files", "files"), seen);
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return False; });
+        assertThrows("LOCATION-ERROR", "may not be used", \FileLocationHandler::getTextResourceFromLocation(),
+            p("filtered.txt"));
 
         # removing the filter restores access
         FileLocationHandler::setConnectionFilter();
@@ -1096,6 +1104,38 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertNothing(r.info.effective_location);
         assertThrows("UNIMPLEMENTED", \FileLocationHandler::getResourcePollerForLocation(),
             "conn://testapp/docs/report.txt");
+
+        # the text of each kind of connection, which has no redirects
+        makeFile("text.txt");
+        TestStore::files."docs/native.txt" = FileContents;
+        foreach string location in ((p("text.txt"), "conn://native/docs/native.txt", "conn://testapp/docs/report.txt")) {
+            hash<FileTextResult> text = FileLocationHandler::getTextResourceFromLocation(location);
+            assertEq(FileLocationHandler::getTextFileFromLocation(location), text.text, location);
+            assertEq(FileContents, text.text, location);
+            assertEq(location, text.requested_location);
+            assertEq((), text.redirects, location);
+        }
+        {
+            # the client of the connection follows a redirect
+            TlsFileServer files(FileContents);
+            HttpServer server = startTlsServer(files);
+            on_exit {
+                server.stop();
+                unsetenv("FLH_TEST_HTTPS_PORT");
+            }
+            string origin = "https://127.0.0.1:" + getenv("FLH_TEST_HTTPS_PORT");
+            foreach string conn in (("https-noverify", "https-nocreds")) {
+                string location = sprintf("conn://%s/moved/f.txt", conn);
+                hash<FileTextResult> text = FileLocationHandler::getTextResourceFromLocation(location);
+                assertEq(FileContents, text.text, location);
+                assertEq(location, text.requested_location);
+                assertEq((origin + "/base/moved/f.txt",), (map $1.request_url, text.redirects), location);
+                assertEq((origin + "/base/f.txt",), (map $1.target_url, text.redirects), location);
+                assertEq(origin + "/base/f.txt", text.effective_location, location);
+                location = sprintf("conn://%s/f.txt", conn);
+                assertEq((), FileLocationHandler::getTextResourceFromLocation(location).redirects, location);
+            }
+        }
 
         # the credentials of a connection never appear in results or errors
         hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),

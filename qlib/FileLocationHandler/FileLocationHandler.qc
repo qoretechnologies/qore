@@ -151,6 +151,27 @@ public hashdecl FileResourceResult {
     hash<FileResourceInfo> info;
 }
 
+#! The text of a file and the way that it came
+/** @note An address can hold a login or a token, for example in its query: do not put one into an error or a log
+
+    @since FileLocationHandler 3.11
+*/
+public hashdecl FileTextResult {
+    #! The text, as @ref FileLocationHandler::FileLocationHandler::getTextFileFromLocation() "getTextFileFromLocation()"
+    #! returns it
+    string text = "";
+
+    #! The location as requested; see @ref FileResourceInfo::requested_location
+    string requested_location;
+
+    #! The absolute URI that produced the text, or @ref nothing if not known; see
+    #! @ref FileResourceInfo::effective_location
+    *string effective_location;
+
+    #! The redirects followed, from the first one to the last one; empty for a location that has none, such as a file
+    list<hash<HttpFileRedirectInfo>> redirects = ();
+}
+
 #! The connection policy's exemption of the location that a conn location resolves to (qore#6959)
 /** Not exported: only this module's code can create one.  The \c conn handler creates one for the handler and scheme
     that the connection resolves a location to, just before it gives the location to that handler; the handler's
@@ -465,6 +486,23 @@ public class AbstractFileLocationHandler {
     hash<FileResourceResult> getResource(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
         return getResourceImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
+    }
+
+    #! Retrieves a text file and the way that it came from the given location
+    /** @param scheme the scheme being used
+        @param location the location string without the scheme or options
+        @param opts read options
+
+        @return the text, as @ref getTextFile() returns it, and its metadata; see @ref filelocationhandler_resources
+
+        @throw LOCATION-ERROR a read option of the handler has a value that is not valid or is missing, as with
+        @ref getTextFile()
+
+        @since FileLocationHandler 3.11
+    */
+    hash<FileTextResult> getTextResource(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
+        return getTextResourceImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Returns an I/O poller to retrieve a resource and its metadata from the given location
@@ -860,6 +898,25 @@ public class AbstractFileLocationHandler {
             "info": <FileResourceInfo>{
                 "requested_location": AbstractFileLocationHandler::getRequestedLocation(scheme, location),
             },
+        };
+    }
+
+    #! Retrieves a text file and the way that it came from the given location
+    /** The default implementation reads the text with @ref getTextFileImpl() and reports only the requested
+        location; handlers that can observe more override this method
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme or options
+        @param opts read options
+
+        @return the text and the way that it came
+
+        @since FileLocationHandler 3.11
+    */
+    private hash<FileTextResult> getTextResourceImpl(string scheme, string location, *hash<auto> opts) {
+        return <FileTextResult>{
+            "text": getTextFileImpl(scheme, location, opts),
+            "requested_location": AbstractFileLocationHandler::getRequestedLocation(scheme, location),
         };
     }
 
@@ -1807,6 +1864,71 @@ string base = res.info.effective_location ?? res.info.requested_location;
             rv.info.requested_location = info.location;
         }
         return rv;
+    }
+
+    #! Returns string data and the way that it came from the given location
+    /** The text is that of @ref getTextFileFromLocation() for the same location, read with one request
+
+        @par Example:
+        @code{.py}
+hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation("https://example.com/schema.yaml");
+# the last URL after any redirects
+*string url = res.effective_location;
+        @endcode
+
+        @param location the location of the text; options can be given in the location string as for the other
+        methods in this class
+        @param read_options read options for the location's handler; these are validated like options given in the
+        location string and take precedence over them
+
+        @return the text and the way that it came; an address can hold a login or a token, for example in its query,
+        so do not put one into an error or a log
+
+        @throw LOCATION-ERROR the location string cannot be parsed; unknown location scheme; invalid location option
+
+        @note This method can throw any exception raised by the location's handler when retrieving the data
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, with the
+        read options that the caller gives, as this method does not refuse the code that a lent object was lent to
+
+        @since FileLocationHandler 3.11
+    */
+    static hash<FileTextResult> getTextResourceFromLocation(string location, *hash<auto> read_options) {
+        hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True, read_options);
+        hash<FileTextResult> rv = info.handler.getTextResource(info.scheme, info.location, info.opts);
+        # a location given without a scheme is reported as given
+        if (!info.scheme_given) {
+            rv.requested_location = info.location;
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if an answer came over HTTPS all the way: from the first address through each redirect
+    /** Code that keeps what it read for other callers uses this to keep only an answer whose way TLS protected: with
+        one HTTP address on the way, also if it is the first one, or if the last address is an HTTPS address again,
+        anybody in the network can have given the answer.  Whether the servers were verified is decided by the options
+        of the request, which apply to each server on the way.
+
+        @par Example:
+        @code{.py}
+hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(location);
+if (FileLocationHandler::isHttpsOnly(res.effective_location, res.redirects)) {
+    cache{location} = res.text;
+}
+        @endcode
+
+        @param effective_url the last address, such as FileTextResult::effective_location or the \c effective_url of a
+        response of \c RestClientIo or \c HttpClientIo
+        @param redirects the redirects followed, each a hash with the keys \c request_url and \c target_url, such as
+        FileTextResult::redirects or the \c redirects of a response of \c RestClientIo or \c HttpClientIo
+
+        @return @ref True if every address is an HTTPS URL; @ref False if not, or if the last address is not known
+
+        @since FileLocationHandler 3.11
+    */
+    static bool isHttpsOnly(*string effective_url, *list<auto> redirects) {
+        return effective_url =~ /^https:/i
+            && !(map True, redirects, $1.request_url !~ /^https:/i || $1.target_url !~ /^https:/i);
     }
 
     #! Returns a non-blocking I/O poller to retrieve a resource and its metadata from the given location
