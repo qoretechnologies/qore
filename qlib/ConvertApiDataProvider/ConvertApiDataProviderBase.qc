@@ -62,14 +62,31 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     private:internal {
-        #! Converter list cache: API URL -> {"timestamp": date, "converters": list}
+        #! Converter list cache: server (see getServerKey()) -> {"timestamp": date, "converters": list}
         static hash<string, hash<auto>> converter_cache = {};
 
-        #! Converter information cache: API URL, source and destination format -> {"timestamp": date, "converter": hash}
+        #! Converter information cache: server (see getServerKey()), source and destination format ->
+        #! {"timestamp": date, "converter": hash}
         static hash<string, hash<auto>> converter_info_cache = {};
 
         #! Converter list and information cache lock
         static Mutex converter_lock();
+
+        #! Held while the token of the REST client is renewed for a reader (see readInfo())
+        transient Mutex renew_lock();
+
+        #! The part of the server key that is fixed for the REST client, once it is made (see getServerKey())
+        transient *string client_key;
+
+        #! The converter lists read with the provider's own client for the provider only (see ConvertApiInfoReader)
+        /** The keys are those of @ref converter_cache
+        */
+        transient hash<string, hash<auto>> own_converters = {};
+
+        #! The converter information read with the provider's own client for the provider only
+        /** The keys are those of @ref converter_info_cache
+        */
+        transient hash<string, hash<auto>> own_converter_info = {};
     }
 
     #! Creates the object with no arguments for child classes
@@ -156,20 +173,33 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         \c ConverterParameterGroups, among others
     */
     list<auto> getConverters() {
-        string key = rest.getUrl();
+        # the mode is read once: the list is read as the key says, whatever the mode is then
+        bool strict = get_global_tls_verify_mode() == TlsVerifyMode::Strict;
+        *string connection_path = rest.getConnectionPath();
+        string key = getServerKey(strict, connection_path);
         {
             AutoLock al(converter_lock);
-            *hash<auto> entry = converter_cache{key};
-            if (entry && (entry.timestamp + ConverterCacheTtl) > now_us()) {
+            *hash<auto> entry = ConvertApiDataProviderBase::getValidEntry(converter_cache{key})
+                ?? ConvertApiDataProviderBase::getValidEntry(own_converters{key});
+            if (entry) {
                 return entry.converters;
             }
         }
-        list<auto> converters = doGetAny("info") ?? ();
-        AutoLock al(converter_lock);
-        converter_cache{key} = {
+        ConvertApiInfoReader reader(rest, strict, connection_path, self.logger);
+        list<auto> converters = readInfo(reader, "info") ?? ();
+        hash<auto> entry = {
             "timestamp": now_us(),
             "converters": converters,
         };
+        if (!reader.isKeyValid(rest)) {
+            return converters;
+        }
+        AutoLock al(converter_lock);
+        if (reader.shared) {
+            converter_cache{key} = entry;
+        } else {
+            own_converters{key} = entry;
+        }
         return converters;
     }
 
@@ -182,11 +212,24 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw CONVERTAPI-UNKNOWN-CONVERTER no converter exists for the given formats
     */
     hash<auto> getConverterInfo(string from, string to) {
+        return ConvertApiDataProviderBase::readConverterInfo(from, to, \doGetAny());
+    }
+
+    #! Returns the information about a converter that is read with the given code
+    /** @param from the source format
+        @param to the destination format
+        @param get returns the response body for a path
+
+        @return the converter hash as returned by the \c info endpoint
+
+        @throw CONVERTAPI-UNKNOWN-CONVERTER no converter exists for the given formats
+    */
+    private:internal static hash<auto> readConverterInfo(string from, string to, code<auto(string)> get) {
         string path = sprintf("info/%s/to/%s", ConvertApiDataProviderBase::checkFormat(from),
             ConvertApiDataProviderBase::checkFormat(to));
         *list<auto> rv;
         try {
-            rv = doGetAny(path);
+            rv = get(path);
         } catch (hash<ExceptionInfo> ex) {
             if (get_exception_arg_hash(ex.arg).status_code == 404) {
                 throw "CONVERTAPI-UNKNOWN-CONVERTER", sprintf("no converter from %y to %y", from, to), ex.arg;
@@ -212,16 +255,31 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw CONVERTAPI-UNKNOWN-CONVERTER no converter exists for the given formats
     */
     hash<auto> getCachedConverterInfo(string from, string to) {
-        *hash<auto> converter = getConverterInfoFromCache(from, to);
-        if (converter) {
+        # the mode is read once: the information is read as the key says, whatever the mode is then
+        bool strict = get_global_tls_verify_mode() == TlsVerifyMode::Strict;
+        *string connection_path = rest.getConnectionPath();
+        string key = ConvertApiDataProviderBase::getConverterInfoCacheKey(getServerKey(strict, connection_path), from,
+            to);
+        if (*hash<auto> converter = getConverterInfoForKey(key)) {
             return converter;
         }
-        converter = getConverterInfo(from, to);
-        AutoLock al(converter_lock);
-        converter_info_cache{ConvertApiDataProviderBase::getConverterInfoCacheKey(rest.getUrl(), from, to)} = {
+        ConvertApiInfoReader reader(rest, strict, connection_path, self.logger);
+        hash<auto> converter = ConvertApiDataProviderBase::readConverterInfo(from, to, auto sub (string path) {
+            return readInfo(reader, path);
+        });
+        hash<auto> entry = {
             "timestamp": now_us(),
             "converter": converter,
         };
+        if (!reader.isKeyValid(rest)) {
+            return converter;
+        }
+        AutoLock al(converter_lock);
+        if (reader.shared) {
+            converter_info_cache{key} = entry;
+        } else {
+            own_converter_info{key} = entry;
+        }
         return converter;
     }
 
@@ -233,17 +291,114 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         getCachedConverterInfo())
     */
     *hash<auto> getConverterInfoFromCache(string from, string to) {
-        string key = ConvertApiDataProviderBase::getConverterInfoCacheKey(rest.getUrl(), from, to);
+        return getConverterInfoForKey(ConvertApiDataProviderBase::getConverterInfoCacheKey(
+            getServerKey(get_global_tls_verify_mode() == TlsVerifyMode::Strict, rest.getConnectionPath()), from, to));
+    }
+
+    #! Reads a path of the \c info endpoint for the converter caches
+    /** If the server refuses the token that a reader with a client of its own has taken from the provider's client,
+        the login of that client can have expired.  Only the provider's client renews it, as it keeps the login: it
+        makes the same request once, which renews the token in the client's own way, and the reader then asks again
+        with the new token.
+
+        Nothing of the answer to the request of the provider's client is used, neither its body nor its error, as that
+        client may not verify the server; only the number of the HTTP status is written to the debug log.  A reader
+        asks again only once, and only if the token has changed.
+    */
+    private:internal auto readInfo(ConvertApiInfoReader reader, string path) {
+        try {
+            return doRestRequest("GET", path, NOTHING, NOTHING, reader);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!reader.canRenew() || get_exception_arg_hash(ex.arg).status_code != 401) {
+                rethrow;
+            }
+            # one thread at a time, as a service can accept a refresh token only once
+            AutoLock al(renew_lock);
+            if (!reader.hasNewToken(rest)) {
+                try {
+                    rest.restGet(path);
+                } catch (hash<ExceptionInfo> ex1) {
+                    # the code of the exception can be a text of the server too, which may not be verified
+                    if (self.logger) {
+                        int status = get_exception_arg_hash(ex1.arg).status_code.toInt();
+                        self.logger.debug("ConvertAPI: the request that renews the token failed%s",
+                            status ? sprintf("; HTTP status: %d", status) : "");
+                    }
+                }
+                if (!reader.hasNewToken(rest)) {
+                    rethrow;
+                }
+            }
+        }
+        reader.takeCredentials(rest);
+        return doRestRequest("GET", path, NOTHING, NOTHING, reader);
+    }
+
+    #! Returns the information about a converter that is cached for the given key, if any
+    private:internal *hash<auto> getConverterInfoForKey(string key) {
         AutoLock al(converter_lock);
-        *hash<auto> entry = converter_info_cache{key};
+        *hash<auto> entry = ConvertApiDataProviderBase::getValidEntry(converter_info_cache{key})
+            ?? ConvertApiDataProviderBase::getValidEntry(own_converter_info{key});
+        return entry.converter;
+    }
+
+    #! Returns the given cache entry if it is not older than @ref ConverterCacheTtl
+    private:internal static *hash<auto> getValidEntry(*hash<auto> entry) {
         if (entry && (entry.timestamp + ConverterCacheTtl) > now_us()) {
-            return entry.converter;
+            return entry;
         }
     }
 
     #! Returns the key of a converter in the converter information cache
-    private static string getConverterInfoCacheKey(string url, string from, string to) {
-        return sprintf("%s %s %s", url, from.lwr(), to.lwr());
+    private static string getConverterInfoCacheKey(string server, string from, string to) {
+        return sprintf("%s %s %s", server, from.lwr(), to.lwr());
+    }
+
+    #! Returns the key of the server of the REST client in the converter caches
+    /** The caches are shared by all clients of the process, so the key is made of the URL and of everything that
+        decides which server answers a request to it: the TLS options of the connection manager, the process-wide TLS
+        verification mode, the connection path, the client certificate and the proxy.  The mode and the connection path
+        can change at any time and are read for each key; the rest is set when the client is created, so its digest is
+        made once for the provider.
+
+        @param strict @ref True if the process-wide mode is @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"
+        @param connection_path the connection path of the REST client, if any
+    */
+    private:internal string getServerKey(bool strict, *string connection_path) {
+        # threads that make the digest at the same time make the same one
+        string key = client_key ?? (client_key = getClientKey());
+        return (strict ? "strict " : "tolerant ") + key + " " + (connection_path ?? "");
+    }
+
+    #! Returns the digest of the URL and of the options of the REST client that decide which server answers it
+    /** It is a digest, as the values can hold credentials.
+    */
+    private:internal string getClientKey() {
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        hash<auto> opts = rest.getConstructorOptions();
+        hash<auto> parts = mgr.getTlsOptions() + opts{"ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "proxy"} + {
+            "url": rest.getUrl(),
+            # a shared connection manager can have a proxy that the options of the client do not give
+            "manager": !opts.proxy.val() && mgr.hasOtherProxy() ? mgr.uniqueHash() : "",
+            # a shared connection manager can have a client certificate that the options of the client do not give
+            "certificate": !opts{"ssl_cert_path", "ssl_cert_data", "ssl_cert_der"}
+                && (mgr.hasClientCertificate() || mgr.hasBoundTlsCredentials()) ? mgr.uniqueHash() : "",
+        };
+        string text = "";
+        foreach hash<auto> i in (parts.pairIterator()) {
+            string value;
+            if (i.value instanceof SSLTrustStore) {
+                value = i.value.getId();
+            } else if (i.value instanceof SSLCertificate) {
+                value = SHA256(i.value.getDER());
+            } else if (i.value.typeCode() == NT_BINARY) {
+                value = SHA256(i.value);
+            } else {
+                value = sprintf("%y", i.value);
+            }
+            text += sprintf("%s:%d:%s;", i.key, value.size(), value);
+        }
+        return SHA256(text);
     }
 
     #! Returns a readable label for a source format
@@ -654,11 +809,15 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         @param body optional request body
         @param timeout_ms a transport deadline for this request only, in milliseconds; if not given, the client's
         request timeout applies; the client's own timeout is not changed
+        @param reader the reader of what is cached, with the client for the request; if not given, the provider's own
+        client is used
         @return the response body
 
         @throw CONVERTAPI-API-ERROR if the response indicates an error
     */
-    private auto doRestRequest(string method, string path, auto body = NOTHING, *int timeout_ms) {
+    private auto doRestRequest(string method, string path, auto body = NOTHING, *int timeout_ms,
+            *ConvertApiInfoReader reader) {
+        RestClientIo::RestClientIo request_client = reader ? reader.client : rest;
         int retries = 0;
         while (True) {
             try {
@@ -667,8 +826,12 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
                     throw "CONVERTAPI-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
                 auto response = timeout_ms
-                    ? rest.restDoRequestWithTimeout(method, path, send_body ? body : NOTHING, NOTHING, timeout_ms)
-                    : rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                    ? request_client.restDoRequestWithTimeout(method, path, send_body ? body : NOTHING, NOTHING,
+                        timeout_ms)
+                    : request_client.restDoRequest(method, path, send_body ? body : NOTHING);
+                if (reader) {
+                    reader.checkResponse(response);
+                }
                 return response.body;
             } catch (hash<ExceptionInfo> ex) {
                 if (retryRequest(ex, \retries, method)) {
@@ -764,6 +927,266 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
             throw "CONVERTAPI-API-ERROR", sprintf("%s (code %y, HTTP status %y)", ex.arg.body.Message,
                 ex.arg.body.Code, ex.arg.status_code), ex.arg;
         }
+    }
+}
+
+#! The client that reads what @ref ConvertApiDataProviderBase caches for the process
+/** What is cached for the strict process-wide TLS verification mode must come from a verified server.  The mode applies
+    to new connections only, so the provider's own client can have a connection that was opened in the tolerant mode,
+    and the mode can change before a connection is opened.  If the options of the client do not set the verification
+    themselves, what is read for the strict mode is therefore read on a new connection that verifies the server
+    whatever the mode is, with a client that sends the current default headers (and so the current credential) of the
+    provider's own client and has its connection path and timeouts.  Otherwise the provider's own client is used: its
+    options do not change, and an answer that is cached for the tolerant mode is given only to clients that do not
+    verify the server.
+
+    The client of the reader has no login data: no token, refresh token, grant, client secret, user name or signer, and
+    no code that stores a login.  It therefore cannot log in or renew a token, whatever the service answers and however
+    long the request takes; only the provider's client does, as another client would leave it with a refresh token that
+    has been used.  Its options are those of @ref ReaderOptions; each other option of the provider's client is in
+    @ref CoveredOptions, or it makes the reader use the provider's client, and the answers are then for the provider
+    only.
+*/
+class ConvertApiInfoReader {
+    public {
+        #! The options of the provider's client that the client of the reader is created with
+        const ReaderOptions = {
+            "data": True,
+            "encoding": True,
+            "send_encoding": True,
+            "content_encoding": True,
+            "no_charset": True,
+            "assume_encoding": True,
+            "pre_encoded_urls": True,
+            "encode_chars": True,
+            "request_max_redirects": True,
+            "redacted_headers": True,
+            "redacted_value_headers": True,
+        };
+
+        #! The options of the provider's client that the client of the reader does not need
+        const CoveredOptions = {
+            # given as the client has them now; "default_path" is the connection path if the URL has none
+            "url": True,
+            "default_path": True,
+            "headers": True,
+            "cookie": True,
+            "sensitive_headers": True,
+            "logger": True,
+            # the connection manager, a copy of that of the client, has them, also the proxy and the client certificate
+            "protocol": True,
+            "http_version": True,
+            "connect_timeout": True,
+            "timeout": True,
+            "io_timeout": True,
+            "enable_http3": True,
+            "allow_get_body": True,
+            "encoding_passthru": True,
+            "proxy": True,
+            "max_connections_per_host": True,
+            "max_streams_per_connection": True,
+            "max_redirects": True,
+            "max_response_body_size": True,
+            "redirect_passthru": True,
+            "enable_cookies": True,
+            "ssl_verify_mode": True,
+            "ssl_verify_cert": True,
+            "accept_all_certs": True,
+            "ssl_trust_store": True,
+            "ssl_ca_file": True,
+            "ssl_ca_path": True,
+            "ssl_pinned_cert": True,
+            "ssl_cert_path": True,
+            "ssl_cert_data": True,
+            "ssl_cert_der": True,
+            "ssl_key_path": True,
+            "ssl_key_data": True,
+            "ssl_key_der": True,
+            "ssl_key_password": True,
+            # the login: the current credential is in the default headers
+            "apikey": True,
+            "region": True,
+            "token": True,
+            "token_type": True,
+            "token_api_key_header": True,
+            "oauth2_grant_type": True,
+            "oauth2_client_id": True,
+            "oauth2_client_secret": True,
+            "oauth2_sealed_credentials": True,
+            "oauth2_client_assertion_type": True,
+            "oauth2_client_assertion": True,
+            "oauth2_client_assertion_provider": True,
+            "oauth2_token_url": True,
+            "oauth2_alt_token_url": True,
+            "oauth2_scopes": True,
+            "oauth2_scope_separator_char": True,
+            "oauth2_auth_args": True,
+            "oauth2_token_args": True,
+            "oauth2_auth_url": True,
+            "oauth2_redirect_url": True,
+            "oauth2_auto_refresh": True,
+            "oauth2_token_use_basic_auth": True,
+            "oauth2_token_auth_secret_only": True,
+            "oauth2_token_expiry": True,
+            "oauth2_token_expiry_hint": True,
+            "oauth2_refresh_token": True,
+            "oauth2_pkce": True,
+            "oauth2_alt_url_subst": True,
+            "oauth2_redirect_passthrough_state": True,
+            "oauth2_app": True,
+            "custom_token_auth": True,
+            "custom_token_location": True,
+            "custom_token_method": True,
+            "custom_token_path": True,
+            "skip_login": True,
+            "update_options": True,
+            # not possible with the Authorization header that a ConvertAPI client always has
+            "negotiate_auth": True,
+            "negotiate_service_principal": True,
+            "negotiate_keytab": True,
+            "negotiate_credential_cache": True,
+            "negotiate_preemptive": True,
+            "negotiate_delegation_mode": True,
+            # an error or an answer that cannot be read is never cached
+            "error_passthru": True,
+            "allow_any_response": True,
+            # for pings only
+            "ping_method": True,
+            "ping_path": True,
+            "ping_headers": True,
+            "ping_body": True,
+            "disable_automatic_pings": True,
+        };
+
+        #! The client for the requests
+        RestClientIo::RestClientIo client;
+
+        #! @ref True if other providers can get the answers; otherwise they are for the provider only
+        bool shared = True;
+
+        #! @ref True if @ref client is a client of the reader, which verifies the server
+        bool verifies = False;
+    }
+
+    private {
+        #! The connection path that the key of the answers is made with
+        *string connection_path;
+
+        #! The token of the provider's client whose header the client of the reader has
+        *string token;
+
+        #! @ref True if the provider's client can renew its token
+        bool has_login = False;
+
+        #! @ref True if the URL of the client is not an \c http URL
+        bool secure;
+    }
+
+    #! Creates the object
+    /** @param rest the client of the provider
+        @param strict @ref True to read for the strict process-wide TLS verification mode
+        @param connection_path the connection path that the key of the answers is made with, if any
+        @param logger the logger of the provider, if any
+    */
+    constructor(ConvertApiRestClient::ConvertApiRestClientIo rest, bool strict, *string connection_path,
+            *LoggerInterface logger) {
+        self.connection_path = connection_path;
+        client = rest;
+        secure = rest.getUrl() !~ /^http:/i;
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        hash<auto!> tls = mgr.getTlsOptions();
+        if (!strict || exists tls.ssl_verify_mode) {
+            return;
+        }
+        hash<auto> opts = rest.getConstructorOptions();
+        has_login = (opts.oauth2_grant_type.val() && opts.oauth2_grant_type != "none")
+            || opts.custom_token_auth.val();
+        hash<UrlInfo> url_info = parse_url(rest.getUrl());
+        # the copy of a connection manager does not have a client certificate that is bound to the server, and user
+        # information in the URL is a login
+        if (mgr.hasBoundTlsCredentials() || exists url_info.username || exists url_info.password
+            || !ConvertApiInfoReader::canReadWith(opts, has_login)) {
+            shared = False;
+            return;
+        }
+        tls.ssl_verify_mode = SSL_VERIFY_PEER;
+        # closed with the reader, as nothing else refers to it
+        HttpClientIo::HttpClientConnectionManager verifying;
+        try {
+            verifying = mgr.copyWithTlsOptions(tls);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+            # code that was lent the client may not copy its connection manager
+            shared = False;
+            return;
+        }
+        client = new RestClientIo::RestClientIo(opts{keys ReaderOptions} + {
+            "url": rest.getUrl(),
+            "url_path_mask_source": rest,
+            # so that a redirect to another server does not get them, as with the provider's client
+            "sensitive_headers": rest.getSensitiveHeaders(),
+            "logger": logger ?? opts.logger,
+        }, verifying);
+        verifies = True;
+        # the settings that the client has now, which can differ from those that it was created with
+        takeCredentials(rest);
+        client.setConnectionPath(connection_path);
+        client.setConnectTimeout(rest.getConnectTimeout());
+        client.setTimeout(rest.getTimeout());
+    }
+
+    #! Returns @ref True if a client without the login data can read with the given options of the provider's client
+    /** @param opts the options
+        @param has_login @ref True if the provider's client can renew its token
+
+        @return @ref False if an option is set that is not known here, so that it is not ignored, or if there is a user
+        name that is not that of a login for a token, as the service can ask for another form of the credentials
+    */
+    private:internal static bool canReadWith(hash<auto> opts, bool has_login) {
+        foreach hash<auto> i in (opts.pairIterator()) {
+            if (exists i.value && !ReaderOptions{i.key} && !CoveredOptions{i.key}
+                && !(has_login && (i.key == "username" || i.key == "password"))) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Gives the client of the reader the default headers that the provider's client has now, with its credential
+    takeCredentials(ConvertApiRestClient::ConvertApiRestClientIo rest) {
+        # the token is read first: if it is renewed in between, the reader only asks once more
+        token = rest.getToken();
+        client.replaceDefaultHeaders(rest.getDefaultHeaders());
+    }
+
+    #! Checks the way that an answer came
+    /** An answer that came through a redirect to an \c http URL is not from a server that TLS identifies, also if the
+        last redirect leads to an \c https URL again: it is not given to other providers.
+    */
+    checkResponse(hash<RestClient::RestResponseInfo> response) {
+        if (secure && ((response.effective_url.val() && response.effective_url !~ /^https:/i)
+            || (map True, response.redirects, $1.target_url !~ /^https:/i))) {
+            shared = False;
+        }
+    }
+
+    #! Returns @ref True if a token that is refused can be renewed: not an API key, nor that of the provider's client
+    bool canRenew() {
+        return verifies && has_login;
+    }
+
+    #! Returns @ref True if the provider's client has another token than the client of the reader
+    bool hasNewToken(ConvertApiRestClient::ConvertApiRestClientIo rest) {
+        return rest.getToken() !== token;
+    }
+
+    #! Returns @ref True if the answers belong to the key that was made with the connection path
+    /** The provider's client reads with the path that it has at the time of the request
+    */
+    bool isKeyValid(ConvertApiRestClient::ConvertApiRestClientIo rest) {
+        return verifies || rest.getConnectionPath() === connection_path;
     }
 }
 
