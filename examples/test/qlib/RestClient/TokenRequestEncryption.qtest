@@ -343,6 +343,10 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         LoginClientIo io(opts);
         on_exit io.close();
         assertEq((token_url, token_url), io.getTokenUrls());
+        # a path that starts with a part: the login of RestClient puts the URL of the client before it
+        hash<auto> popts = opts + {"oauth2_token_url": "{{tenant}}/path/token", "oauth2_token_args": {"tenant": "t1"}};
+        LoginClient pc(popts);
+        assertEq(base + "/{{tenant}}/path/token", pc.getTokenUrls()[0]);
     }
 
     #! The connection manager that a client is given can have a proxy of its own

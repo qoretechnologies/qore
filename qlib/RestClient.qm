@@ -10228,8 +10228,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Returns the servers that an alternate token server can send a request on to, each as a URL or as a path
     /** The token URL in the arguments can have parts such as \c "{{server}}", which the alternate server fills in from the
         other arguments.  A value that is a URL itself is either filled in as it is, or it replaces everything before it,
-        so both results are returned if they differ.  Values in the query of the token URL do not name a server and are
-        ignored.
+        so both results are returned if they differ.
+
+        Two cases are left to the alternate server:
+        - the query of the token URL is ignored.  An alternate server that puts a URL from the query in the place of
+          everything before it, too, must check the completed URL itself
+        - a part without a value in the arguments, or with another name there (\c oauth2_alt_url_subst), is not filled in.
+          A token URL that starts with such a part counts as a path on the server of the client
 
         @param login the arguments of the request as they are sent
 
@@ -11411,8 +11416,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } + oauth2_token_args;
         if (oauth2_alt_token_url) {
             string uri = oauth2_token_url;
-            # a URL that starts with a part such as "{{server}}" is completed by the alternate server
-            if (uri !~ /^(http|{{)/) {
+            # a URL whose first part has its scheme, such as "{{server}}/token", is completed by the alternate server;
+            # any other value that starts with a part, such as "{{tenant}}/token", is a path on the client's server
+            if (uri !~ /^http/ && !(uri =~ /^{{/
+                && RestClient::getAlternateTokenTargets(login + {"oauth2_token_url": uri})[0] =~ /^https?:\/\//i)) {
                 string url = uri =~ /^\// ? getURL(UC_TARGET) : getURL(UC_TARGET | UC_PATH);
                 if (url !~ /\/$/) {
                     url += "/";
