@@ -2609,6 +2609,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       modules; a sandboxed caller reads the names of those that it may use
     - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state, and only
       the code of the host and of modules changes the catalog's revision
+    - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
+      action of the application is registered when the application is registered again
 
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and

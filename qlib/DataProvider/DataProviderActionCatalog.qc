@@ -1894,6 +1894,15 @@ public class DataProviderActionCatalog {
         */
         static hash<string, bool> pending_generic_api_call_apps = {};
 
+        #! Apps whose <tt>make-api-call</tt> registration was stopped before its end
+        /** Keys are app names.  Such an app is in the catalog without the action; the next registration of the app
+            registers the action (see resumeGenericApiCallAction()).  Written without the catalog lock, as a stopped
+            thread gets no lock.
+
+            @since DataProvider 3.74
+        */
+        static hash<string, bool> stopped_generic_api_call_apps = {};
+
         #! Mutex for atomic operations
         /** Every critical section holds it with a DataProviderCatalogLock, whose destructor releases it and then
             delivers the changes made while it was held to the catalog change listeners (deliverCatalogChanges()); a
@@ -2317,15 +2326,21 @@ public class DataProviderActionCatalog {
         const LazyWorkerKey = "<catalog-worker>";
 
         #! The errors raised when a thread is stopped: interrupted, cancelled, or over a sandbox limit
-        /** A lazy registration ended by one of them is run again by the next reader; see isTransientFailure()
+        /** They are never replaced by a result: the caller gets them (see isStopFailure())
         */
-        const TransientFailures = {
+        const StopFailures = {
             "PROGRAM-INTERRUPTED": True,
             "THREAD-CANCELLED": True,
             "SANDBOX-TIMEOUT": True,
             "SANDBOX-MEMORY-LIMIT": True,
             "SANDBOX-ERROR": True,
             "STACK-LIMIT-EXCEEDED": True,
+        };
+
+        #! The errors that belong to the thread that runs a registration, and not to the registration
+        /** A lazy registration ended by one of them is run again by the next reader; see isTransientFailure()
+        */
+        const TransientFailures = StopFailures + {
             # the reader's restrictions refused a registration that it ran: the registration belongs to the next
             # reader (qore#6337)
             "INVALID-FUNCTION-ACCESS": True,
@@ -4607,6 +4622,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         DataProvider::checkPublication(app);
         *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
 
+        # a registration of this app that was stopped before its end is finished first
+        DataProviderActionCatalog::resumeGenericApiCallAction(app);
+
         bool should_auto_register_generic_call = False;
         bool should_load_generic_api_call_builder = False;
         bool app_is_rest_scheme = !app.disable_generic_api_call
@@ -4655,6 +4673,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         ++catalog_revision;
                         appcache{app.name}.disable_generic_api_call = True;
                         remove pending_generic_api_call_apps{app.name};
+                        remove stopped_generic_api_call_apps{app.name};
                         # if the make-api-call action was already auto-registered against the
                         # cached app (because the original registration didn't carry the opt-out),
                         # undo that registration now that the caller has signalled the opt-out
@@ -4719,7 +4738,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         # register the framework-injected "Make an API call" action outside the lock; registerAction()
         # (and the builder-provider module load below) re-acquire the lock cleanly, so this must run
-        # unlocked. Errors are swallowed by the helpers to avoid breaking app registration.
+        # unlocked. Errors are swallowed by the helpers to avoid breaking app registration, except those that stop
+        # the thread: the next registration of the app then registers the action.
         if (should_auto_register_generic_call) {
             # the builder was already available when this app was registered
             DataProviderActionCatalog::registerGenericApiCallActionForApp(app);
@@ -4760,6 +4780,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @ref False otherwise (including for non-REST connections like @c DatasourceConnection,
         @c WebSocketConnectionObject, etc.)
 
+        @throw an error of @ref StopFailures if the thread is stopped during the lookup
+
         @since DataProvider 3.5
     */
     private:internal static bool isRestScheme(*string scheme) {
@@ -4770,7 +4792,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # the scheme lookup callback threw (scheme not registered, etc.) — be conservative and skip injection rather
         # than ship a broken action that would fail at click-time; its exception is released as by runForFailure(),
         # so that one that its release raises does not fail the registration (qore#9682)
-        DataProviderActionCatalog::runForFailure(sub () {
+        if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
             *hash<auto> scheme_info = call_function_args(cb_lookup_scheme, (scheme,));
             if (!scheme_info) {
                 return;
@@ -4787,14 +4809,20 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     return;
                 }
             }
-        });
+        })) {
+            # a stop of the thread is no answer about the scheme
+            if (DataProviderActionCatalog::isStopFailure(ex)) {
+                throw ex.err, ex.desc, ex.arg;
+            }
+        }
         return rv;
     }
 
     #! Registers the framework-injected <tt>make-api-call</tt> action for the given REST-capable app
     /** Internal helper; called from @ref registerApp() and from @ref setGenericApiCallActionBuilder() to
         drain the pending app backlog. Swallows any error to avoid breaking the surrounding app
-        registration when the builder produces invalid action info.
+        registration when the builder produces invalid action info; an error that stops the thread is raised, and
+        the next registration of the app registers the action.
 
         @note Gating uses @ref isRestScheme(), a positive predicate over the connection class
         hierarchy (does the scheme's @c cls inherit @c RestClient::RestConnection?). This was chosen
@@ -4811,9 +4839,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (!cb_build_generic_api_call_action) {
             return;
         }
+        # marked again if this does not run to its end, also when the thread ends without an exception
+        remove stopped_generic_api_call_apps{app.name};
+        bool settled;
+        on_exit if (!settled) {
+            DataProviderActionCatalog::markStoppedGenericApiCallApp(app.name);
+        }
         # do not re-register if the action already exists for this app
         if (app_actionmap{app.name}{AbstractDataProvider::GenericApiCallActionName}) {
             DataProviderActionCatalog::setGenericApiCallActionOwners(app.name);
+            settled = True;
             return;
         }
         # positive REST check: skip non-REST schemes here as well (the same predicate is also applied
@@ -4821,6 +4856,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # calls us with apps that were queued before the builder was registered, so re-checking is
         # cheap and keeps the gating logic in exactly one place)
         if (!DataProviderActionCatalog::isRestScheme(app.scheme)) {
+            settled = True;
             return;
         }
         # the failure is retained as plain data, and the original released, as for a callback (see runForFailure())
@@ -4829,6 +4865,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 DataProviderActionCatalog::registerAction(action);
                 DataProviderActionCatalog::setGenericApiCallActionOwners(app.name);
             })) {
+            if (DataProviderActionCatalog::isStopFailure(ex)) {
+                throw ex.err, ex.desc, ex.arg;
+            }
+            # another error of this thread only is reported; the next registration of the app tries again
+            settled = !DataProviderActionCatalog::isTransientFailure(ex);
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
                 DataProviderActionCatalog::registrationModuleName(), app.name,
                 AbstractDataProvider::GenericApiCallActionName);
@@ -4839,7 +4880,44 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 stderr.printf("DataProviderActionCatalog: failed to auto-register generic API call action for "
                     "app %y: %s\n", app.name, log_get_masked_exception_summary(ex));
             }
+        } else {
+            settled = True;
         }
+    }
+
+    #! Records that the registration of an app's <tt>make-api-call</tt> action did not run to its end
+    /** Takes no lock and raises no exception (see restoreLazy())
+    */
+    private:internal static markStoppedGenericApiCallApp(string name) {
+        if (appcache{name}) {
+            stopped_generic_api_call_apps{name} = True;
+        }
+    }
+
+    #! Registers the <tt>make-api-call</tt> action of an app whose registration was stopped before its end
+    /** Called without the catalog lock when the app is registered again.  Does nothing for any other app, for another
+        definition of the app, and when the app or the caller has opted out of the action.
+
+        @throw an error of @ref StopFailures if the thread is stopped; the next registration tries again
+    */
+    private:internal static resumeGenericApiCallAction(hash<DataProviderAppInfo> app) {
+        if (!stopped_generic_api_call_apps{app.name} || app.disable_generic_api_call) {
+            return;
+        }
+        *hash<DataProviderAppInfo> existing_app = appcache{app.name};
+        if (!existing_app || existing_app.disable_generic_api_call
+            || (existing_app - AppActionFlags - "disable_generic_api_call")
+                != (app - AppActionFlags - "disable_generic_api_call")) {
+            return;
+        }
+        # one thread only takes it
+        if (!remove stopped_generic_api_call_apps{app.name}) {
+            return;
+        }
+        if (!cb_build_generic_api_call_action) {
+            DataProviderActionCatalog::loadGenericApiCallBuilder(existing_app);
+        }
+        DataProviderActionCatalog::registerGenericApiCallActionForApp(existing_app);
     }
 
     #! Loads the module that provides the generic @c make-api-call action builder, on demand
@@ -4860,11 +4938,20 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @since DataProvider 3.5
     */
     private:internal static loadGenericApiCallBuilder(hash<DataProviderAppInfo> app) {
+        # also when the thread ends without an exception
+        bool settled;
+        on_exit if (!settled) {
+            DataProviderActionCatalog::markStoppedGenericApiCallApp(app.name);
+        }
         # any partial registrations from a failed load are rolled back; the failure is retained as plain data, and the
         # original released, as for a callback (see runForFailure())
         if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
                 DataProviderModuleLoader::loadModule(GenericApiCallBuilderModule);
             })) {
+            if (DataProviderActionCatalog::isStopFailure(ex)) {
+                throw ex.err, ex.desc, ex.arg;
+            }
+            settled = !DataProviderActionCatalog::isTransientFailure(ex);
             # warn loudly: a REST app will silently lack its make-api-call action otherwise
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
                 DataProviderActionCatalog::registrationModuleName(), app.name,
@@ -4877,6 +4964,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     "missing from this app: %s\n", app.name, AbstractDataProvider::GenericApiCallActionName,
                     GenericApiCallBuilderModule, log_get_masked_exception_summary(ex));
             }
+        } else {
+            settled = True;
         }
     }
 
@@ -4898,6 +4987,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or @p builder records
         the provenance of a sandbox, runs code of a sandboxed %Program or cannot be checked (see
         @ref dataprovider_lazy_actions): the callback would run on the threads of other tenants and of trusted code
+
+        @note If the thread is stopped while the earlier apps are processed, the builder stays set and no error is
+        raised here; the apps that are left get their action when they are registered again
 
         @since DataProvider 3.5
     */
@@ -4930,9 +5022,23 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             remove pending_generic_api_call_apps;
         }
 
-        # drain the snapshot outside the lock
+        # drain the snapshot outside the lock.  An error that stops the thread does not leave this method: it would end
+        # the initialization of the module that sets its builder here, and such a module cannot be loaded again.  The
+        # app is marked instead, and the stop is not lost: it stays requested, and registerApp() registers the app that
+        # caused the load again when the module is initialized
+        int done = 0;
+        on_exit if (done < to_register.size()) {
+            map DataProviderActionCatalog::markStoppedGenericApiCallApp($1.name), to_register[done..];
+        }
         foreach hash<DataProviderAppInfo> app in (to_register) {
-            DataProviderActionCatalog::registerGenericApiCallActionForApp(app);
+            try {
+                DataProviderActionCatalog::registerGenericApiCallActionForApp(app);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!DataProviderActionCatalog::isStopFailure(ex)) {
+                    rethrow;
+                }
+            }
+            ++done;
         }
         return True;
     }
@@ -4958,6 +5064,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         delete cb_build_generic_api_call_action;
         remove pending_generic_api_call_apps;
+        remove stopped_generic_api_call_apps;
     }
 
     #! Returns @ref True if a generic API call action builder is currently registered
@@ -5197,6 +5304,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove app_contributors{name};
         remove unowned_actions{name};
         remove pending_generic_api_call_apps{name};
+        remove stopped_generic_api_call_apps{name};
         if (!app) {
             if (had_unmaterialized_state) {
                 ++catalog_revision;
@@ -9792,6 +9900,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove app_contributors{name};
         remove unowned_actions{name};
         remove pending_generic_api_call_apps{name};
+        remove stopped_generic_api_call_apps{name};
         if (actions) {
             foreach hash<DataProviderActionInfo> daction in (actions.values()) {
                 DataProviderActionCatalog::keepUntilUnlocked(remove top_actionmap{name + "/" + daction.action});
@@ -11823,6 +11932,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # code of the value: a method call (ex.err.typeCode()) would call a method of an object of the same name, or
         # code that a hash holds under that key
         return type(ex.err) == Qore::Type::String && (TransientFailures{ex.err} ?? False);
+    }
+
+    #! Returns @ref True if an exception stops the thread: it must reach the caller
+    private:internal static bool isStopFailure(hash<ExceptionInfo> ex) {
+        return type(ex.err) == Qore::Type::String && (StopFailures{ex.err} ?? False);
     }
 
     #! Restores lazy registrations that did not run to their end, so that the next reader runs them
