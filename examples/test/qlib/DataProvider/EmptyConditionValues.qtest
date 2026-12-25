@@ -202,10 +202,65 @@ class NarrowingTableProvider inherits DbTableDataProvider {
     }
 }
 
+#! a provider with an implementation method for expressions and one for hashes; it does not override getSearchExpression()
+class LoggingProvider inherits SoftRecordProvider {
+    public {
+        list<string> log = ();
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        push log, "expression";
+        return SoftRecordProvider::updateRecordsImpl(set, where_cond, search_options);
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        push log, "hash";
+        return SoftRecordProvider::updateRecordsImpl(set, where_cond, search_options);
+    }
+
+    private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
+        push log, "expression";
+        return SoftRecordProvider::deleteRecordsImpl(where_cond, search_options);
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        push log, "hash";
+        return SoftRecordProvider::deleteRecordsImpl(where_cond, search_options);
+    }
+}
+
+#! a provider that limits the records in processSearchParameters(), which is also called without a condition
+class ExpressionProvider inherits LoggingProvider {
+    public {
+        *hash<auto> got;
+    }
+
+    *hash<DataProviderExpression> processSearchParameters(*hash<DataProviderExpression> exp,
+            *hash<auto> search_options) {
+        return exp ?? <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "label"}, "one"),
+        };
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        got = where_cond;
+        return 1;
+    }
+
+    private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
+        got = where_cond;
+        return 1;
+    }
+}
+
 public class EmptyConditionValuesTest inherits QUnit::Test {
     constructor() : Test("EmptyConditionValuesTest", "1.0") {
         addTestCase("soft data types update/delete/list/search", \softDataTypesTest());
         addTestCase("overridden getSearchExpression()", \overrideTest());
+        addTestCase("updates and deletes without a condition", \noConditionTest());
         addTestCase("overridden getSearchExpression() with sqlite", \overrideSqliteTest());
         addTestCase("sqlite in-memory update/delete/list/upsert", \sqliteTest());
         addTestCase("postgresql update/delete/list/upsert", \pgsqlTest());
@@ -364,6 +419,62 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
         assertEq(rows, dp.rows);
     }
 
+    # an update or delete without a condition asks a provider that overrides getSearchExpression()
+    private noConditionTest() {
+        NarrowingProvider dp();
+        list<hash<auto>> rows = dp.rows;
+        *hash<auto> none;
+        list<code> updates = (
+            int sub () { return dp.updateRecords({"f": 7.0}); },
+            int sub () { return dp.updateRecords({"f": 7.0}, NOTHING); },
+            int sub () { return dp.updateRecords({"f": 7.0}, none); },
+            int sub () { return dp.updateRecords({"f": 7.0}, {}); },
+            int sub () { return dp.updateRecordsWithOptions({"set": {"f": 7.0}}); },
+            int sub () { return dp.updateRecordsAsync({"f": 7.0}).get(); },
+        );
+        foreach code update in (updates) {
+            dp.rows = rows;
+            dp.calls = 0;
+            assertEq(1, update(), sprintf("update %d", $#));
+            assertEq((0.0, 7.0), (map $1.f, dp.rows), sprintf("update %d", $#));
+            assertEq(1, dp.calls, sprintf("update %d", $#));
+        }
+        list<code> deletes = (
+            int sub () { return dp.deleteRecords(); },
+            int sub () { return dp.deleteRecords(NOTHING); },
+            int sub () { return dp.deleteRecords(none); },
+            int sub () { return dp.deleteRecords({}); },
+            int sub () { return dp.deleteRecordsWithOptions(); },
+            int sub () { return dp.deleteRecordsAsync().get(); },
+        );
+        foreach code del in (deletes) {
+            dp.rows = rows;
+            dp.calls = 0;
+            assertEq(1, del(), sprintf("delete %d", $#));
+            assertEq(("zero",), (map $1.label, dp.rows), sprintf("delete %d", $#));
+            assertEq(1, dp.calls, sprintf("delete %d", $#));
+        }
+
+        # other providers change all records, with the same implementation methods as before
+        SoftRecordProvider plain();
+        assertEq(2, plain.updateRecords({"f": 7.0}));
+        assertEq((7.0, 7.0), (map $1.f, plain.rows));
+        assertEq(2, plain.deleteRecords());
+        assertEq((), plain.rows);
+        LoggingProvider logging();
+        assertEq(2, logging.updateRecords({"f": 7.0}));
+        assertEq(2, logging.deleteRecords());
+        assertEq(("expression", "expression"), logging.log);
+
+        # a limit of processSearchParameters() is still used
+        ExpressionProvider limited();
+        assertEq(1, limited.updateRecords({"f": 7.0}));
+        assertEq("one", limited.got.args[1]);
+        limited.got = NOTHING;
+        assertEq(1, limited.deleteRecords());
+        assertEq("one", limited.got.args[1]);
+    }
+
     # the same with a class derived from the table provider
     private overrideSqliteTest() {
 %ifdef NoSqlite3
@@ -396,6 +507,20 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
             assertEq(("a",), values());
             assertEq(3, dp.calls);
         }
+
+        # no condition
+        reset();
+        assertEq(1, dp.updateRecords({"s": "x"}));
+        assertEq(("a", "x"), values());
+        assertEq(1, dp.deleteRecords());
+        assertEq(("a",), values());
+        assertEq(2, dp.calls);
+        reset();
+        DbTableDataProvider plain(t.getTable());
+        assertEq(2, plain.updateRecords({"s": "x"}));
+        assertEq(("x", "x"), values());
+        assertEq(2, plain.deleteRecords());
+        assertEq((), values() ?? ());
 
         # empty text is refused before the method of the provider is called
         reset();

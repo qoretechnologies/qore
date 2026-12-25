@@ -3567,7 +3567,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Updates zero or more records matching the search options
     /** @param set the hash of field data to set
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
-        processSearchParameters()
+        processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
+        as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records updated
@@ -3589,8 +3590,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         int rc = updateRecordsImpl(processFieldValues(set, search_options),
-            processSearchParameters(where_cond, search_options), search_options);
+            processSearchParameters(where_cond, search_options)
+                ?? getMutationSearchExpression(NOTHING, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "UPDATE-RECORDS-ERROR", "no records updated but 'requires_result' is True";
@@ -3669,7 +3672,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Deletes zero or more records
     /**
         @param where_cond a hash for identifying the record(s) to be deleted; will be processed by
-        processSearchParameters()
+        processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
+        as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records deleted
@@ -3691,7 +3695,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
-        int rc = deleteRecordsImpl(processSearchParameters(where_cond, search_options), search_options);
+        # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
+        int rc = deleteRecordsImpl(processSearchParameters(where_cond, search_options)
+            ?? getMutationSearchExpression(NOTHING, search_options), search_options);
         checkAffectedRecordCount(rc, search_options);
         if (!rc && search_options.requires_result) {
             throw "DELETE-RECORDS-ERROR", "no records deleted but 'requires_result' is True";
