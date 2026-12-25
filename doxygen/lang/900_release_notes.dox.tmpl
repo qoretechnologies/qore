@@ -1512,6 +1512,11 @@
     @ref QoreTypeSafeReferenceHelper::removeHashObjKey() removed a member of an object that the reference reaches
     through a lock; read it again (issue #9672).
 
+    @par An Iterator Stored as a List Is Read Before the Store
+    A store that makes a list of an iterator, such as an assignment to a <tt>list<int></tt>, reads it with no lock held
+    and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or to a
+    list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
     @par Compiled Method Calls Can Transfer Temporary Arguments
     A program or module built with @ref qcc_tool "qcc" can hand a temporary argument directly to a method that
     reassigns its parameter and requires a runtime supporting the new AOT format (issue #6860).
@@ -5236,6 +5241,8 @@
       that holds the member is released first (#9672).
     - Removing members of an object by a list that names a member twice returns the member's value, as with a hash
       (#9672).
+    - Storing an iterator where a list is expected no longer waits for ever if the iterator uses the target from another
+      thread, or if two iterators read each other's targets (#9672).
 
     - When %Qore handles @ref Qore::SQL::Datasource::setAutoCommit() "autocommit", failed direct calls now
       roll back their own work and direct calls made during a pending transaction leave it open (#10023).

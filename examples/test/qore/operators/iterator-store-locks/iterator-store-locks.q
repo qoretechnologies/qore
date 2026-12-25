@@ -1,0 +1,602 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# stores that make a list of an iterator, whose methods use the variable or the object written (qore#9672); prints one
+# line for each check that fails and "<n> checks" at the end; the argument selects "locks" or "threads"
+
+%modern
+%allow-weak-references
+
+hashdecl Decl {
+    list<int> l;
+    int i;
+}
+
+hashdecl Child inherits Decl {
+    int k;
+}
+
+hashdecl Tree {
+    *list<int> l;
+    *union<hash<Tree>, hash<auto>> a;
+    *union<hash<Tree>, hash<auto>> b;
+}
+
+hashdecl Mixed {
+    *list<int> l;
+    *reference<softint> r;
+    auto data;
+}
+
+class Target {
+    public {
+        list<int> l;
+        *list<int> n;
+        list<softint> si;
+        list<list<int>> ll = ();
+        *list<list<int>> nl;
+        hash<string, list<int>> h = {};
+        *hash<string, list<int>> nh;
+        hash<string, hash<string, list<int>>> hh = {};
+        hash<Decl> d();
+        hash<Child> c();
+        hash<Mixed> m();
+        hash<Tree> tree();
+        hash<string, list<list<int>>> hl = {};
+        hash<string, union<list<list<int>>, reference<softint>>> hu = {};
+        hash<string, union<hash<string, list<int>>, reference<softint>>> hw = {};
+        list<hash<string, list<int>>> lh = ();
+        auto a = {};
+    }
+    public {
+        static list<int> s = ();
+    }
+}
+
+#! an object with a member that is an iterator, for += of an object
+class Source {
+    public {
+        auto l;
+    }
+    constructor(auto l) {
+        self.l = l;
+    }
+}
+
+#! an object that is added to a member of its own
+class Own {
+    public {
+        auto a;
+        auto l;
+    }
+}
+
+#! an object with an iterator and a reference
+class MixedSource inherits Source {
+    public {
+        auto r;
+    }
+    constructor(auto l) : Source(l) {
+    }
+}
+
+our list<int> gl;
+our hash<string, list<int>> gh = {};
+
+int checks = 0;
+
+sub check(string what, auto expected, auto actual) {
+    ++checks;
+    if (expected !== actual) {
+        printf("%s: expected %y, got %y\n", what, expected, actual);
+    }
+}
+
+sub run_code(code c, Queue q) {
+    try {
+        c();
+        q.push("ok");
+    } catch (hash<ExceptionInfo> ex) {
+        q.push(ex.err);
+    }
+}
+
+#! runs \a c in another thread and waits for it: it never ends if this thread holds the lock that \a c needs
+string sub in_thread(code c) {
+    Queue q();
+    background run_code(c, q);
+    return q.get();
+}
+
+#! gives 1, 2, 3; calls the code given each time that it is asked for the next value
+class It inherits AbstractIterator {
+    public {
+        int i = 0;
+        int calls = 0;
+        *code on_next;
+    }
+    constructor(*code on_next) {
+        self.on_next = on_next;
+    }
+    bool next() {
+        ++calls;
+        if (on_next) {
+            on_next();
+        }
+        return ++i <= 3;
+    }
+    auto getValue() {
+        return i;
+    }
+    bool valid() {
+        return i > 0 && i <= 3;
+    }
+}
+
+#! gives a value of the wrong type for list<int>
+class Bad inherits It {
+    auto getValue() {
+        return i == 2 ? "x" : i;
+    }
+}
+
+const L = (1, 2, 3);
+
+# each form is a function, so that it runs in the execution mode of the run
+
+sub s_member(Target t, It i) { t.l = i; }
+sub s_or_nothing(Target t, It i) { t.n = i; }
+sub s_softint(Target t, It i) { t.si = i; }
+sub s_static(Target t, It i) { Target::s = i; }
+sub s_hash_member(Target t, It i) { t.h.a = i; }
+sub s_hash_key(Target t, It i) { string k = "a"; t.h{k} = i; }
+sub s_hash(Target t, It i) { t.h = {"a": i, "b": (4,)}; }
+sub s_hash_hash(Target t, It i) { t.hh.a.b = i; }
+sub s_decl_member(Target t, It i) { t.d.l = i; }
+sub s_element(Target t, It i) { t.ll[0] = i; }
+sub s_list(Target t, It i) { t.ll = ((4,), i); }
+sub s_push(Target t, It i) { push t.ll, i; }
+sub s_push_nothing(Target t, It i) { push t.nl, i; }
+sub s_push_nested(Target t, It i) { push t.lh, {"a": i}; }
+sub s_unshift(Target t, It i) { unshift t.ll, i; }
+sub s_unshift_nothing(Target t, It i) { unshift t.nl, i; }
+sub s_splice(Target t, It i) { t.ll = ((4,), (5,)); splice t.ll, 1, 1, (i, (6,)); }
+sub s_splice_one(Target t, It i) { splice t.ll, 0, 0, i; }
+sub s_extract(Target t, It i) { t.ll = ((4,), (5,)); t.a = extract t.ll, 1, 1, (i, (6,)); }
+sub s_plus(Target t, It i) { t.ll += i; }
+sub s_plus_list(Target t, It i) { t.ll += (i, (4,)); }
+sub s_plus_nothing(Target t, It i) { t.nl += (i, (4,)); }
+sub s_hash_plus(Target t, It i) { t.h += {"a": i, "b": (4,)}; }
+sub s_hash_plus_nothing(Target t, It i) { t.nh += {"a": i}; }
+sub s_hash_plus_object(Target t, It i) { t.h += new Source(i); }
+sub s_decl_plus(Target t, It i) { t.d += {"l": i, "i": 5}; }
+sub s_child_plus(Target t, It i) { t.c += {"l": i, "k": 5}; }
+sub s_mixed_plus(Target t, It i) { auto x = 1; t.m += {"l": i, "r": \x}; }
+sub s_mixed_plus_object(Target t, It i) { auto x = 1; MixedSource s(i); s.r = \x; t.m += s; }
+sub s_weak_mixed_plus_object(Target t, It i) { auto x = 1; MixedSource s(i); s.r = \x; auto w := t.m; w += s; }
+sub s_object_plus(Target t, It i) { t += {"l": i, "n": (4,)}; }
+sub s_object_plus_object(Target t, It i) { t += new Source(i); }
+sub s_nested_object_plus(Target t, It i) { t.a.o = t; t.a.o += {"l": i}; remove t.a.o; }
+sub s_list_assignment(Target t, It i) { (t.l, t.n) = (i, (4,)); }
+sub s_weak(Target t, It i) { auto w := t; w.l = i; }
+sub s_weak_hash(Target t, It i) { auto w := t.h; w.a = i; }
+sub s_weak_push(Target t, It i) { auto w := t.ll; push w, i; }
+sub s_weak_plus(Target t, It i) { auto w := t.h; w += {"a": i}; }
+# a hash with a weak reference to a list that the function holds
+sub s_of_weak_list(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.a := l; t.hl = h; }
+sub s_of_weak_list_plus(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.a := l; t.hl += h; }
+sub s_of_weak_list_union(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.a := l; t.hu += h; }
+sub s_of_weak_list_object(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.a := l; t += {"hl": h}; }
+# a hash with a weak reference to a hash that the function holds
+sub s_of_weak_hash(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t.hh = h; }
+sub s_of_weak_hash_plus(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t.hh += h; }
+sub s_of_weak_hash_union(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t.hw += h; }
+sub s_of_weak_hash_object(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t += {"hh": h}; }
+sub s_global(Target t, It i) { gl = i; }
+sub s_global_hash(Target t, It i) { gh.a = i; }
+sub by_reference(reference<list<int>> r, It i) { r = i; }
+sub s_reference(Target t, It i) { by_reference(\t.l, i); }
+sub s_foreach(Target t, It i) { foreach gl in ((i,)) { check("loop variable", L, gl); } }
+
+# the function, the code that reads what it writes, and the value expected
+const Forms = {
+    "member": (\s_member(), auto sub (Target t) { return t.l; }, L),
+    "or-nothing member": (\s_or_nothing(), auto sub (Target t) { return t.n; }, L),
+    "list<softint>": (\s_softint(), auto sub (Target t) { return t.si; }, L),
+    "static variable": (\s_static(), auto sub (Target t) { return Target::s; }, L),
+    "hash element": (\s_hash_member(), auto sub (Target t) { return t.h; }, {"a": L}),
+    "hash element, key": (\s_hash_key(), auto sub (Target t) { return t.h; }, {"a": L}),
+    "hash": (\s_hash(), auto sub (Target t) { return t.h; }, {"a": L, "b": (4,)}),
+    "element of a nested hash": (\s_hash_hash(), auto sub (Target t) { return t.hh; }, {"a": {"b": L}}),
+    "hashdecl member": (\s_decl_member(), auto sub (Target t) { return t.d.l; }, L),
+    "list element": (\s_element(), auto sub (Target t) { return t.ll; }, (L,)),
+    "list": (\s_list(), auto sub (Target t) { return t.ll; }, ((4,), L)),
+    "push": (\s_push(), auto sub (Target t) { return t.ll; }, (L,)),
+    "push, no value": (\s_push_nothing(), auto sub (Target t) { return t.nl; }, (L,)),
+    "push of a hash": (\s_push_nested(), auto sub (Target t) { return t.lh; }, ({"a": L},)),
+    "unshift": (\s_unshift(), auto sub (Target t) { return t.ll; }, (L,)),
+    "unshift, no value": (\s_unshift_nothing(), auto sub (Target t) { return t.nl; }, (L,)),
+    "splice": (\s_splice(), auto sub (Target t) { return t.ll; }, ((4,), L, (6,))),
+    "splice, one value": (\s_splice_one(), auto sub (Target t) { return t.ll; }, (L,)),
+    "extract": (\s_extract(), auto sub (Target t) { return t.ll; }, ((4,), L, (6,))),
+    "list += value": (\s_plus(), auto sub (Target t) { return t.ll; }, (L,)),
+    "list += list": (\s_plus_list(), auto sub (Target t) { return t.ll; }, (L, (4,))),
+    "list += list, no value": (\s_plus_nothing(), auto sub (Target t) { return t.nl; }, (L, (4,))),
+    "hash += hash": (\s_hash_plus(), auto sub (Target t) { return t.h; }, {"a": L, "b": (4,)}),
+    "hash += hash, no value": (\s_hash_plus_nothing(), auto sub (Target t) { return t.nh; }, {"a": L}),
+    "hash += object": (\s_hash_plus_object(), auto sub (Target t) { return t.h; }, {"l": L}),
+    "hashdecl += hash": (\s_decl_plus(), auto sub (Target t) { return (t.d.l, t.d.i); }, (L, 5)),
+    "hashdecl with a parent += hash": (\s_child_plus(), auto sub (Target t) { return (t.c.l, t.c.k); }, (L, 5)),
+    "hashdecl += hash with a reference": (\s_mixed_plus(), auto sub (Target t) { return t.m.l; }, L),
+    "hashdecl += object with a reference": (\s_mixed_plus_object(), auto sub (Target t) { return t.m.l; }, L),
+    "weak: hashdecl += object with a reference": (\s_weak_mixed_plus_object(), auto sub (Target t) { return t.m.l; }, L),
+    "object += hash": (\s_object_plus(), auto sub (Target t) { return (t.l, t.n); }, (L, (4,))),
+    "object += object": (\s_object_plus_object(), auto sub (Target t) { return t.l; }, L),
+    "object of a member += hash": (\s_nested_object_plus(), auto sub (Target t) { return t.l; }, L),
+    "list assignment": (\s_list_assignment(), auto sub (Target t) { return (t.l, t.n); }, (L, (4,))),
+    "weak: member": (\s_weak(), auto sub (Target t) { return t.l; }, L),
+    "weak: hash element": (\s_weak_hash(), auto sub (Target t) { return t.h; }, {"a": L}),
+    "weak: push": (\s_weak_push(), auto sub (Target t) { return t.ll; }, (L,)),
+    "weak: hash += hash": (\s_weak_plus(), auto sub (Target t) { return t.h; }, {"a": L}),
+    "hash that holds a weak list": (\s_of_weak_list(), auto sub (Target t) { return t.hl; }, {"a": (L,)}),
+    "hash += hash that holds a weak list": (\s_of_weak_list_plus(), auto sub (Target t) { return t.hl; }, {"a": (L,)}),
+    "hash += hash that holds a weak list, with a reference type": (\s_of_weak_list_union(),
+        auto sub (Target t) { return t.hu; }, {"a": (L,)}),
+    "object += hash that holds a weak list": (\s_of_weak_list_object(), auto sub (Target t) { return t.hl; },
+        {"a": (L,)}),
+    "hash that holds a weak hash": (\s_of_weak_hash(), auto sub (Target t) { return t.hh; }, {"a": {"b": L}}),
+    "hash += hash that holds a weak hash": (\s_of_weak_hash_plus(), auto sub (Target t) { return t.hh; },
+        {"a": {"b": L}}),
+    "hash += hash that holds a weak hash, with a reference type": (\s_of_weak_hash_union(),
+        auto sub (Target t) { return t.hw; }, {"a": {"b": L}}),
+    "object += hash that holds a weak hash": (\s_of_weak_hash_object(), auto sub (Target t) { return t.hh; },
+        {"a": {"b": L}}),
+    "global variable": (\s_global(), auto sub (Target t) { return gl; }, L),
+    "element of a global variable": (\s_global_hash(), auto sub (Target t) { return gh; }, {"a": L}),
+    "reference": (\s_reference(), auto sub (Target t) { return t.l; }, L),
+    "loop variable": (\s_foreach(), auto sub (Target t) { return gl; }, L),
+};
+
+sub reset() {
+    gl = ();
+    gh = {};
+    Target::s = ();
+}
+
+#! calls the form and returns the error, if any
+string sub call(code form, Target t, It i) {
+    try {
+        form(t, i);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the description of the exception that the code raises
+string sub description(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.desc;
+    }
+    return "no exception";
+}
+
+# stores of a wrong value into local variables, which no closure captures: no lock is held
+sub bad_list() { list<int> l = (); l = new Bad(); }
+sub bad_push() { list<list<int>> l = (); push l, new Bad(); }
+sub bad_plus() { list<list<int>> l = (); l += (new Bad(),); }
+sub bad_hash_plus() { hash<string, list<int>> h = {}; h += {"a": new Bad()}; }
+sub bad_decl() { hash<Decl> d(); d.l = new Bad(); }
+sub bad_decl_plus() { hash<Decl> d(); d += {"l": new Bad()}; }
+
+#! a variable that a closure captures
+sub captured() {
+    list<int> x = (9,);
+    list<int> seen = ();
+    code read = sub () { seen = x; };
+    code write = sub (It i) { x = i; };
+    It i(sub () { check("captured variable: read in a thread", "ok", in_thread(read)); });
+    write(i);
+    check("captured variable: value read", (9,), seen);
+    check("captured variable", L, x);
+    x = new It(sub () { read(); });
+    check("captured variable, stored by its owner", L, x);
+}
+
+sub local_variable() {
+    list<int> x = new It();
+    check("local variable", L, x);
+    list<list<int>> y = ();
+    push y, new It();
+    y += (new It(), (4,));
+    check("local variable, container", (L, L, (4,)), y);
+}
+
+#! += of n iterators to a hash whose hashdecl is replaced by each of them with one that reads the next one
+/** returns the error, if any, and the number of members that have a value afterwards
+*/
+list<auto> sub type_changes(int n) {
+    string src = "
+class It inherits AbstractIterator {
+    public { int i = 0; code on_next; }
+    constructor(code on_next) { self.on_next = on_next; }
+    bool next() { on_next(); return ++i <= 3; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0 && i <= 3; }
+}
+class Target { public { auto a; } }
+";
+    for (int i = 0; i < n; ++i) {
+        src += sprintf("hashdecl D%d {", i)
+            + foldl $1 + $2, (map sprintf(" %s m%d;", $1 == i ? "*list<int>" : "auto", $1), xrange(n)) + " }\n";
+    }
+    src += "list<code> sub get_types() { return ("
+        + foldl $1 + $2, (map sprintf("auto sub () { return <D%d>{}; }, ", $1), xrange(n)) + "); }
+list<auto> sub run(int n) {
+    list<code> types = get_types();
+    Target t();
+    t.a = types[0]();
+    hash<auto> h = {};
+    foreach int i in (xrange(n)) {
+        int next_type = i + 1;
+        h{'m' + i} = new It(sub () { if (next_type < n) { t.a = types[next_type](); } });
+    }
+    string err = 'ok';
+    try {
+        t.a += h;
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return (err, (map 1, t.a.iterator(), exists $1).size());
+}
+";
+    Program p(PO_NEW_STYLE | PO_STRICT_ARGS);
+    p.parse(src, "types");
+    return p.callFunction("run", n);
+}
+
+sub locks() {
+    foreach hash<auto> f in (Forms.pairIterator()) {
+        code form = f.value[0];
+        code read = f.value[1];
+        auto expected = f.value[2];
+
+        # the methods read what is written, in this thread and in another one that they wait for
+        reset();
+        Target t();
+        string result = "";
+        It i(sub () { read(t); result = in_thread(sub () { read(t); }); });
+        check(f.key, "ok", call(form, t, i));
+        check(f.key + ": read in a thread", "ok", result);
+        check(f.key + ": value", expected, read(t));
+        if (f.key == "extract") {
+            check("extract: the elements removed", ((5,),), t.a);
+        }
+        check(f.key + ": the iterator is read once", 4, i.calls);
+
+        # an iterator that raises an exception leaves the value as it was, with no lock held
+        reset();
+        t = new Target();
+        i = new It(sub () { if (i.calls == 3) { throw "HALF-WAY"; } });
+        check(f.key + ": exception", "HALF-WAY", call(form, t, i));
+        check(f.key + ": no part of it is stored", False, sprintf("%y", read(t)) =~ /1/);
+        check(f.key + ": no lock is held", "ok", in_thread(sub () { t.l = (7,); gl = (7,); }));
+
+        # an iterator that writes the same target: the store made last wins, and is made once
+        reset();
+        t = new Target();
+        bool inner = False;
+        i = new It(sub () {
+            if (!inner) {
+                inner = True;
+                call(form, t, new It());
+            }
+        });
+        check(f.key + ": stores into its own target", "ok", call(form, t, i));
+        check(f.key + ": is read once then", 4, i.calls);
+    }
+
+    # an iterator that deletes the object written
+    foreach string k in (("member", "hash element", "list element", "push", "list += list", "hash += hash",
+        "object += hash", "weak: member")) {
+        reset();
+        Target t();
+        It i(sub () { delete t; });
+        check(k + ": the object is deleted", "OBJECT-ALREADY-DELETED", call(Forms{k}[0], t, i));
+    }
+
+    # an iterator that changes what is written
+    {
+        Target t();
+        t.ll = ((8,),);
+        It i(sub () { push t.ll, (7,); });
+        s_push(t, i);
+        check("push: other values are pushed meanwhile", ((8,), (7,), (7,), (7,), (7,), L), t.ll);
+        t.ll = ((8,),);
+        i = new It(sub () { splice t.ll, 0, 1; });
+        s_plus_list(t, i);
+        check("+=: the list is emptied meanwhile", (L, (4,)), t.ll);
+        t.h = {"a": (8,)};
+        i = new It(sub () { t.h = {"c": (9,)}; });
+        s_hash_plus(t, i);
+        check("+=: the hash is replaced meanwhile", {"c": (9,), "a": L, "b": (4,)}, t.h);
+    }
+
+    # an iterator that writes its own target each time that it is asked for a value: the store is made once, last
+    {
+        Target t();
+        It i(sub () { t.l = (9,); });
+        check("a store for each value", "ok", call(\s_member(), t, i));
+        check("a store for each value: value", L, t.l);
+        check("a store for each value: read once", 4, i.calls);
+        i = new It(sub () { t.h = {"a": new It()}; });
+        check("a store of an iterator for each value", "ok", call(\s_hash_member(), t, i));
+        check("a store of an iterator for each value: value", {"a": L}, t.h);
+        check("a store of an iterator for each value: read once", 4, i.calls);
+    }
+
+    # an iterator that puts a container of another type in the place of the one written: the values read are checked
+    # for the new one, and the store is not made again and again
+    {
+        Target t();
+        hash<string, list<int>> ints = {};
+        hash<string, list<string>> strings = {"x": ("y",)};
+        t.a = ints;
+        It i(sub () { t.a = strings; });
+        check("another type", "RUNTIME-TYPE-ERROR", call(sub (Target t, It i) { t.a.k = i; }, t, i));
+        check("another type: value", {"x": ("y",)}, t.a);
+        check("another type: read once", 4, i.calls);
+        t.a = ints;
+        i = new It(sub () { t.a = strings; });
+        check("another type, +=", "RUNTIME-TYPE-ERROR", call(sub (Target t, It i) { t.a += {"k": i}; }, t, i));
+        check("another type, +=: value", {"x": ("y",)}, t.a);
+        check("another type, +=: read once", 4, i.calls);
+        # an object is added to a list as it is, and its members to a hash
+        t.a = ints;
+        i = new It(sub () { t.a = (7, "x"); });
+        Source source(i);
+        check("a list, += object", "ok", call(sub (Target t, It i) { t.a += source; }, t, i));
+        check("a list, += object: number of elements", 3, t.a.size());
+        check("a list, += object: element", True, t.a[2] === source);
+        # the object whose member is written, and an object as the new target
+        Own own();
+        own.a = ints;
+        own.l = new It(sub () { own.a = (7, "x"); });
+        check("a list, += the object that holds it", "ok", call(sub (Target t, It i) { own.a += own; }, t, i));
+        check("a list, += the object that holds it: number of elements", 3, own.a.size());
+        check("a list, += the object that holds it: element", True, own.a[2] === own);
+        remove own.a;
+        Target other();
+        t.a = ints;
+        i = new It(sub () { t.a = other; });
+        source.l = i;
+        check("an object, += object", "ok", call(sub (Target t, It i) { t.a += source; }, t, i));
+        check("an object, += object: value", L, other.l);
+        check("an object, += object: read once", 4, i.calls);
+    }
+
+    # iterators that each change the type of the target to one that reads another of them: the store ends
+    {
+        check("16 changes of the type", ("ok", 16), type_changes(16));
+        check("17 changes of the type", ("REFERENCE-BIND-ERROR", 0), type_changes(17));
+    }
+
+    # only the parts of a value whose types can read an iterator are looked at: a value that holds the same list many
+    # times over would never be done with otherwise
+    {
+        Target t();
+        auto x = (1,);
+        for (int i = 0; i < 50; ++i) {
+            x = (x, x);
+        }
+        t.m += {"data": x};
+        check("shared lists, hashdecl +=", 2, t.m.data.size());
+        hash<string, list<auto>> h = {};
+        t.a = h;
+        t.a.k = x;
+        check("shared lists, hash element", 2, t.a.k.size());
+        t.a += {"m": x};
+        check("shared lists, hash +=", 2, t.a.m.size());
+        # a type that refers to itself does not convert the hashes that such a hash holds
+        auto y = {"c": 1};
+        for (int i = 0; i < 50; ++i) {
+            y = {"a": y, "b": y};
+        }
+        t.tree.a = y;
+        check("shared hashes, hashdecl member", ("a", "b"), keys t.tree.a);
+        t.tree += y;
+        check("shared hashes, hashdecl +=", ("a", "b"), keys t.tree.b);
+        It i();
+        t.tree.a = {"l": i};
+        auto kept = t.tree.a;
+        check("an iterator in a hash without the hashdecl is kept", True, kept.l instanceof It);
+        t.m += {"data": i, "l": i};
+        check("an iterator that the type keeps", True, t.m.data instanceof It);
+        check("an iterator that the type keeps, and one read", L, t.m.l);
+    }
+
+    # an iterator that gives a value of the wrong type
+    {
+        Target t();
+        t.l = (5,);
+        check("wrong type", "RUNTIME-TYPE-ERROR", call(\s_member(), t, new Bad()));
+        check("wrong type: the value stays", (5,), t.l);
+        check("wrong type, push", "RUNTIME-TYPE-ERROR", call(\s_push(), t, new Bad()));
+        check("wrong type, push: the value stays", (), t.ll);
+        # the description is that of the same store into a local variable, which has no lock
+        check("description", description(\bad_list()), description(sub () { t.l = new Bad(); }));
+        check("description, push", description(\bad_push()), description(sub () { push t.ll, new Bad(); }));
+        check("description, list +=", description(\bad_plus()), description(sub () { t.ll += (new Bad(),); }));
+        check("description, hash +=", description(\bad_hash_plus()),
+            description(sub () { t.h += {"a": new Bad()}; }));
+        string desc = description(sub () { t.d.l = new Bad(); });
+        check("description, hashdecl member", description(\bad_decl()), desc);
+        check("description, name of the hashdecl", True, desc =~ /while assigning to hashdecl 'Decl'/);
+        check("description, hashdecl +=", description(\bad_decl_plus()),
+            description(sub () { t.d += {"l": new Bad()}; }));
+    }
+
+    # a weak reference would be to a list that nothing holds
+    {
+        Target t();
+        It i();
+        string err;
+        try {
+            t.l := i;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        check("weak assignment", "RUNTIME-TYPE-ERROR", err);
+        check("weak assignment: the iterator is not read", 0, i.calls);
+        # the conversion of a container that holds the iterator makes a copy that nothing else holds
+        hash<auto> h = {"a": i};
+        list<auto> l = (new It(),);
+        check("weak assignment of a hash", True, description(sub () { t.h := h; }) =~ /weak assignment operator/);
+        check("weak assignment of a hash: nothing is stored", {}, t.h);
+        check("weak assignment of a list", True, description(sub () { t.ll := l; }) =~ /weak assignment operator/);
+        check("weak assignment of a list: nothing is stored", (), t.ll);
+    }
+
+    captured();
+    local_variable();
+}
+
+#! two threads write their own object with an iterator that reads the one of the other
+sub threads() {
+    foreach hash<auto> f in (Forms.pairIterator()) {
+        code form = f.value[0];
+        code read = f.value[1];
+        reset();
+        Target a();
+        Target b();
+        # both threads are in the iterator before one of them goes on
+        Counter in_a(1);
+        Counter in_b(1);
+        It ia(sub () { if (ia.calls == 1) { in_a.dec(); in_b.waitForZero(); } read(b); });
+        It ib(sub () { if (ib.calls == 1) { in_b.dec(); in_a.waitForZero(); } read(a); });
+        Queue qa();
+        Queue qb();
+        background run_code(sub () { form(a, ia); }, qa);
+        background run_code(sub () { form(b, ib); }, qb);
+        check(f.key + ": first thread", "ok", qa.get());
+        check(f.key + ": second thread", "ok", qb.get());
+        check(f.key + ": value", f.value[2], read(a));
+    }
+}
+
+switch (shift ARGV) {
+    case "locks":
+        locks();
+        break;
+    case "threads":
+        threads();
+        break;
+    default:
+        stderr.printf("usage: %s locks|threads\n", get_script_name());
+        exit(1);
+}
+printf("%d checks\n", checks);

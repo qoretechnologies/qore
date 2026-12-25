@@ -130,7 +130,9 @@ template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int QoreUnshiftOperatorNode::unshiftOn(LValueHelper& val, QoreValue converted,
         QoreMutationOperandHolder& res, QoreValue& rv, ExceptionSink* xsink) const {
     if (!converted.isNothing()) [[unlikely]] {
-        val.saveTemp(converted);
+        // the operand with the values that the last round converted (qore#9672)
+        val.saveTemp(res.takeReferencedValue());
+        res.setValue(converted, true);
     }
 
     // an element type that can bind a reference: the value is checked with a probe before anything is changed,
@@ -145,8 +147,8 @@ QORE_INTERN_ALWAYS_INLINE int QoreUnshiftOperatorNode::unshiftOn(LValueHelper& v
     {
         qore_type_t vt = val.getType();
         if ((vt == NT_LIST && qore_list_private::get(*val.getValue().get<const QoreListNode>())
-                    ->elementMayBindReference())
-                || (vt == NT_NOTHING && qore_list_push_nothing_may_bind(val))) [[unlikely]] {
+                    ->elementStoreNeedsProbe(*res, false))
+                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, *res))) [[unlikely]] {
             LexicalSemanticPolicy policy;
             if constexpr (Lexical) {
                 policy = getSemanticPolicy();

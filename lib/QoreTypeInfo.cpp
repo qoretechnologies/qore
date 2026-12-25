@@ -11150,32 +11150,49 @@ void qore_reference_bind_pair(const QoreReferenceBindPair& pair, ExceptionSink* 
     }
 }
 
-bool QoreTypeInfo::mayBindReferenceWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen) {
+signed char QoreTypeInfo::storeCheckWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen) {
     if (!hasType(ti)) {
-        return false;
+        return StoreCheckPlain;
     }
-    signed char c = ti->may_bind_reference_cache.load(std::memory_order_relaxed);
+    signed char c = getStoreCheck(ti);
     if (c >= 0) {
         return c;
     }
     // a type that the walk reached already (a hashdecl whose member types refer to the hashdecl) adds nothing to the
     // walk of its first visit, which gives the result; only the type that the walk started from is cached
     if (std::find(seen.begin(), seen.end(), ti) != seen.end()) {
-        return false;
+        return StoreCheckPlain;
     }
     seen.push_back(ti);
+    signed char rv = StoreCheckPlain;
+    // returns true if the walk is over: a type that can bind a reference
+    auto nested = [&](const QoreTypeInfo* element) -> bool {
+        const signed char e = storeCheckWalk(element, seen);
+        if (e == StoreCheckBind) {
+            return true;
+        }
+        if (e != StoreCheckPlain) {
+            rv = StoreCheckNestedIterator;
+        }
+        return false;
+    };
     for (const auto& a : ti->getAcceptSpecs()) {
         const QoreTypeSpec& spec = a.spec;
         switch (spec.getTypeSpec()) {
             case QTS_COMPLEXREF:
             case QTS_COMPLEXHARDREF:
-                return true;
+                return StoreCheckBind;
 
-            case QTS_COMPLEXHASH:
             case QTS_COMPLEXLIST:
+                // see qore_type_materialize_iterator_to_list()
+                if (rv == StoreCheckPlain) {
+                    rv = StoreCheckIterator;
+                }
+                [[fallthrough]];
+            case QTS_COMPLEXHASH:
             case QTS_COMPLEXSOFTLIST:
-                if (mayBindReferenceWalk(spec.getElementType(), seen)) {
-                    return true;
+                if (nested(spec.getElementType())) {
+                    return StoreCheckBind;
                 }
                 break;
 
@@ -11185,9 +11202,12 @@ bool QoreTypeInfo::mayBindReferenceWalk(const QoreTypeInfo* ti, std::vector<cons
                     break;
                 }
                 seen.push_back(hd);
-                for (const auto& m : typed_hash_decl_private::get(*hd)->getMembers().member_list) {
-                    if (mayBindReferenceWalk(m.second->getTypeInfo(), seen)) {
-                        return true;
+                // the inherited members are members, too
+                for (const TypedHashDecl* d = hd; d; d = typed_hash_decl_private::get(*d)->getParentHashDecl()) {
+                    for (const auto& m : typed_hash_decl_private::get(*d)->getMembers().member_list) {
+                        if (nested(m.second->getTypeInfo())) {
+                            return StoreCheckBind;
+                        }
                     }
                 }
                 break;
@@ -11198,24 +11218,177 @@ bool QoreTypeInfo::mayBindReferenceWalk(const QoreTypeInfo* ti, std::vector<cons
             case QTS_TYPEPARAM:
             case QTS_WILDCARD:
             case QTS_INITIALIZER_FILTER:
-                return true;
+                return StoreCheckBind;
 
             default:
                 break;
         }
     }
-    return false;
+    return rv;
 }
 
-bool QoreTypeInfo::mayBindReferenceIntern(const QoreTypeInfo* ti) {
-    signed char c = ti->may_bind_reference_cache.load(std::memory_order_relaxed);
+signed char QoreTypeInfo::getStoreCheckIntern(const QoreTypeInfo* ti) {
+    signed char c = getStoreCheck(ti);
     if (c >= 0) {
         return c;
     }
     std::vector<const void*> seen;
-    bool rv = mayBindReferenceWalk(ti, seen);
-    ti->may_bind_reference_cache.store(rv ? 1 : 0, std::memory_order_relaxed);
-    return rv;
+    c = storeCheckWalk(ti, seen);
+    ti->store_check_cache.store(c, std::memory_order_relaxed);
+    return c;
+}
+
+QORE_INTERN_COLD void QoreTypeInfo::convertForStore(const QoreTypeInfo* ti, const char* text, QoreValue& n,
+        ExceptionSink* xsink, const LexicalSemanticPolicy* policy, bool native, bool weak, bool opaque,
+        q_lvalue_vts_e vts) {
+    assert(hasType(ti));
+    if (native) {
+        ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, qore_get_native_semantic_policy(), nullptr, vts);
+    } else if (weak || opaque) {
+        if (policy) {
+            ti->acceptInputInternWeak(xsink, text, n, weak, *policy, vts);
+        } else {
+            ti->acceptInputInternWeak(xsink, text, n, weak, vts);
+        }
+    } else if (policy) {
+        ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, *policy, nullptr, vts);
+    } else {
+        ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, nullptr, vts);
+    }
+}
+
+bool QoreTypeInfo::storeNeedsProbeIntern(const QoreTypeInfo* ti, const QoreTypeInfo* cti, const QoreValue& operand,
+        bool merge) {
+    signed char c = getStoreCheck(ti);
+    if (c < 0) {
+        c = getStoreCheckIntern(ti);
+    }
+    if (c == StoreCheckPlain || c == StoreCheckBind) {
+        return c == StoreCheckBind;
+    }
+    if (!merge) {
+        return storeReadsIterator(ti, operand);
+    }
+    switch (operand.getType()) {
+        case NT_OBJECT:
+            // an element, or an object whose members are merged into a hash
+            return true;
+        case NT_LIST:
+            return storeReadsIterator(cti, operand);
+        case NT_HASH:
+            // the members are merged into a hash; a list takes the hash as an element
+            return storeReadsIterator(cti, operand) || (ti != cti && storeReadsIterator(ti, operand));
+        default:
+            return false;
+    }
+}
+
+bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n) {
+    // the values left to look at with the types that their check has; not recursive, as a value of a hashdecl that
+    // refers to itself can be nested at any depth.  Only the parts of a value whose types can read an iterator are
+    // looked at, and each as often as the check of the value converts it
+    std::vector<std::pair<const QoreTypeInfo*, QoreValue>> todo;
+    // true for n itself: += adds the members of a hash to a hashdecl one by one
+    bool top = true;
+    // returns true for an iterator
+    auto look = [&](const QoreTypeInfo* vti, const QoreValue& v) -> bool {
+        signed char c = getStoreCheck(vti);
+        if (c < 0) {
+            c = getStoreCheckIntern(vti);
+        }
+        if (c == StoreCheckPlain) {
+            return false;
+        }
+        const QoreTypeInfo* t;
+        switch (v.getType()) {
+            case NT_OBJECT: {
+                bool priv;
+                return v.get<const QoreObject>()->getClass()->getClass(*QC_ABSTRACTITERATOR, priv);
+            }
+            case NT_LIST:
+                t = v.get<const QoreListNode>()->getTypeInfo();
+                break;
+            case NT_HASH:
+                t = v.get<const QoreHashNode>()->getTypeInfo();
+                break;
+            case NT_WEAKREF_LIST:
+            case NT_WEAKREF_HASH:
+                // its values are converted like those of a list or hash; not looked at, as another thread can free the
+                // container, and its last reference must not be released here
+                return c != StoreCheckIterator;
+            default:
+                return false;
+        }
+        // a value of the type itself is not converted
+        if (c != StoreCheckIterator && t != vti && t != get_or_nothing_base_type(vti)) {
+            todo.emplace_back(vti, v);
+        }
+        return false;
+    };
+    if (look(ti, n)) {
+        return true;
+    }
+    while (!todo.empty()) {
+        const auto [vti, v] = todo.back();
+        todo.pop_back();
+        const bool list = v.getType() == NT_LIST;
+        const bool is_top = top;
+        top = false;
+        for (const auto& a : vti->getAcceptSpecs()) {
+            const QoreTypeSpec& spec = a.spec;
+            switch (spec.getTypeSpec()) {
+                case QTS_COMPLEXSOFTLIST:
+                    if (!list) {
+                        // the hash becomes the element of a list
+                        if (look(spec.getElementType(), v)) {
+                            return true;
+                        }
+                        break;
+                    }
+                    [[fallthrough]];
+                case QTS_COMPLEXLIST:
+                    if (list && getStoreCheckIntern(spec.getElementType()) != StoreCheckPlain) {
+                        ConstListIterator i(v.get<const QoreListNode>());
+                        while (i.next()) {
+                            if (look(spec.getElementType(), i.getValue())) {
+                                return true;
+                            }
+                        }
+                    }
+                    break;
+
+                case QTS_COMPLEXHASH:
+                    if (!list && getStoreCheckIntern(spec.getElementType()) != StoreCheckPlain) {
+                        ConstHashIterator i(v.get<const QoreHashNode>());
+                        while (i.next()) {
+                            if (look(spec.getElementType(), i.get())) {
+                                return true;
+                            }
+                        }
+                    }
+                    break;
+
+                case QTS_HASHDECL:
+                    // the check of a value refuses a hash without the hashdecl, and looks at no member of it
+                    if (!list && is_top) {
+                        const typed_hash_decl_private* hd = typed_hash_decl_private::get(*spec.getHashDecl());
+                        ConstHashIterator i(v.get<const QoreHashNode>());
+                        while (i.next()) {
+                            // a key that the hashdecl does not declare is refused
+                            const HashDeclMemberInfo* m = hd->findMember(i.getKey());
+                            if (m && look(m->getTypeInfo(), i.get())) {
+                                return true;
+                            }
+                        }
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+        }
+    }
+    return false;
 }
 
 template <typename FilterPolicy>

@@ -1299,6 +1299,13 @@ void QoreBindRetry::setPending(QoreValue& value, QoreReferenceBindPairList& pair
     assert(st.pending.empty());
     // the references are taken first, so that a failed allocation leaves the value with the caller
     pairs.moveTo(st.pending);
+    keepValue(value, lvh);
+    st.error.assimilate(error);
+    st.is_pending = true;
+}
+
+void QoreBindRetry::keepValue(QoreValue& value, LValueHelper& lvh) {
+    QoreBindRetryState& st = *state;
     if (st.has_value) {
         // a value of an earlier round that the store site did not take (it gets its value again for each round) is
         // released after the lvalue's locks
@@ -1316,8 +1323,199 @@ void QoreBindRetry::setPending(QoreValue& value, QoreReferenceBindPairList& pair
         value = QoreValue();
         st.has_value = true;
     }
-    st.error.assimilate(error);
+}
+
+QORE_INTERN_COLD void QoreBindRetry::setConversion(QoreValue& value, const QoreTypeInfo* ti, const std::string& desc,
+        const LexicalSemanticPolicy* policy, bool native, AssignmentMode mode, q_lvalue_vts_e vts,
+        const std::string& hashdecl, LValueHelper& lvh) {
+    if (!state) {
+        state = new QoreBindRetryState(lvh.vl.xsink);
+    }
+    QoreBindRetryState& st = *state;
+    assert(!st.is_pending);
+    // the texts first: a failed allocation leaves the value with the caller
+    st.convert_desc = desc;
+    st.convert_hashdecl = hashdecl;
+    keepValue(value, lvh);
+    st.convert_type = ti;
+    st.convert_vts = vts;
+    st.convert_lexical = policy;
+    if (policy) {
+        st.convert_policy = *policy;
+    }
+    st.convert_native = native;
+    st.convert_mode = mode;
     st.is_pending = true;
+}
+
+QORE_INTERN_COLD void QoreBindRetry::setOperandConversion(const QoreValue& operand, bool merge, bool list,
+        const QoreTypeInfo* ti, const TypedHashDecl* hd, const LexicalSemanticPolicy* policy, LValueHelper& lvh) {
+    if (!state) {
+        state = new QoreBindRetryState(lvh.vl.xsink);
+    }
+    QoreBindRetryState& st = *state;
+    assert(!st.is_pending);
+    assert(hd || QoreTypeInfo::hasType(ti));
+    QoreValue value = operand.refSelf();
+    keepValue(value, lvh);
+    st.convert_operand = true;
+    st.operand_merge = merge;
+    st.operand_list = list;
+    st.operand_type = ti;
+    st.operand_hashdecl = hd;
+    st.convert_lexical = policy;
+    if (policy) {
+        st.convert_policy = *policy;
+    }
+    st.is_pending = true;
+}
+
+QORE_INTERN_COLD bool QoreBindRetry::convertOperand() {
+    QoreBindRetryState& st = *state;
+    ExceptionSink* xsink = st.xsink;
+    st.convert_operand = false;
+    assert(st.has_value);
+    const LexicalSemanticPolicy* policy = st.convert_lexical ? &st.convert_policy : nullptr;
+    // as in convertValue()
+    QoreReferenceBindProbeSuspend suspend;
+
+    if (st.operand_list) {
+        const QoreTypeInfo* ti = st.operand_type;
+        // converts an element as qore_list_private::checkVal() does; returns -1 for an exception
+        auto convert = [&](QoreValue& value) -> int {
+            if (!QoreTypeInfo::storeReadsIterator(ti, value)) {
+                return 0;
+            }
+            QoreTypeInfo::convertForStore(ti, "<list element assignment>", value, xsink, policy, false, false, false,
+                QLVTS_List);
+            if (*xsink) {
+                xsink->appendLastDescription(" (while converting types for list<%s> subtype)",
+                    QoreTypeInfo::getName(ti));
+                return -1;
+            }
+            return 0;
+        };
+        if (st.operand_merge && st.value.getType() == NT_LIST) {
+            const QoreListNode* src = st.value.get<const QoreListNode>();
+            // without a type: the values converted are not of the type that the elements of the operand have
+            ReferenceHolder<QoreListNode> l(qore_list_private::newReserved(autoTypeInfo, src->size()), xsink);
+            ConstListIterator i(src);
+            while (i.next()) {
+                ValueHolder holder(i.getValue().refSelf(), xsink);
+                if (convert(*holder)) {
+                    return false;
+                }
+                qore_list_private::get(**l)->pushIntern(holder.release());
+            }
+            QoreValue old = st.value;
+            st.value = l.release();
+            old.discard(xsink);
+        } else {
+            if (convert(st.value)) {
+                return false;
+            }
+            if (st.operand_merge && st.value.getType() == NT_LIST) {
+                // the operand is one element, which is a list now: its elements are not the ones to store
+                ReferenceHolder<QoreListNode> l(qore_list_private::newReserved(autoTypeInfo, 1), xsink);
+                qore_list_private::get(**l)->pushIntern(st.value);
+                st.value = l.release();
+            }
+        }
+    } else {
+        assert(st.value.getType() == NT_HASH);
+        const typed_hash_decl_private* hd = st.operand_hashdecl
+            ? typed_hash_decl_private::get(*st.operand_hashdecl) : nullptr;
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        ConstHashIterator i(st.value.get<const QoreHashNode>());
+        while (i.next()) {
+            const char* key = i.getKey();
+            ValueHolder holder(i.getReferenced(), xsink);
+            if (hd) {
+                // a key that the hashdecl does not declare is refused by the operation
+                const HashDeclMemberInfo* m = hd->findMember(key);
+                if (m && QoreTypeInfo::storeReadsIterator(m->getTypeInfo(), *holder)
+                        && (policy ? hd->runtimeAssignKey(key, holder, xsink, *policy)
+                            : hd->runtimeAssignKey(key, holder, xsink))) {
+                    return false;
+                }
+            } else if (QoreTypeInfo::storeReadsIterator(st.operand_type, *holder)) {
+                if (policy) {
+                    QoreTypeInfo::acceptInputKey(st.operand_type, key, *holder, xsink, *policy);
+                } else {
+                    QoreTypeInfo::acceptInputKey(st.operand_type, key, *holder, xsink);
+                }
+            }
+            if (*xsink) {
+                return false;
+            }
+            // a new hash replaces no value
+            qore_hash_private::get(**h)->setKeyValueIntern(key, holder.release());
+        }
+        QoreValue old = st.value;
+        st.value = h.release();
+        old.discard(xsink);
+        if (st.copy_members) {
+            // the operand is the copy of an object's members: the next rounds have no value of their own and add the
+            // members converted, not those that hold the iterators, or the object, if the iterators have changed the
+            // target to a value that is no hash (qore_plus_equals_take_operand_copy())
+            assert(st.operand_merge);
+            st.copy_members->deref(xsink);
+            st.copy_members = st.value.get<QoreHashNode>();
+            st.value = QoreValue();
+            st.has_value = false;
+        }
+    }
+    if (*xsink) {
+        return false;
+    }
+    st.operand_converted = st.operand_hashdecl ? static_cast<const void*>(st.operand_hashdecl)
+        : static_cast<const void*>(st.operand_type);
+    return true;
+}
+
+QORE_INTERN_COLD bool QoreBindRetry::convertValue() {
+    QoreBindRetryState& st = *state;
+    ExceptionSink* xsink = st.xsink;
+    const QoreTypeInfo* ti = st.convert_type;
+    st.convert_type = nullptr;
+    assert(st.has_value);
+    const bool weak = st.convert_mode == AssignmentMode::Weak;
+    const bool weak_or_opaque = weak || st.convert_mode == AssignmentMode::Opaque;
+    // the methods of the iterator can make stores of their own, which use retries of their own; the state keeps the
+    // value meanwhile, and references are bound inline, as no lock is held
+    QoreReferenceBindProbeSuspend suspend;
+    // a weak or opaque assignment refuses a container that the conversion replaces with a copy, as
+    // LValueHelper::checkTypesMayBind() does (qore#7572)
+    ValueHolder source(xsink);
+    if (weak_or_opaque && (st.value.getType() == NT_LIST || st.value.getType() == NT_HASH)) {
+        source = st.value.refSelf();
+    }
+    QoreTypeInfo::convertForStore(ti, st.convert_desc.c_str(), st.value, xsink,
+        st.convert_lexical ? &st.convert_policy : nullptr, st.convert_native, weak, weak_or_opaque && !weak,
+        st.convert_vts);
+    if (*xsink) {
+        if (!st.convert_hashdecl.empty()) {
+            xsink->appendLastDescription(" (while assigning to hashdecl '%s')", st.convert_hashdecl.c_str());
+        }
+        return false;
+    }
+    if (source->hasNode()) {
+        const int conv = qore_weak_assignment_conversion(*source, st.value, weak, ti, xsink);
+        if (conv < 0) {
+            return false;
+        }
+        if (conv > 0) {
+            // the container assigned takes the place of the copy that only tagged it; the next round tags it again
+            QoreValue copy = st.value;
+            st.value = source.release();
+            copy.discard(xsink);
+            if (*xsink) {
+                return false;
+            }
+        }
+    }
+    st.converted_type = ti;
+    return true;
 }
 
 void QoreBindRetry::release() {
@@ -1427,11 +1625,11 @@ bool QoreBindRetry::againIntern() {
     assert(!qore_lvalue_write_locks_held);
 #endif
     if (st.rounds >= MaxRounds) {
-        // every round recorded references that were not bound yet: the type of the target changed meanwhile
+        // every round had references to bind or values to convert: the type of the target changed meanwhile
         st.pending.release(xsink);
         st.error.clear();
-        xsink->raiseException("REFERENCE-BIND-ERROR", "the type of the target changed while its reference elements "
-            "were bound");
+        xsink->raiseException("REFERENCE-BIND-ERROR", "the type of the target changed while the value was "
+            "converted for it or its reference elements were bound");
         return false;
     }
     ++st.rounds;
@@ -1441,6 +1639,12 @@ bool QoreBindRetry::againIntern() {
         // the members of the operand are read with its lock alone (qore#9641)
         st.copy_members = qore_copy_operand_members(*st.copy_object, xsink);
         return st.copy_members;
+    }
+    if (st.convert_type) {
+        return convertValue();
+    }
+    if (st.convert_operand) {
+        return convertOperand();
     }
     {
         // the references are bound in the order that the check found them, with no lock held; code that the binds
@@ -7341,7 +7545,11 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
             // references are not bound under the lvalue lock that this helper holds (qore#7391).  The normal path is
             // one test of the cached byte; the policy is given only by the lexical instantiation, so that the others
             // take no use of it and keep their specialized clones
-            if (QoreTypeInfo::mayBindReferenceCached(typeInfo)) [[unlikely]] {
+            // A type that can only convert an iterator to a list is checked there if the value can hold one (qore#9672)
+            const signed char store_check = QoreTypeInfo::getStoreCheck(typeInfo);
+            if (store_check != QoreTypeInfo::StoreCheckPlain
+                    && (store_check < 0 || store_check == QoreTypeInfo::StoreCheckBind || n.getType() == NT_OBJECT
+                        || store_check == QoreTypeInfo::StoreCheckNestedIterator)) [[unlikely]] {
                 int rc;
                 if constexpr (Lexical) {
                     rc = checkTypesMayBind<Lexical, Native>(n, desc, policy, weak_source, mode);
@@ -7557,8 +7765,14 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
         }
     };
 
+    // the methods of an iterator that the type converts to a list run with no lock held (qore#9672)
+    if ((vl || holdsWeakWrite()) && QoreTypeInfo::storeReadsIterator(typeInfo, n)
+            && deferConversion(n, desc, Lexical ? &policy : nullptr, Native, mode)) [[unlikely]] {
+        return -1;
+    }
+
     if (!QoreTypeInfo::mayBindReference(typeInfo)) {
-        // the type binds no reference: its cached byte was not known yet, and is now
+        // the type binds no reference: its cached byte was not known yet, or it can convert an iterator
         check();
     } else if (!vl && !holdsWeakWrite()) {
         // no lvalue lock is held (a local variable), nor the lock of the changes through weak references, with which no
@@ -7616,14 +7830,7 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
 
 int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
     assert(!pairs.empty());
-    if (!(cold_flags & BindRetrySet) && ((cold_flags & BindRetryEnabled) || assignment_only)) {
-        // the retry of a store site that has one (it enabled it, or the helper is that of an assignment) is allocated
-        // only now: the normal path of the store costs nothing for it; the store site takes it after assign() failed
-        // (isBindPending())
-        bind_retry = new QoreBindRetry;
-        cold_flags |= ColdBindRetryAllocated;
-    }
-    if (!(cold_flags & BindRetrySet)) {
+    if (!allocBindRetry()) {
         // a store that cannot bind outside its locks fails closed: binding here would lock the referenced lvalue
         // under the lock of the target, which can deadlock
         pairs.releaseWith(*this);
@@ -7642,6 +7849,28 @@ int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
     // QoreBindRetry::again() binds the references and has the store made again.  -1 is returned with no exception:
     // every caller of assign() already stops at a non-zero return value without storing, so no intermediate code needs
     // a new result code, and the store site tells a store made again from a failure with its retry
+    leaveStoreUnmade();
+    bind_retry->setPending(n, pairs, *vl.xsink, *this);
+    assert(!*vl.xsink);
+    return -1;
+}
+
+bool LValueHelper::allocBindRetry() {
+    if (cold_flags & BindRetrySet) {
+        return true;
+    }
+    if (!(cold_flags & BindRetryEnabled) && !assignment_only) {
+        return false;
+    }
+    // the retry of a store site that has one (it enabled it, or the helper is that of an assignment) is allocated only
+    // when it is needed: the normal path of the store costs nothing for it; the store site takes it after assign()
+    // failed (isBindPending())
+    bind_retry = new QoreBindRetry;
+    cold_flags |= ColdBindRetryAllocated;
+    return true;
+}
+
+void LValueHelper::leaveStoreUnmade() {
     // Keep accessor reads across a static variable as well: binding a reference can retry even a store
     // through a strong reference (qore#9684).
     rollbackVivification();
@@ -7650,9 +7879,32 @@ int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
     }
     dropWriteBack();
     dropMemberNotifications();
-    bind_retry->setPending(n, pairs, *vl.xsink, *this);
-    assert(!*vl.xsink);
-    return -1;
+}
+
+QORE_INTERN_COLD bool LValueHelper::deferConversion(QoreValue& n, const char* desc,
+        const LexicalSemanticPolicy* policy, bool native, AssignmentMode mode) {
+    if (!allocBindRetry() || bind_retry->isConverted(typeInfo)) {
+        return false;
+    }
+    // copies: the names can belong to the target, which the helper leaves
+    const std::string hashdecl = value_type_source == QLVTS_HashDecl
+        ? typed_hash_decl_private::get(*hash_target.decl)->getName() : "";
+    const QoreTypeInfo* ti = typeInfo;
+    const q_lvalue_vts_e vts = QoreTypeInfo::lvalueValueTypeSource(this, desc);
+    const std::string name(desc);
+    leaveStoreUnmade();
+    bind_retry->setConversion(n, ti, name, policy, native, mode, vts, hashdecl, *this);
+    return true;
+}
+
+QORE_INTERN_COLD bool LValueHelper::deferOperandConversion(const QoreValue& operand, bool merge, bool list,
+        const QoreTypeInfo* ti, const TypedHashDecl* hd, const LexicalSemanticPolicy* policy) {
+    if (!allocBindRetry()) {
+        return false;
+    }
+    leaveStoreUnmade();
+    bind_retry->setOperandConversion(operand, merge, list, ti, hd, policy, *this);
+    return true;
 }
 
 QORE_INTERN_COLD void LValueHelper::deferOperandCopy(QoreObject* o) {
@@ -7696,31 +7948,32 @@ QORE_INTERN_COLD void LValueHelper::dropWriteBack() {
     static_var_lvalue = nullptr;
 }
 
-bool qore_container_store_may_bind(const QoreValue& container) {
+bool qore_container_store_needs_probe(const QoreValue& container, const QoreValue& operand) {
     switch (container.getType()) {
         case NT_LIST: {
             const qore_list_private* lp = qore_list_private::get(*container.get<const QoreListNode>());
-            return lp->complexTypeInfo
-                && QoreTypeInfo::mayBindReference(QoreTypeInfo::getUniqueReturnComplexList(lp->complexTypeInfo));
+            return lp->elementStoreNeedsProbe(operand, true);
         }
         case NT_HASH: {
             const qore_hash_private* hp = qore_hash_private::get(*container.get<const QoreHashNode>());
             if (hp->hashdecl) {
-                return QoreTypeInfo::mayBindReference(hp->hashdecl->getTypeInfo());
+                const QoreTypeInfo* ti = hp->hashdecl->getTypeInfo();
+                return QoreTypeInfo::storeNeedsProbe(ti, ti, operand, true);
             }
-            return hp->complexTypeInfo
-                && QoreTypeInfo::mayBindReference(QoreTypeInfo::getUniqueReturnComplexHash(hp->complexTypeInfo));
+            return hp->complexTypeInfo && QoreTypeInfo::storeNeedsProbe(
+                QoreTypeInfo::getUniqueReturnComplexHash(hp->complexTypeInfo), hp->complexTypeInfo, operand, true);
         }
         default:
             return false;
     }
 }
 
-QORE_INTERN_NOINLINE bool qore_list_push_nothing_may_bind(const LValueHelper& lvh) {
+QORE_INTERN_NOINLINE bool qore_list_push_nothing_needs_probe(const LValueHelper& lvh, const QoreValue& operand) {
     // see QorePushOperatorNode: an "auto" lvalue is given a list of "auto" elements, which binds nothing
     const QoreTypeInfo* vti = lvh.getTypeInfo();
     return vti != autoTypeInfo && QoreTypeInfo::parseAcceptsReturns(vti, NT_LIST)
-        && QoreTypeInfo::mayBindReference(QoreTypeInfo::getReturnComplexListOrNothing(vti));
+        && QoreTypeInfo::storeNeedsProbe(QoreTypeInfo::getReturnComplexListOrNothing(vti),
+            get_or_nothing_base_type(vti), operand, false);
 }
 
 //! copies the members of the object \a operand that += on a hash merges, for the check of their values (qore#7391)
@@ -7759,6 +8012,43 @@ static QoreHashNode* qore_container_store_object_members(LValueHelper& lvh, cons
     return rv;
 }
 
+//! returns true if the check of a value of \a operand for a container would read an iterator (qore#9672)
+/** @param list true if the container is a list, false if it is a hash and \a operand a hash
+    @param merge true if the elements of a list operand are stored
+    @param ti the type of the elements or members, or nullptr
+    @param hd the hashdecl of the container, or nullptr
+*/
+static bool qore_container_store_reads_iterator(const QoreValue& operand, bool merge, bool list,
+        const QoreTypeInfo* ti, const TypedHashDecl* hd) {
+    if (list) {
+        if (!merge || operand.getType() != NT_LIST) {
+            return QoreTypeInfo::storeReadsIterator(ti, operand);
+        }
+        ConstListIterator i(operand.get<const QoreListNode>());
+        while (i.next()) {
+            if (QoreTypeInfo::storeReadsIterator(ti, i.getValue())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    ConstHashIterator i(operand.get<const QoreHashNode>());
+    while (i.next()) {
+        const QoreTypeInfo* mti = ti;
+        if (hd) {
+            const HashDeclMemberInfo* m = typed_hash_decl_private::get(*hd)->findMember(i.getKey());
+            if (!m) {
+                continue;
+            }
+            mti = m->getTypeInfo();
+        }
+        if (QoreTypeInfo::storeReadsIterator(mti, i.get())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool merge,
         const LexicalSemanticPolicy* policy, std::optional<QoreReferenceBindProbe>& probe) {
     assert(!probe);
@@ -7779,6 +8069,9 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
     switch (container.getType()) {
         case NT_LIST:
             lp = qore_list_private::get(*container.get<const QoreListNode>());
+            if (const QoreTypeInfo* cti = lp->complexTypeInfo) {
+                list_elem = QoreTypeInfo::getUniqueReturnComplexList(cti);
+            }
             is_list = true;
             break;
         case NT_HASH: {
@@ -7811,6 +8104,40 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
     // assigned the operand by the operation, whose assignment binds outside the lock itself
     qore_type_t ot = operand.getType();
     if (!is_list && !(is_hash && (ot == NT_HASH || (merge && ot == NT_OBJECT)))) {
+        return 0;
+    }
+
+    // values that the check would make lists of by reading an iterator are converted with no lock held first
+    // (qore#9672)
+    const QoreTypeInfo* element = is_list ? list_elem : hash_value;
+    const signed char store_check = QoreTypeInfo::getStoreCheckIntern(hd ? hd->getTypeInfo() : element);
+    if (store_check != QoreTypeInfo::StoreCheckPlain
+            && !(lvh.getBindRetry() && lvh.getBindRetry()->isOperandConverted(is_list, element, hd))) {
+        QoreValue values = operand;
+        if (!is_list && ot == NT_OBJECT) {
+            ExceptionSink check_xsink;
+            values = qore_container_store_object_members(lvh, operand, &check_xsink);
+            check_xsink.clear();
+            if (lvh.isRetryPending()) {
+                // the members of the operand are copied first, and the store is made again with them
+                return -1;
+            }
+        }
+        if (!values.isNothing() && qore_container_store_reads_iterator(values, merge, is_list, element, hd)) {
+            if (!is_list && ot == NT_OBJECT) {
+                // the members of the object that holds the lvalue were read with its lock: they are copied for the next
+                // rounds as those of another object, so that the operation takes the object if the iterators change the
+                // target (qore_plus_equals_take_operand_copy())
+                lvh.deferOperandCopy(const_cast<QoreObject*>(operand.get<const QoreObject>()));
+                return -1;
+            }
+            if (lvh.deferOperandConversion(values, merge, is_list, element, hd, policy)) {
+                return -1;
+            }
+        }
+    }
+    if (store_check != QoreTypeInfo::StoreCheckBind) {
+        // nothing to bind
         return 0;
     }
 

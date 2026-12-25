@@ -2289,8 +2289,16 @@ public:
         return (cold_flags & BindRetrySet) && bind_retry->isPending();
     }
 
+    //! leaves an operation on a container to be made again with its operand converted (qore#9672)
+    /** See QoreBindRetry::setOperandConversion() for the arguments.  Called with a lock held.
+
+        @return true if the operation is made again; false if the store site has no retry
+    */
+    DLLLOCAL QORE_INTERN_COLD bool deferOperandConversion(const QoreValue& operand, bool merge, bool list,
+            const QoreTypeInfo* ti, const TypedHashDecl* hd, const LexicalSemanticPolicy* policy);
+
     //! leaves the store to be made again with a copy of the members of its operand \a o (qore#9641)
-    /** For += of an object to a hash that is changed through a weak reference (see QoreBindRetry::setOperandCopy()).
+    /** For += of an object to a hash that is changed with a lock held (see QoreBindRetry::setOperandCopy()).
         Nothing is stored: the entries created to reach the target are removed.  The caller returns with no exception,
         and the store site, which has a retry, tests isBindPending().
     */
@@ -3430,9 +3438,10 @@ public:
     DLLLOCAL int assignImpl(QoreValue val, const char* desc, bool check_types, AssignmentMode mode,
             LexicalSemanticPolicy policy);
 
-    //! checks the value of an assignment whose target's type can bind a reference, or whose cached byte is not known
-    //! yet (QoreTypeInfo::mayBindReferenceCached()), out of line (qore#7391)
-    /** A type that binds no reference is checked as assignImpl() checks it.  With an lvalue lock held, the check runs
+    //! checks the value of an assignment whose target's type can bind a reference, or can convert an iterator to a
+    //! list, or whose cached byte is not known yet (QoreTypeInfo::getStoreCheck()), out of line (qore#7391, qore#9672)
+    /** A type that does neither is checked as assignImpl() checks it.  With an lvalue lock held, a value whose check
+        would read an iterator is left to the retry of the store (deferConversion()), and otherwise the check runs
         with a QoreReferenceBindProbe; if it records a reference, nothing is stored: the value and the references go to
         the retry of the store, and -1 is returned with no exception, or with REFERENCE-BIND-ERROR if the helper has no
         retry.  With no lvalue lock held, the references are bound inline.
@@ -3461,6 +3470,24 @@ public:
         @return -1
     */
     DLLLOCAL int deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs);
+
+    //! allocates the retry of a store site that has one, if it has none yet; returns false if the site has no retry
+    DLLLOCAL bool allocBindRetry();
+
+    //! leaves the store unmade as deferBinds() does: removes the entries created to reach the target (qore#7391)
+    DLLLOCAL void leaveStoreUnmade();
+
+    //! leaves the store of \a n unmade until its value has been converted with no lock held (qore#9672)
+    /** For a value whose conversion reads an iterator, whose methods run Qore code (see
+        QoreTypeInfo::storeReadsIterator()).  Called with a lock held.
+
+        @param policy the lexical semantic policy of the store, or nullptr
+
+        @return true if the store is made again: nothing is stored, and the retry has taken \a n; false if the
+        store site has no retry, or if the retry has converted the value for the target's type already
+    */
+    DLLLOCAL bool deferConversion(QoreValue& n, const char* desc, const LexicalSemanticPolicy* policy, bool native,
+            AssignmentMode mode);
 
     DLLLOCAL QoreValue removeValue(bool for_del);
 

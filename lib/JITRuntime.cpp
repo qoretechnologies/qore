@@ -23738,8 +23738,9 @@ int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
         }
         vt = lvh.getType();
     }
-    return ((vt == NT_LIST || vt == NT_HASH) && qore_container_store_may_bind(lvh.getValue()))
-        || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::mayBindReference(lvh.getTypeInfo()));
+    return ((vt == NT_LIST || vt == NT_HASH) && qore_container_store_needs_probe(lvh.getValue(), right))
+        || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::storeNeedsProbe(lvh.getTypeInfo(),
+            get_or_nothing_base_type(lvh.getTypeInfo()), right, true));
 }
 
 // documented in QoreIRInterpreter.h
@@ -25208,7 +25209,7 @@ int qore_rt_list_replace_with_bind_probe(LValueHelper& lvh, QoreListNode& vl, si
     }
     // an element type that can bind a reference: the values are checked with a probe before the list is changed
     std::optional<QoreReferenceBindProbe> probe;
-    if (qore_list_private::get(vl)->elementMayBindReference()) [[unlikely]] {
+    if (qore_list_private::get(vl)->elementStoreNeedsProbe(ins, true)) [[unlikely]] {
         if (qore_container_store_probe(lvh, ins, true, nullptr, probe)) {
             return -1;
         }
@@ -25235,6 +25236,11 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
             navigation_failed = true;
             return QoreValue();
         }
+        if (retry.hasValue()) [[unlikely]] {
+            // the operand with the values that the last round converted (qore#9672)
+            lvh.saveTemp(rhs_holder.release());
+            rhs_holder = retry.takeValue();
+        }
         // a weak reference to a list: its list is changed (qore#7297)
         if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {
             return QoreValue();
@@ -25245,8 +25251,8 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
         {
             qore_type_t vt = lvh.getType();
             if ((vt == NT_LIST && qore_list_private::get(*lvh.getValue().get<const QoreListNode>())
-                        ->elementMayBindReference())
-                    || (vt == NT_NOTHING && qore_list_push_nothing_may_bind(lvh))) [[unlikely]] {
+                        ->elementStoreNeedsProbe(*rhs_holder, false))
+                    || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(lvh, *rhs_holder))) [[unlikely]] {
                 if (qore_container_store_probe(lvh, *rhs_holder, false, nullptr, probe)) {
                     continue;
                 }
@@ -25436,11 +25442,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_ternary(
     QoreValue replacement_val = fromBits(c_bits);
     // a splice whose replacement values need reference elements bound is made again after they have been bound with
     // no lvalue lock held, and the path is resolved again with the keys evaluated already (qore#7391)
+    // the replacement with the values that a retry converted (qore#9672)
+    ValueHolder converted(xsink);
     QoreBindRetry retry;
     do {
+        if (retry.hasValue()) [[unlikely]] {
+            converted = retry.takeValue();
+        }
         uint64_t rv;
-        if (!qore_rt_lv_path_ternary_round(inst, path_copy, offset_val, length_val, replacement_val, retry, rv,
-                xsink)) {
+        if (!qore_rt_lv_path_ternary_round(inst, path_copy, offset_val, length_val,
+                converted->isNothing() ? replacement_val : *converted, retry, rv, xsink)) {
+            if (converted->hasNode()) [[unlikely]] {
+                // before the exceptions are looked at
+                converted = QoreValue();
+            }
             // ~LValueHelper() (memberNotification()) and ~ReferenceHolder() (removed element destructors) in
             // qore_rt_lv_path_ternary_round() run AFTER its return value is evaluated (qore#9825).
             if (*xsink) {

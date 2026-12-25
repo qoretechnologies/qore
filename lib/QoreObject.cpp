@@ -1371,6 +1371,18 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
         takeAccessorMembersForMerge(*new_data, ext);
     }
 
+    // an iterator that the type of its member makes a list of is read before the object's lock is taken (qore#9672)
+    if (new_data && !new_data->empty() && !vl) {
+        const QoreHashNode* h = *new_data;
+        ReferenceHolder<QoreHashNode> converted(xsink);
+        if (mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
+            return;
+        }
+        if (converted) {
+            new_data = converted.release();
+        }
+    }
+
     // the reference elements of the values are bound before the object's lock is taken (qore#7391)
     QoreReferenceBindPairList bound;
     if (new_data && !new_data->empty() && mergeBindReferences<Lexical>(*new_data, class_ctx, vl, bound, xsink,
@@ -1531,6 +1543,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         h = *rest;
     }
 
+    // the values with the iterators converted, or none
+    ReferenceHolder<QoreHashNode> converted(xsink);
     // the reference elements of the values, bound before the object's lock is taken (qore#7391)
     QoreReferenceBindPairList bound;
     if (!h->empty()) {
@@ -1541,6 +1555,11 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         }
         // the sandboxed write rule looks up the sandboxes of the thread: decided before the lock is taken (qore#6842)
         SandboxWrite sandbox_write = sandboxedWriterDenied(class_ctx) ? SW_DENIED : SW_ALLOWED;
+
+        // an iterator that the type of its member makes a list of is read before the object's lock is taken (qore#9672)
+        if (!vl && mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
+            return;
+        }
 
         if (mergeBindReferences<Lexical>(h, class_ctx, vl, bound, xsink, policy)) {
             bound.release(xsink);
@@ -3853,6 +3872,63 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int mergeCheckBoundMember(const Qor
         return -1;
     }
     return *xsink ? -1 : 0;
+}
+
+template <bool Lexical>
+int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, ReferenceHolder<QoreHashNode>& converted,
+        const qore_class_private* class_ctx, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+    // returns the type of the member if its value must be converted, otherwise nullptr; the errors of the access are
+    // raised by the merge itself
+    auto get_type = [&](const char* key, const QoreValue& value) -> const QoreTypeInfo* {
+        // most values are neither objects nor containers
+        const qore_type_t t = value.getType();
+        if (t != NT_OBJECT && t != NT_LIST && t != NT_HASH) {
+            return nullptr;
+        }
+        ExceptionSink check_xsink;
+        const QoreTypeInfo* ti = nullptr;
+        const qore_class_private* member_class_ctx = nullptr;
+        if (checkMemberAccessGetTypeInfo(&check_xsink, key, class_ctx, member_class_ctx, ti)) {
+            check_xsink.clear();
+            return nullptr;
+        }
+        return QoreTypeInfo::storeReadsIterator(ti, value) ? ti : nullptr;
+    };
+    {
+        ConstHashIterator hi(h);
+        for (;;) {
+            if (!hi.next()) {
+                return 0;
+            }
+            if (get_type(hi.getKey(), hi.get())) {
+                break;
+            }
+        }
+    }
+    // without a type: the values converted are not of the type that the members of the operand have
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    ConstHashIterator hi(h);
+    while (hi.next()) {
+        ValueHolder qv(hi.getReferenced(), xsink);
+        if (const QoreTypeInfo* ti = get_type(hi.getKey(), *qv)) {
+            // a sink of its own tells the errors of the conversion from an exception that the caller's sink holds
+            ExceptionSink convert_xsink;
+            if constexpr (Lexical) {
+                QoreTypeInfo::acceptInputMember(ti, hi.getKey(), *qv, &convert_xsink, policy);
+            } else {
+                QoreTypeInfo::acceptInputMember(ti, hi.getKey(), *qv, &convert_xsink);
+            }
+            if (convert_xsink) {
+                xsink->assimilate(convert_xsink);
+                return -1;
+            }
+        }
+        // a new hash replaces no value
+        qore_hash_private::get(**rv)->setKeyValueIntern(hi.getKey(), qv.release());
+    }
+    converted = rv.release();
+    h = *converted;
+    return 0;
 }
 
 template <bool Lexical>

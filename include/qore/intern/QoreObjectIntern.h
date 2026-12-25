@@ -2152,6 +2152,21 @@ public:
         const qore_class_private* class_ctx, SafeDerefHelper& sdh, const QoreHashNode* new_internal_data,
             LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound = nullptr);
 
+    //! converts the values of \a h whose check for their member would read an iterator (qore#9672)
+    /** Called with no lock held, before the object's lock is taken: the methods of an iterator run Qore code, which can
+        use the object or wait for a thread that waits for it.  A value that the merge refuses anyway is left alone: the
+        merge raises the error.
+
+        @param h the values merged: set to \a converted if a value was converted
+        @param converted set to a copy of \a h that has the converted values, if there are any
+
+        @return -1 if an exception was raised, 0 if not
+    */
+    template <bool Lexical>
+    DLLLOCAL QORE_INTERN_NOINLINE int mergeConvertIterators(const QoreHashNode*& h,
+            ReferenceHolder<QoreHashNode>& converted, const qore_class_private* class_ctx, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy);
+
     //! binds the reference elements of the values of \a h that the members merged into the object bind (qore#7391)
     /** Called before the object's lock is taken: each value of a member whose type can bind a reference is checked
         as the merge checks it, with a probe that records the references instead of binding them, and they are bound

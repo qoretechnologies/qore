@@ -169,7 +169,8 @@ QoreValue QoreListAssignmentOperatorNode::evalImpl(bool& needs_deref, ExceptionS
 //! pending (qore#7391)
 /** Out of line and cold: the reference elements that the check recorded are bound with no lvalue lock held, and the
     target \a lv is resolved again in \a v for each round, with \a keys if its keys were evaluated first; each round
-    takes its value from the list again, and the value that the last round converted is released after the locks
+    takes its value from the list again, and the value that the last round converted is released after the locks; a value
+    that was converted between the rounds, as that reads an iterator, is stored instead (qore#9672)
 
     @return 0 if the store was made, -1 if not
 */
@@ -180,8 +181,13 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_list_assign_bind_retry(LVa
         return qore_store_resolve_lvalue(lvh, lv, keys);
     };
     auto assign = [&](LValueHelper& lvh, QoreValue converted) -> int {
-        lvh.saveTemp(converted);
-        QoreValue assigned = nv ? nv->getReferencedEntry(i) : (!i ? value.refSelf() : QoreValue());
+        QoreValue assigned;
+        if (lvh.getBindRetry() && lvh.getBindRetry()->hasConverted()) {
+            assigned = converted;
+        } else {
+            lvh.saveTemp(converted);
+            assigned = nv ? nv->getReferencedEntry(i) : (!i ? value.refSelf() : QoreValue());
+        }
         return policy ? lvh.assign(assigned, "<lvalue>", *policy) : lvh.assign(assigned);
     };
     return qore_store_bind_retry_continue(v, resolve, assign);

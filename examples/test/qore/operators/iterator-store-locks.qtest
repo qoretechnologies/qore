@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class IteratorStoreLocksTest
+
+#! a store that makes a list of an iterator reads it with no lock of its target held (qore#9672)
+/** The methods of an iterator are Qore code: when they ran with the lock of the variable, member or container written
+    held, a method that used the target from another thread, or two threads whose iterators read what the other one
+    writes, waited for ever; a debug build ended with an assertion.  The value is now converted before the lock is
+    taken.
+
+    The program checks each form of a store with one thread first: that code in another thread can read the target
+    while the iterator runs, the value stored, that the iterator is read once, that an exception of the iterator
+    stores nothing, and an iterator that changes or deletes the target.  It then runs each form in two threads that
+    read each other's targets.  A program that hangs is ended after a time limit, which fails the test.
+
+    The program is in \c iterator-store-locks/.
+*/
+class IteratorStoreLocksTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string program = get_script_dir() + "/iterator-store-locks/iterator-store-locks.q";
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        #! the number of checks that the program makes
+        const Checks = {
+            "locks": 522,
+            "threads": 150,
+        };
+        #! seconds after which a program that hangs is ended
+        const Limit = 200;
+
+        #! the command that ends a program that hangs; empty if there is none
+        string timeout_cmd = trim(backquote("command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null "
+            "|| true"));
+    }
+
+    constructor() : QUnit::Test("IteratorStoreLocksTest", "1.0", \ARGV) {
+        if (!timeout_cmd) {
+            string perl = trim(backquote("command -v perl 2>/dev/null || true"));
+            if (perl) {
+                timeout_cmd = perl + " -e 'alarm shift; exec @ARGV'";
+            }
+        }
+        foreach string kind in (keys Checks) {
+            foreach string mode in (Modes) {
+                addModeCase(kind, mode);
+            }
+        }
+        addTestCase("compiled programs", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! adds the case of one kind of checks and one mode
+    private addModeCase(string kind, string mode) {
+        addTestCase(sprintf("%s: %s", kind, mode), sub () {
+            check(sprintf("%s -b --enable-debug --exec-mode=%s %s %s", qore_bin, mode, program, kind), kind);
+        });
+    }
+
+    #! runs the program, which prints a line for each check that fails and the number of checks at the end
+    private check(string cmd, string kind) {
+        if (!timeout_cmd) {
+            testSkip("no timeout command (timeout, gtimeout or perl) is available to bound the runs");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %d %s", timeout_cmd, Limit,
+            cmd));
+        assertEq(0, r.rc, "exit status (the program is ended after " + Limit + " seconds)");
+        assertEq(sprintf("%d checks\n", Checks{kind}), r.stdout);
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-iterator-store-locks-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/locks-O%s", tmp.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%s -o %s %s", qcc_bin,
+                opt, exe, program));
+            assertEq(0, r.rc, sprintf("-O%s: qcc compiles the program: %s", opt, r.out));
+            if (r.rc) {
+                continue;
+            }
+            foreach string kind in (keys Checks) {
+                # -b must be the first argument of a compiled program
+                check(sprintf("%s -b %s", exe, kind), kind);
+            }
+        }
+    }
+}

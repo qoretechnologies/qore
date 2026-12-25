@@ -397,10 +397,13 @@ struct qore_list_private {
         return mergeWithoutTypeConversion(rv, *this);
     }
 
-    //! returns true if checking a value for an element of the list can bind a reference element (qore#7391)
-    DLLLOCAL bool elementMayBindReference() const {
-        return complexTypeInfo
-            && QoreTypeInfo::mayBindReference(QoreTypeInfo::getUniqueReturnComplexList(complexTypeInfo));
+    //! returns true if the check of \a operand for the list can bind a reference (qore#7391) or read an iterator
+    //! (qore#9672); see QoreTypeInfo::storeNeedsProbe()
+    /** @param merge true if the elements of \a operand are stored, if it is a list, false if it is stored itself
+    */
+    DLLLOCAL bool elementStoreNeedsProbe(const QoreValue& operand, bool merge) const {
+        return complexTypeInfo && QoreTypeInfo::storeNeedsProbe(
+            QoreTypeInfo::getUniqueReturnComplexList(complexTypeInfo), complexTypeInfo, operand, merge);
     }
 
     DLLLOCAL int checkVal(ValueHolder& holder, ExceptionSink* xsink) const {

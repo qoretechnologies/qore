@@ -14182,10 +14182,19 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
 static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLValuePathInstruction* path_inst,
         IRLVPath& path_copy, const QoreValue& offset_val, const QoreValue& length_val,
         const QoreValue& replacement_val, QoreValue& res, ExceptionSink* xsink) {
+    // the replacement with the values that a retry converted (qore#9672)
+    ValueHolder converted(xsink);
     QoreBindRetry retry;
     do {
-        if (!qore_ir_run_lvalue_path_ternary_round(path_inst, path_copy, offset_val, length_val, replacement_val, res,
-                retry, xsink)) {
+        if (retry.hasValue()) [[unlikely]] {
+            converted = retry.takeValue();
+        }
+        if (!qore_ir_run_lvalue_path_ternary_round(path_inst, path_copy, offset_val, length_val,
+                converted->isNothing() ? replacement_val : *converted, res, retry, xsink)) {
+            if (converted->hasNode()) [[unlikely]] {
+                // before the exceptions are looked at
+                converted = QoreValue();
+            }
             // ~LValueHelper() (memberNotification()) and ~ReferenceHolder() (removed element destructors) in
             // qore_ir_run_lvalue_path_ternary_round() run AFTER its return value is evaluated (qore#9825).
             return (xsink && *xsink) ? -1 : 0;
@@ -29217,10 +29226,10 @@ static const QoreTypeInfo* get_compound_default_type(const QoreTypeInfo* ti) {
     return plain != ti && has_compound_default_value(plain) ? plain : ti;
 }
 
-//! returns true if += adds the members of an object to a hash that the lvalue holds or that the operation gives it
-static bool qore_plus_equals_changes_hash(LValueHelper& v) {
+//! returns true if += adds the members of an object to what the lvalue holds or to a hash that the operation gives it
+static bool qore_plus_equals_adds_members(LValueHelper& v) {
     const qore_type_t t = v.getType();
-    return t == NT_HASH || t == NT_WEAKREF_HASH
+    return t == NT_HASH || t == NT_WEAKREF_HASH || t == NT_OBJECT || t == NT_WEAKREF
         || ((t == NT_NOTHING || t == NT_NULL)
             && is_compound_container_type(get_compound_default_type(v.getTypeInfo()), NT_HASH));
 }
@@ -29230,7 +29239,7 @@ QORE_INTERN_COLD void qore_plus_equals_take_operand_copy(LValueHelper& v, ValueH
     const QoreBindRetry& retry = *v.getBindRetry();
     // if another thread or the bind of a reference has replaced the hash since the members were copied, the operation
     // takes the object, as it does for the value that the lvalue holds now
-    const AbstractQoreNode* operand = qore_plus_equals_changes_hash(v)
+    const AbstractQoreNode* operand = qore_plus_equals_adds_members(v)
         ? static_cast<const AbstractQoreNode*>(retry.getOperandCopy())
         : static_cast<const AbstractQoreNode*>(retry.getCopiedOperand());
     if (right_holder->getInternalNode() != operand) {
@@ -29518,7 +29527,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         const QoreTypeInfo* typeInfo = v.getTypeInfo();
         // the members of an object are added to the hash that the operation makes: copied first, before the lvalue is
         // given the hash, if the lvalue holds a lock (see the hash branch below, qore#9641, qore#9672)
-        if (v.holdsAnyLock() && right.getType() == NT_OBJECT && qore_plus_equals_changes_hash(v)
+        if (v.holdsAnyLock() && right.getType() == NT_OBJECT && qore_plus_equals_adds_members(v)
                 && qore_auto_vlock_ops(&v.getAutoVLock()).getRWL()
                     != &qore_object_private::get(*right.get<QoreObject>())->rml) [[unlikely]] {
             v.deferOperandCopy(right.get<QoreObject>());
@@ -30338,15 +30347,17 @@ static QoreValue evalDivideEquals(const QoreValue& lvalue, const QoreValue& righ
     return v.getReferencedValue();
 }
 
-//! inserts \a right at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
-//! value that the last round of a retry converted, which the operation does not use (qore#7391)
+//! inserts \a operand at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
+//! operand with the values that the last round of a retry converted, which \a converted_holder keeps (qore#9672)
 /** @return 0 if the operation was made (\a result holds the value of the expression then), -1 if not
 */
-static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreValue converted, const QoreValue& right,
-        QoreValue& result, ExceptionSink* xsink) {
+static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreValue converted,
+        const QoreValue& operand, ValueHolder& converted_holder, QoreValue& result, ExceptionSink* xsink) {
     if (!converted.isNothing()) [[unlikely]] {
-        val.saveTemp(converted);
+        val.saveTemp(converted_holder.release());
+        converted_holder = converted;
     }
+    const QoreValue right = converted_holder->isNothing() ? operand : *converted_holder;
 
     // a weak reference to a list: its list is changed (qore#7297); the helper designates that list before the probe
     // of qore#7391 looks at it
@@ -30359,8 +30370,8 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
     {
         qore_type_t vt = val.getType();
         if ((vt == NT_LIST && qore_list_private::get(*val.getValue().get<const QoreListNode>())
-                    ->elementMayBindReference())
-                || (vt == NT_NOTHING && qore_list_push_nothing_may_bind(val))) [[unlikely]] {
+                    ->elementStoreNeedsProbe(right, false))
+                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, right))) [[unlikely]] {
             val.enableBindRetry();
             if (qore_container_store_probe(val, right, false, nullptr, probe)) {
                 return -1;
@@ -30412,18 +30423,21 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
 }
 
 static QoreValue evalUnshift(const QoreValue& lvalue, const QoreValue& right, ExceptionSink* xsink) {
+    // the operand that a retry converted: released after the helper
+    ValueHolder converted_holder(xsink);
     QoreValue result;
     // the operation on the lvalue that the helper holds, inline in the first round (qore_ir_unshift_on()); made again
     // in a retry of the store, which takes the operand again: a probe that records references makes the store again
     // before the operation takes it (qore#7391)
     struct Op {
         const QoreValue& right;
+        ValueHolder& converted_holder;
         QoreValue& result;
         ExceptionSink* xsink;
         QORE_INTERN_ALWAYS_INLINE int operator()(LValueHelper& h, QoreValue converted) {
-            return qore_ir_unshift_on(h, converted, right, result, xsink);
+            return qore_ir_unshift_on(h, converted, right, converted_holder, result, xsink);
         }
-    } op{right, result, xsink};
+    } op{right, converted_holder, result, xsink};
     qore_ir_ast_store(lvalue, xsink, op);
     return result;
 }
