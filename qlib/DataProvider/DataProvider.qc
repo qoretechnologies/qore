@@ -517,6 +517,9 @@ public class DataProvider {
             "apollo": "ApolloDataProvider",
             "constantcontact": "ConstantContactDataProvider",
             "smartsheet": "SmartSheetDataProvider",
+            # provided by the jni module
+            "spreadsheetread": "SpreadsheetDataProvider",
+            "spreadsheetwrite": "SpreadsheetDataProvider",
             "square": "SquareDataProvider",
             "squarespace": "SquarespaceDataProvider",
             "tableau": "TableauDataProvider",
