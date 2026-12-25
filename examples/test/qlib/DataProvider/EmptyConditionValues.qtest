@@ -497,6 +497,9 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
                 auto sub () { return map $1.label, dp.requestSearchRecords({"q": 1}, {}); },
                 auto sub () { return dp.searchRecordsBulk(10).getValue().label; },
                 auto sub () { return dp.searchRecordsBulk(10, {}).getValue().label; },
+                auto sub () { return dp.searchRecordsBulkWithOptions({"block_size": 10}).getValue().label; },
+                auto sub () { return map $1.label, dp.getRecordIterator(); },
+                auto sub () { return dp.getBulkRecordInterface(10).getValue().label; },
             );
             foreach code search in (searches) {
                 if (exists i.calls) {

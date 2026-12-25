@@ -3328,7 +3328,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Returns an iterator for zero or more records matching the search options
     /** @param block_size the number of records in a read block; must be a positive number
-        @param where_cond the search criteria; will be processed by processSearchParameters()
+        @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+        after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return a bulk record interface object that will return the records in bulk format
@@ -3396,7 +3397,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Returns an iterator for zero or more records matching the search options
-    /** @param where_cond the search criteria; will be processed by processSearchParameters()
+    /** @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+        after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @throw INVALID-OPERATION the data provider does not support reading
@@ -3426,7 +3428,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Returns an iterator for zero or more records matching the search options according to an API request
     /** @param req the request to serialize and make according to the request type
-        @param where_cond the search criteria; will be processed by processFieldValues()
+        @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+        after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options after processing by validateSearchOptions()
 
         This will execute the request and perform a default search on any record(s) returned
