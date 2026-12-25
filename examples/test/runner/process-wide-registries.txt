@@ -214,7 +214,9 @@ entry data-only qlib/AzureAuth.qm clearTokenCache
 entry data-only qlib/AzureAuth.qm invalidateClientCredentialsToken
 entry data-only qlib/AzureAuth.qm invalidateManagedIdentityToken
 entry never-handed-out+code qlib/BgeM3FastApiDataProvider/BgeM3FastApiDataProvider.qc BgeM3FastApiDataProvider::registerChild
+entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::registerChild
+entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
 entry never-handed-out+code qlib/CohereDataProvider/CohereDataProvider.qc CohereDataProvider::registerChild
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
@@ -574,6 +576,7 @@ gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSql
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
+entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::deregisterChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::registerChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::deregisterChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::registerChild
@@ -861,6 +864,7 @@ getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
+entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
 gate - qlib/SandboxPublication.qm SandboxPublication::explainRefusal
 gate - qlib/Schema/SchemaAccessCheck.qc SchemaAccessCheck::effectiveAccessLevel  # the access level of a schema operation for restricted callers (qore#9216)
