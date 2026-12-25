@@ -1404,10 +1404,13 @@ constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES   = 0xFFFFFFFFFFFFFFFFULL;
 //! Required features of the second feature word (QoreAOTBinaryHeader::feature_flags2, qore#8615)
 /** All 64 bits of the first word are used; a new feature that a reader must know to read an image takes the next
     free bit here (see design/aot-feature-words.md for which changes use a feature bit and which a per-record flag).
-    No bit is assigned yet.
 */
+//! The byte of the operation of an lvalue path has the bits of a length or substitution that is given but can have no
+//! value (QoreIRLValuePathInstruction::getTernaryByte(), qore#9944): a reader that does not know them takes another
+//! operation; set only on an image with such a record
+constexpr uint64_t QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN = 1ULL << 0;
 //! Mask of all currently supported features of the second word
-constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = 0;
+constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN;
 
 //! Section type IDs
 enum class QoreAOTSectionType : uint16_t {
@@ -2012,6 +2015,9 @@ public:
     //! The second word of required features (QORE_AOT_FEAT2_*): a serializer that writes a record in a form that
     //! needs one sets its bit here; finalize() writes them with those of the header it is given (qore#8615)
     uint64_t feature_flags2 = 0;
+
+    //! Writes the byte of the operation of an lvalue path (QoreIRLValuePathInstruction::getTernaryByte())
+    void writeLVPathTernaryByte(uint8_t code);
 
     //! The function with the most slot map and debug IR metadata written by serializeSlotMaps() and the size of
     //! that metadata, to name it when the metadata exceeds QORE_AOT_MAX_DECOMPRESSED_METADATA_SIZE (qore#6127)
@@ -3970,7 +3976,7 @@ struct AOTLVPathSlotId {
     uint8_t compound_op;       //!< LVCompoundOp
     uint8_t unary_op;          //!< LVUnaryOp
     uint8_t binary_mut_op;     //!< LVBinaryMutOp
-    uint8_t ternary_op;        //!< LVTernaryOp
+    uint8_t ternary_op;        //!< QoreIRLValuePathInstruction::getTernaryByte()
     uint8_t ref_rv = 1;        //!< whether the return value of the operation is used
     //! For RegexSubst / Transliterate binary_mut ops — the pattern info needed to
     //! reconstruct the QoreRegexSubst / QoreTransliteration runtime object.  Empty

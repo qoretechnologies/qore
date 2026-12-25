@@ -16031,6 +16031,8 @@ QoreIRValue QoreIRLowering::lowerSplice(const QoreValue& expr, std::string& erro
     path_inst->result = builder.getFunction()->createValue();
     path_inst->path = std::move(lv_path);
     path_inst->ternary_op = LVTernaryOp::Splice;
+    path_inst->ternary_length = op->getLength().needsEval();
+    path_inst->ternary_substitution = op->getNewValue().needsEval();
     path_inst->loc = op->loc;
     path_inst->ref_rv = op->needsReturnValue();
     if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
@@ -16118,6 +16120,8 @@ QoreIRValue QoreIRLowering::lowerExtract(const QoreValue& expr, std::string& err
             path_inst->result = builder.getFunction()->createValue();
             path_inst->path = std::move(lv_path);
             path_inst->ternary_op = LVTernaryOp::Extract;
+            path_inst->ternary_length = op->getLength().needsEval();
+            path_inst->ternary_substitution = op->getNewValue().needsEval();
             path_inst->loc = op->loc;
             // Copy ref_rv flag
             path_inst->ref_rv = op->needsReturnValue();
