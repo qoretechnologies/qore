@@ -2745,62 +2745,96 @@ class SocketWarningQueueTest inherits QUnit::Test {
     private testBufferedRecvTimeoutCreditsPartialBytes() {
         # Part A (B2a): H1 buffered chunked GET receives headers + 4096-byte chunk, then stalls before 0-chunk
         {
-            Socket listener();
-            listener.bindINET("127.0.0.1", "0", True);
-            int port = listener.getSocketInfo().port;
-            listener.listen();
+            list<int> timeouts = (300, 2000, 10000);
+            bool b2a_checked = False;
+            hash<auto> last_state();
+            foreach int timeout_ms in (timeouts) {
+                Socket listener();
+                listener.bindINET("127.0.0.1", "0", True);
+                int port = listener.getSocketInfo().port;
+                listener.listen();
 
-            Counter release_peer(1);
-            Counter done(1);
-            background sub () {
-                on_exit done.dec();
-                try {
-                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
-                    if (!peer) {
-                        return;
+                Counter release_peer(1);
+                Counter done(1);
+                hash<auto!> srv = {"accepted": False, "send_done_us": NOTHING, "err": NOTHING};
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
+                        if (!peer) {
+                            srv.err = "acceptOwn returned NOTHING";
+                            return;
+                        }
+                        srv.accepted = True;
+                        on_exit peer.close();
+                        peer.readHTTPHeader(5s);
+                        string chunk = strmul("A", 4096);
+                        peer.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1000\r\n" + chunk + "\r\n");
+                        srv.send_done_us = clock_getmicros();
+                        release_peer.waitForZero(timeout_ms + 5000);
+                    } catch (hash<ExceptionInfo> ex) {
+                        srv.err = sprintf("%s: %s", ex.err, ex.desc);
                     }
-                    on_exit peer.close();
-                    peer.readHTTPHeader(5s);
-                    string chunk = strmul("A", 4096);
-                    peer.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1000\r\n" + chunk + "\r\n");
-                    release_peer.waitForZero(5s);
-                } catch (hash<ExceptionInfo> ex) {
+                }();
+
+                Queue evq();
+                Queue wq();
+                HTTPClient hc({
+                    "url": sprintf("http://127.0.0.1:%d", port),
+                    "timeout": timeout_ms,
+                });
+                hc.setEventQueue(evq, NOTHING, True);
+                hc.setWarningQueue(100, 0, wq, "b2a-h1", 100ms);
+                int client_end_us;
+                {
+                    on_exit {
+                        if (release_peer.getCount()) {
+                            release_peer.dec();
+                        }
+                        listener.close();
+                    }
+                    assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/chunked-stall",));
+                    client_end_us = clock_getmicros();
                 }
-            }();
-            on_exit {
-                release_peer.dec();
-                listener.close();
-                done.waitForZero(10s);
+                int join_rc = done.waitForZero(10s);
+
+                hash<auto> u = hc.getUsageInfo();
+                if (join_rc == 0 && !exists srv.err && exists srv.send_done_us
+                        && (client_end_us - srv.send_done_us) >= 100000) {
+                    list<hash<auto>> evs = drainQueue(evq);
+                    list<hash<auto>> chunk_evs = select evs, $1.event == EVENT_HTTP_CHUNKED_DATA_RECEIVED;
+                    assertTrue(chunk_evs.size() > 0 && chunk_evs[0].read == 4096,
+                        sprintf("B2a premise (timeout=%dms): event queue must observe 4096-byte chunk, got: %y (server: %y)",
+                            timeout_ms, evs, srv));
+                    assertGe(4096, u.bytes_recv,
+                        sprintf("B2a: H1 buffered chunked timeout must credit >= 4096 received bytes, got: %y", u));
+                    assertGt(0, u.us_recv,
+                        sprintf("B2a: H1 buffered chunked timeout must credit us_recv > 0, got: %y", u));
+                    list<hash<auto>> ws = drainQueue(wq);
+                    list<hash<auto>> recv_ws = select ws,
+                        $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
+                    list<hash<auto>> send_ws = select ws,
+                        $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
+                    assertEq(1, recv_ws.size(),
+                        sprintf("B2a: H1 buffered chunked timeout must emit 1 recv warning, got: %y", ws));
+                    assertEq(0, send_ws.size(),
+                        sprintf("B2a: H1 buffered chunked timeout must emit 0 send warnings, got: %y", ws));
+                    b2a_checked = True;
+                    break;
+                }
+                last_state = {
+                    "timeout_ms": timeout_ms,
+                    "join_rc": join_rc,
+                    "client_end_us": client_end_us,
+                    "margin_us": exists srv.send_done_us ? (client_end_us - srv.send_done_us) : NOTHING,
+                    "server": srv,
+                    "usage": u,
+                };
             }
-
-            Queue evq();
-            Queue wq();
-            HTTPClient hc({
-                "url": sprintf("http://127.0.0.1:%d", port),
-                "timeout": 300,
-            });
-            hc.setEventQueue(evq, NOTHING, True);
-            hc.setWarningQueue(100, 0, wq, "b2a-h1", 100ms);
-            assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/chunked-stall",));
-
-            list<hash<auto>> evs = drainQueue(evq);
-            list<hash<auto>> chunk_evs = select evs, $1.event == EVENT_HTTP_CHUNKED_DATA_RECEIVED;
-            assertTrue(chunk_evs.size() > 0 && chunk_evs[0].read == 4096,
-                sprintf("B2a premise: event queue must observe 4096-byte chunk, got: %y", evs));
-            hash<auto> u = hc.getUsageInfo();
-            assertGe(4096, u.bytes_recv,
-                sprintf("B2a: H1 buffered chunked timeout must credit >= 4096 received bytes, got: %y", u));
-            assertGt(0, u.us_recv,
-                sprintf("B2a: H1 buffered chunked timeout must credit us_recv > 0, got: %y", u));
-            list<hash<auto>> ws = drainQueue(wq);
-            list<hash<auto>> recv_ws = select ws,
-                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
-            list<hash<auto>> send_ws = select ws,
-                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
-            assertEq(1, recv_ws.size(),
-                sprintf("B2a: H1 buffered chunked timeout must emit 1 recv warning, got: %y", ws));
-            assertEq(0, send_ws.size(),
-                sprintf("B2a: H1 buffered chunked timeout must emit 0 send warnings, got: %y", ws));
+            if (!b2a_checked) {
+                fail(sprintf("B2a: server did not finish sending >= 100ms before client timeout across %y ms; last state: %y",
+                    timeouts, last_state));
+            }
         }
 
         # Part B (B2b): H1, H2, and H3 ordinary buffered GET /stream-stall credits received headers + body on timeout
@@ -2953,41 +2987,70 @@ class SocketWarningQueueTest inherits QUnit::Test {
     }
 
     private runH1RawStallCheck(string wire_bytes, int expected_bytes, string label) {
-        Socket listener();
-        listener.bindINET("127.0.0.1", "0", True);
-        int port = listener.getSocketInfo().port;
-        listener.listen();
+        list<int> timeouts = (250, 2000, 10000);
+        hash<auto> last_state();
+        foreach int timeout_ms in (timeouts) {
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            int port = listener.getSocketInfo().port;
+            listener.listen();
 
-        Counter release_peer(1);
-        Counter done(1);
-        background sub () {
-            on_exit done.dec();
-            try {
-                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
-                if (!peer) {
-                    return;
+            Counter release_peer(1);
+            Counter done(1);
+            hash<auto!> srv = {"accepted": False, "send_done_us": NOTHING, "err": NOTHING};
+            background sub () {
+                on_exit done.dec();
+                try {
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
+                    if (!peer) {
+                        srv.err = "acceptOwn returned NOTHING";
+                        return;
+                    }
+                    srv.accepted = True;
+                    on_exit peer.close();
+                    peer.readHTTPHeader(5s);
+                    peer.send(wire_bytes);
+                    srv.send_done_us = clock_getmicros();
+                    release_peer.waitForZero(timeout_ms + 5000);
+                } catch (hash<ExceptionInfo> ex) {
+                    srv.err = sprintf("%s: %s", ex.err, ex.desc);
                 }
-                on_exit peer.close();
-                peer.readHTTPHeader(5s);
-                peer.send(wire_bytes);
-                release_peer.waitForZero(5s);
-            } catch (hash<ExceptionInfo> ex) {
-            }
-        }();
-        on_exit {
-            if (release_peer.getCount()) {
-                release_peer.dec();
-            }
-            listener.close();
-            done.waitForZero(10s);
-        }
+            }();
 
-        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 250});
-        hc.clearStats();
-        assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/stall",));
-        hash<auto> u = hc.getUsageInfo();
-        assertEq(expected_bytes, u.bytes_recv,
-            sprintf("%s: expected exact %d bytes_recv, got: %y", label, expected_bytes, u));
+            HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": timeout_ms});
+            hc.clearStats();
+            int client_end_us;
+            {
+                on_exit {
+                    if (release_peer.getCount()) {
+                        release_peer.dec();
+                    }
+                    listener.close();
+                }
+                assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/stall",));
+                client_end_us = clock_getmicros();
+            }
+            int join_rc = done.waitForZero(10s);
+
+            hash<auto> u = hc.getUsageInfo();
+            if (join_rc == 0 && !exists srv.err && exists srv.send_done_us
+                    && (client_end_us - srv.send_done_us) >= 100000) {
+                assertEq(expected_bytes, u.bytes_recv,
+                    sprintf("%s (timeout=%dms, margin=%dus): expected exact %d bytes_recv, got: %y (server: %y)",
+                        label, timeout_ms, client_end_us - srv.send_done_us, expected_bytes, u, srv));
+                return;
+            }
+            last_state = {
+                "timeout_ms": timeout_ms,
+                "join_rc": join_rc,
+                "client_end_us": client_end_us,
+                "margin_us": exists srv.send_done_us ? (client_end_us - srv.send_done_us) : NOTHING,
+                "server": srv,
+                "usage": u,
+            };
+        }
+        fail(sprintf("%s: server did not finish sending >= 100ms before client timeout across %y ms; last state: %y",
+            label, timeouts, last_state));
     }
 
     private testH1PartialBufferedRecvStallsAndControls() {
@@ -3206,85 +3269,130 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
         # Control 1 (M3): forced cancel in capture-to-publication gap (signal before closeAndEvict)
         {
-            Socket listener();
-            listener.bindINET("127.0.0.1", "0", True);
-            int port = listener.getSocketInfo().port;
-            listener.listen();
+            list<int> timeouts = (250, 2000, 10000);
+            bool m3_checked = False;
+            hash<auto> last_state();
+            foreach int timeout_ms in (timeouts) {
+                Socket listener();
+                listener.bindINET("127.0.0.1", "0", True);
+                int port = listener.getSocketInfo().port;
+                listener.listen();
 
-            Counter reached(1);
-            Counter release(1);
-            Counter cancel_done(1);
-            Counter settled(1);
-            Counter peer_release(1);
-            Counter server_done(1);
-            Counter caller_done(1);
-            Queue res();
+                Counter reached(1);
+                Counter release(1);
+                Counter cancel_done(1);
+                Counter settled(1);
+                Counter peer_release(1);
+                Counter server_done(1);
+                Counter caller_done(1);
+                Queue res();
+                hash<auto!> srv = {"accepted": False, "send_done_us": NOTHING, "err": NOTHING};
 
-            background sub () {
-                on_exit server_done.dec();
-                try {
-                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
-                    if (!peer) {
-                        return;
+                background sub () {
+                    on_exit server_done.dec();
+                    try {
+                        *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
+                        if (!peer) {
+                            srv.err = "acceptOwn returned NOTHING";
+                            return;
+                        }
+                        srv.accepted = True;
+                        on_exit peer.close();
+                        peer.readHTTPHeader(5s);
+                        peer.send(hdr + strmul("A", 4096));
+                        srv.send_done_us = clock_getmicros();
+                        peer_release.waitForZero(timeout_ms + 5000);
+                    } catch (hash<ExceptionInfo> ex) {
+                        srv.err = sprintf("%s: %s", ex.err, ex.desc);
                     }
-                    on_exit peer.close();
-                    peer.readHTTPHeader(5s);
-                    peer.send(hdr + strmul("A", 4096));
-                    peer_release.waitForZero(5s);
-                } catch (hash<ExceptionInfo> ex) {
-                }
-            }();
+                }();
 
-            HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 250});
-            hc.clearStats();
+                HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": timeout_ms});
+                hc.clearStats();
 
-            call_function("dbg_http1_set_recv_hold_min_bytes", 4096);
-            call_function("dbg_http_hold_at", "h1-after-recv-read", reached, release);
-            call_function("dbg_http_hold_at", "h1-after-cancel-handoff", cancel_done, new Counter(0));
-            call_function("dbg_http_hold_at", "h1-after-handoff-flush", settled, new Counter(0));
+                call_function("dbg_http1_set_recv_hold_min_bytes", 4096);
+                call_function("dbg_http_hold_at", "h1-after-recv-read", reached, release);
+                call_function("dbg_http_hold_at", "h1-after-cancel-handoff", cancel_done, new Counter(0));
+                call_function("dbg_http_hold_at", "h1-after-handoff-flush", settled, new Counter(0));
 
-            on_exit {
-                if (release.getCount()) {
-                    release.dec();
+                bool hit_hold = False;
+                hash<auto> outcome();
+                {
+                    on_exit {
+                        if (release.getCount()) {
+                            release.dec();
+                        }
+                        call_function("dbg_http1_set_recv_hold_min_bytes", 0);
+                        call_function("dbg_http_hold_clear");
+                        if (peer_release.getCount()) {
+                            peer_release.dec();
+                        }
+                        listener.close();
+                        caller_done.waitForZero(10s);
+                    }
+
+                    background sub () {
+                        on_exit caller_done.dec();
+                        try {
+                            hc.get("/gap-cancel");
+                            res.push({"err": NOTHING, "client_end_us": clock_getmicros()});
+                        } catch (hash<ExceptionInfo> ex) {
+                            res.push({"err": ex.err, "desc": ex.desc, "client_end_us": clock_getmicros()});
+                        }
+                    }();
+
+                    if (reached.waitForZero(timeout_ms + 1000) == 0) {
+                        hit_hold = True;
+                        assertEq(0, cancel_done.waitForZero(timeout_ms + 5000),
+                            "M3: cancelStream() must finish handoff + publishError() without blocking before closeAndEvict()");
+                        assertEq(1, release.getCount());
+                        assertEq(1, settled.getCount());
+                        assertEq(0, hc.getUsageInfo().bytes_recv,
+                            "M3: terminal accounting must remain deferred (0, not stale 41) while I/O thread is held");
+
+                        release.dec();
+                        assertEq(0, settled.waitForZero(5s), "M3: I/O thread must flush and deliver handed-off cancel");
+                        outcome = res.get(5s);
+                    } else {
+                        if (release.getCount()) {
+                            release.dec();
+                        }
+                        caller_done.waitForZero(5s);
+                        if (!res.empty()) {
+                            outcome = res.get(1s);
+                        }
+                    }
                 }
-                call_function("dbg_http1_set_recv_hold_min_bytes", 0);
-                call_function("dbg_http_hold_clear");
-                if (peer_release.getCount()) {
-                    peer_release.dec();
+                int join_rc = server_done.waitForZero(10s);
+
+                if (hit_hold && join_rc == 0 && !exists srv.err && exists srv.send_done_us
+                        && exists outcome.client_end_us
+                        && (outcome.client_end_us - srv.send_done_us) >= 100000) {
+                    assertEq("SOCKET-TIMEOUT", outcome.err);
+                    assertEq(expected_bytes, hc.getUsageInfo().bytes_recv,
+                        "M3: deferred cancel flush must credit exact 4137 bytes (41 header + 4096 in-flight delta)");
+
+                    hc.disconnect();
+                    assertEq(expected_bytes, hc.getUsageInfo().bytes_recv,
+                        "M3: subsequent disconnect must not replay bytes");
+                    m3_checked = True;
+                    break;
                 }
-                listener.close();
-                caller_done.waitForZero(10s);
-                server_done.waitForZero(10s);
+                last_state = {
+                    "timeout_ms": timeout_ms,
+                    "hit_hold": hit_hold,
+                    "join_rc": join_rc,
+                    "outcome": outcome,
+                    "margin_us": (exists srv.send_done_us && exists outcome.client_end_us)
+                        ? (outcome.client_end_us - srv.send_done_us) : NOTHING,
+                    "server": srv,
+                    "usage": hc.getUsageInfo(),
+                };
             }
-
-            background sub () {
-                on_exit caller_done.dec();
-                try {
-                    hc.get("/gap-cancel");
-                    res.push({"err": NOTHING});
-                } catch (hash<ExceptionInfo> ex) {
-                    res.push({"err": ex.err, "desc": ex.desc});
-                }
-            }();
-
-            assertEq(0, reached.waitForZero(5s), "M3: I/O thread must pause in capture-to-publication gap");
-            assertEq(0, cancel_done.waitForZero(5s),
-                "M3: cancelStream() must finish handoff + publishError() without blocking before closeAndEvict()");
-            assertEq(1, release.getCount());
-            assertEq(1, settled.getCount());
-            assertEq(0, hc.getUsageInfo().bytes_recv,
-                "M3: terminal accounting must remain deferred (0, not stale 41) while I/O thread is held");
-
-            release.dec();
-            assertEq(0, settled.waitForZero(5s), "M3: I/O thread must flush and deliver handed-off cancel");
-            hash<auto> outcome = res.get(5s);
-            assertEq("SOCKET-TIMEOUT", outcome.err);
-            assertEq(expected_bytes, hc.getUsageInfo().bytes_recv,
-                "M3: deferred cancel flush must credit exact 4137 bytes (41 header + 4096 in-flight delta)");
-
-            hc.disconnect();
-            assertEq(expected_bytes, hc.getUsageInfo().bytes_recv,
-                "M3: subsequent disconnect must not replay bytes");
+            if (!m3_checked) {
+                fail(sprintf("M3: server did not finish sending >= 100ms before client timeout across %y ms; last state: %y",
+                    timeouts, last_state));
+            }
         }
 
         # Control 3a (M8a): between-tick abort() direct flush (!io_dispatching) via hc.disconnect()
