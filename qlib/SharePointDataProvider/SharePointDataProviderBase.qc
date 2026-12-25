@@ -300,13 +300,17 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         @return every entry in the collection
     */
     private list<hash<auto>> getAllPages(string path, *int limit, *hash<auto> hdr) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
         list<hash<auto>> rv = ();
+        hash<string, bool> seen_paths = {path: True};
         while (True) {
             hash<auto> response = doRestCommand("GET", path, NOTHING, hdr);
             if (response.body.value) {
                 rv += response.body.value;
             }
-            if (limit && rv.size() >= limit) {
+            if (limit > 0 && rv.size() >= limit) {
                 return rv[0..limit - 1];
             }
             *string next_link = response.body."@odata.nextLink";
@@ -314,6 +318,10 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 break;
             }
             path = SharePointDataProviderBase::stripGraphBaseUrl(next_link);
+            if (seen_paths{path}) {
+                throw "SHAREPOINT-ERROR", sprintf("pagination loop detected: repeated @odata.nextLink %y", next_link);
+            }
+            seen_paths{path} = True;
         }
         return rv;
     }

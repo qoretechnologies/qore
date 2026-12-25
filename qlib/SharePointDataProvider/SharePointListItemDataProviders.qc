@@ -102,7 +102,7 @@ public class SharePointListItemsDataProvider inherits SharePointDataProviderBase
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": SharePointListItemsSearchOptions,
+            "search_options": GenericRecordSearchOptions + SharePointListItemsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -128,16 +128,26 @@ public class SharePointListItemsDataProvider inherits SharePointDataProviderBase
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
+        }
+        *int page_limit;
+        if (!where_cond && exists search_options.limit && search_options.limit >= 0) {
+            page_limit = search_options.offset > 0
+                ? search_options.offset + search_options.limit
+                : search_options.limit;
+        }
         return new DefaultRecordIterator<hash<auto>>(
-            new ListIterator<hash<auto>>(getItems(search_options)), where_cond);
+            new ListIterator<hash<auto>>(getItems(search_options, page_limit)), where_cond, search_options);
     }
 
     #! Retrieves the items matching the given search options
     /** @param search_options the search options
+        @param limit optional maximum number of items to fetch across pages
 
         @return the matching items
     */
-    private list<hash<auto>> getItems(*hash<auto> search_options) {
+    private list<hash<auto>> getItems(*hash<auto> search_options, *int limit) {
         string path = getListBasePath(search_options) + "/items?$expand=fields";
         list<string> params = ();
         params += "$top=" + string(search_options.top ?? MaxPageSize);
@@ -148,7 +158,7 @@ public class SharePointListItemsDataProvider inherits SharePointDataProviderBase
             params += "$orderby=" + encode_url(search_options.orderby, True);
         }
         path += "&" + params.join("&");
-        return getAllPages(path, search_options.limit, NonIndexedQueryHeaders);
+        return getAllPages(path, limit, NonIndexedQueryHeaders);
     }
 }
 

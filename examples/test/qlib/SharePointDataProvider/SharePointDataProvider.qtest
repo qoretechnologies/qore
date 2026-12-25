@@ -139,6 +139,30 @@ class FakeSharePointListRestClientIo inherits FakeSharePointRestClientIo {
     }
 }
 
+#! A REST client that serves sequential pages and records every GET path
+class FakeSharePointPagedRestClientIo inherits FakeSharePointRestClientIo {
+    public {
+        list<hash<auto>> pages = ();
+        list<string> paths = ();
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        if (path =~ /\/columns\?/) {
+            return <RestClient::RestResponseInfo>{
+                "body": {"value": ({"name": "Title", "text": {}},)},
+                "headers": {},
+            };
+        }
+        paths += path;
+        int idx = paths.size() - 1;
+        hash<auto> body = idx < pages.size() ? pages[idx] : {"value": ()};
+        return <RestClient::RestResponseInfo>{
+            "body": body,
+            "headers": {},
+        };
+    }
+}
+
 #! Exposes the watch providers' change classification, which is an internal hook
 /** Subclassing is how the predicate is reached: it is deliberately not part of the module's public
     API, and widening it just to be testable would be the wrong trade.
@@ -218,6 +242,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         addTestCase("OData literals", \odataLiteralTest());
         addTestCase("site and drive path segments", \sitePathSegmentTest());
         addTestCase("lists with no columns and sites with no lists", \emptyListTest());
+        addTestCase("search limit, offset, and columns with local filtering", \searchLimitOffsetTest());
         addTestCase("graph url stripping", \graphUrlStripTest());
         addTestCase("event change filtering", \eventFilterTest());
         addTestCase("live connection ping", \liveConnectionPingTest());
@@ -1016,6 +1041,208 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         SharePointRecordsDataProvider records(rest, {"site_id": TestSite});
         assertEq((), (select records.getChildProviderNames(), $1 != AbstractDataProvider::GenericApiCallChildName)
             ?? ());
+    }
+
+    #! Verifies limit, offset, and columns across local-filtered and paged SharePoint searches
+    searchLimitOffsetTest() {
+        checkModule();
+
+        # Two pages of 2 items each; the items matching Title != "skip" are on page 2 (ids 3 and 4)
+        list<hash<auto>> two_pages = (
+            {
+                "value": (
+                    {"id": "1", "fields": {"Title": "skip"}},
+                    {"id": "2", "fields": {"Title": "skip"}},
+                ),
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                    + TestList + "/items?page=2",
+            },
+            {
+                "value": (
+                    {"id": "3", "fields": {"Title": "keep-a"}},
+                    {"id": "4", "fields": {"Title": "keep-b"}},
+                ),
+            },
+        );
+
+        # 1. SharePointRecordTableDataProvider: local filter (dp_op_ne cannot be pushed to OData $filter)
+        #    with limit=1 must NOT truncate page fetching before local filtering
+        FakeSharePointPagedRestClientIo prest();
+        prest.pages = two_pages;
+        SharePointRecordTableDataProvider table(prest, "Widgets", TestSite, TestList);
+        list<hash<auto>> rows = map $1, table.searchRecords({"Title": dp_op_ne("skip")}, {"limit": 1});
+        assertEq(2, prest.paths.size(), "local filter fetches all pages before applying limit");
+        assertEq(1, rows.size(), "limit=1 applied after local filter");
+        assertEq("3", rows[0].id);
+
+        # 2. Local filter with offset=1, limit=1, columns=("id",)
+        prest.paths = ();
+        rows = map $1, table.searchRecords({"Title": dp_op_ne("skip")},
+            {"offset": 1, "limit": 1, "columns": ("id",)});
+        assertEq(1, rows.size());
+        assertEq({"id": "4"}, rows[0]);
+
+        # 3. Unfiltered paged search with offset=2, limit=1 must fetch past offset (page 2)
+        prest.paths = ();
+        rows = map $1, table.searchRecords(NOTHING, {"offset": 2, "limit": 1});
+        assertEq(2, prest.paths.size(), "offset+limit fetches enough pages");
+        assertEq(1, rows.size());
+        assertEq("3", rows[0].id);
+
+        # 4. Unfiltered search with limit=1 stops after page 1 (optimization preserved)
+        prest.paths = ();
+        rows = map $1, table.searchRecords(NOTHING, {"limit": 1});
+        assertEq(1, prest.paths.size(), "unfiltered limit=1 stops after first page");
+        assertEq(1, rows.size());
+        assertEq("1", rows[0].id);
+
+        # 5. Unfiltered and local-filtered search with limit=0 return 0 rows without making HTTP requests
+        prest.paths = ();
+        rows = map $1, table.searchRecords(NOTHING, {"limit": 0});
+        assertEq(0, prest.paths.size(), "unfiltered limit=0 makes no HTTP requests");
+        assertEq(0, rows.size());
+
+        prest.paths = ();
+        rows = map $1, table.searchRecords({"Title": dp_op_ne("skip")}, {"limit": 0});
+        assertEq(0, prest.paths.size(), "local-filtered limit=0 makes no HTTP requests");
+        assertEq(0, rows.size());
+
+        # 6. Direct key lookup honours offset, limit=0 (0 HTTP requests), and columns
+        FakeSharePointRestClientIo krest();
+        krest.response_body = {"id": "7", "fields": {"Title": "Direct"}};
+        SharePointRecordTableDataProvider ktable(krest, "Widgets", TestSite, TestList);
+        rows = map $1, ktable.searchRecords({"id": "7"}, {"columns": ("id",)});
+        assertEq(({"id": "7"},), rows);
+        rows = map $1, ktable.searchRecords({"id": "7"}, {"offset": 1});
+        assertEq((), rows);
+        krest.last_path = "";
+        rows = map $1, ktable.searchRecords({"id": "7"}, {"limit": 0});
+        assertEq((), rows);
+        assertFalse(krest.last_path =~ /\/items/, "direct key limit=0 makes no item HTTP request");
+
+        # 7. SharePointListItemsDataProvider: local where_cond + limit/offset/columns across pages
+        prest.paths = ();
+        SharePointDataProvider::SharePointDataProvider prov(prest);
+        AbstractDataProvider list_items = prov.getChildProvider("list-items");
+        rows = map $1, list_items.searchRecords({"id": dp_op_gt("2")},
+            {"site_id": TestSite, "list_id": TestList, "offset": 1, "limit": 1, "columns": ("id",)});
+        assertEq(2, prest.paths.size(), "list-items local filter fetches all pages");
+        assertEq(({"id": "4"},), rows);
+
+        # 8. lists / columns / sites / drives honour limit and offset via DefaultRecordIterator
+        FakeSharePointRestClientIo mrest();
+        mrest.response_body = {
+            "value": (
+                {"id": "a", "name": "A", "displayName": "A", "list": {}},
+                {"id": "b", "name": "B", "displayName": "B", "list": {}},
+                {"id": "c", "name": "C", "displayName": "C", "list": {}},
+            ),
+        };
+        SharePointDataProvider::SharePointDataProvider mprov(mrest);
+        rows = map $1, mprov.getChildProvider("lists").searchRecords(NOTHING,
+            {"site_id": TestSite, "offset": 1, "limit": 1});
+        assertEq(1, rows.size());
+        assertEq("b", rows[0].id);
+
+        rows = map $1, mprov.getChildProvider("columns").searchRecords(NOTHING,
+            {"site_id": TestSite, "list_id": TestList, "offset": 1, "limit": 1});
+        assertEq(1, rows.size());
+        assertEq("b", rows[0].id);
+
+        rows = map $1, mprov.getChildProvider("drives").searchRecords(NOTHING,
+            {"site_id": TestSite, "offset": 1, "limit": 1});
+        assertEq(1, rows.size());
+        assertEq("b", rows[0].id);
+
+        rows = map $1, mprov.getChildProvider("sites").searchRecords(NOTHING,
+            {"search": "x", "offset": 1, "limit": 1});
+        assertEq(1, rows.size());
+        assertEq("b", rows[0].id);
+
+        # 9. updateRecords and deleteRecords ignore output columns projection so RecordKeyField ('id') is never lost
+        FakeSharePointPagedRestClientIo wrest();
+        wrest.pages = (
+            {"value": ({"id": "6", "fields": {"Title": "Six"}},)},
+        );
+        SharePointRecordTableDataProvider wtable(wrest, "Widgets", TestSite, TestList);
+        # Update with columns excluding 'id' -> must still PATCH .../items/6/fields
+        wrest.paths = ();
+        assertEq(1, wtable.updateRecords({"Title": "Updated"}, {"Title": "Six"}, {"columns": ("Title",)}));
+        assertEq("PATCH", wrest.last_method);
+        assertRegex("/items/6/fields$", wrest.last_path, "update with columns=('Title',) keeps id=6");
+
+        # Update with columns including 'id' -> also PATCHes .../items/6/fields
+        wrest.paths = ();
+        assertEq(1, wtable.updateRecords({"Title": "Updated2"}, {"Title": "Six"}, {"columns": ("id",)}));
+        assertEq("PATCH", wrest.last_method);
+        assertRegex("/items/6/fields$", wrest.last_path, "update with columns=('id',) keeps id=6");
+
+        # Delete with columns excluding 'id' -> must still DELETE .../items/6
+        wrest.paths = ();
+        assertEq(1, wtable.deleteRecords({"Title": "Six"}, {"columns": ("Title",)}));
+        assertEq("DELETE", wrest.last_method);
+        assertRegex("/items/6$", wrest.last_path, "delete with columns=('Title',) keeps id=6");
+
+        # Delete with columns including 'id' -> also DELETEs .../items/6
+        wrest.paths = ();
+        assertEq(1, wtable.deleteRecords({"Title": "Six"}, {"columns": ("id",)}));
+        assertEq("DELETE", wrest.last_method);
+        assertRegex("/items/6$", wrest.last_path, "delete with columns=('id',) keeps id=6");
+
+        # Direct-key lookup + columns excluding 'id' on update and delete
+        FakeSharePointListRestClientIo kwrest();
+        kwrest.response_body = {"id": "6", "fields": {"Title": "Six"}};
+        SharePointRecordTableDataProvider kwtable(kwrest, "Widgets", TestSite, TestList);
+        assertEq(1, kwtable.updateRecords({"Title": "Updated"}, {"id": "6"}, {"columns": ("Title",)}));
+        assertEq("PATCH", kwrest.last_method);
+        assertRegex("/items/6/fields$", kwrest.last_path, "direct-key update with columns=('Title',) keeps id=6");
+        assertEq(1, kwtable.deleteRecords({"id": "6"}, {"columns": ("Title",)}));
+        assertEq("DELETE", kwrest.last_method);
+        assertRegex("/items/6$", kwrest.last_path, "direct-key delete with columns=('Title',) keeps id=6");
+
+        # Missing/empty id from server must be refused before sending PATCH or DELETE
+        FakeSharePointPagedRestClientIo erest();
+        erest.pages = (
+            {"value": ({"id": "", "fields": {"Title": "Bad"}},)},
+        );
+        SharePointRecordTableDataProvider etable(erest, "Widgets", TestSite, TestList);
+        erest.paths = ();
+        assertThrows("UPDATE-RECORDS-ERROR", "SHAREPOINT-ERROR", \etable.updateRecords(),
+            ({"Title": "X"}, {"Title": "Bad"}));
+        assertEq(NOTHING, erest.last_method, "empty id refused before PATCH");
+        erest.paths = ();
+        assertThrows("DELETE-RECORDS-ERROR", "SHAREPOINT-ERROR", \etable.deleteRecords(),
+            ({"Title": "Bad"},));
+        assertEq(NOTHING, erest.last_method, "empty id refused before DELETE");
+
+        # 10. updateRecords and deleteRecords with limit=0 send zero item GET/PATCH/DELETE requests
+        wrest.paths = ();
+        wrest.last_method = "";
+        assertEq(0, wtable.updateRecords({"Title": "X"}, {"Title": dp_op_ne("skip")}, {"limit": 0}));
+        assertEq(0, (select wrest.paths, $1 =~ /\/items/).size(), "updateRecords with limit=0 makes 0 item GETs");
+        assertNeq("PATCH", wrest.last_method, "updateRecords with limit=0 sends no PATCH");
+        wrest.paths = ();
+        wrest.last_method = "";
+        assertEq(0, wtable.deleteRecords({"id": "6"}, {"limit": 0}));
+        assertEq(0, (select wrest.paths, $1 =~ /\/items/).size(), "direct-key deleteRecords with limit=0 makes 0 item GETs");
+        assertNeq("DELETE", wrest.last_method, "direct-key deleteRecords with limit=0 sends no DELETE");
+
+        # 11. Repeated @odata.nextLink raises SHAREPOINT-ERROR instead of looping forever
+        FakeSharePointPagedRestClientIo lrest();
+        lrest.pages = (
+            {
+                "value": ({"id": "1", "fields": {"Title": "skip"}},),
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/s/lists/l/items?page=2",
+            },
+            {
+                "value": ({"id": "2", "fields": {"Title": "skip"}},),
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/s/lists/l/items?page=2",
+            },
+        );
+        SharePointRecordTableDataProvider ltable(lrest, "Widgets", TestSite, TestList);
+        assertThrows("SHAREPOINT-ERROR", "pagination loop", sub () {
+            list<auto> _ = map $1, ltable.searchRecords({"Title": dp_op_ne("skip")}, {"limit": 1});
+        });
     }
 
     graphUrlStripTest() {
