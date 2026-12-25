@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - LLVM lowering and linking of native numeric fold loops
 # test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
 
 %modern
@@ -209,6 +210,7 @@ optional 2: True
             addTestCase(mode, \modeTest(), (mode, DefaultEnv));
         }
         addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("native fold element loads", \nativeLoadsTest());
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
     }
@@ -216,6 +218,29 @@ optional 2: True
     modeTest(string mode, string run_env) {
         assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
             NOTHING, run_env).out, mode);
+    }
+
+    #! A call for every list element spills a running float across the call (qore#10026).
+    private nativeLoadsTest() {
+        string ir = ExecModeHarness::run_any(sprintf("%s %s QORE_DUMP_LLVM_IR=1 %s --exec-mode=jit %s",
+            env, NativeEnv, qore_bin, script));
+        hash<string, bool> direct;
+        *string name;
+        foreach string line in (ir.split("\n")) {
+            if (line =~ /^define /) {
+                *list<*string> def = line =~ x/@"(l0|r0|l2|r2|others_float)@[0-9]/;
+                name = def[0];
+            } else if (line == "}") {
+                remove name;
+            } else if (name && line =~ /call [^@]*@qore_rt_list_get_data_unchecked\(/) {
+                direct{name} = True;
+            } else if (name && line =~ /call [^@]*@qore_rt_list_get_(int|float)_unchecked\(/) {
+                fail(name + " calls a getter per element");
+            }
+        }
+        foreach string fn in (("l0", "r0", "l2", "r2", "others_float")) {
+            assertTrue(direct{fn} ?? False, fn + " reads the list data directly");
+        }
     }
 
     aotTest() {
