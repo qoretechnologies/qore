@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.12.1";
+    version = "1.13";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_13 RestHandler v1.13
+    - the log text of request arguments is made only when it is logged: a handler with no logger whose class does not
+      log by itself no longer makes it (see
+      @ref RestHandler::RestHandler::isLogDebugEnabled() "RestHandler::isLogDebugEnabled()").  A subclass that has no
+      logger and asks this method for messages of its own must reimplement it, \c logDebug() or \c logArgs()
 
     @section rh_1_12_1 RestHandler v1.12.1
     - the text of request arguments in log messages has a bounded size (see
@@ -1821,6 +1827,8 @@ public namespace RestHandler {
         }
 
         private:internal {
+            #! log method -> whether the class of the handler reimplements it; see logsByItself()
+            hash<string, bool> logs_by_itself();
             #! more keys of the request context that the REST classes get; see setRestContextKeys()
             *list<string> rest_context_keys;
         }
@@ -2928,44 +2936,71 @@ public namespace RestHandler {
         #! Returns @ref True if the arguments of messages for @ref logError() should be prepared
         /** Reimplement in a subclass that reimplements @ref logError() and can tell whether the message will be logged.
 
-            This implementation returns @ref True if a logger allowing error messages is set, or if no logger is set,
-            as a subclass can reimplement @ref logError() without one.  If it returns @ref False, @ref logError() is
-            still called, with the arguments of a request left out.
+            This implementation returns @ref True if a logger allowing error messages is set, or if no logger is set
+            and the class of the handler reimplements @ref logError() or \c logArgs(), as it can log without one.  If it
+            returns @ref False, @ref logError() is still called, with the arguments of a request left out.
 
             @since RestHandler 1.12.1
         */
         bool isLogErrorEnabled() {
-            return !getLogger() || isErrorEnabled();
+            return isErrorEnabled() || (!getLogger() && logsByItself("logError"));
         }
 
         #! Returns @ref True if the arguments of messages for @ref logDebug() should be prepared
         /** Reimplement in a subclass that reimplements @ref logDebug() and can tell that the message will not be logged.
 
-            This implementation returns @ref True if a logger allowing debug messages is set, or if no logger is set,
-            as a subclass can reimplement @ref logDebug() without one.
+            This implementation returns @ref True if a logger allowing debug messages is set, or if no logger is set
+            and the class of the handler reimplements @ref logDebug() or \c logArgs(), as it can log without one.
 
-            @note a handler with no logger that does not reimplement this method pays for masking and formatting
-            the arguments and body of every request, although nothing is logged; set a logger or reimplement this method
+            @note a handler with no logger that reimplements @ref logDebug() but not this method pays for masking and
+            formatting the arguments and body of every request, also if it does not log the message
 
             @since RestHandler 1.6.8
         */
         bool isLogDebugEnabled() {
-            return !getLogger() || isDebugEnabled();
+            return isDebugEnabled() || (!getLogger() && logsByItself("logDebug"));
         }
 
         #! Returns @ref True if the arguments of messages for @ref logTrace() should be prepared
         /** Reimplement in a subclass that reimplements @ref logTrace() and can tell that the message will not be logged.
 
-            This implementation returns @ref True if a logger allowing trace messages is set, or if no logger is set,
-            as a subclass can reimplement @ref logTrace() without one.
+            This implementation returns @ref True if a logger allowing trace messages is set, or if no logger is set
+            and the class of the handler reimplements @ref logTrace() or \c logArgs(), as it can log without one.
 
-            @note a handler with no logger that does not reimplement this method pays for masking and formatting
-            every response body, although nothing is logged; set a logger or reimplement this method
+            @note a handler with no logger that reimplements @ref logTrace() but not this method pays for masking and
+            formatting every response body, also if it does not log the message
 
             @since RestHandler 1.6.8
         */
         bool isLogTraceEnabled() {
-            return !getLogger() || isTraceEnabled();
+            return isTraceEnabled() || (!getLogger() && logsByItself("logTrace"));
+        }
+
+        #! Returns @ref True if the class of the handler reimplements the given log method or \c logArgs()
+        /** Decided once for the handler and method and kept; @ref True if it cannot be decided, so that no message is
+            left out
+        */
+        private:internal bool logsByItself(string method) {
+            *bool rv = logs_by_itself{method};
+            if (!exists rv) {
+                rv = decideLogsByItself(method);
+                logs_by_itself{method} = rv;
+            }
+            return rv;
+        }
+
+        #! Decides whether the class of the handler reimplements the given log method or \c logArgs()
+        private:internal bool decideLogsByItself(string method) {
+            try {
+                # the class that defines the method, not a class with the same name
+                Class cls = Class::getClass(self);
+                return !cls.findNormalMethod(method).method.getClass().isEqual(
+                        Class::forName("RestHandler::RestHandler"))
+                    || !cls.findNormalMethod("logArgs").method.getClass().isEqual(
+                        Class::forName("Logger::LoggerWrapper"));
+            } catch (hash<ExceptionInfo> ex) {
+                return True;
+            }
         }
 
         #! creates a hash for an HTTP 200 OK error response with the response message body as a string
