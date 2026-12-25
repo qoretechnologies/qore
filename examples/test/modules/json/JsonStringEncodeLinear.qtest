@@ -24,6 +24,8 @@ public class JsonStringEncodeLinearTest inherits QUnit::Test {
         const LargeSize = 4 * SmallSize;
         const Runs = 7;
         const MaxRatio = 8.0;
+        #! the function that requests an interrupt in the reverse pass; only a debug build of the module has it
+        const InterruptFunction = "json_dbg_interrupt_reverse_pass";
     }
 
     constructor() : Test("JsonStringEncodeLinearTest", "1.0") {
@@ -37,6 +39,9 @@ public class JsonStringEncodeLinearTest inherits QUnit::Test {
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             addTestCase("each pass of the string escape checks for cancellation as often as the length of its text",
                 \cancellationChecks());
+        }
+        addTestCase("a release build has no function that requests an interrupt", \debugFunction());
+        if (exists_function(InterruptFunction)) {
             addTestCase("the reverse pass of the string escape is cancelled at each of its checks",
                 \reversePassCancellation());
         }
@@ -225,6 +230,11 @@ public class JsonStringEncodeLinearTest inherits QUnit::Test {
         assertLe(Per + Growth, ct, "the reverse pass of a string whose escape is at its end has no bytes to check");
     }
 
+    #! the module is built as the library is
+    debugFunction() {
+        assertEq(Option::HAVE_LIBRARY_DEBUGGING, exists_function(InterruptFunction));
+    }
+
     #! an interrupt at each check of the reverse pass ends the serialization, and the next serialization is whole
     reversePassCancellation() {
         const int N = 20000;
@@ -246,8 +256,8 @@ public class JsonStringEncodeLinearTest inherits QUnit::Test {
             # one byte fewer
             foreach int check in (1, 2, n / 2, n - 1) {
                 string what = sprintf("%s, check %d of %d", i.key, check, n);
-                json_dbg_interrupt_reverse_pass(check);
-                on_exit json_dbg_interrupt_reverse_pass(0);
+                call_function(InterruptFunction, check);
+                on_exit call_function(InterruptFunction, 0);
                 try {
                     p.callFunction("enc", i.value);
                     fail("make_json() returned: " + what);
@@ -256,12 +266,12 @@ public class JsonStringEncodeLinearTest inherits QUnit::Test {
                     assertRegex("serializing JSON string", ex.desc, what);
                 }
                 sm.clearInterrupt();
-                json_dbg_interrupt_reverse_pass(0);
+                call_function(InterruptFunction, 0);
                 assertEq(expected, p.callFunction("enc", i.value), "the next serialization is whole: " + what);
             }
             # a check that the pass does not reach does not stop it
-            json_dbg_interrupt_reverse_pass(n + 10);
-            on_exit json_dbg_interrupt_reverse_pass(0);
+            call_function(InterruptFunction, n + 10);
+            on_exit call_function(InterruptFunction, 0);
             assertEq(expected, p.callFunction("enc", i.value), "no interrupt before the check that is not reached: " + i.key);
         }
     }
