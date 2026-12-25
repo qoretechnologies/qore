@@ -85,6 +85,7 @@ class HashdeclComparisonTest inherits QUnit::Test {
             "parent-behind": "no",
             "parent-generic-same": "yes1",
             "parent-generic": "no",
+            "parent-parameter": "yes1:yes1:yes1,yes1:no:no,yes1:no:no",
             "parents-same": "yes1",
             "parents-last": "no",
             "parents-middle": "no",

@@ -499,6 +499,22 @@ sub inherited_declarations() {
     string generic = "public hashdecl G<T> { T p; }\npublic hashdecl A inherits G<int> { int i = 1; }";
     result("parent-generic-same", same(generic));
     result("parent-generic", compare_sources(generic, replace(generic, "G<int>", "G<string>")));
+    # a generic hashdecl that names its type parameter only for its parent: two such declarations are different, as each
+    # has a type parameter of its own; their concrete declarations with the same type arguments are the same type
+    string parameter = "public hashdecl P<T> { *T p; }\npublic hashdecl G<T> inherits P<T> { int i = 1; }\n"
+        "public hashdecl L inherits G<int> { int l = 1; }";
+    string functions = "
+public int sub take(hash<G<int>> h) { return h.i; }
+public hash<G<int>> sub make() { hash<G<int>> h(); return h; }
+public int sub takeAny(hash<G<?>> h) { return h.i; }
+public hash<G<int>> sub makeAny() { hash<G<int>> h(); return h; }
+public int sub takeParent(hash<G<int>> h) { return h.i; }
+public hash<L> sub makeParent() { hash<L> h(); return h; }
+";
+    Program x = get_program(parameter, functions);
+    Program y = get_program(parameter, functions);
+    result("parent-parameter", (map pass(x, x, $1) + ":" + pass(x, y, $1) + ":" + pass(y, x, $1),
+        ("", "Any", "Parent")).join(","));
     # chains of parents
     result("parents-same", same(parents(3, "int p;")));
     result("parents-last", compare_sources(parents(3, "int p;"), parents(3, "string p;")));
