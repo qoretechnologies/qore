@@ -4514,6 +4514,8 @@
       - see @ref mailmessage_v1_5_1 for all changes
 
     - @ref mapperintro "Mapper" module
+      - fixed mappers with field types and definitions of their input or output in a sandboxed Program that cannot use
+        reflection (see @ref mapperv1_11_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
       - see @ref mapperv1_9 and @ref mapperv1_8 for all changes
 
@@ -4865,6 +4867,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
+      - fixed the data types of columns in a sandboxed Program that cannot use reflection
+        (see @ref sqlutilv3_31_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - @ref sqlutilv3_31_0 "DPQL substr()" counts from zero in SQL and supports offsets from the end
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
         PostgreSQL logged and unlogged tables (issue #2975)

@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.31.0";
+    version = "3.31.1";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_31_1 SqlUtil v3.31.1
+    - fixed the data types of columns in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), which were refused with \c INVALID-FUNCTION-ACCESS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section sqlutilv3_31_0 SqlUtil v3.31.0
     - DPQL \c substr() counts from zero or from the end for negative starts in SQL as in Qore, without

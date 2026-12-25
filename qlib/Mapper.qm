@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.11";
+    version = "1.11.1";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -350,6 +350,11 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
+
+    @section mapperv1_11_1 Mapper v1.11.1
+    - fixed mappers with field types and input or output definitions in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), which were refused with \c INVALID-FUNCTION-ACCESS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section mapperv1_11 Mapper v1.11
     - percent signs in the names of fields are given as they are in the text of an \c INVALID-OUTPUT exception
@@ -1093,13 +1098,11 @@ Mapper mapv(DataMap);
             }
         }
 
-        Type type;
-        if (fieldtype =~ /^\*/) {
-            string base_field_type = fieldtype[1..];
-            type = new Type(OptimalQoreSoftDataTypeMap{base_field_type} ?? base_field_type);
-        } else {
-            type = new Type(OptimalQoreSoftDataTypeMap{fieldtype} ?? fieldtype);
-        }
+        # the names are in variables with a type of their own: a call with a value of any type is resolved at run time,
+        # and is refused if the calling code cannot use reflection (qore#9939)
+        string base_field_type = fieldtype =~ /^\*/ ? fieldtype[1..] : fieldtype;
+        string type_name = OptimalQoreSoftDataTypeMap{base_field_type} ?? base_field_type;
+        Type type(type_name);
         if (hdesc.mand && !has_default_value) {
             type = type.getBaseType();
         } else {
@@ -1199,10 +1202,14 @@ Mapper mapv(DataMap);
 
     private checkInputOutputOption(hash<auto> opts, string var, *hash<auto> mapv) {
         string structured = "structured_" + var;
-        if (recordType.isAssignableFrom(opts{var})) {
-            self{var} = opts{var};
-            self{structured} = True;
-            return;
+        if (opts{var}.typeCode() == NT_HASH) {
+            # a variable with a type of its own; see getOutputTypeIntern()
+            hash<auto> definition = opts{var};
+            if (recordType.isAssignableFrom(definition)) {
+                self{var} = opts{var};
+                self{structured} = True;
+                return;
+            }
         }
 
         if (opts{var}.typeCode() != NT_HASH) {
@@ -1866,7 +1873,7 @@ Mapper mapv(DataMap);
             }
             # check type compatibility
             Mapper::checkTypeNameEncoding(fh.type);
-            if (exists fh.type && !field.isAssignableFrom(new Type(fh.type))) {
+            if (exists fh.type && !field.isAssignableFrom(Mapper::getNamedType(fh.type))) {
                 error("field %s has the \"type\" key set to %y but the output definition has a type of "
                     "to %y, and the types are not compatible; remove or correct the type in the mapper "
                     "definition to correct this error", getFieldErrorName(k), fh.type, field.getTypeName());
@@ -3438,12 +3445,18 @@ Mapper mapv(DataMap);
         return v;
     }
 
+    #! Returns the Qore type with the given name; the name has a type here, see qore#9939
+    static private Type getNamedType(string name) {
+        return new Type(name);
+    }
+
     static private AbstractDataProviderType getInputType(*string type) {
         if (!type.val() || type == "any") {
             return AbstractDataProviderType::get(AutoType);
         }
         Mapper::checkTypeNameEncoding(type);
-        return AbstractDataProviderType::get(new Type(TypeMap{type} ?? type));
+        string type_name = TypeMap{type} ?? type;
+        return AbstractDataProviderType::get(new Type(type_name));
     }
 
     #! raises \c UNKNOWN-TYPE for a type name that is not valid in its encoding, which names no type
