@@ -81,7 +81,7 @@ class QueryCaptureClient inherits ServiceNowRestClientIo {
 
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
         *list<string> m = (path =~ x/[?&]sysparm_query=([^&]*)/);
-        last_query = m[0] ?? "";
+        last_query = decode_url(m[0] ?? "");
         return <RestClient::RestResponseInfo>{
             "status_code": 200,
             "headers": {},
@@ -95,6 +95,7 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         addTestCase("action data dependent options", \testActionDataDependentOptions());
         addTestCase("local server", \testLocalServer());
         addTestCase("encoded query field paths", \testQueryFieldPaths());
+        addTestCase("numbers in an encoded query", \testQueryNumbers());
 
         set_return_value(main());
     }
@@ -208,5 +209,45 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
         assertEq("short_description=Acme", get_query("short_description"));
         # a key with a dot cannot be written in an encoded query, so it is never sent as its escaped text
         assertThrows("WHERE-ERROR", "has a key with a dot", get_query, "Unit\\.Price");
+    }
+
+    #! A query has all digits of a number
+    testQueryNumbers() {
+        QueryCaptureClient rest();
+        ServiceNowTableDataProvider p(rest, "thing", {
+            "read_access": True, "create_access": False, "update_access": False,
+        }, {
+            "cost": {"internal_type": {"value": "decimal"}},
+            "count": {"internal_type": {"value": "integer"}},
+        });
+        float inf = 1e308 * 10;
+        code run = string sub (string field, auto val) {
+            rest.last_query = "";
+            try {
+                map $1, p.searchRecords(<DataProviderExpression>{
+                    "exp": QUERY_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": field}, val),
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("", rest.last_query, "nothing is sent");
+                return "refused: " + ex.err + ": " + ex.desc;
+            }
+            return rest.last_query;
+        };
+        list<list<auto>> rows = (
+            (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.12, "-123456789.12"),
+            (123456789.12n, "123456789.12"), (0.1, "0.1"), (1.0 / 3, "0.3333333333333333"), (5.0, "5"), (5, "5"),
+            (1.5e20, "150000000000000000000"), (1.5e-7, "0.00000015"), ("x", "x"),
+            (inf, NOTHING), (-inf, NOTHING), (inf - inf, NOTHING), (number(inf), NOTHING), (1e400n, NOTHING),
+        );
+        foreach list<auto> row in (rows) {
+            string got = run("cost", row[0]);
+            if (exists row[1]) {
+                assertEq("cost=" + row[1], got);
+            } else {
+                assertRegex("WHERE-ERROR: field \"cost\"", got);
+            }
+        }
+        assertEq("count=1234567891", run("count", 1234567891.0));
     }
 }

@@ -321,13 +321,21 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
             arg.fullType(), arg);
     }
 
+    #! Returns the value as it is written in the query
+    /** @param key the name of the field
+        @param value the value
+
+        @return the value as it is written in the query
+
+        @throw WHERE-ERROR the value is a number that is not finite
+    */
     private string getArgValue(string key, auto value) {
         switch (record_info.field_types{key}) {
             case "integer":
                 return sprintf("%d", value);
 
             case "double":
-                return sprintf("%g", value);
+                break;
 
             case "boolean":
                 return value ? "true" : "false";
@@ -343,6 +351,16 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                 break;
         }
 
+        switch (value.typeCode()) {
+            case NT_FLOAT:
+            case NT_NUMBER: {
+                *string text = DataProvider::getNumberText(value);
+                if (!exists text) {
+                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite", key);
+                }
+                return text;
+            }
+        }
         return value.toString();
     }
 
