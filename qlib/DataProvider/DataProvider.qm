@@ -2372,6 +2372,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - data types also convert enum and code values in a sandboxed Program that cannot use reflection
       (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), also in a trusted call that is made for it
       (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - fixed the check of the arguments of expressions, such as those of search conditions, in such a Program, which was
+      refused with \c INVALID-FUNCTION-ACCESS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section dataprovider_v3_49 DataProvider v3.49
     - the checks of a value in the alternatives of unions have a limit; a check that reaches it ends with

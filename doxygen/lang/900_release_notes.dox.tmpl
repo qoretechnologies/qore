@@ -3932,6 +3932,8 @@
 
     - @ref csvutilintro "CsvUtil" module
       - the write provider opens its output with the first record (see @ref csvutil_v1_16)
+      - fixed the record type of CSV data with field definitions in a sandboxed Program that cannot use reflection
+        (see @ref csvutil_v1_16_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
         @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
         number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
@@ -4104,7 +4106,7 @@
         "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
-      - fixed data types and fields in a sandboxed Program that cannot use reflection (see
+      - fixed data types, fields and arguments of expressions in a sandboxed Program that cannot use reflection (see
         @ref dataprovider_v3_40_1 and @ref dataprovider_v3_57;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,

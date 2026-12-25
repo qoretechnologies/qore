@@ -670,6 +670,21 @@ auto sub assign_type_value(Type type, auto value) {
     return converted.value;
 }
 
+#! Returns the type of a value
+/** Type::getType() called with a value of any type is resolved at run time, so it is refused if the calling code is
+    governed by a sandbox and cannot use reflection (see assign_type_value()).  A list is a variable with a type of its
+    own, and the type of a list with one element gives the exact type of the element, whatever the value is (qore#9939).
+
+    @param value the value
+
+    @return the type of the value
+*/
+Type sub get_value_type(auto value) {
+    list<auto> values = (value,);
+    Type list_type = Type::getType(values);
+    return list_type.getElementType();
+}
+
 # checks the text that a soft numeric or date type converts, so that text that is no number or date is refused
 # instead of becoming a zero value
 class DataProviderSoftText {

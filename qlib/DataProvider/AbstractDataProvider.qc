@@ -8178,7 +8178,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         pos + 1, expinfo.name,
                         is_exp ? "nested expression" : (is_ref ? "field reference" : "template reference"));
                 }
-                if (!arginfo.type.isAssignableFrom(Type::getType(val))) {
+                if (!arginfo.type.isAssignableFrom(Priv::get_value_type(val))) {
                     throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("argument %d expects type %y; got %y instead",
                         pos + 1, arginfo.type.getName(), val.fullType());
                 }

@@ -79,10 +79,18 @@ class CsvHelper {
     #! Returns the description of the record type, if any
     *hash<string, AbstractDataField> getRecordType() {
         return map {
-            $1.key: new QoreDataField($1.key, NOTHING, AbstractDataProviderType::get(
-                    new Type(OptimalQoreSoftDataTypeMap{$1.value.type} ?? "string"
-                ).getOrNothingType())),
+            $1.key: new QoreDataField($1.key, NOTHING, CsvHelper::getFieldDataType($1.value.type)),
         }, m_specs.firstValue().pairIterator();
+    }
+
+    #! Returns the data type of a field with the given type name
+    /** The name and the type are in variables with a type of their own: a call with a value of any type is resolved at
+        run time and is refused if the calling code cannot use reflection (qore#9939).
+    */
+    private static AbstractDataProviderType getFieldDataType(*string type_name) {
+        string name = OptimalQoreSoftDataTypeMap{type_name} ?? "string";
+        Type type(name);
+        return AbstractDataProviderType::get(type.getOrNothingType());
     }
 
     #! returns True if specification hash defines more types

@@ -1480,7 +1480,7 @@ bool sub dp_signature_refuses_non_string(*hash<DataProviderExpressionInfo> info,
         return False;
     }
     hash<DataProviderSignatureTypeInfo> sig = info.args[pos] ?? info.args.last();
-    return !sig.type.isAssignableFrom(Type::getType(arg));
+    return !sig.type.isAssignableFrom(Priv::get_value_type(arg));
 }
 
 #! Returns True if a definition has an argument that must be written as a literal
