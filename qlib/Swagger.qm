@@ -154,6 +154,9 @@ RestHandler handler(NOTHING, swagger);
       such as @ref Swagger::SwaggerSchema::resolveSchemaObject() "resolveSchemaObject()":
       environment variables are no longer replaced in them, whoever loads the document; the \c def_path option gives the
       directory of relative locations
+    - a parameter of an operation that is not an object raises \c INVALID-FIELD-TYPE also with
+      @ref Swagger::LM_ACCEPT_INVALID_BODY_PARAMS "LM_ACCEPT_INVALID_BODY_PARAMS"; with
+      @ref Swagger::LM_IGNORE_INVALID_PATHS "LM_IGNORE_INVALID_PATHS" the path is left out, as for other errors in a path
 
     @section swagger_2_16 Swagger v2.16
     - validate and convert declared object properties even when the object schema has only \c allOf or sets
@@ -3765,6 +3768,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                 hash new_body;
                 for (int i = 0; i < listObj.size();) {
                     if (listObj[i].typeCode() != NT_HASH) {
+                        # refused below
+                        ++i;
                         continue;
                     }
                     hash<auto> p = listObj[i];
