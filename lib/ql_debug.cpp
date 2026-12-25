@@ -41497,6 +41497,64 @@ static QoreValue f_dbg_note_aot_without_debugging(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Debug-only: holds a plain read lock on a global variable (Var::rwl) or static class variable (QoreVarInfo::rwl)
+static QoreValue f_dbg_hold_var_read_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* pgm_obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(
+        static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)), xsink);
+    if (*xsink || !pgm) {
+        return QoreValue();
+    }
+    QoreStringNodeValueHelper var_name(get_param_value(params, 1));
+    QoreValue cls_val = get_param_value(params, 2);
+    ReferenceHolder<Counter> held(get_counter_arg(params, 3, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 4, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_program_private* pp = qore_program_private::get(**pgm);
+    QoreVarRWLock* rwl = nullptr;
+    {
+        ProgramRuntimeParseAccessHelper pah(xsink, *pgm);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (cls_val.isNullOrNothing()) {
+            const qore_ns_private* vns = nullptr;
+            Var* v = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, var_name->c_str(), vns);
+            if (!v) {
+                xsink->raiseException("DBG-FORK-ERROR", "global variable '%s' not found", var_name->c_str());
+                return QoreValue();
+            }
+            rwl = &v->dbgGetRWLock();
+        } else {
+            QoreStringNodeValueHelper cls_name(cls_val);
+            const qore_ns_private* cns = nullptr;
+            const QoreClass* cls = qore_root_ns_private::runtimeFindClass(*pp->RootNS, cls_name->c_str(), cns);
+            if (!cls) {
+                xsink->raiseException("DBG-FORK-ERROR", "class '%s' not found", cls_name->c_str());
+                return QoreValue();
+            }
+            const QoreVarInfo* vi = qore_class_private::get(*cls)->vars.find(const_cast<char*>(var_name->c_str()));
+            if (!vi) {
+                xsink->raiseException("DBG-FORK-ERROR", "static class variable '%s::%s' not found",
+                    cls_name->c_str(), var_name->c_str());
+                return QoreValue();
+            }
+            rwl = &vi->rwl;
+        }
+    }
+    QoreAutoVarRWReadLocker al(rwl);
+    held->dec(xsink);
+    if (!*xsink) {
+        release->waitForZero(xsink);
+    }
+    return QoreValue();
+}
+
 //! Debug-only: returns True if libqore was built with ThreadSanitizer
 static QoreValue f_dbg_is_tsan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef QORE_UT_TSAN
@@ -67880,6 +67938,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_note_aot_without_debugging", f_dbg_note_aot_without_debugging, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
         stringTypeInfo, QORE_PARAM_NO_ARG, "label");
+    qns.addBuiltinVariant("dbg_hold_var_read_lock", f_dbg_hold_var_read_lock, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 5, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "var_name", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cls_name", QC_COUNTER->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
     qns.addBuiltinVariant("dbg_rset_scan_locked", f_dbg_rset_scan_locked, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 5, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i",
         boolTypeInfo, QORE_PARAM_NO_ARG, "exclusive", objectTypeInfo, QORE_PARAM_NO_ARG, "lock_obj",

@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while another thread holds a plain read lock on a global or static class variable
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkVanishedVarReaderTest
+
+class ForkVanishedVarReaderTest inherits QUnit::Test {
+    public {
+        const Timeout = 5s;
+    }
+
+    constructor() : QUnit::Test("ForkVanishedVarReaderTest", "1.0") {
+        addTestCase("global variable (Var::rwl) plain read lock held at fork() does not hang child Program delete",
+            \globalVarPlainReaderTest());
+        addTestCase("static class variable (QoreVarInfo::rwl) plain read lock held at fork() does not hang child Program delete",
+            \staticClassVarPlainReaderTest());
+        addTestCase("live child reader on global variable is preserved when child spawns its own reader thread",
+            \multiThreadedChildGlobalVarTest());
+        addTestCase("public RWLock readLock held by forking thread across fork() is not dropped",
+            \publicRWLockPreservedTest());
+        set_return_value(main());
+    }
+
+    private requireDebugAndFork() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build of libqore");
+        }
+    }
+
+    private string runChildWithHeldVarReadLock(Program pgm, string var_name, *string cls_name, code child_action) {
+        Counter held(1);
+        Counter release(1);
+        int holder_tid = background sub () {
+            call_function("dbg_hold_var_read_lock", pgm, var_name, cls_name, held, release);
+        }();
+        on_exit {
+            release.dec();
+            thread_join(holder_tid);
+        }
+        assertEq(0, held.waitForZero(30s), "holder acquired var plain read lock");
+        hash<PipeInfo> p = File::getPipe();
+        int pid = fork();
+        if (!pid) {
+            p.read.close();
+            try {
+                child_action();
+                p.write.write("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                p.write.write("ERR:" + ex.err + ":" + ex.desc);
+            }
+            p.write.close();
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        return report;
+    }
+
+    globalVarPlainReaderTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("our int gvar = 42; int sub read_g() { return gvar; }", "fork-var-global");
+        pgm.run();
+        string report = runChildWithHeldVarReadLock(pgm, "gvar", NOTHING, sub () {
+            if (pgm.callFunction("read_g") != 42) {
+                throw "TEST-ERROR", "unexpected global var value";
+            }
+            # Var::clearLocal() takes wrlock() on gvar's Var::rwl
+            delete pgm;
+        });
+        assertEq("OK", report);
+    }
+
+    staticClassVarPlainReaderTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("class C { public { static int svar = 99; } } int sub read_s() { return C::svar; }",
+            "fork-var-static");
+        string report = runChildWithHeldVarReadLock(pgm, "svar", "C", sub () {
+            if (pgm.callFunction("read_s") != 99) {
+                throw "TEST-ERROR", "unexpected static class var value";
+            }
+            # QoreVarInfo::clear() takes wrlock() on C::svar's QoreVarInfo::rwl
+            delete pgm;
+        });
+        assertEq("OK", report);
+    }
+
+    multiThreadedChildGlobalVarTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("our int gvar = 10; sub write_g(int v) { gvar = v; }", "fork-var-mt");
+        pgm.run();
+        string report = runChildWithHeldVarReadLock(pgm, "gvar", NOTHING, sub () {
+            # Spawn a live reader in the child BEFORE any writer runs.
+            Counter c2_held(1);
+            Counter c2_release(1);
+            int c2_tid = background sub () {
+                call_function("dbg_hold_var_read_lock", pgm, "gvar", NOTHING, c2_held, c2_release);
+            }();
+            if (c2_held.waitForZero(5s) != 0) {
+                throw "TEST-ERROR", "child reader did not acquire var read lock";
+            }
+            Counter writer_started(1);
+            Counter writer_done(1);
+            bool wrote_while_held = False;
+            int w_tid = background sub () {
+                on_exit writer_done.dec();
+                writer_started.dec();
+                pgm.callFunction("write_g", 20);
+            }();
+            if (writer_started.waitForZero(5s) != 0) {
+                c2_release.dec();
+                thread_join(c2_tid);
+                throw "TEST-ERROR", "writer did not start";
+            }
+            if (writer_done.waitForZero(100ms) == 0) {
+                wrote_while_held = True;
+            }
+            c2_release.dec();
+            thread_join(c2_tid);
+            if (writer_done.waitForZero(5s) != 0) {
+                throw "TEST-ERROR", "writer did not finish after child reader released";
+            }
+            thread_join(w_tid);
+            if (wrote_while_held) {
+                throw "TEST-ERROR", "writer bypassed live child reader on Var::rwl";
+            }
+            delete pgm;
+        });
+        assertEq("OK", report);
+    }
+
+    publicRWLockPreservedTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        # A public RWLock read lock held by the forking thread itself must NOT be dropped in the child
+        RWLock rwl();
+        rwl.readLock();
+        on_exit rwl.readUnlock();
+        hash<PipeInfo> p = File::getPipe();
+        int pid = fork();
+        if (!pid) {
+            p.read.close();
+            try {
+                # tryWriteLock must fail (non-zero) because the forking thread still holds the read lock
+                int rc = rwl.tryWriteLock();
+                if (rc == 0) {
+                    rwl.writeUnlock();
+                    p.write.write("ERR:tryWriteLock succeeded while readLock held");
+                } else {
+                    rwl.readUnlock();
+                    if (rwl.tryWriteLock() != 0) {
+                        p.write.write("ERR:tryWriteLock failed after readUnlock");
+                    } else {
+                        rwl.writeUnlock();
+                        p.write.write("OK");
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                p.write.write("ERR:" + ex.err + ":" + ex.desc);
+            }
+            p.write.close();
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        assertEq("OK", report);
+    }
+}
