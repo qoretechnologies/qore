@@ -1839,6 +1839,12 @@
     sends YAML with it to a %Qore server before 3.0 must send \c "text/x-yaml", and code comparing received media
     types should use @ref Mime::YamlMimeTypes "Mime::YamlMimeTypes"; see @ref mime_1_9.
 
+    @par JSON and TOON Documents Are Limited to 256 Nesting Levels by Default
+    @ref Qore::Json::parse_json() "parse_json()", @ref Qore::Json::parse_toon() "parse_toon()",
+    @ref Qore::Json::JsonSaxParser "JsonSaxParser" and the text of a @ref Qore::Json::JsonSchema "JsonSchema" refuse
+    documents that are nested more deeply; pass the \c max_depth option to the parser to read them, for example
+    <tt>parse_json(text, {"max_depth": 400})</tt>.
+
     @par JSON Numbers Must Have the Form That RFC 8259 Defines
     @ref Qore::Json::parse_json() "parse_json()" raises \c JSON-PARSE-ERROR for a number that is not valid JSON
     (ex: \c "01", \c ".5", \c "1.") and for text after a \c null value, and returns an integer outside the range of

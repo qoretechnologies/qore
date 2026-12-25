@@ -1,0 +1,375 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - native recursion depth of the document parsers against the stack limit
+
+%modern
+# the results of calls that are refused are not used
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires reflection
+
+%exec-class JsonNestingDepthTest
+
+#! Tests the limit of the nesting depth of the documents that the json module reads
+class JsonNestingDepthTest inherits QUnit::Test {
+    public {
+        #! the default limit, which is also the greatest limit in a sandbox
+        const Limit = 256;
+
+        #! a limit that is raised a little
+        const Raised = 270;
+    }
+
+    constructor() : QUnit::Test("json nesting depth", "1.0") {
+        addTestCase("parse_json(): the default limit", \defaultLimit());
+        addTestCase("parse_json(): siblings do not count", \siblings());
+        addTestCase("parse_json(): the option", \option());
+        addTestCase("parse_json(): option values that are refused", \badOptions());
+        addTestCase("parse_json(): the variants", \variants());
+        addTestCase("parse_json(): the text of the exception", \message());
+        addTestCase("parseJSON() has the default limit", \deprecatedName());
+        addTestCase("jwt_decode() has the default limit", \jwt());
+        addTestCase("JsonSaxParser", \sax());
+        addTestCase("JsonSaxParser with a stream", \saxStream());
+        addTestCase("parse_toon()", \toon());
+        addTestCase("the text of a JSON Schema", \schemaText());
+        addTestCase("in a sandbox the option does not raise the limit", \sandbox());
+        addTestCase("in a sandbox the option lowers the limit", \sandboxLower());
+        addTestCase("make_json() writes deeper values", \writer());
+        set_return_value(main());
+    }
+
+    #! Returns the three forms of a document with the given number of levels
+    static hash<string, string> documents(int levels) {
+        string mixedOpen;
+        string mixedClose;
+        for (int i = 0; i < levels; ++i) {
+            mixedOpen += (i % 2) ? "{\"a\":" : "[";
+            mixedClose = ((i % 2) ? "}" : "]") + mixedClose;
+        }
+        return {
+            "arrays": strmul("[", levels) + "1" + strmul("]", levels),
+            "objects": strmul("{\"a\":", levels) + "1" + strmul("}", levels),
+            "mixed": mixedOpen + "1" + mixedClose,
+        };
+    }
+
+    #! Returns the number of levels of a value
+    static int depthOf(auto v) {
+        int rv = 0;
+        while (True) {
+            if (v.typeCode() == NT_LIST) {
+                v = v[0];
+            } else if (v.typeCode() == NT_HASH) {
+                v = v.a;
+            } else {
+                return rv;
+            }
+            ++rv;
+        }
+        return rv;
+    }
+
+    #! Asserts that a call is refused with the given limit
+    private assertRefused(string err, int limit, code call, string name) {
+        try {
+            call();
+            fail(name + ": the document was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, name);
+            assertTrue(ex.desc.find(sprintf("maximum nesting depth (%d) exceeded", limit)) >= 0, name + ": the limit");
+            assertTrue(ex.desc.find("\"max_depth\" option") >= 0, name + ": the option");
+        }
+    }
+
+    defaultLimit() {
+        foreach hash<auto> i in (documents(Limit).pairIterator()) {
+            assertEq(Limit, depthOf(parse_json(i.value)), i.key);
+        }
+        foreach hash<auto> i in (documents(Limit + 1).pairIterator()) {
+            assertRefused("JSON-PARSE-ERROR", Limit, sub () { parse_json(i.value); }, i.key);
+        }
+        # an object or array that is empty is a level too
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () {
+            parse_json(strmul("[", Limit) + "{}" + strmul("]", Limit));
+        }, "empty object");
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () {
+            parse_json(strmul("[", Limit) + "[]" + strmul("]", Limit));
+        }, "empty array");
+    }
+
+    siblings() {
+        # many values at the greatest depth, and brackets in strings
+        string inner = foldl $1 + "," + $2, (map "[" + $1 + "]", xrange(1000));
+        list<auto> l = parse_json("[" + inner + "]");
+        assertEq(1000, l.size());
+        assertEq(((strmul("[{", 300)),), parse_json("[\"" + strmul("[{", 300) + "\"]"));
+        # the depth is counted down at the end of each object and array
+        string deep = documents(Limit - 1).mixed;
+        l = parse_json("[" + deep + "," + deep + "]");
+        assertEq(2, l.size());
+        assertEq(l[0], l[1]);
+        assertEq(Limit - 1, depthOf(l[1]));
+    }
+
+    option() {
+        foreach hash<auto> i in (documents(Raised).pairIterator()) {
+            assertRefused("JSON-PARSE-ERROR", Limit, sub () { parse_json(i.value); }, i.key + " default");
+            assertEq(Raised, depthOf(parse_json(i.value, {"max_depth": Raised})), i.key);
+            assertRefused("JSON-PARSE-ERROR", Raised - 1, sub () {
+                parse_json(i.value, {"max_depth": Raised - 1});
+            }, i.key + " one less");
+        }
+        # a lower limit
+        assertEq({"a": (1,)}, parse_json("{\"a\":[1]}", {"max_depth": 2}));
+        assertRefused("JSON-PARSE-ERROR", 1, sub () { parse_json("{\"a\":[1]}", {"max_depth": 1}); }, "lower");
+        assertEq(1, parse_json("1", {"max_depth": 1}));
+        # no value: the default
+        assertEq((1,), parse_json("[1]", {}));
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () {
+            parse_json(documents(Limit + 1).arrays, {});
+        }, "empty options");
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () {
+            parse_json(documents(Limit + 1).arrays, {"max_depth": NOTHING});
+        }, "no value");
+    }
+
+    badOptions() {
+        foreach auto v in ((0, -1, 2147483648, "300", 300.0, True, (300,), {"a": 300})) {
+            hash<auto> options = {"max_depth": v};
+            assertThrows("JSON-PARSE-ERROR", "'max_depth' option must be an integer between 1 and", sub () {
+                parse_json("[1]", options);
+            });
+        }
+        assertThrows("JSON-PARSE-ERROR", "unknown option 'maxdepth'", sub () {
+            parse_json("[1]", {"maxdepth": 300});
+        });
+    }
+
+    variants() {
+        # both variants through call references, and with named arguments
+        code ref = \parse_json();
+        assertEq((1,), ref("[1]"));
+        assertEq((1,), ref("[1]", {"max_depth": 1}));
+        code<auto(string)> typed = \parse_json();
+        assertEq((1,), typed("[1]"));
+        assertEq((1,), call_function("parse_json", "[1]"));
+        assertEq((1,), call_function("parse_json", "[1]", {"max_depth": 1}));
+        assertEq((1,), parse_json(json_str: "[1]"));
+        assertEq((1,), parse_json(json_str: "[1]", options: {"max_depth": 1}));
+        # code compiled for the variant without options finds it
+        list<string> signatures = map $1.getParamString(),
+            Reflection::Function::forName("parse_json").getVariants();
+        assertTrue((map True, signatures, $1 =~ /^string( json_str)?$/)[0] ?? False, sprintf("%y", signatures));
+    }
+
+    message() {
+        # the limit and the option are in the text, no part of the document is
+        string secret = "made-up-value";
+        string doc = "{\"" + secret + "\":\n" + strmul("[", Limit) + "\"" + secret + "\"" + strmul("]", Limit) + "}";
+        try {
+            parse_json(doc);
+            fail("the document was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("maximum nesting depth (256) exceeded at line 2; it can be raised with the \"max_depth\" option",
+                ex.desc);
+        }
+    }
+
+    deprecatedName() {
+        assertEq(Limit, depthOf(call_function("parseJSON", documents(Limit).mixed)));
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () {
+            call_function("parseJSON", documents(Limit + 1).mixed);
+        }, "parseJSON()");
+    }
+
+    jwt() {
+        code encode = string sub (string part) {
+            string rv = make_base64_string(part);
+            rv =~ s/\+/-/g;
+            rv =~ s/\//_/g;
+            rv =~ s/=+$//;
+            return rv;
+        };
+        # a token with a payload of the given number of levels; its signature is not checked
+        code token = string sub (int levels) {
+            return encode("{\"alg\":\"HS256\"}") + "." + encode("{\"iss\":\"x\",\"a\":"
+                + documents(levels - 1).mixed + "}") + "." + encode("none");
+        };
+        assertEq("HS256", jwt_decode(token(Limit), NOTHING, False).header.alg);
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () {
+            jwt_decode(token(Limit + 1), NOTHING, False);
+        }, "jwt_decode()");
+    }
+
+    #! Returns the greatest depth of the events
+    static int saxDepth(JsonSaxParser parser, string doc) {
+        int rv = 0;
+        parser.parse(doc, sub (hash<auto> e) {
+            if (e.depth > rv) {
+                rv = e.depth;
+            }
+        });
+        return rv;
+    }
+
+    sax() {
+        JsonSaxParser parser();
+        JsonSaxParser raised({"max_depth": Raised});
+        JsonSaxParser lower({"max_depth": 1});
+        foreach hash<auto> i in (documents(Limit).pairIterator()) {
+            assertEq(Limit, saxDepth(parser, i.value), i.key);
+        }
+        foreach hash<auto> i in (documents(Limit + 1).pairIterator()) {
+            assertRefused("JSON-SAX-PARSE-ERROR", Limit, sub () { saxDepth(parser, i.value); }, i.key);
+            # the parser can be used again
+            assertEq(1, saxDepth(parser, "[1]"));
+        }
+        foreach hash<auto> i in (documents(Raised).pairIterator()) {
+            assertEq(Raised, saxDepth(raised, i.value), i.key);
+        }
+        assertRefused("JSON-SAX-PARSE-ERROR", Raised, sub () {
+            saxDepth(raised, documents(Raised + 1).mixed);
+        }, "raised");
+        assertRefused("JSON-SAX-PARSE-ERROR", 1, sub () { saxDepth(lower, "[[1]]"); }, "lower");
+        assertThrows("JSON-SAX-PARSE-ERROR", "'max_depth' option must be", sub () {
+            JsonSaxParser p({"max_depth": 0});
+        });
+        assertThrows("JSON-SAX-PARSE-ERROR", "unknown option 'depth'", sub () {
+            JsonSaxParser p({"depth": 1});
+        });
+    }
+
+    saxStream() {
+        code none = sub (hash<auto> e) {};
+        JsonSaxParser parser();
+        parser.parseStream(new StringInputStream(documents(Limit).mixed), none);
+        assertRefused("JSON-SAX-PARSE-ERROR", Limit, sub () {
+            parser.parseStream(new StringInputStream(documents(Limit + 1).mixed), none);
+        }, "default");
+        JsonSaxParser raised({"max_depth": Raised});
+        raised.parseStream(new StringInputStream(documents(Raised).mixed), none);
+        assertRefused("JSON-SAX-PARSE-ERROR", Raised, sub () {
+            raised.parseStream(new StringInputStream(documents(Raised + 1).mixed), none);
+        }, "raised");
+    }
+
+    #! Returns a TOON document of nested objects
+    static string toonDocument(int levels) {
+        string rv;
+        for (int i = 0; i < levels - 1; ++i) {
+            rv += strmul(" ", i) + "a:\n";
+        }
+        return rv + strmul(" ", levels - 1) + "a: 1\n";
+    }
+
+    toon() {
+        assertEq(Limit, depthOf(parse_toon(toonDocument(Limit), {"indent": 1})));
+        assertRefused("TOON-PARSE-ERROR", Limit, sub () {
+            parse_toon(toonDocument(Limit + 1), {"indent": 1});
+        }, "default");
+        assertEq(Raised, depthOf(parse_toon(toonDocument(Raised), {"indent": 1, "max_depth": Raised})));
+        assertRefused("TOON-PARSE-ERROR", Raised, sub () {
+            parse_toon(toonDocument(Raised + 1), {"indent": 1, "max_depth": Raised});
+        }, "raised");
+        # an array in an array is two levels of indentation deeper
+        code arrays = string sub (int levels) {
+            auto l = 1;
+            for (int i = 0; i < levels; ++i) {
+                l = (l,);
+            }
+            return make_toon({"a": l}, {"indent": 1});
+        };
+        assertEq(121, depthOf(parse_toon(arrays(120), {"indent": 1})));
+        assertRefused("TOON-PARSE-ERROR", Limit, sub () { parse_toon(arrays(140), {"indent": 1}); }, "arrays");
+        assertEq(141, depthOf(parse_toon(arrays(140), {"indent": 1, "max_depth": 299})));
+        # an array with one value for each line in the object at the last level allowed
+        string last;
+        for (int i = 0; i < Limit - 1; ++i) {
+            last += strmul(" ", i) + "a:\n";
+        }
+        last += strmul(" ", Limit - 1) + "a[1]:\n" + strmul(" ", Limit) + "- 1\n";
+        assertRefused("TOON-PARSE-ERROR", Limit, sub () { parse_toon(last, {"indent": 1}); }, "array values");
+        assertEq(Limit + 1, depthOf(parse_toon(last, {"indent": 1, "max_depth": Raised})));
+        assertThrows("TOON-PARSE-ERROR", "'max_depth' option must be", sub () {
+            parse_toon("a: 1", {"max_depth": 0});
+        });
+    }
+
+    #! Returns the text of a schema with values that are nested to the given number of levels
+    static string schemaDocument(int levels) {
+        # an annotation, which takes no part in the validation
+        return "{\"type\":\"integer\",\"examples\":" + strmul("[", levels - 1) + strmul("]", levels - 1) + "}";
+    }
+
+    schemaText() {
+        JsonSchema schema(schemaDocument(Limit));
+        assertTrue(schema.validate(1));
+        assertFalse(schema.validate("1"));
+        assertThrows("JSON-SCHEMA-ERROR", "nested more than 256 levels deep.*\"max_depth\" option of parse_json", sub () {
+            JsonSchema s(schemaDocument(Limit + 1));
+        });
+        # another error of the text is reported as before
+        assertThrows("JSON-SCHEMA-ERROR", "Invalid JSON in schema", sub () { JsonSchema s("{\"type\":"); });
+        # the way that the exception names
+        hash<auto> deepSchema = parse_json(schemaDocument(Raised), {"max_depth": Raised});
+        JsonSchema deeper(deepSchema);
+        assertTrue(deeper.validate(1));
+    }
+
+    #! Returns a Program with a sandbox manager
+    private Program getSandboxed() {
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        p.setSandboxManager(new SandboxManager());
+        p.loadModule("json");
+        p.parse("auto sub dom(string doc, *hash<auto> opts) { return opts ? parse_json(doc, opts) : parse_json(doc); }
+auto sub toon(string doc, hash<auto> opts) { return parse_toon(doc, opts); }
+sub sax(string doc, hash<auto> opts) { JsonSaxParser p(opts); p.parse(doc, sub (hash<auto> e) {}); }
+", "sandboxed code");
+        return p;
+    }
+
+    sandbox() {
+        Program p = getSandboxed();
+        string ok = documents(Limit).mixed;
+        string deeper = documents(Limit + 1).mixed;
+        hash<auto> opts = {"max_depth": Raised};
+        assertEq(Limit, depthOf(p.callFunction("dom", ok)));
+        # a greater value is no error for a document that is allowed
+        assertEq(Limit, depthOf(p.callFunction("dom", ok, opts)));
+        p.callFunction("sax", ok, opts);
+        assertEq(Limit, depthOf(p.callFunction("toon", toonDocument(Limit), opts + {"indent": 1})));
+
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () { p.callFunction("dom", deeper); }, "default");
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () { p.callFunction("dom", deeper, opts); }, "raised");
+        assertRefused("JSON-SAX-PARSE-ERROR", Limit, sub () { p.callFunction("sax", deeper, opts); }, "SAX");
+        assertRefused("TOON-PARSE-ERROR", Limit, sub () {
+            p.callFunction("toon", toonDocument(Limit + 1), opts + {"indent": 1});
+        }, "TOON");
+        assertThrows("JSON-PARSE-ERROR", "cannot raise it in a sandbox", sub () { p.callFunction("dom", deeper, opts); });
+    }
+
+    sandboxLower() {
+        Program p = getSandboxed();
+        assertRefused("JSON-PARSE-ERROR", 2, sub () { p.callFunction("dom", "[[[1]]]", {"max_depth": 2}); }, "lower");
+        assertThrows("JSON-PARSE-ERROR", "it can be raised with", sub () {
+            p.callFunction("dom", "[[[1]]]", {"max_depth": 2});
+        });
+        assertEq((((1,),),), p.callFunction("dom", "[[[1]]]", {"max_depth": 3}));
+    }
+
+    writer() {
+        # the writer has no limit of its own outside a sandbox: what it writes can be read with the option
+        auto v = 1;
+        for (int i = 0; i < Raised; ++i) {
+            v = (v,);
+        }
+        string doc = make_json(v);
+        assertRefused("JSON-PARSE-ERROR", Limit, sub () { parse_json(doc); }, "default");
+        assertEq(v, parse_json(doc, {"max_depth": Raised}));
+    }
+}
