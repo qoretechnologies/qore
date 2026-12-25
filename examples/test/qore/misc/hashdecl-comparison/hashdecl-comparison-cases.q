@@ -384,7 +384,7 @@ sub different_declarations() {
         "public hashdecl A { union<string, hash<A>, int> u = 1; int i = 1; }"));
 }
 
-# the parents of hashdecls are not compared, only their own members
+# inherited members are members, too: the parents of hashdecls are compared
 sub inherited_declarations() {
     string a = "public hashdecl A inherits P { *hash<A> a; int i = 1; }";
     result("parent-type", compare_sources("public hashdecl P { int p; }\n" + a,

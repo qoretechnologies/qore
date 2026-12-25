@@ -66,7 +66,7 @@ class HashdeclComparisonTest inherits QUnit::Test {
             "met-twice": "no",
             "nested-type": "no",
             "union-order": "no",
-            "parent-type": "yes1",
+            "parent-type": "no",
             "parent-names-child": "no",
             "parts": "ABCD:nononoyes,DCBA:yesnonono,BDAC:noyesnono",
             "chain": "yes1",
