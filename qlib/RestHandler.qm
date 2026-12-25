@@ -1618,7 +1618,7 @@ public namespace RestHandler {
                 }
                 if (rh.isLogDebugEnabled()) {
                     string desc = !cx.debug
-                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
                     rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
                 }
@@ -1659,14 +1659,14 @@ public namespace RestHandler {
                     try {
                         rsh.streamError(ex);
                     } catch (hash<ExceptionInfo> ex1) {
-                        rh.logError("cannot register error %s: %s with stream handler: %s: %s", ex.err,
-                            log_get_masked_exception_desc(ex),
-                            ex1.err, log_get_masked_exception_desc(ex1));
+                        rh.logError("cannot register error %s with stream handler: %s",
+                            log_get_masked_exception_summary(ex),
+                            log_get_masked_exception_summary(ex1));
                     }
                 }
                 if (rh.isLogDebugEnabled()) {
                     string desc = !cx.debug
-                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
                     rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
                 }
@@ -1696,7 +1696,7 @@ public namespace RestHandler {
                     bool log = rh.isLogErrorEnabled();
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
                         mn, name(), log ? rest_get_masked_args_log_string(rh, cx, ah) : "<omitted>",
-                        log ? rh.maskData(get_exception_string(ex)) : ex.err);
+                        log ? rh.maskData(get_exception_string(ex)) : log_get_masked_exception_code(ex));
                     # see if alternate methods would work
                     list<string> hl = ();
                     # break flag
@@ -1731,7 +1731,7 @@ public namespace RestHandler {
                 }
                 if (rh.isLogDebugEnabled()) {
                     string desc = !cx.debug
-                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
                     rh.logDebug("REST DBG: class %y: method %y: %s", name(), mn, rh.maskData(desc));
                 }
@@ -2436,7 +2436,7 @@ public namespace RestHandler {
                 rv = dispatchRequest(listener, s, cl, mn, path, rcx, args);
             } catch (hash<ExceptionInfo> ex) {
                 string desc = !cx.debug
-                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                    ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                     : log_get_masked_exception_string(ex);
 
                 logError("RestHandler: %s", maskData(desc));

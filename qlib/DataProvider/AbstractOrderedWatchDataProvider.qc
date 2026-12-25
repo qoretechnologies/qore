@@ -456,8 +456,8 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
         }
         blocked_reported = True;
         logWatchInfo("item %y has failed %d consecutive cycle(s) and is holding up the feed; it is retried every "
-            "cycle and no later item can be delivered until it succeeds: %s: %s", item.id, blocked_attempts,
-            ex.err, log_get_masked_exception_desc(ex));
+            "cycle and no later item can be delivered until it succeeds: %s", item.id, blocked_attempts,
+            log_get_masked_exception_summary(ex));
         callBlockedHandler(<WatchItemBlockedInfo>{
             "id": item.id,
             "order_key": item.order_key,

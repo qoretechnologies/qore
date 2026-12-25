@@ -26,7 +26,7 @@
 
 %allow-weak-references
 
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.39
 %requires HttpServerUtil >= 1.6
@@ -8847,8 +8847,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 try {
                     update_options(new_opts);
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::ERROR, "Error updating options: %s: %s", ex.err,
-                        log_get_masked_exception_desc(ex));
+                    log(LoggerLevel::ERROR, "Error updating options: %s", log_get_masked_exception_summary(ex));
                 }
             }
             return h;

@@ -28,7 +28,7 @@
 %allow-opaque-references
 %allow-weak-references
 
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 %requires HttpServerUtil >= 1.19
 %requires AsyncSocketIo
 %requires WebSocketUtil >= 1.6

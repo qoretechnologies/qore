@@ -32,7 +32,7 @@
 %requires RestSchemaActions
 %requires OpenApi3
 %requires json
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

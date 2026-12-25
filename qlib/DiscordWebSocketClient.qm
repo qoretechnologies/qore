@@ -24,7 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # require type definitions everywhere
 
@@ -1078,8 +1078,7 @@ hash<auto> h = ws.getInfo();
         try {
             armHelloWatchdog(c.cid);
         } catch (hash<ExceptionInfo> ex) {
-            logError("cannot arm the HELLO watchdog of connection %d: %s: %s", c.cid, ex.err,
-                log_get_masked_exception_desc(ex));
+            logError("cannot arm the HELLO watchdog of connection %d: %s", c.cid, log_get_masked_exception_summary(ex));
         }
         return c;
     }

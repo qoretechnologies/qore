@@ -28,7 +28,7 @@
 
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4

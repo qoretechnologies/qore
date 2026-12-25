@@ -418,7 +418,7 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         } catch (hash<ExceptionInfo> ex) {
             log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): a wait with a timeout of "
                 "%d ms returned %d ms after its timeout (owner %y); the timing of the controller is not available "
-                "(%s)", to, late_ms, owner, ex.err);
+                "(%s)", to, late_ms, owner, log_get_masked_exception_code(ex));
             return;
         }
         if (!t) {

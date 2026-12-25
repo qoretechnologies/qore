@@ -234,8 +234,8 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch contacts reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch contacts reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -252,8 +252,8 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch tags reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch tags reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -270,8 +270,8 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch courses reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch courses reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -288,8 +288,8 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch communities reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch communities reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -313,8 +313,8 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch enrollments reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch enrollments reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -338,8 +338,8 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch memberships reference data: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch memberships reference data: %s",
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }

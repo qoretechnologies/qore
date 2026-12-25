@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Util >= 3.13
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
 %requires FtpClientIo
@@ -1690,7 +1690,7 @@ public *hash<string, AbstractConnection> sub get_connections(*bool verbose) {
                 # the stdout constant needs terminal I/O only when it is written, so that the module can be loaded
                 # by code without it; such code gets no output (qore#6438)
                 if (verbose && SandboxManager::isTerminalIoAllowed()) {
-                    stdout.printf("%s: %s: %s\n", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+                    stdout.printf("%s: %s\n", get_ex_pos(ex), log_get_masked_exception_summary(ex));
                 }
             }
         }

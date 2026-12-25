@@ -508,7 +508,7 @@ public class MigrationExecutor {
             ddl_change_callback(ds, tables);
         } catch (hash<ExceptionInfo> ex) {
             logMsg(sprintf("    DDL metadata callback failed while "
-                "preserving the migration error: %s: %s", ex.err, log_get_masked_exception_desc(ex)));
+                "preserving the migration error: %s", log_get_masked_exception_summary(ex)));
         }
     }
 

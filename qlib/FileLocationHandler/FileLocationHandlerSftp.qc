@@ -262,7 +262,7 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the error of the upload is raised
-            @debug("cannot remove the partial file %y: %s\n", file, ex.err);
+            @debug("cannot remove the partial file %y: %s\n", file, get_ex_pos(ex));
         }
     }
 

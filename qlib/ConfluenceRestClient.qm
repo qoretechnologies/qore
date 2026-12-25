@@ -24,7 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # assume local variable scope
 %modern
@@ -466,8 +466,7 @@ public class ConfluenceRestClient inherits RestClient::RestClient, ConfluenceRes
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            error("Confluence: cannot determine the site to work on: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            error("Confluence: cannot determine the site to work on: %s", log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }
@@ -508,8 +507,8 @@ public class ConfluenceRestClientIo inherits RestClientIo::RestClientIo, Conflue
             new_opts += discoverSite(h.access_token);
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            log(LoggerLevel::ERROR, "Confluence: cannot determine the site to work on: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "Confluence: cannot determine the site to work on: %s",
+                log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }
@@ -710,8 +709,7 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            error("Confluence: cannot determine the site to work on: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            error("Confluence: cannot determine the site to work on: %s", log_get_masked_exception_summary(ex));
         }
         return new_opts;
     }

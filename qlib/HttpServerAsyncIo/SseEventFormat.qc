@@ -195,7 +195,7 @@ public class SseEventFormat {
             }
             return toUtf8(msg);
         } catch (hash<ExceptionInfo> ex) {
-            desc = sprintf("the heartbeat message callback failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            desc = sprintf("the heartbeat message callback failed: %s", log_get_masked_exception_summary(ex));
         }
         if (warn) {
             try {

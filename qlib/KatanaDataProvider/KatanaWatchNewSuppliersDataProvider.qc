@@ -38,8 +38,7 @@ public class KatanaWatchNewSuppliersDataProvider inherits KatanaWatchDataProvide
         try {
             return doGetList(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Error fetching new suppliers: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            LoggerWrapper::error("Error fetching new suppliers: %s", log_get_masked_exception_summary(ex));
             return ();
         }
     }

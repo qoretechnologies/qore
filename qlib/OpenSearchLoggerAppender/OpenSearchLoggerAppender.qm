@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 # requires the Logger module
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 # requires the Util module for get_random_string()
 %requires Util
@@ -411,7 +411,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
                 # Log to stderr; exceptions must not propagate from a destructor
                 if (SandboxManager::isTerminalIoAllowed()) {
                     stderr.printf("OpenSearchLoggerAppender: error during cleanup (some log events may be lost): "
-                        "%s: %s\n", ex.err, log_get_masked_exception_desc(ex));
+                        "%s\n", log_get_masked_exception_summary(ex));
                 }
             }
         }

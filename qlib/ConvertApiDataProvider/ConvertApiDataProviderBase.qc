@@ -460,8 +460,8 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
             }
         } catch (hash<ExceptionInfo> ex) {
             # no source formats are offered; the error is logged, so that the empty list can be diagnosed
-            logCaughtError("%s (%s): the converters cannot be read, so no source formats are offered: %s: %s",
-                getName(), self.className(), ex.err, log_get_masked_exception_desc(ex));
+            logCaughtError("%s (%s): the converters cannot be read, so no source formats are offered: %s",
+                getName(), self.className(), log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -490,7 +490,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         } catch (hash<ExceptionInfo> ex) {
             # no destination formats are offered; the error is logged, so that the empty list can be diagnosed
             logCaughtError("%s (%s): the converters of the selected source format cannot be read, so no destination "
-                "formats are offered: %s: %s", getName(), self.className(), ex.err, log_get_masked_exception_desc(ex));
+                "formats are offered: %s", getName(), self.className(), log_get_masked_exception_summary(ex));
         }
         return rv;
     }

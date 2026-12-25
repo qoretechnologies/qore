@@ -160,7 +160,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getSharedDriveReferenceData(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getSharedDriveReferenceData(): %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -190,8 +190,8 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceItems(folders: %y): %s: %s", folders, ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getReferenceItems(folders: %y): %s", folders,
+                log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -272,7 +272,8 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
                     ++retries;
-                    debug("Google Drive I/O error %s; retrying (%d/%d)", ex.err, retries, MaxIoRetries);
+                    debug("Google Drive I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
+                        MaxIoRetries);
                     continue;
                 }
                 throwDriveError(ex, method, path);

@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.31
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 %requires(reexport) RestSchemaValidator >= 2.14
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6

@@ -211,8 +211,8 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
             # NOTE: "LoggerWrapper::error()", not a bare "error()"; AbstractDataProvider declares
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler that reports the error
-            LoggerWrapper::error("Error polling for %s events: %s: %s", getEventName(), ex.err,
-                log_get_masked_exception_desc(ex));
+            LoggerWrapper::error("Error polling for %s events: %s", getEventName(),
+                log_get_masked_exception_summary(ex));
         }
     }
 
@@ -317,7 +317,7 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                 return GoogleDriveDataProviderBase::getFileInfo(resp.body.files[0]);
             }
         } catch (hash<ExceptionInfo> ex) {
-            debug("getExampleEventDataImpl(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            debug("getExampleEventDataImpl(): %s", log_get_masked_exception_summary(ex));
         }
         return getFakeExampleData();
     }

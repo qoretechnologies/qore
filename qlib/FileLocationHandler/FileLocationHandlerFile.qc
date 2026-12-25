@@ -50,7 +50,7 @@ class FileLocationHandlerFileOutputStreamWrapper inherits OutputStreamWrapper {
             file = hstat(self.path);
         } catch (hash<ExceptionInfo> ex) {
             # the code may write the file, but not look at it: a cancelled write cannot remove it then
-            @debug("cannot look at the output file: %s\n", ex.err);
+            @debug("cannot look at the output file: %s\n", get_ex_pos(ex));
         }
     }
 

@@ -343,7 +343,7 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
+            warn("Technical error making REST call: %s; retrying", log_get_masked_exception_summary(ex));
             return True;
         }
         # retry on rate limit (429)

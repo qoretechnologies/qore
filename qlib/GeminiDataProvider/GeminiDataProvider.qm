@@ -35,7 +35,7 @@
 %requires GeminiBodyShape
 
 %requires json
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 
 module GeminiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

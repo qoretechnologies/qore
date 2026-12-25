@@ -591,7 +591,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             return rv;
         } catch (hash<ExceptionInfo> ex) {
             # Response bodies can contain documents, SAS URLs, and copy authorization tokens.
-            LoggerWrapper::error("REST schema request failed: %s", ex.err);
+            LoggerWrapper::error("REST schema request failed: %s", log_get_masked_exception_code(ex));
             # when the REST request itself fails, "info" was never assigned and holds
             # only default values (status_code 0); the original exception argument
             # carries the real HTTP response context (status code, body, headers), so

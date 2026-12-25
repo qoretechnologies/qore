@@ -815,8 +815,8 @@ public class AbstractSseConnection {
                 cb();
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the stream is reported; an exception that the callback raises is logged
-                warn(sprintf("%s SSE stream: the peer-close callback of the dropped client raised %s: %s",
-                    getProtocol(), ex.err, log_get_masked_exception_desc(ex)));
+                warn(sprintf("%s SSE stream: the peer-close callback of the dropped client raised %s",
+                    getProtocol(), log_get_masked_exception_summary(ex)));
             }
         }
     }
@@ -952,8 +952,8 @@ public class AbstractSseConnection {
             # an error because the stream or its session is gone is reported by the transport; any other error ends
             # the stream, which must not go on without the checks of its rate (fail closed, qore#7280)
             if (isOpen() && isSendStreamLive()) {
-                warn(sprintf("%s SSE stream: the check of the minimum send rate failed: %s: %s; dropping the client",
-                    getProtocol(), ex.err, log_get_masked_exception_desc(ex)));
+                warn(sprintf("%s SSE stream: the check of the minimum send rate failed: %s; dropping the client",
+                    getProtocol(), log_get_masked_exception_summary(ex)));
                 endDroppedClient();
             }
             return;
@@ -1055,8 +1055,8 @@ public class AbstractSseConnection {
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream goes on without the
             # checks of its rate, as without its heartbeat comments (qore#7027)
             if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
-                return sprintf("%s SSE stream: the check of the minimum send rate could not be scheduled: %s: %s; the "
-                    "stream goes on without it", getProtocol(), ex.err, log_get_masked_exception_desc(ex));
+                return sprintf("%s SSE stream: the check of the minimum send rate could not be scheduled: %s; the "
+                    "stream goes on without it", getProtocol(), log_get_masked_exception_summary(ex));
             }
         }
     }

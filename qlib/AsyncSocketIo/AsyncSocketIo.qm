@@ -28,7 +28,7 @@
 %modern
 
 %requires(reexport) Util
-%requires Logger
+%requires Logger >= 1.12
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
