@@ -2306,8 +2306,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 && (rctx.pending{key} || t.getName() == info.name)) {
             return t;
         }
+        # the name of a type can be another one than that of its description, ex: that of a union
+        if (key && (*AbstractDataProviderType t = rctx.named{key}{info.name ?? ""})) {
+            return t;
+        }
         *hash<DataTypeInfo> entry;
         if (info.type_ref) {
+            if (*AbstractDataProviderType t = rctx.entries{info.type_ref}) {
+                return t;
+            }
             entry = rctx.graph{info.type_ref};
             if (!entry) {
                 throw "TYPE-ARG-ERROR", sprintf("type %y refers to type %y, which is not in the type table of a type "
@@ -2316,7 +2323,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             }
             # a reference and the type that it leads to are one level
             if (!entry.type_ref) {
-                return AbstractDataProviderType::getRestored(entry);
+                return rctx.entries{info.type_ref} = AbstractDataProviderType::getRestored(entry);
             }
         }
         if (rctx.depth >= Priv::MaxDescriptionLevels) {
@@ -2326,7 +2333,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         ++rctx.depth;
         on_exit --rctx.depth;
         if (entry) {
-            return AbstractDataProviderType::getRestored(entry);
+            return rctx.entries{info.type_ref} = AbstractDataProviderType::getRestored(entry);
         }
         bool shared;
         bool done;
@@ -2347,6 +2354,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         if (key) {
             rctx.types{key} = rv;
+            rctx.named{key}{info.name ?? ""} = rv;
         }
         return rv;
     }
@@ -2941,6 +2949,10 @@ hashdecl TypeRestoreState {
         name yet
     */
     hash<string, bool> pending = {};
+    #! unique key -> the name in the description -> the type restored
+    hash<string, hash<string, AbstractDataProviderType>> named = {};
+    #! key of the type table -> the type restored from the entry
+    hash<string, AbstractDataProviderType> entries = {};
     #! The number of descriptions being restored, each of which is in the one before it
     int depth = 0;
 }
