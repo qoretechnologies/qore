@@ -337,17 +337,35 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.14
     */
     bool isAssignableFrom(AbstractDataProviderType t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            Priv::close_type_comparison();
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        on_error Priv::forget_accepted_pairs(mark);
+        on_success if (accepted) {
+            Priv::accept_type_pair(pair);
+        } else {
+            Priv::refuse_type_pair(pair, mark);
+        }
         if (t instanceof QoreUnionDataType) {
             foreach AbstractDataProviderType other in (cast<QoreUnionDataType>(t).getUnionTypes()) {
                 if (!isAssignableFrom(other)) {
                     return False;
                 }
             }
-            return True;
+            return accepted = True;
         }
         foreach AbstractDataProviderType type in (types) {
             if (type.isAssignableFrom(t)) {
-                return True;
+                return accepted = True;
             }
         }
         return False;
@@ -361,9 +379,27 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.14
     */
     bool isAssignableFrom(Type t) {
+        bool outer = Priv::open_type_comparison();
+        on_exit if (outer) {
+            Priv::close_type_comparison();
+        }
+        string pair = Priv::get_type_pair(self, t);
+        *bool known = Priv::type_comparison.results{pair};
+        if (exists known) {
+            return known;
+        }
+        # any other return refuses the pair
+        bool accepted = False;
+        int mark = Priv::type_comparison.accepted.size();
+        on_error Priv::forget_accepted_pairs(mark);
+        on_success if (accepted) {
+            Priv::accept_type_pair(pair);
+        } else {
+            Priv::refuse_type_pair(pair, mark);
+        }
         foreach AbstractDataProviderType type in (types) {
             if (type.isAssignableFrom(t)) {
-                return True;
+                return accepted = True;
             }
         }
         return False;
