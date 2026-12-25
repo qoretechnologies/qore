@@ -120,6 +120,116 @@ auto sub pipeline_soft_method(Source source, auto src) {
     return map source.get_soft($1), (select src, $1 > 1);
 }
 
+# the operators that read the value of map over the single value
+auto sub select_int(Source source, auto src) {
+    return select (map source.get_int($1), src), True;
+}
+
+auto sub foldl_int(Source source, auto src) {
+    return foldl $1 + $2, (map source.get_int($1), src);
+}
+
+auto sub foldr_int(Source source, auto src) {
+    return foldr $1 + $2, (map source.get_int($1), src);
+}
+
+auto sub first_int(Source source, auto src) {
+    return first (map source.get_int($1), src);
+}
+
+auto sub take_int(Source source, auto src) {
+    return take 1, (map source.get_int($1), src);
+}
+
+auto sub select_opt(Source source, auto src) {
+    return select (map source.get_opt($1), src), True;
+}
+
+auto sub foldl_opt(Source source, auto src) {
+    return foldl $1 + $2, (map source.get_opt($1), src);
+}
+
+auto sub foldr_opt(Source source, auto src) {
+    return foldr $1 + $2, (map source.get_opt($1), src);
+}
+
+auto sub first_opt(Source source, auto src) {
+    return first (map source.get_opt($1), src);
+}
+
+auto sub take_opt(Source source, auto src) {
+    return take 1, (map source.get_opt($1), src);
+}
+
+auto sub select_soft(Source source, auto src) {
+    return select (map source.get_soft($1), src), True;
+}
+
+auto sub foldl_soft(Source source, auto src) {
+    return foldl $1 + $2, (map source.get_soft($1), src);
+}
+
+auto sub foldr_soft(Source source, auto src) {
+    return foldr $1 + $2, (map source.get_soft($1), src);
+}
+
+auto sub first_soft(Source source, auto src) {
+    return first (map source.get_soft($1), src);
+}
+
+auto sub take_soft(Source source, auto src) {
+    return take 1, (map source.get_soft($1), src);
+}
+
+# the exception for a refused value has a handler in the same function
+auto sub caught_map_int(Source source, auto src) {
+    try {
+        return map source.get_int($1), src;
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+auto sub caught_condition_int(Source source, auto src) {
+    try {
+        return map source.get_int($1), src, $1 > 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+auto sub caught_pipeline_int(Source source, auto src) {
+    try {
+        return map source.get_int($1), (select src, $1 > 1);
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+auto sub caught_map_opt(Source source, auto src) {
+    try {
+        return map source.get_opt($1), src;
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+auto sub caught_condition_opt(Source source, auto src) {
+    try {
+        return map source.get_opt($1), src, $1 > 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+auto sub caught_pipeline_opt(Source source, auto src) {
+    try {
+        return map source.get_opt($1), (select src, $1 > 1);
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
 sub show(string name, code func, auto src) {
     try {
         auto value = func(src);
@@ -174,6 +284,57 @@ sub main() {
         show_all("soft pipeline method " + i, auto sub (auto src) { return pipeline_soft_method(source, src); });
         show_all("soft pipeline override " + i,
             auto sub (auto src) { return pipeline_soft_method(other, src); }, False);
+        show("int select override " + i + " single", auto sub (auto src) { return select_int(other, src); }, 5);
+        show("int foldl override " + i + " single", auto sub (auto src) { return foldl_int(other, src); }, 5);
+        show("int foldr override " + i + " single", auto sub (auto src) { return foldr_int(other, src); }, 5);
+        show("int first override " + i + " single", auto sub (auto src) { return first_int(other, src); }, 5);
+        show("int take override " + i + " single", auto sub (auto src) { return take_int(other, src); }, 5);
+        show("opt select override " + i + " single", auto sub (auto src) { return select_opt(other, src); }, 5);
+        show("opt foldl override " + i + " single", auto sub (auto src) { return foldl_opt(other, src); }, 5);
+        show("opt foldr override " + i + " single", auto sub (auto src) { return foldr_opt(other, src); }, 5);
+        show("opt first override " + i + " single", auto sub (auto src) { return first_opt(other, src); }, 5);
+        show("opt take override " + i + " single", auto sub (auto src) { return take_opt(other, src); }, 5);
+        show("soft select override " + i + " single", auto sub (auto src) { return select_soft(other, src); }, 5);
+        show("soft foldl override " + i + " single", auto sub (auto src) { return foldl_soft(other, src); }, 5);
+        show("soft foldr override " + i + " single", auto sub (auto src) { return foldr_soft(other, src); }, 5);
+        show("soft first override " + i + " single", auto sub (auto src) { return first_soft(other, src); }, 5);
+        show("soft take override " + i + " single", auto sub (auto src) { return take_soft(other, src); }, 5);
+        show("int caught map override " + i + " list",
+            auto sub (auto src) { return caught_map_int(other, src); }, (5, 6));
+        show("int caught map override " + i + " iterator",
+            auto sub (auto src) { return caught_map_int(other, src); }, (5, 6).iterator());
+        show("int caught map override " + i + " single",
+            auto sub (auto src) { return caught_map_int(other, src); }, 5);
+        show("int caught condition override " + i + " list",
+            auto sub (auto src) { return caught_condition_int(other, src); }, (5, 6));
+        show("int caught condition override " + i + " iterator",
+            auto sub (auto src) { return caught_condition_int(other, src); }, (5, 6).iterator());
+        show("int caught condition override " + i + " single",
+            auto sub (auto src) { return caught_condition_int(other, src); }, 5);
+        show("int caught pipeline override " + i + " list",
+            auto sub (auto src) { return caught_pipeline_int(other, src); }, (5, 6));
+        show("int caught pipeline override " + i + " iterator",
+            auto sub (auto src) { return caught_pipeline_int(other, src); }, (5, 6).iterator());
+        show("int caught pipeline override " + i + " single",
+            auto sub (auto src) { return caught_pipeline_int(other, src); }, 5);
+        show("opt caught map override " + i + " list",
+            auto sub (auto src) { return caught_map_opt(other, src); }, (5, 6));
+        show("opt caught map override " + i + " iterator",
+            auto sub (auto src) { return caught_map_opt(other, src); }, (5, 6).iterator());
+        show("opt caught map override " + i + " single",
+            auto sub (auto src) { return caught_map_opt(other, src); }, 5);
+        show("opt caught condition override " + i + " list",
+            auto sub (auto src) { return caught_condition_opt(other, src); }, (5, 6));
+        show("opt caught condition override " + i + " iterator",
+            auto sub (auto src) { return caught_condition_opt(other, src); }, (5, 6).iterator());
+        show("opt caught condition override " + i + " single",
+            auto sub (auto src) { return caught_condition_opt(other, src); }, 5);
+        show("opt caught pipeline override " + i + " list",
+            auto sub (auto src) { return caught_pipeline_opt(other, src); }, (5, 6));
+        show("opt caught pipeline override " + i + " iterator",
+            auto sub (auto src) { return caught_pipeline_opt(other, src); }, (5, 6).iterator());
+        show("opt caught pipeline override " + i + " single",
+            auto sub (auto src) { return caught_pipeline_opt(other, src); }, 5);
     }
 }
 

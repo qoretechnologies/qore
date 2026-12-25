@@ -66,6 +66,18 @@ class MapSingleValueTest inherits QUnit::Test {
                 "nothing": "nothing null",
             },
         };
+        #! the results of operators that read the value of map over the single value, with the override
+        const Readers = {
+            "int": "string \"value 5\"",
+            "opt": "string \"value 5\"",
+            "soft": "integer 6",
+        };
+        #! take gives a list, whose values are checked
+        const Take = {
+            "int": "RUNTIME-TYPE-ERROR",
+            "opt": "RUNTIME-TYPE-ERROR",
+            "soft": "list<softstring> [\"6\"]",
+        };
         const Expected = {
             "function": Declared,
             "method": Declared,
@@ -121,6 +133,27 @@ class MapSingleValueTest inherits QUnit::Test {
                             expected{sprintf("%s %s %s %d %s", type.key, form, call.key, i, h.key)} = h.value;
                         }
                     }
+                }
+            }
+        }
+        for (int i = 1; i <= 3; ++i) {
+            foreach hash<auto> h in (Readers.pairIterator()) {
+                foreach string op in (("select", "foldl", "foldr", "first")) {
+                    expected{sprintf("%s %s override %d single", h.key, op, i)} = h.value;
+                }
+                expected{sprintf("%s take override %d single", h.key, i)} = Take{h.key};
+            }
+        }
+        # with a handler in the function of the operator
+        foreach string type in (("int", "opt")) {
+            foreach string form in (Forms) {
+                for (int i = 1; i <= 3; ++i) {
+                    string key = sprintf("%s caught %s override %d ", type, form, i);
+                    expected += {
+                        key + "list": "string \"caught RUNTIME-TYPE-ERROR\"",
+                        key + "iterator": "string \"caught RUNTIME-TYPE-ERROR\"",
+                        key + "single": "string \"value 5\"",
+                    };
                 }
             }
         }
