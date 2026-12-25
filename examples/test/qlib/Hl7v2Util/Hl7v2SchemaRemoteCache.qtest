@@ -36,6 +36,8 @@ public class Hl7v2SchemaRemoteCacheTest inherits QUnit::Test {
         string text;
         string old_dir = getcwd();
         TlsVerifyMode old_mode = get_global_tls_verify_mode();
+        #! The last server of a redirect
+        *TlsTestEndpoint target;
     }
 
     constructor() : Test("Hl7v2SchemaRemoteCache", "1.0", \ARGV) {
@@ -49,6 +51,7 @@ public class Hl7v2SchemaRemoteCacheTest inherits QUnit::Test {
         addTestCase("a location with an option from elsewhere is not cached", \variableOptionTest());
         addTestCase("the mode changes while a schema is read", \modeChangeTest());
         addTestCase("a schema that is read again or by its version", \reloadTest());
+        addTestCase("a schema that came through HTTP is not cached", \httpHopTest());
         Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
         providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
             get_script_dir() + "../FileLocationHandler/FileLocationTestConnectionProvider.qm"});
@@ -68,6 +71,7 @@ public class Hl7v2SchemaRemoteCacheTest inherits QUnit::Test {
 
     globalTearDown() {
         remove srv;
+        remove target;
         remove servers;
     }
 
@@ -356,5 +360,71 @@ public class Hl7v2SchemaRemoteCacheTest inherits QUnit::Test {
         assertFalse(strict == Hl7v2SchemaRegistry::loadFile(location, True));
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
         assertTrue(strict == Hl7v2SchemaRegistry::loadFile(location));
+    }
+
+    private httpHopTest() {
+        checkPki();
+        SslCertFileScope store(pki.ca_file);
+        int number = 0;
+        # each answer has a schema of its own
+        code answer = hash<auto> sub () {
+            return {
+                "body": Hl7v2SchemaValueSerializer::serializeSchema(new Hl7v2Schema({
+                    "version": sprintf("2.%d", ++number),
+                    "description": "redirect",
+                })),
+                "hdr": {"Content-Type": MimeTypeText},
+            };
+        };
+        TlsTestEndpoint plain = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return path =~ /back/
+                ? {"code": 302, "hdr": {"Location": target.url + "/schema.qv"}}
+                : answer();
+        });
+        target = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return answer();
+        });
+        hash<string, string> targets = {
+            "http": plain.url + "/schema.qv",
+            "back": plain.url + "/back",
+            "https": target.url + "/schema.qv",
+        };
+        # False if the server answers itself
+        bool redirect = True;
+        TlsTestEndpoint first = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return redirect
+                ? {"code": 302, "hdr": {"Location": targets{(path =~ x/([a-z]+)\.qv/)[0]}}}
+                : answer();
+        });
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            foreach string scheme in (("https", "rests")) {
+                foreach string opts in (("", "{timeout=20000}", "{ssl_verify_cert=True}")) {
+                    foreach hash<auto> i in (targets.pairIterator()) {
+                        string location = sprintf("%s/%s.qv%s", replace(first.url, "https://", scheme + "://"), i.key,
+                            opts);
+                        string msg = sprintf("%y: %s", mode, location);
+                        redirect = True;
+                        Hl7v2Schema schema = Hl7v2SchemaRegistry::loadFile(location);
+                        assertEq(sprintf("2.%d", number), schema.version, msg);
+                        Hl7v2Schema again = Hl7v2SchemaRegistry::loadFile(location);
+                        assertEq(i.key == "https", schema == again, msg);
+                        assertEq(sprintf("2.%d", number), again.version, msg);
+                        # a schema that is read again does not take the place of a cached one
+                        redirect = False;
+                        again = Hl7v2SchemaRegistry::loadFile(location, True);
+                        assertTrue(again == Hl7v2SchemaRegistry::loadFile(location), msg + ": cached without a redirect");
+                        redirect = True;
+                        schema = Hl7v2SchemaRegistry::loadFile(location, True);
+                        assertEq(i.key == "https", schema == Hl7v2SchemaRegistry::loadFile(location), msg);
+                        assertEq(i.key != "https", again == Hl7v2SchemaRegistry::loadFile(location), msg);
+                    }
+                }
+            }
+        }
+
+        # a location that starts with HTTP is cached as before
+        assertTrue(Hl7v2SchemaRegistry::loadFile(plain.url + "/a.qv")
+            == Hl7v2SchemaRegistry::loadFile(plain.url + "/a.qv"));
     }
 }

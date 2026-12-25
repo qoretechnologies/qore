@@ -467,7 +467,10 @@ public namespace Hl7v2Util {
             location, of a location with an option whose value is read from another location, evaluated or a relative
             path, or of a scheme that is not one of the \c FileLocationHandler module is read each time and not cached,
             as the same location can give another server or other settings later; keep the schema returned to use it
-            again.  A relative path is that of a file in the current directory of the call.
+            again.  The same applies to a schema of an \c https:// or \c rests:// location that came through a redirect
+            to an HTTP address, also if the last address is an HTTPS address again; with \a reload, a schema that was
+            cached for the location before then stays cached, and later calls without \a reload return that one.  A
+            relative path is that of a file in the current directory of the call.
 
             @throw SANDBOX-REGISTRATION-ERROR the publication of the schema was refused; nothing is cached
             @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
@@ -496,9 +499,14 @@ public namespace Hl7v2Util {
                 }
             }
 
-            string contents = FileLocationHandler::getTextFileFromLocation(info.location);
-            hash data = cast<hash>(Hl7v2SchemaValueSerializer::deserialize(contents));
+            hash<FileTextResult> contents = FileLocationHandler::getTextResourceFromLocation(info.location);
+            hash data = cast<hash>(Hl7v2SchemaValueSerializer::deserialize(contents.text));
             Hl7v2Schema schema(data);
+            # a schema of an HTTPS location that came through an HTTP address is the caller's own
+            if (info.location =~ /^(https|rests):/
+                && !FileLocationHandler::isHttpsOnly(contents.effective_location, contents.redirects)) {
+                return schema;
+            }
             # a cached schema is used by every caller: it is published (registered, and frozen) before it is stored,
             # outside of the registry's lock, so that restricted code cannot change, delete, copy or serialize it; a
             # refused publication stores nothing (issues #7683, #8245)

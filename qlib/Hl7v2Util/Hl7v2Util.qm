@@ -26,7 +26,7 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler
+%requires(reexport) FileLocationHandler >= 3.11
 
 %try-module xml >= 1.3
 %define NoXml
@@ -320,6 +320,7 @@ printf("%s defines %d segments\n", summary.version, summary.counts.segments);
     - a schema of a \c conn:// location, or of a location with an option whose value is read from another location,
       evaluated or a relative path, is read each time and no longer cached (see
       @ref Hl7v2Util::Hl7v2SchemaRegistry::loadFile() "Hl7v2SchemaRegistry::loadFile()")
+    - a schema of an HTTPS location that came through a redirect to an HTTP address is not cached
 
     Version 1.2
     - The write provider resolves a relative output path when it is created, so that a later change of the current
