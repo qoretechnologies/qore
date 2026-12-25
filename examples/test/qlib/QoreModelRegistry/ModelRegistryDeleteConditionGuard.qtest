@@ -23,6 +23,8 @@ public class ModelRegistryDeleteConditionGuardTest inherits QUnit::Test {
         addTestCase("model/version/tenant name validation across backends", \testBackendNameValidation());
         addTestCase("chmod 0555 deletion failure raises ML-REGISTRY-ERROR and preserves registry.json",
             \testReadOnlyDeleteFailure());
+        addTestCase("preflight tree writability check preserves siblings and two-levels-down dirs before deletion",
+            \testPreflightTreeWritability());
         addTestCase("RestBackend::invalidateCache() validates model, version, and artifact names",
             \testRestBackendInvalidateCacheValidation());
         set_return_value(main());
@@ -361,5 +363,136 @@ public class ModelRegistryDeleteConditionGuardTest inherits QUnit::Test {
         # Valid names succeed without error
         assertNothing(rb.invalidateCache("m1", "v1.0", "model.onnx"),
             "RestBackend::invalidateCache accepts valid model, version, and artifact names");
+    }
+
+    testPreflightTreeWritability() {
+        if (geteuid() == 0) {
+            testSkip("running as root bypasses chmod 0555");
+        }
+        TmpDir tmp("mr-preflight-");
+        string reg_path = tmp.path + "/registry";
+        mkdir(reg_path);
+
+        ModelRegistry reg({"path": reg_path});
+        string pkg_dir = tmp.path + "/pkg";
+        mkdir(pkg_dir);
+        {
+            File f();
+            f.open2(pkg_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<01020304>);
+        }
+
+        # 1. Two versions of ro_model: take the two v_* dirs in Dir.list() order, chmod the SECOND 0555.
+        #    deleteModel() must fail BEFORE unlinking anything in the FIRST version dir, leaving all its
+        #    contents and registry.json unchanged; retry after chmod 0755 succeeds.
+        reg.registerPackage(pkg_dir, {"name": "ro_model", "algorithm": "KMeans"});
+        reg.registerPackage(pkg_dir, {"name": "ro_model", "algorithm": "KMeans"});
+        string model_dir = reg_path + "/ro_model";
+        string idx_file = model_dir + "/registry.json";
+        string idx_before = ReadOnlyFile::readTextFile(idx_file);
+
+        Dir md();
+        assertTrue(md.chdir(model_dir), "precondition: chdir model_dir");
+        list<string> vdirs = select md.list(), $1 =~ /^v_/ && is_dir(model_dir + "/" + $1);
+        assertEq(2, vdirs.size(), "precondition: two version dirs in Dir.list() order");
+        string first_vdir = model_dir + "/" + vdirs[0];
+        string second_vdir = model_dir + "/" + vdirs[1];
+        string first_onnx = model_dir + "/" + vdirs[0] + ".onnx";
+        assertTrue(is_file(first_vdir + "/manifest.json"), "precondition: first version manifest exists");
+        assertTrue(is_file(first_onnx), "precondition: first version onnx artifact exists");
+
+        chmod(second_vdir, 0555);
+        on_exit chmod(second_vdir, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteModel("ro_model");
+        }, NOTHING, "deleteModel fails on chmod 0555 second version dir");
+        assertTrue(is_dir(first_vdir), "first version dir preserved when second version dir is 0555");
+        assertTrue(is_file(first_vdir + "/manifest.json"),
+            "first version manifest.json preserved when second version dir is 0555");
+        assertTrue(is_file(first_onnx),
+            "first version onnx artifact preserved when second version dir is 0555");
+        assertEq(idx_before, ReadOnlyFile::readTextFile(idx_file),
+            "registry.json unchanged when second version dir is 0555");
+
+        # 1b. Two levels down inside ro_model: chmod a nested subdir under the second version dir 0555
+        chmod(second_vdir, 0755);
+        string nested_dir = second_vdir + "/nested";
+        mkdir(nested_dir);
+        {
+            File f();
+            f.open2(nested_dir + "/extra.bin", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<0506>);
+        }
+        chmod(nested_dir, 0555);
+        on_exit chmod(nested_dir, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteModel("ro_model");
+        }, NOTHING, "deleteModel fails on chmod 0555 dir two levels down");
+        assertTrue(is_dir(first_vdir), "first version dir preserved when two-levels-down dir is 0555");
+        assertTrue(is_file(first_vdir + "/manifest.json"),
+            "first version manifest.json preserved when two-levels-down dir is 0555");
+        assertTrue(is_file(first_onnx),
+            "first version onnx artifact preserved when two-levels-down dir is 0555");
+        assertEq(idx_before, ReadOnlyFile::readTextFile(idx_file),
+            "registry.json unchanged when two-levels-down dir is 0555");
+
+        # Restore permissions and retry: deletion succeeds completely
+        chmod(nested_dir, 0755);
+        reg.deleteModel("ro_model");
+        assertFalse(is_dir(model_dir), "ro_model deleted on retry after restoring permissions");
+
+        # 2. Two models in tenant t1: take the two model dirs in Dir.list() order, chmod the SECOND 0555.
+        #    deleteTenantStorage("t1") must fail BEFORE unlinking anything in the FIRST model dir.
+        ModelRegistry t1_reg({"path": reg_path, "tenant_id": "t1"});
+        string m1_vid = t1_reg.registerPackage(pkg_dir, {"name": "model_a", "algorithm": "KMeans"});
+        string m2_vid = t1_reg.registerPackage(pkg_dir, {"name": "model_b", "algorithm": "KMeans"});
+        hash<string, string> model_vids = {
+            "model_a": m1_vid,
+            "model_b": m2_vid,
+        };
+        string t1_dir = reg_path + "/t1";
+        Dir td();
+        assertTrue(td.chdir(t1_dir), "precondition: chdir t1_dir");
+        list<string> mdirs = select td.list(), is_dir(t1_dir + "/" + $1);
+        assertEq(2, mdirs.size(), "precondition: two model dirs in Dir.list() order");
+        string first_mname = mdirs[0];
+        string second_mname = mdirs[1];
+        string first_mdir = t1_dir + "/" + first_mname;
+        string second_mdir = t1_dir + "/" + second_mname;
+        string first_midx = first_mdir + "/registry.json";
+        string first_midx_before = ReadOnlyFile::readTextFile(first_midx);
+        string first_mmanifest = first_mdir + "/v_" + model_vids{first_mname} + "/manifest.json";
+        assertTrue(is_file(first_mmanifest), "precondition: first model manifest exists");
+
+        chmod(second_mdir, 0555);
+        on_exit chmod(second_mdir, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteTenantStorage("t1");
+        }, NOTHING, "deleteTenantStorage fails on chmod 0555 second model dir");
+        assertTrue(is_dir(first_mdir), "first model dir preserved when second model dir is 0555");
+        assertEq(first_midx_before, ReadOnlyFile::readTextFile(first_midx),
+            "first model registry.json unchanged when second model dir is 0555");
+        assertTrue(is_file(first_mmanifest),
+            "first model version manifest.json preserved when second model dir is 0555");
+
+        # 2b. Two levels down inside tenant t1: chmod the version subdir of the SECOND model 0555
+        chmod(second_mdir, 0755);
+        string second_vsub = second_mdir + "/v_" + model_vids{second_mname};
+        assertTrue(is_dir(second_vsub), "precondition: second model version subdir exists");
+        chmod(second_vsub, 0555);
+        on_exit chmod(second_vsub, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteTenantStorage("t1");
+        }, NOTHING, "deleteTenantStorage fails on chmod 0555 version dir two levels down");
+        assertTrue(is_dir(first_mdir), "first model dir preserved when two-levels-down dir is 0555");
+        assertEq(first_midx_before, ReadOnlyFile::readTextFile(first_midx),
+            "first model registry.json unchanged when two-levels-down dir is 0555");
+        assertTrue(is_file(first_mmanifest),
+            "first model version manifest.json preserved when two-levels-down dir is 0555");
+
+        # Restore permissions and retry: deletion succeeds completely
+        chmod(second_vsub, 0755);
+        reg.deleteTenantStorage("t1");
+        assertFalse(is_dir(t1_dir), "t1 deleted on retry after restoring permissions");
     }
 }

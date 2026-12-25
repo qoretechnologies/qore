@@ -419,13 +419,13 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             throw "ML-REGISTRY-ERROR", sprintf("refusing to delete '%s': directory is not a model registry "
                 "directory (missing registry.json)", name);
         }
-        # Check parent directory writability before removing files so rmdir(model_dir) does not fail after
-        # registry.json has already been unlinked
+        # Check parent directory writability and preflight the full model directory tree before removing any files
         string parent_dir = dirname(model_dir);
         if (!is_writable(parent_dir)) {
             throw "ML-REGISTRY-ERROR",
                 sprintf("cannot delete model '%s': parent directory '%s' is not writable", name, parent_dir);
         }
+        checkDirTreeWritable(model_dir);
         # Remove registry.json last so an interrupted deletion before rmdir can be retried
         deleteDirRecursive(model_dir, "registry.json");
 
@@ -516,6 +516,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             throw "ML-REGISTRY-ERROR",
                 sprintf("cannot delete tenant '%s': base directory '%s' is not writable", tid, base_path);
         }
+        checkDirTreeWritable(tenant_dir);
         # Recursively delete tenant directory, removing regular registry.json files last in model subdirectories
         deleteDirRecursive(tenant_dir, "registry.json");
 
@@ -698,6 +699,41 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         }
         *hash<StatInfo> idx_st = hlstat(model_dir + DirSep + "registry.json");
         return exists idx_st && idx_st.type == "REGULAR";
+    }
+
+    #! Private: preflights a directory tree to verify every directory is writable and searchable before deletion
+    /** Does not follow symbolic links. Another process can still change permissions between this preflight
+        and the deletion pass, so deleteDirRecursive() retains execution-time checks; if an external change
+        interrupts deletion mid-way, a retry finishes removing the remaining entries.
+    */
+    private static nothing checkDirTreeWritable(string dir) {
+        *hash<StatInfo> st = hlstat(dir);
+        if (!st || st.type != "DIRECTORY") {
+            return;
+        }
+        if (!is_writable(dir) || !is_readable(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': directory is not writable and readable", dir);
+        }
+        Dir d();
+        if (!d.chdir(dir)) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': directory is not searchable: %s", dir, strerror());
+        }
+        list<string> entries;
+        try {
+            entries = d.list();
+        } catch (hash<ExceptionInfo> ex) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("cannot delete directory '%s': failed to list directory: %s: %s", dir, ex.err, ex.desc);
+        }
+        foreach string entry in (entries) {
+            string path = dir + DirSep + entry;
+            *hash<StatInfo> est = hlstat(path);
+            if (est && est.type == "DIRECTORY") {
+                FilesystemBackend::checkDirTreeWritable(path);
+            }
+        }
     }
 
     #! Private: recursively deletes a directory and all contents, checking all filesystem operations

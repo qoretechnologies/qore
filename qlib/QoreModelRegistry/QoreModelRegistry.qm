@@ -391,12 +391,13 @@ reg.loadExecutable("torch-source", vid);
     - @ref QoreModelRegistry::FilesystemBackend::listModels() and \c deleteModel() now require a
       real non-symlink directory containing a regular \c registry.json index file;
       \c listTenants() ignores symbolic links and \c deleteTenantStorage() requires a real
-      non-symlink tenant directory; \c deleteModel() and \c deleteTenantStorage() check
-      \c chdir/\c unlink/\c rmdir return values, verify directory and parent writability before
-      removing files, and remove regular \c registry.json files last so an interrupted deletion
-      before \c rmdir() can be retried (if parent permissions change mid-delete after
-      \c registry.json is unlinked, the empty directory must be removed manually); \c prune()
-      now checks \c unlink/\c rmdir return values
+      non-symlink tenant directory; \c deleteModel() and \c deleteTenantStorage() preflight the
+      full directory tree (without following symlinks) to verify parent and descendant
+      writability and searchability before removing files, keep execution-time
+      \c chdir/\c unlink/\c rmdir checks, and remove regular \c registry.json files last so if
+      another process changes permissions mid-operation, a retry finishes the deletion (if parent
+      permissions change mid-delete after \c registry.json is unlinked, the empty directory must
+      be removed manually); \c prune() now checks \c unlink/\c rmdir return values
 
     @section qoremodelregistry_1_3 QoreModelRegistry Module Version 1.3
     - searches with a condition and a \c limit or \c offset now apply \c limit and \c offset after local filtering
