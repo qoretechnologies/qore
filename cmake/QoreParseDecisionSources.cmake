@@ -44,6 +44,8 @@ function(qore_parse_decision_sources out source_dir)
         ${source_dir}/lib/QoreFoldlOperatorNode.cpp
         # the declared type of a select
         ${source_dir}/lib/QoreSelectOperatorNode.cpp
+        # the declared type of a slice
+        ${source_dir}/lib/QoreSquareBracketsRangeOperatorNode.cpp
     )
     list(SORT _sources)
     set(${out} ${_sources} PARENT_SCOPE)

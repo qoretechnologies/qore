@@ -3837,6 +3837,8 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/lib/QoreFoldlOperatorNode.cpp
     # The declared type of a select decides the same.
     ${CMAKE_SOURCE_DIR}/lib/QoreSelectOperatorNode.cpp
+    # The declared type of a slice decides the same.
+    ${CMAKE_SOURCE_DIR}/lib/QoreSquareBracketsRangeOperatorNode.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp
