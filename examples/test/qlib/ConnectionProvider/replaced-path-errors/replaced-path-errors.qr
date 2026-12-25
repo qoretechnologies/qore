@@ -4,10 +4,10 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Run by ReplacedPathErrors.qtest: prints one "caller|files|case|error" line per check.  TEST_DIR is a directory that
-# does not exist, and TEST_REAL one that has the file "f", the links "outside" and "dangling" and the directory "sub";
-# the paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs, TEST_HOST is a host
-# that is never found, TEST_DOT is a path that begins with "./", TEST_CYCLE names itself, and the directory
-# TEST_PLAIN has a file with the value of TEST_CYCLE as its name
+# does not exist, and TEST_REAL one that has the file "f", for some cases "api.json", the links "outside" and
+# "dangling" and the directory "sub"; the paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs,
+# TEST_HOST is a host that is never found, TEST_DOT is a path that begins with "./", TEST_CYCLE names itself, and the
+# directory TEST_PLAIN has a file with the value of TEST_CYCLE as its name
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires Util
@@ -102,6 +102,20 @@ AbstractConnection sub word_conn(string cls, string scheme, string path, *hash<a
         "url": scheme + "://" + ENV.TEST_WORD + ":1/",
         "opts": {"ssl_ca_file": path} + opts,
     });
+}
+
+#! copies a client after the file of its schema, which the host has written, was removed
+sub copy_client(bool settings) {
+    RestClient::RestClient client = cast<RestClient::RestClient>(create_object("RestConnection", ConnInfo + {
+        "url": "rest://127.0.0.1:1/",
+        "opts": {"swagger": "$TEST_REAL/api.json", "http_version": "1.1"},
+    }).get(False));
+    unlink(ENV.TEST_REAL + "/api.json");
+    if (settings) {
+        client.copyWithSettings(False);
+    } else {
+        client.copyWithUrl("http://127.0.0.1:1/other");
+    }
 }
 
 #! a poll operation as that of an older version of a module, which gives its errors as they are
@@ -325,6 +339,9 @@ const Cases = {
         UrlDownloader d(<UrlDownloadOptions>{"output": "-"});
         d.download("file://$TEST_REAL/sub/x", NOTHING, new StringOutputStream());
     },
+    # the copy reads the file of the option again
+    "client copy": sub () { copy_client(False); },
+    "client copy with other settings": sub () { copy_client(True); },
     "proxy ping poll": sub () { run_poll(proxy_conn("HttpConnection", "http").startPollConnect()); },
     "proxy ping poll, REST": sub () { run_poll(proxy_conn("RestConnection", "rest").startPollConnect()); },
     "proxy ping poll, JSON-RPC": sub () { run_poll(proxy_conn("JsonRpcConnection", "jsonrpc").startPollConnect()); },
@@ -432,6 +449,11 @@ our hash<string, AbstractConnection> failed_conns = {
 
 #! prints the error of a case, with everything that it holds
 sub report(string caller, string files, string name, code c) {
+    if (name =~ /^client copy/) {
+        File f();
+        f.open2(ENV.TEST_REAL + "/api.json", O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write("{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \"1\"}, \"paths\": {}}");
+    }
     try {
         c();
         printf("%s|%s|%s|no error\n", caller, files, name);

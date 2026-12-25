@@ -234,8 +234,8 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
     }
 
     private checkResults(string mode, hash<string, hash<auto>> results) {
-        # 123 cases, each by the host and in two ways by governed code with three policies
-        assertEq(123 * 7, results.size(), mode + ": result count");
+        # 127 cases, each by the host and in two ways by governed code with three policies
+        assertEq(127 * 7, results.size(), mode + ": result count");
         foreach hash<auto> r in (results.iterator()) {
             string label = sprintf("%s: %s, files %s: %s", mode, r.caller, r.files, r.name);
             if (r.name =~ /^host, /) {
@@ -300,6 +300,10 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
                 if (r.caller == caller && r.files == "allowed" && r.name =~ /^option, .* (poll|poll client|async)$/) {
                     assertEq("SSLTRUSTSTORE-ERROR: the path of the \"ssl_ca_path\" option: \"$TEST_DIR/ca\": "
                         + NoFile, r.error, sprintf("%s: %s: %s", mode, caller, r.name));
+                }
+                if (r.caller == caller && r.files == "allowed" && r.name =~ /^client copy/) {
+                    assertEq("FILE-OPEN2-ERROR: \"$TEST_REAL/api.json\": " + NoFile
+                        + " (from URL \"$TEST_REAL/api.json\")", r.error, sprintf("%s: %s: %s", mode, caller, r.name));
                 }
                 if (r.caller == caller && r.files == "allowed" && r.name =~ /^conn /) {
                     assertEq((r.name == "conn poller" ? "FILE-OPEN-ERROR" : "FILE-OPEN2-ERROR")
