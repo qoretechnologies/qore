@@ -889,11 +889,9 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
-        if (session->isMarkedClosed()) {
-            done = true;
-            return 0;
-        }
-
+        // a closed connection gets no more datagrams (QuicSession::endDatagrams() wakes the readers), and neither does
+        // a stream that has ended; tested first, so that the datagrams that arrived before the end are taken
+        const bool ended = session->isMarkedClosed() || session->isClosed() || session->datagramsEnded(stream_id);
         BinaryNode* chunk = session->takeDatagram(stream_id, xsink);
         if (*xsink) {
             done = true;
@@ -901,6 +899,10 @@ private:
         }
         if (chunk) {
             data = chunk;
+            done = true;
+            return 0;
+        }
+        if (ended) {
             done = true;
             return 0;
         }
@@ -2431,13 +2433,16 @@ public:
                 output = 0;
                 break;
 
-            case Action::RegisterDatagramQueue:
-                session->registerDatagramQueue(stream_id, queue, xsink);
+            case Action::RegisterDatagramQueue: {
+                // the reference is the session's from the call
+                Queue* q = queue;
+                queue = nullptr;
+                session->registerDatagramQueue(stream_id, q, xsink);
                 if (!*xsink) {
-                    queue = nullptr;
                     output = 0;
                 }
                 break;
+            }
 
             case Action::UnregisterDatagramQueue:
                 session->unregisterDatagramQueue(stream_id, xsink);
@@ -6880,10 +6885,15 @@ void qore_socket_object_private::releaseHttp2TunnelConsumer(int32_t stream_id) {
     }
 }
 
-void qore_socket_object_private::releaseQuicStream(int64_t session_id, int64_t stream_id) {
+void qore_socket_object_private::releaseQuicStream(int64_t session_id, int64_t stream_id, bool application) {
     std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
-    if (session) {
+    if (!session) {
+        return;
+    }
+    if (application) {
         session->releaseStream(stream_id);
+    } else {
+        session->releaseStreamRecords(stream_id);
     }
 }
 

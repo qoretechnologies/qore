@@ -1,0 +1,1970 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Http3DatagramLimits.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The datagrams (RFC 9221, RFC 9297) that a QUIC connection keeps until they are read are limited.  Datagrams have no
+    flow control, and those that nobody read were kept without a limit, also for streams that had ended or that the
+    connection could not have.
+
+    A sender waits until its connection has no data in flight: the receiver has then acknowledged, and so processed,
+    every datagram.  The counts are those of the receiver's session.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires reflection
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3DatagramLimitsTest
+
+#! a hang guard only
+const HangGuard = 30s;
+
+#! the limits of a connection for the datagrams without a registered Queue
+const MaxDatagrams = 4096;
+const MaxBytes = 4 * 1024 * 1024;
+
+#! the limits of a registered Queue without a maximum size
+const QueueDatagrams = 1024;
+const QueueBytes = 1024 * 1024;
+
+#! the limit of a connection, with the Queues of all of its streams
+const MaxConnectionBytes = 8 * 1024 * 1024;
+
+#! more than the limits
+const Many = 4416;
+
+#! the size of a datagram of which the bytes, not the number, reach the limits
+const LargeSize = 1100;
+
+#! Runs a closure of the test in the dispatch of each request, with the server's sides of the request
+class ActionHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the socket of the request and the IDs of its session and stream
+        *code<auto(Socket, int, int)> action;
+        #! gets {session, stream} of each request
+        Queue entered();
+        #! a request goes on when it gets an entry; it waits without a limit, as sending what a case needs can take
+        #! longer than any one step: run() ends the requests of a case that failed
+        Queue go();
+        #! gets the result of each action, or its exception
+        Queue results();
+    }
+
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /plain$/) {
+            return makeResponse(200, "ok");
+        }
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        entered.push({
+            "session": session_id,
+            "stream": stream_id,
+        });
+        try {
+            results.push(action(s, session_id, stream_id));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex);
+        }
+        return makeResponse(200, "done");
+    }
+}
+
+#! Refuses each request, as none has a login
+class RefusingAuthenticator inherits AbstractAuthenticator {
+    public {
+        #! gets the ID of the session of each request
+        Queue refused();
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash> cx) {
+        refused.push(cx."header-info".session_id);
+        return do401("a login is required", cx);
+    }
+}
+
+#! Counts the log messages about dropped datagrams
+class DropLog inherits LoggerAppenderWithLayout {
+    public {
+        Queue drops();
+    }
+
+    constructor() : LoggerAppenderWithLayout("drops", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /datagram .* was dropped/) {
+            drops.push(params);
+        }
+    }
+}
+
+#! Its destructor asks another thread to use a connection, and waits for it
+class ConnectionUser {
+    private {
+        hash<auto> client;
+        Queue results;
+    }
+
+    constructor(hash<auto> client, Queue results) {
+        self.client = client;
+        self.results = results;
+    }
+
+    destructor() {
+        Queue answer();
+        background ConnectionUser::use(client, answer);
+        try {
+            results.push(answer.get(5s));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+    }
+
+    private static use(hash<auto> client, Queue answer) {
+        answer.push(call_function("dbg_socket_stream_records", client.socket, client.session).datagram_qqueues);
+    }
+}
+
+#! Its construction fails after it was registered: it is released without its destructor, so its values stay in it
+class FailingQueue inherits Queue {
+    constructor(hash<auto> client, int stream_id, ConnectionUser value) {
+        push(value);
+        client.socket.registerQuicDatagramQueue(client.session, stream_id, self);
+        throw "TEST-FAILED-CONSTRUCTION";
+    }
+}
+
+#! The first wake-up of a client's connection is passed on as all others, then calls a function and fails
+class FailingWakeController inherits AsyncSocketIoController {
+    private {
+        AsyncSocketIoController real;
+        *code<nothing()> step;
+    }
+
+    constructor(AsyncSocketIoController real, code<nothing()> step) : AsyncSocketIoController() {
+        self.real = real;
+        self.step = step;
+    }
+
+    wakeSocket(AbstractPollableIoObjectBase sock) {
+        # the request is sent in any case
+        real.wakeSocket(sock);
+        if (*code first = remove step) {
+            first();
+            throw "TEST-WAKE-ERROR", "the wake-up fails";
+        }
+    }
+}
+
+class Http3DatagramLimitsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ActionHandler handler;
+        RefusingAuthenticator login;
+        DropLog log;
+        HttpClientConnectionManager mgr;
+        #! what the threads held in the library wait for
+        list<Counter> holds = ();
+        string url;
+        #! if False, the server dispatches a request once it has read its body
+        bool headers_only = True;
+    }
+
+    constructor() : QUnit::Test("Http3DatagramLimits", "1.0") {
+        addTestCase("a request without a login, in any build of the library", \runAny(), \anyBuildTest());
+        # few datagrams, with low limits; no login and no tunnel
+        addTestCase("low limits: a request without a login", \run(), (\lowLimitTest(), "GET"));
+        addTestCase("low limits: a request without a login that was handed over whole", \run(),
+            (\lowLimitTest(), "GET", False));
+        addTestCase("low limits: a request with a body and without a login that was handed over whole", \run(),
+            (\lowLimitTest(), "POST", False));
+        addTestCase("low limits: only requests whose login is refused", \run(), \refusedLoginTest());
+        addTestCase("the number of datagrams that a stream has not read", \run(), (\streamTest(), 100, MaxDatagrams));
+        addTestCase("the bytes of the datagrams that a stream has not read", \run(),
+            (\streamTest(), LargeSize, MaxBytes / LargeSize));
+        addTestCase("datagrams for streams that are not open yet", \run(), \futureStreamsTest());
+        addTestCase("datagrams for a stream that the client cannot open", \run(), \impossibleStreamTest());
+        addTestCase("the streams that the client can open after many requests", \run(), \laterStreamsTest());
+        addTestCase("datagrams for a stream that has ended", \run(), (\endedStreamTest(), False));
+        addTestCase("datagrams for a stream that the server cancelled", \run(), (\endedStreamTest(), True));
+        addTestCase("datagrams that arrive before their stream", \run(), (\earlyTest(), False));
+        addTestCase("datagrams that arrive before their stream, read with a Queue", \run(), (\earlyTest(), True));
+        addTestCase("datagrams for a request that is not a tunnel", \run(), (\requestTest(), "GET"));
+        # the server then hands over a request once it is complete, and has no record of it any more
+        addTestCase("datagrams for a request that was handed over whole", \run(), (\requestTest(), "GET", False));
+        addTestCase("datagrams for a request with a body that was handed over whole", \run(),
+            (\requestTest(), "POST", False));
+        addTestCase("a Queue with a maximum size", \run(), (\queueTest(), 10, 100, 10));
+        addTestCase("a Queue without a maximum size: number", \run(), (\queueTest(), -1, 100, QueueDatagrams));
+        addTestCase("a Queue without a maximum size: bytes", \run(),
+            (\queueTest(), -1, LargeSize, QueueBytes / LargeSize));
+        addTestCase("a Queue without a maximum size: datagrams of different sizes", \run(), \mixedSizesTest());
+        addTestCase("a Queue that is read slowly", \run(), \slowReaderTest());
+        addTestCase("the Queues of many streams of a connection", \run(), \connectionLimitTest());
+        addTestCase("the end of a Queue: the server cancels the stream", \run(), (\queueEndTest(), "cancel"));
+        addTestCase("the end of a Queue: the client resets the stream", \run(), (\queueEndTest(), "close"));
+        addTestCase("the end of a Queue registered after the cancel", \run(), (\queueEndTest(), "late"));
+        addTestCase("the end of a Queue: the server resets the stream", \run(), (\queueEndTest(), "reset"));
+        addTestCase("the end of a Queue of a request that is not a tunnel", \run(), \requestEndTest());
+        addTestCase("the end of a Queue: the connection closes", \run(), \sessionEndTest());
+        addTestCase("the end of a read of datagrams: the connection closes", \run(), \sessionReadEndTest());
+        foreach string method in (("CONNECT", "GET")) {
+            foreach bool waiting in ((True, False)) {
+                string label = sprintf("%s, a read that %s: ", method, waiting ? "waits" : "starts later");
+                addTestCase(label + "the server cancels the stream", \run(),
+                    (\streamReadEndTest(), method, "cancel", waiting));
+                addTestCase(label + "the client resets the stream", \run(),
+                    (\streamReadEndTest(), method, "close", waiting));
+            }
+        }
+        addTestCase("a read that waits: the server resets the tunnel", \run(),
+            (\streamReadEndTest(), "CONNECT", "reset", True));
+        addTestCase("the end of a Queue registered after the cancel of a request", \run(), \cancelledRequestTest());
+        addTestCase("a client's read that waits: the client cancels the request", \run(),
+            (\clientReadEndTest(), True));
+        addTestCase("a client's read that waits: the client releases the request", \run(),
+            (\clientReadEndTest(), False));
+        addTestCase("the datagrams that are kept when the connection closes", \run(), \sessionIdleReadTest());
+        addTestCase("the end of a client's Queue: the connection closes", \run(), \clientEndTest());
+        addTestCase("the end of the datagrams of a client without a controller: the connection closes", \run(),
+            \socketClientEndTest());
+        addTestCase("a Queue registered for one stream after another", \run(), (\sharedQueueTest(), -1, False));
+        addTestCase("a Queue registered for one stream after another, read slowly", \run(),
+            (\sharedQueueTest(), -1, True));
+        addTestCase("a Queue with a maximum size registered for one stream after another", \run(),
+            (\sharedQueueTest(), 10, False));
+        addTestCase("the Queues of streams that have ended", \run(), \endedQueuesTest());
+        addTestCase("a Queue that is deleted before it is read", \run(), \deletedQueueTest());
+        addTestCase("Queues that are deleted while the connection closes", \run(), \deleteWhileClosingTest());
+        addTestCase("a Queue that has other values", \run(), \otherValuesTest());
+        addTestCase("a Queue that is replaced", \run(), \replacedQueueTest());
+        addTestCase("the Queue of a client's stream", \run(), \clientQueueTest());
+        addTestCase("the datagrams of a request with a buffered response: before its end", \run(),
+            (\bufferedTest(), "before", False));
+        addTestCase("the datagrams of a request with a buffered response: after its end", \run(),
+            (\bufferedTest(), "after", False));
+        addTestCase("the datagrams of a request with a buffered response: before and after its end", \run(),
+            (\bufferedTest(), "both", False));
+        addTestCase("the datagrams of a request with a buffered response: its stream is still open", \run(),
+            (\openTest(), False));
+        addTestCase("a Queue for the datagrams of a request with a buffered response: its stream is still open", \run(),
+            (\openTest(), True));
+        addTestCase("the datagrams of a request that its client cancels", \run(), \cancelledTest());
+        addTestCase("a Queue for the datagrams of a request with a buffered response: before its end", \run(),
+            (\bufferedTest(), "before", True));
+        addTestCase("a Queue for the datagrams of a request with a buffered response: after its end", \run(),
+            (\bufferedTest(), "after", True));
+        addTestCase("a Queue for the datagrams of a request with a buffered response: before and after its end", \run(),
+            (\bufferedTest(), "both", True));
+        addTestCase("a cancelled thread drops a request whose datagrams it has read", \run(), \droppedTest());
+        addTestCase("a request is dropped while a Queue is registered for its datagrams", \run(),
+            \droppedQueueTest());
+        addTestCase("a Queue whose construction failed: the client cancels the request", \run(),
+            (\failedQueueTest(), False));
+        addTestCase("a Queue whose construction failed: the server cancels the stream", \run(),
+            (\failedQueueTest(), True));
+        addTestCase("a Queue registered after the client has cancelled the request", \run(),
+            (\cancelledQueueTest(), True));
+        addTestCase("a Queue registered before the client cancels the request", \run(),
+            (\cancelledQueueTest(), False));
+        addTestCase("a thread is cancelled while it submits a request", \run(), \cancelledSubmitTest());
+        addTestCase("a request is dropped before its caller has the stream ID", \run(), (\droppedSubmitTest(), False));
+        addTestCase("a request that has ended is dropped before its caller has the stream ID", \run(),
+            (\droppedSubmitTest(), True));
+        addTestCase("the requests of an HTTPClient, which reads no datagrams", \run(), \httpClientTest());
+        addTestCase("a client that does not read", \run(), \clientTest());
+        addTestCase("datagrams that are read are not dropped", \run(), \readTest());
+        addTestCase("a reader that starts late", \run(), \burstTest());
+        set_return_value(main());
+    }
+
+    #! Runs a test case that counts the datagrams with the debug functions of the library
+    private run(code test, ...) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to count the datagrams");
+        }
+        call_function_args(\runAny(), (test,) + (argv ?? ()));
+    }
+
+    #! Runs a test case with a server and a connection of its own; the arguments follow the case
+    private runAny(code test, ...) {
+        *list<auto> args = argv;
+        handler = new ActionHandler();
+        log = new DropLog();
+        Logger logger("datagram-limits", LoggerLevel::getLevelWarn());
+        logger.addAppender(log);
+        headers_only = args[1] !== False;
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "quic_headers_only": headers_only,
+        });
+        on_exit {
+            # a test case that failed can have left requests in their handlers
+            map handler.go.push(True), xrange(200);
+            delete mgr;
+            server.stop();
+            delete server;
+        }
+        server.setDefaultHandler("action", handler);
+        login = new RefusingAuthenticator();
+        server.setHandler("login", <HttpHandlerConfigInfo>{
+            "path": "/login",
+            "handler": new ActionHandler(login),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        url = sprintf("https://127.0.0.1:%d", port);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_connections_per_host": 1,
+        });
+        call_function_args(test, args);
+    }
+
+    private HttpClientStreamHandle startRequest(string path = "/action") {
+        HttpClientStreamHandle rv = mgr.acquireStream(url + path);
+        rv.startStreaming("CONNECT", path, {":protocol": "test-protocol"}, True);
+        return rv;
+    }
+
+    #! Waits until a session has no data in flight
+    private waitSent(int session_id) {
+        assertTrue(call_function("dbg_quic_wait_idle", session_id, HangGuard), "the datagrams have arrived");
+    }
+
+    #! Sends numbered datagrams from the client for any stream and waits until the server has processed them
+    /** In small batches, as the receive buffer of the server's socket is limited
+    */
+    private sendAll(HttpClientStreamHandle s, softlist<int> ids, int size, int first = 0) {
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        int session_id = conn.getSessionId();
+        Socket sock = conn.getSocket();
+        int i = first;
+        foreach int id in (ids) {
+            sock.submitQuicDatagram(session_id, id, makeDatagram(i, size));
+            if (!(++i % 20)) {
+                waitSent(session_id);
+            }
+        }
+        waitSent(session_id);
+    }
+
+    #! Makes a request after a stream has ended, and returns when the server has closed that stream
+    /** The server closes the stream when it has the client's reset and the client has acknowledged the server's own end of
+        it, which can be after the response to this request.  If the packet with the reset is lost, the response can even
+        come before the reset is sent again: the client has nothing in flight only once the server has it, and after that
+        the server only once the client has acknowledged its end
+    */
+    private requestAfterEnd(int server_session_id) {
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
+        assertTrue(call_function("dbg_quic_wait_all_idle", HangGuard), "the server has what the client sent");
+        waitSent(server_session_id);
+    }
+
+    private static binary makeDatagram(int i, int size) {
+        string num = i.toString();
+        return binary(num + strmul(" ", size - num.size()));
+    }
+
+    private static int getNumber(binary b) {
+        return b.toString().toInt();
+    }
+
+    private static list<int> repeat(int id, int count) {
+        return map id, xrange(count);
+    }
+
+    #! Returns the socket of the server's HTTP/3 listener, which has the sessions
+    private Socket getServerSocket() {
+        auto ctrl = server.getHttpAsyncIo();
+        hash<auto> listeners = cast<NormalMember>(Class::getClass(ctrl).getMember("listeners")).getValue(ctrl);
+        return (map $1.h3op.getSocket(), listeners.iterator(), $1.h3op)[0];
+    }
+
+    #! Checks the datagrams that the server's session keeps; "socket" is given for a client's session
+    private checkKept(hash<auto> req, int count, int bytes, int dropped) {
+        hash<auto> r = call_function("dbg_socket_stream_records", req.socket ?? getServerSocket(), req.session);
+        assertEq(count, r.kept_datagrams, "the datagrams that are kept");
+        assertEq(bytes, r.kept_datagram_bytes, "their bytes");
+        assertEq(dropped, r.dropped_datagrams, "the datagrams dropped for the limit");
+        if (!count) {
+            assertEq(0, r.datagram_queues, "no stream has an entry");
+        }
+    }
+
+    private checkResult(auto expected) {
+        auto result = handler.results.get(HangGuard);
+        if (result.typeCode() == NT_HASH && result.err) {
+            fail(sprintf("%s: %s", result.err, result.desc));
+        }
+        assertEq(expected, result, "what the handler read");
+    }
+
+    #! Reads a number of datagrams with readQuicDatagram()
+    private static list<int> readAll(Socket s, int session_id, int stream_id, int count) {
+        return map getNumber(s.readQuicDatagram(session_id, stream_id, HangGuard)), xrange(count);
+    }
+
+    #! What a handler can read when it has not read for a while, without the debug functions
+    /** The server has processed the datagrams that were sent before a request once it answers that
+    */
+    private anyBuildTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            list<int> rv = ();
+            while (*binary b = s.readQuicDatagram(session_id, stream_id, 0)) {
+                push rv, getNumber(b);
+            }
+            handler.results.push(rv);
+            handler.go.get();
+            return readAll(s, session_id, stream_id, 1);
+        };
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        s.startStreaming("GET", "/action", NOTHING, False);
+        int stream_id = handler.entered.get(HangGuard).stream;
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        code send = sub (int i) {
+            conn.getSocket().submitQuicDatagram(conn.getSessionId(), stream_id, makeDatagram(i, 10));
+        };
+        for (int i = 0; i < Many; ++i) {
+            send(i);
+            if (!((i + 1) % 20)) {
+                mgr.request(url, "GET", "/plain");
+            }
+        }
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
+        handler.go.push(True);
+        checkResult((map $1, xrange(MaxDatagrams)));
+        assertEq(1, log.drops.size(), "one message is logged");
+        # there is room again
+        send(9000);
+        handler.go.push(True);
+        checkResult((9000,));
+    }
+
+    #! Sets low limits for a session: 16 datagrams and 1600 bytes, 8 values and 800 bytes in a Queue, 2000 bytes in all
+    private lowerLimits(int session_id) {
+        call_function("dbg_quic_set_datagram_limits", session_id, 16, 1600, 8, 800, 2000);
+    }
+
+    #! A client without a login and without a tunnel sends a few datagrams more than the limits
+    private lowLimitTest(string method, bool headers_only = True) {
+        Queue q();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            list<int> rv = readAll(s, session_id, stream_id, 16);
+            handler.results.push(rv);
+            handler.go.get();
+            s.registerQuicDatagramQueue(session_id, stream_id, q);
+            on_exit s.unregisterQuicDatagramQueue(session_id, stream_id);
+            handler.results.push("registered");
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        s.startStreaming(method, "/action", NOTHING, False, method == "POST" ? "body" : NOTHING);
+        hash<auto> req = handler.entered.get(HangGuard);
+        lowerLimits(req.session);
+        # the number
+        sendAll(s, repeat(req.stream, 40), 10);
+        checkKept(req, 16, 160, 24);
+        assertEq(1, log.drops.size(), "one message is logged");
+        handler.go.push(True);
+        checkResult((map $1, xrange(16)));
+        checkKept(req, 0, 0, 24);
+        # the bytes
+        sendAll(s, repeat(req.stream, 40), 200);
+        checkKept(req, 8, 1600, 56);
+        # for other streams too, which the client has not opened
+        sendAll(s, (map req.stream + 4 * ($1 + 1), xrange(20)), 200);
+        checkKept(req, 8, 1600, 76);
+        # the Queue takes what it has room for
+        handler.go.push(True);
+        checkResult("registered");
+        assertEq(4, q.size(), "800 bytes");
+        checkKept(req, 0, 0, 80);
+        map q.get(HangGuard), xrange(4);
+        sendAll(s, repeat(req.stream, 40), 10, 100);
+        assertEq((map 100 + $1, xrange(8)), (map getNumber(q.get(HangGuard)), xrange(8)), "8 values");
+        assertEq(0, q.size(), "no more");
+        assertEq(1, log.drops.size(), "nothing more is logged");
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! A client that cannot log in sends datagrams between its requests
+    private refusedLoginTest() {
+        # acquired only for its connection
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/login");
+        assertEq(401, mgr.request(url, "GET", "/login").status_code, "the login is refused");
+        int session_id = login.refused.get(HangGuard);
+        lowerLimits(session_id);
+        hash<auto> req = {"session": session_id};
+        # streams that the client may open
+        sendAll(s, (map 4 * ($1 + 20), xrange(40)), 10);
+        checkKept(req, 16, 160, 24);
+        assertEq(1, log.drops.size(), "one message is logged");
+        assertEq(401, mgr.request(url, "GET", "/login").status_code, "the connection answers");
+        assertEq(session_id, login.refused.get(HangGuard), "it is the same connection");
+        checkKept(req, 16, 160, 24);
+        # the refused requests' own streams have ended
+        waitSent(session_id);
+        sendAll(s, repeat(0, 40), 10);
+        checkKept(req, 16, 160, 24);
+    }
+
+    private streamTest(int size, int limit) {
+        handler.action = list<int> sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            list<int> rv = readAll(s, session_id, stream_id, limit);
+            handler.results.push("read");
+            handler.go.get();
+            return rv + readAll(s, session_id, stream_id, 1);
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(s, repeat(req.stream, Many), size);
+        checkKept(req, limit, limit * size, Many - limit);
+        assertEq(1, log.drops.size(), "one message is logged");
+        handler.go.push(True);
+        assertEq("read", handler.results.get(HangGuard), "the handler has read what was kept");
+        checkKept(req, 0, 0, Many - limit);
+        # there is room again
+        sendAll(s, req.stream, size, 1000);
+        handler.go.push(True);
+        checkResult((map $1, xrange(limit)) + (1000,));
+        assertEq(1, log.drops.size(), "nothing more is logged");
+    }
+
+    #! Different IDs, one datagram each, and many for one of them
+    private futureStreamsTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        # the streams that the client may open but has not opened
+        list<int> ids = map req.stream + 4 * ($1 + 1), xrange(50);
+        sendAll(s, ids, 10);
+        checkKept(req, 50, 500, 0);
+        sendAll(s, repeat(ids[0], Many), 10);
+        checkKept(req, MaxDatagrams, MaxDatagrams * 10, 50 + Many - MaxDatagrams);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    private impossibleStreamTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(s, repeat(4000000, 40), 10);
+        sendAll(s, (map 4000000 + 4 * $1, xrange(40)), 10);
+        checkKept(req, 0, 0, 0);
+        # the last stream that the client may open, and the first one that it may not
+        sendAll(s, (4 * 99, 4 * 100), 10);
+        checkKept(req, 1, 10, 0);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! A client may open a further stream for each one that has closed
+    private laterStreamsTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        for (int i = 0; i < 150; ++i) {
+            if (mgr.request(url, "GET", "/plain").status_code != 200) {
+                fail(sprintf("request %d", i));
+            }
+        }
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq(4 * 150, req.stream, "the stream of the request");
+        # the client has not opened these
+        sendAll(s, (req.stream + 4, req.stream + 4 * 50), 10);
+        checkKept(req, 2, 20, 0);
+        sendAll(s, req.stream + 4 * 1000, 10);
+        checkKept(req, 2, 20, 0);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    private endedStreamTest(bool cancel) {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            if (cancel) {
+                s.cancelQuicStream(session_id, stream_id);
+            }
+            return "ended";
+        };
+        # another request keeps the connection's session known to the test
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        HttpClientStreamHandle other = startRequest();
+        handler.entered.get(HangGuard);
+        sendAll(s, repeat(req.stream, 20), 10);
+        checkKept(req, 20, 200, 0);
+        # the requests wait in the order of their arrival
+        handler.go.push(True);
+        checkResult("ended");
+        # the client gets the end of the stream; its answer, and the request after it, are processed in order
+        readToEnd(s);
+        requestAfterEnd(req.session);
+        waitSent(cast<Http3ClientConnection>(other.getConnection()).getSessionId());
+        checkKept(req, 0, 0, 0);
+        # datagrams after the end
+        sendAll(other, repeat(req.stream, 20), 10);
+        checkKept(req, 0, 0, 0);
+        handler.go.push(True);
+        checkResult("ended");
+    }
+
+    private static readToEnd(HttpClientStreamHandle stream) {
+        try {
+            while (True) {
+                auto d = stream.readData(HangGuard);
+                if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.error || d.err))) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the reset of the stream is reported as an error
+            if (ex.err !~ /^(HTTPCLIENT-STREAM-CLOSED|QUIC-|HTTP3-)/) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Datagrams that arrive before the first packet of their stream are delivered (RFC 9297 section 2.1)
+    private earlyTest(bool with_queue) {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            if (with_queue) {
+                Queue q();
+                s.registerQuicDatagramQueue(session_id, stream_id, q);
+                on_exit s.unregisterQuicDatagramQueue(session_id, stream_id);
+                return map getNumber(q.get(HangGuard)), xrange(5);
+            }
+            return readAll(s, session_id, stream_id, 5);
+        };
+        HttpClientStreamHandle first = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(first, repeat(req.stream + 4, 5), 100);
+        checkKept(req, 5, 500, 0);
+        sendAll(first, repeat(req.stream, 5), 100);
+        HttpClientStreamHandle second = startRequest();
+        assertEq(req.stream + 4, handler.entered.get(HangGuard).stream, "the stream of the early datagrams");
+        map handler.go.push(True), xrange(2);
+        map checkResult((map $1, xrange(5))), xrange(2);
+        checkKept(req, 0, 0, 0);
+    }
+
+    #! Datagrams for a request whose handler waits before it reads them; its stream is open
+    private requestTest(string method, bool headers_only = True) {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            return readAll(s, session_id, stream_id, 5);
+        };
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        s.startStreaming(method, "/action", NOTHING, False, method == "POST" ? "body" : NOTHING);
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(s, repeat(req.stream, 5), 100);
+        checkKept(req, 5, 500, 0);
+        handler.go.push(True);
+        checkResult((map $1, xrange(5)));
+        checkKept(req, 0, 0, 0);
+    }
+
+    private queueTest(int max, int size, int limit) {
+        Queue q(max);
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            s.registerQuicDatagramQueue(session_id, stream_id, q);
+            on_exit s.unregisterQuicDatagramQueue(session_id, stream_id);
+            handler.results.push("registered");
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        sendAll(s, repeat(req.stream, Many), size);
+        assertEq(limit, q.size(), "the datagrams in the Queue");
+        checkKept(req, 0, 0, Many - limit);
+        assertEq(1, log.drops.size(), "one message is logged");
+        assertEq((map $1, xrange(limit)), (map getNumber(q.get(HangGuard)), xrange(limit)), "the first ones");
+        # there is room again
+        sendAll(s, req.stream, size, 1000);
+        assertEq(1000, getNumber(q.get(HangGuard)), "a later datagram");
+        # the connection goes on
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! Small datagrams, then large ones: the bytes are counted, not the number times the size
+    private mixedSizesTest() {
+        Queue q();
+        registerAndWait(q);
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        sendAll(s, repeat(req.stream, 100), 10);
+        sendAll(s, repeat(req.stream, Many), LargeSize, 100);
+        int large = (QueueBytes - 100 * 10) / LargeSize;
+        if (large > QueueDatagrams - 100) {
+            large = QueueDatagrams - 100;
+        }
+        assertEq(100 + large, q.size(), "the datagrams in the Queue");
+        # the small ones are read: their number is free again, and as many large ones fit as the bytes allow
+        assertEq((map $1, xrange(100)), (map getNumber(q.get(HangGuard)), xrange(100)), "the small ones");
+        sendAll(s, repeat(req.stream, Many), LargeSize);
+        assertEq(QueueBytes / LargeSize, q.size(), "the bytes limit the large ones");
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! Sets the action that registers a Queue, tells the test and waits
+    private registerAndWait(Queue q) {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            s.registerQuicDatagramQueue(session_id, stream_id, q);
+            on_exit s.unregisterQuicDatagramQueue(session_id, stream_id);
+            handler.results.push("registered");
+            return handler.go.get();
+        };
+    }
+
+    #! A reader that is always behind, but within the limit, gets every datagram
+    private slowReaderTest() {
+        Queue q();
+        registerAndWait(q);
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        list<int> got = ();
+        sendAll(s, repeat(req.stream, 200), LargeSize);
+        for (int i = 200; i < 1000; i += 20) {
+            sendAll(s, repeat(req.stream, 20), LargeSize, i);
+            got += map getNumber(q.get(HangGuard)), xrange(20);
+        }
+        got += map getNumber(q.get(HangGuard)), xrange(q.size());
+        assertEq((map $1, xrange(1000)), got, "every datagram in order");
+        checkKept(req, 0, 0, 0);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! Many streams with Queues that nobody reads
+    private connectionLimitTest() {
+        int each = QueueBytes / LargeSize;
+        int total = MaxConnectionBytes / LargeSize;
+        # the last stream has no room
+        int count = total / each + 2;
+        list<Queue> queues = map new Queue(), xrange(count);
+        list<int> ids = ();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            return True;
+        };
+        list<HttpClientStreamHandle> streams = ();
+        hash<auto> req;
+        Socket server_socket = getServerSocket();
+        for (int i = 0; i < count; ++i) {
+            push streams, startRequest();
+            req = handler.entered.get(HangGuard);
+            push ids, req.stream;
+            server_socket.registerQuicDatagramQueue(req.session, req.stream, queues[i]);
+        }
+        foreach int id in (ids) {
+            sendAll(streams[0], repeat(id, each), LargeSize);
+        }
+        assertEq(total, (foldl $1 + $2, (map $1.size(), queues)), "the datagrams in all Queues");
+        assertEq(0, queues.last().size(), "the last stream has no room");
+        checkKept(req, 0, 0, count * each - total);
+        assertEq(1, log.drops.size(), "one message is logged");
+        # other streams have none either, without a Queue
+        sendAll(streams[0], repeat(ids.last() + 4, 5), LargeSize);
+        checkKept(req, 0, 0, count * each - total + 5);
+        # one Queue is read: there is room for the last stream
+        map queues[0].get(HangGuard), xrange(each);
+        sendAll(streams[0], repeat(ids.last(), each), LargeSize);
+        assertEq(each, queues.last().size(), "the last stream goes on");
+        assertEq(total, (foldl $1 + $2, (map $1.size(), queues)), "the datagrams in all Queues");
+        # a Queue that is not registered any more still has its datagrams
+        server_socket.unregisterQuicDatagramQueue(req.session, ids[1]);
+        sendAll(streams[0], repeat(ids[0], each), LargeSize);
+        assertEq(0, queues[0].size(), "the first stream has no room");
+        # they go with the Queue
+        queues[1] = new Queue();
+        sendAll(streams[0], repeat(ids[0], each), LargeSize);
+        assertEq(each, queues[0].size(), "the first stream goes on");
+        map handler.go.push(True), xrange(count);
+        map checkResult(True), xrange(count);
+    }
+
+    #! The Queue of a stream gets the end once
+    private queueEndTest(string how) {
+        Queue q();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            if (how != "late") {
+                s.registerQuicDatagramQueue(session_id, stream_id, q);
+                handler.results.push("registered");
+            }
+            handler.go.get();
+            if (how == "reset") {
+                # the stream stays open, as the server has not ended its side
+                s.resetQuicStream(session_id, stream_id);
+            } else if (how != "close") {
+                # the client's answer, which closes the stream, does not arrive before the end is read
+                call_function("dbg_quic_drop_session_input", session_id, True);
+                s.cancelQuicStream(session_id, stream_id);
+            }
+            on_exit call_function("dbg_quic_drop_session_input", session_id, False);
+            if (how == "late") {
+                s.registerQuicDatagramQueue(session_id, stream_id, q);
+            }
+            list<auto> rv = ();
+            while (*binary b = q.get(HangGuard)) {
+                push rv, getNumber(b);
+            }
+            call_function("dbg_quic_drop_session_input", session_id, False);
+            handler.results.push("end");
+            handler.go.get();
+            return rv + (q.size(),);
+        };
+        # another request keeps the connection known to the test
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        if (how != "late") {
+            assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        }
+        sendAll(s, repeat(req.stream, 3), 10);
+        if (how == "close") {
+            s.cancel();
+        }
+        handler.go.push(True);
+        checkResult("end");
+        if (how != "close" && how != "reset") {
+            readToEnd(s);
+        }
+        requestAfterEnd(req.session);
+        handler.go.push(True);
+        checkResult(how == "late" ? (0,) : (0, 1, 2, 0));
+        hash<auto> r = call_function("dbg_socket_stream_records", getServerSocket(), req.session);
+        assertEq(0, r.datagram_qqueues, "no Queue is registered");
+        assertEq(0, r.queued_datagram_bytes, "no bytes are counted");
+        assertEq(0, r.datagram_queue_info, "no Queue is kept in mind");
+    }
+
+    #! Returns what a Queue has up to the end, and the number of the values after it
+    private static list<int> readToQueueEnd(Queue q) {
+        list<int> rv = ();
+        while (*binary b = q.get(HangGuard)) {
+            push rv, getNumber(b);
+        }
+        return rv + (q.size(),);
+    }
+
+    #! The dispatch of a request returns while another thread waits for its datagrams and its stream is open
+    private requestEndTest() {
+        Queue q();
+        Queue late();
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            server_socket.registerQuicDatagramQueue(session_id, stream_id, q);
+            handler.results.push("registered");
+            handler.go.get();
+            # the response goes on after the dispatch
+            server_socket.submitQuicResponseStreaming(session_id, stream_id, 200, {"content-type": "text/plain"});
+            return True;
+        };
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        s.startStreaming("GET", "/action", NOTHING, False);
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        sendAll(s, repeat(req.stream, 3), 10);
+        handler.go.push(True);
+        checkResult(True);
+        assertEq((0, 1, 2, 0), readToQueueEnd(q), "the datagrams and one end");
+        hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
+        assertEq(1, r.open_bidi_streams, "the stream is open");
+        assertEq(0, r.datagram_qqueues, "no Queue is registered");
+        # nothing arrives for a Queue that is registered now
+        server_socket.registerQuicDatagramQueue(req.session, req.stream, late);
+        assertEq((0,), readToQueueEnd(late), "one end at once");
+        server_socket.submitQuicStreamData(req.session, req.stream, NOTHING, True);
+        readToEnd(s);
+        requestAfterEnd(req.session);
+        assertEq((0, 0), (q.size(), late.size()), "no other end when the stream closes");
+    }
+
+    #! The client closes the connection while a dispatch runs
+    private sessionEndTest() {
+        Queue q();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            s.registerQuicDatagramQueue(session_id, stream_id, q);
+            handler.results.push("registered");
+            list<auto> rv = readToQueueEnd(q);
+            # the connection has closed; its session is there until the dispatch returns
+            Queue late();
+            s.registerQuicDatagramQueue(session_id, stream_id, late);
+            rv += readToQueueEnd(late);
+            try {
+                s.cancelQuicStream(session_id, stream_id);
+            } catch (hash<ExceptionInfo> ex) {
+                # the closed session has nothing to cancel
+                if (ex.err !~ /^QUIC-/) {
+                    rethrow;
+                }
+            }
+            return rv + (q.size(), late.size());
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        sendAll(s, repeat(req.stream, 3), 10);
+        remove s;
+        delete mgr;
+        checkResult((0, 1, 2, 0, 0, 0, 0));
+        server.stop();
+        assertEq(0, q.size(), "the server's stop gives no other end");
+    }
+
+    #! A handler waits in readQuicDatagram() without a timeout while the client closes the connection
+    private sessionReadEndTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            list<auto> rv = readAll(s, session_id, stream_id, 1);
+            handler.results.push("read");
+            while (*binary b = s.readQuicDatagram(session_id, stream_id, -1)) {
+                push rv, getNumber(b);
+            }
+            # the connection has closed; its session is there until the dispatch returns
+            return rv + (s.readQuicDatagram(session_id, stream_id, -1),);
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(s, req.stream, 10);
+        assertEq("read", handler.results.get(HangGuard), "the handler reads");
+        remove s;
+        delete mgr;
+        checkResult((0, NOTHING));
+    }
+
+    #! Reads datagrams without a timeout, in a thread of its own, until there are no more
+    /** @param sock the socket of the session
+        @param waiting if True, returns when the I/O thread has the read after the last datagram: whatever the caller
+        does then with the socket is done after the read has started to wait
+        @param count the datagrams that are there
+
+        @return the Queue that gets the numbers of the datagrams and the result of the last read
+    */
+    private Queue readInThread(Socket sock, int session_id, int stream_id, bool waiting, int count) {
+        Queue rv();
+        Queue go();
+        Counter reached(1);
+        Counter release(1);
+        background sub () {
+            try {
+                list<auto> got = readAll(sock, session_id, stream_id, count);
+                rv.push("read");
+                go.get();
+                rv.push(got + (sock.readQuicDatagram(session_id, stream_id, -1),));
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex);
+            }
+        }();
+        assertEq("read", rv.get(HangGuard), "the datagrams are read");
+        if (waiting) {
+            # the held thread can still use them when this method returns
+            holds += (reached, release);
+            call_function("dbg_http_hold_at", "sync-exec-submitted", reached, release, sock);
+        }
+        go.push(True);
+        if (waiting) {
+            on_exit release.dec();
+            assertEq(0, reached.waitForZero(HangGuard), "the read is submitted");
+            # the I/O thread serves this call after the read
+            sock.getQuicMaxDatagramSize(session_id, stream_id);
+        }
+        return rv;
+    }
+
+    #! A thread reads the datagrams of a stream without a timeout; the stream ends and the connection stays open
+    private streamReadEndTest(string method, string how, bool waiting) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        if (method == "CONNECT") {
+            s.startStreaming(method, "/action", {":protocol": "test-protocol"}, True);
+        } else {
+            s.startStreaming(method, "/action", NOTHING, False);
+        }
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(s, repeat(req.stream, 3), 10);
+        *Queue result;
+        if (waiting) {
+            result = readInThread(server_socket, req.session, req.stream, True, 3);
+        }
+        on_exit call_function("dbg_quic_drop_session_input", req.session, False);
+        if (how == "close") {
+            s.cancel();
+            requestAfterEnd(req.session);
+        } else {
+            # the client's answer, which closes the stream, does not arrive before the read ends
+            call_function("dbg_quic_drop_session_input", req.session, True);
+            if (how == "cancel") {
+                server_socket.cancelQuicStream(req.session, req.stream);
+            } else {
+                server_socket.resetQuicStream(req.session, req.stream);
+            }
+        }
+        if (waiting) {
+            assertEq((0, 1, 2, NOTHING), result.get(HangGuard), "the read ends with the stream");
+        } else {
+            # a cancel drops what was not read; the dispatch still has what arrived before the client's reset
+            result = readInThread(server_socket, req.session, req.stream, False, how == "close" ? 3 : 0);
+            assertEq((how == "close" ? (0, 1, 2) : ()) + (NOTHING,), result.get(HangGuard), "the read ends at once");
+        }
+        call_function("dbg_quic_drop_session_input", req.session, False);
+        handler.go.push(True);
+        checkResult(True);
+        requestAfterEnd(req.session);
+        hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
+        assertEq(0, r.cancelled_requests, "no record of the stream is left");
+    }
+
+    #! A Queue registered for a cancelled request that is not a tunnel gets its end while the dispatch runs
+    private cancelledRequestTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        s.startStreaming("GET", "/action", NOTHING, False);
+        hash<auto> req = handler.entered.get(HangGuard);
+        call_function("dbg_quic_drop_session_input", req.session, True);
+        on_exit call_function("dbg_quic_drop_session_input", req.session, False);
+        server_socket.cancelQuicStream(req.session, req.stream);
+        Queue q();
+        server_socket.registerQuicDatagramQueue(req.session, req.stream, q);
+        assertEq((0,), readToQueueEnd(q), "one end at once");
+        call_function("dbg_quic_drop_session_input", req.session, False);
+        handler.go.push(True);
+        checkResult(True);
+        requestAfterEnd(req.session);
+        assertEq(0, q.size(), "no other end");
+    }
+
+    #! A client's thread waits for the datagrams of a request without a timeout
+    private clientReadEndTest(bool cancel) {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Queue result = readInThread(conn.getSocket(), conn.getSessionId(), req.stream, True, 3);
+        if (cancel) {
+            s.cancel();
+        } else {
+            # the end of the response is not the end of its datagrams
+            handler.go.push(True);
+            readToEnd(s);
+            requestAfterEnd(req.session);
+            assertEq(0, result.size(), "the read waits");
+            remove s;
+        }
+        assertEq((0, 1, 2, NOTHING), result.get(HangGuard), "the read ends");
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! An idle close marks the server's session closed; the datagrams that arrived before are read first
+    private sessionIdleReadTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            list<auto> rv;
+            while (*binary b = s.readQuicDatagram(session_id, stream_id, HangGuard)) {
+                push rv, getNumber(b);
+            }
+            return rv + (s.readQuicDatagram(session_id, stream_id, HangGuard),);
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        sendAll(s, repeat(req.stream, 3), 10);
+        checkKept(req, 3, 30, 0);
+        # returns when the connections have processed the time: more than the idle timeout of 30 s
+        call_function("dbg_quic_advance_clock", 100000);
+        # the session is there until the dispatch returns
+        checkKept(req, 3, 30, 0);
+        handler.go.push(True);
+        checkResult((0, 1, 2, NOTHING));
+    }
+
+    #! The server closes the connection of a client that uses only the socket and its poll operation
+    private socketClientEndTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            return True;
+        };
+        Socket sock();
+        on_exit sock.close();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation op = sock.startPollQuicConnect("127.0.0.1", (url =~ x/:([0-9]+)$/)[0].toInt());
+        while (op.getState() != "reading") {
+            assertTrue(drive(op), "the client connects");
+        }
+        int session_id = sock.getQuicSessionId();
+        int stream_id = sock.submitQuicRequest("GET", "/action", suppress_wake: True);
+        while (drive(op)) {
+        }
+        assertTrue(op.goalReached(), "the client has the response");
+        checkResult(True);
+        Queue q();
+        sock.registerQuicDatagramQueue(session_id, stream_id, q);
+        # they can arrive after the response, and only this thread reads the client's socket
+        while (q.size() < 3) {
+            if (!drive(op)) {
+                op.getOutput();
+            }
+        }
+        assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(3)), "the client gets the datagrams");
+        # a reader of another stream, without a timeout
+        Queue read();
+        background sub () {
+            try {
+                read.push({"rv": sock.readQuicDatagram(session_id, stream_id + 4, -1)});
+            } catch (hash<ExceptionInfo> ex) {
+                read.push({"rv": ex});
+            }
+        }();
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        while (drive(op)) {
+        }
+        assertEq("closed", op.getState(), "the client has seen the close");
+        # the operation and the socket are still there
+        assertEq((0,), readToQueueEnd(q), "one end");
+        assertEq({"rv": NOTHING}, read.get(HangGuard), "the reader is woken");
+        assertEq(0, stopped.waitForZero(HangGuard), "the server has stopped");
+        op.abort();
+        assertEq(0, q.size(), "no other end");
+    }
+
+    #! Runs one step of a client's operation and waits for its socket; returns False if the operation has ended
+    private static bool drive(AbstractPollOperation op) {
+        *hash<SocketPollInfo> info = op.continuePoll();
+        if (!info) {
+            return False;
+        }
+        if (!Socket::poll((info,), HangGuard) && !exists info.poll_timeout_ms) {
+            throw "TEST-ERROR", sprintf("no event within %y", HangGuard);
+        }
+        return True;
+    }
+
+    #! The server closes the connection
+    private clientEndTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Queue q();
+        conn.getSocket().registerQuicDatagramQueue(conn.getSessionId(), req.stream, q);
+        assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(3)), "the client gets the datagrams");
+        handler.go.push(True);
+        checkResult(True);
+        server.stop();
+        assertEq((0,), readToQueueEnd(q), "one end");
+        delete mgr;
+        assertEq(0, q.size(), "no other end");
+    }
+
+    #! The client ends each stream before it opens the next one; all of them have the same Queue
+    private sharedQueueTest(int max, bool slow_reader) {
+        int limit = max > 0 ? max : QueueBytes / LargeSize;
+        Queue q(max);
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            s.registerQuicDatagramQueue(session_id, stream_id, q);
+            handler.results.push("registered");
+            return handler.go.get();
+        };
+        int ends;
+        int datagrams;
+        hash<auto> req;
+        for (int i = 0; i < 20; ++i) {
+            HttpClientStreamHandle s = startRequest();
+            req = handler.entered.get(HangGuard);
+            assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+            sendAll(s, repeat(req.stream, limit), LargeSize);
+            s.cancel();
+            requestAfterEnd(req.session);
+            # the end of the stream is in the Queue; a Queue with a maximum size takes it too
+            ++ends;
+            datagrams = q.size() - ends;
+            if (!slow_reader) {
+                assertEq(limit, datagrams, "the first stream has filled the Queue");
+            } else {
+                assertGt(limit - 30, datagrams, "the stream had room for what was read");
+                assertLe(limit, datagrams, "but for no more");
+                for (int j = 0; j < 20;) {
+                    if (exists q.get(HangGuard)) {
+                        ++j;
+                    } else {
+                        --ends;
+                    }
+                }
+            }
+            handler.go.push(True);
+            checkResult(True);
+        }
+        hash<auto> r = call_function("dbg_socket_stream_records", getServerSocket(), req.session);
+        assertEq(0, r.datagram_qqueues, "no Queue is registered");
+        assertEq(1, r.datagram_queue_info, "what was not read is still counted");
+        if (!slow_reader) {
+            # the ends of all the streams are behind the datagrams in the Queue
+            map q.get(HangGuard), xrange(5);
+            r = call_function("dbg_socket_stream_records", getServerSocket(), req.session);
+            assertEq((limit - 5) * LargeSize, r.queued_datagram_bytes, "what was read does not count any more");
+        }
+        q.clear();
+        r = call_function("dbg_socket_stream_records", getServerSocket(), req.session);
+        assertEq(0, r.queued_datagram_bytes, "nothing is counted for an empty Queue");
+        assertEq(0, r.datagram_queue_info, "it is not kept in mind");
+    }
+
+    #! Each stream has a Queue of its own that nobody reads, and ends before the next one starts
+    private endedQueuesTest() {
+        int each = QueueBytes / LargeSize;
+        int total = MaxConnectionBytes / LargeSize;
+        int count = total / each + 3;
+        list<Queue> queues = ();
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        hash<auto> req;
+        code<int()> next_stream = int sub () {
+            Queue q();
+            HttpClientStreamHandle s = startRequest();
+            req = handler.entered.get(HangGuard);
+            server_socket.registerQuicDatagramQueue(req.session, req.stream, q);
+            sendAll(s, repeat(req.stream, each), LargeSize);
+            int rv = q.size();
+            s.cancel();
+            requestAfterEnd(req.session);
+            assertEq(rv + 1, q.size(), "the Queue has the end");
+            push queues, q;
+            handler.go.push(True);
+            checkResult(True);
+            return rv;
+        };
+        int sum;
+        map sum += next_stream(), xrange(count);
+        assertEq(total, sum, "the datagrams in all Queues");
+        # one is read, one is deleted
+        queues[0].clear();
+        assertEq(each, next_stream(), "there is room for what was read");
+        assertEq(0, next_stream(), "and for no more");
+        queues[1] = new Queue();
+        assertEq(each, next_stream(), "there is room for what was deleted");
+        assertEq(0, next_stream(), "and for no more");
+        queues = ();
+        hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
+        assertEq(0, r.queued_datagram_bytes, "nothing is counted for Queues that are deleted");
+        assertEq(0, r.datagram_queue_info, "they are not kept in mind");
+    }
+
+    #! A Queue is deleted while its unread datagrams count, once registered no more and once by its stream's end
+    # valgrind checks here that the session does not use a Queue after its memory was released
+    private deletedQueueTest() {
+        int each = QueueBytes / LargeSize;
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        foreach bool unregister in ((True, False)) {
+            HttpClientStreamHandle s = startRequest();
+            hash<auto> req = handler.entered.get(HangGuard);
+            Queue q();
+            server_socket.registerQuicDatagramQueue(req.session, req.stream, q);
+            sendAll(s, repeat(req.stream, each), LargeSize);
+            assertEq(each, q.size(), "the Queue is full");
+            if (unregister) {
+                server_socket.unregisterQuicDatagramQueue(req.session, req.stream);
+            } else {
+                s.cancel();
+                requestAfterEnd(req.session);
+            }
+            hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
+            assertEq(0, r.datagram_qqueues, "the Queue is not registered");
+            assertEq(each * LargeSize, r.queued_datagram_bytes, "its datagrams count");
+            delete q;
+            r = call_function("dbg_socket_stream_records", server_socket, req.session);
+            assertEq(0, r.queued_datagram_bytes, "they went with the Queue");
+            assertEq(0, r.datagram_queue_info, "it is not kept in mind");
+            handler.go.push(True);
+            checkResult(True);
+
+            # a new one, whose memory can be that of the deleted one
+            HttpClientStreamHandle next = startRequest();
+            req = handler.entered.get(HangGuard);
+            Queue other();
+            server_socket.registerQuicDatagramQueue(req.session, req.stream, other);
+            sendAll(next, repeat(req.stream, Many), LargeSize);
+            assertEq(each, other.size(), "a new Queue takes as much");
+            server_socket.unregisterQuicDatagramQueue(req.session, req.stream);
+            delete other;
+
+            # many more, each deleted before it is read: the memory of one is used again for a later one
+            for (int i = 0; i < 100; ++i) {
+                Queue again();
+                server_socket.registerQuicDatagramQueue(req.session, req.stream, again);
+                sendAll(next, req.stream, 100, i);
+                assertEq(1, again.size(), "the Queue has the datagram");
+                server_socket.unregisterQuicDatagramQueue(req.session, req.stream);
+            }
+            r = call_function("dbg_socket_stream_records", server_socket, req.session);
+            assertEq(0, r.queued_datagram_bytes, "nothing is counted any more");
+            assertEq(0, r.datagram_queue_info, "no Queue is kept in mind");
+            handler.go.push(True);
+            checkResult(True);
+        }
+    }
+
+    #! A thread deletes Queues with unread datagrams, registered or not, while the session of their streams closes
+    private deleteWhileClosingTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        for (int round = 0; round < 20; ++round) {
+            HttpClientConnectionManager m(<HttpClientConnectionManagerOptions>{
+                "protocol": "h3",
+                "accept_all_certs": True,
+                "request_timeout": HangGuard,
+                "connect_timeout": HangGuard,
+                "max_connections_per_host": 1,
+            });
+            list<Queue> queues = map new Queue(), xrange(20);
+            # the end in this one tells that the session has closed
+            Queue last();
+            list<HttpClientStreamHandle> streams = ();
+            foreach Queue q in (queues + (last,)) {
+                HttpClientStreamHandle s = m.acquireStream(url + "/action");
+                s.startStreaming("CONNECT", "/action", {":protocol": "test-protocol"}, True);
+                push streams, s;
+                hash<auto> req = handler.entered.get(HangGuard);
+                server_socket.registerQuicDatagramQueue(req.session, req.stream, q);
+                sendAll(s, repeat(req.stream, 5), 100);
+                if ($# % 2) {
+                    server_socket.unregisterQuicDatagramQueue(req.session, req.stream);
+                }
+            }
+            Counter ready(2);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                while (queues) {
+                    pop queues;
+                }
+            }();
+            ready.dec();
+            ready.waitForZero(HangGuard);
+            streams = ();
+            delete m;
+            assertEq((0, 1, 2, 3, 4, 0), readToQueueEnd(last), "the session has closed, with one end");
+            assertEq(0, done.waitForZero(HangGuard), "the Queues are deleted");
+            map handler.go.push(True), xrange(21);
+            map checkResult(True), xrange(21);
+        }
+    }
+
+    #! The number of all values in a Queue without a maximum size is limited, whoever pushed them
+    private otherValuesTest() {
+        Queue q();
+        registerAndWait(q);
+        map q.push("other"), xrange(QueueDatagrams - 6);
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("registered", handler.results.get(HangGuard), "the Queue is registered");
+        sendAll(s, repeat(req.stream, 20), 10);
+        assertEq(QueueDatagrams, q.size(), "the values in the Queue");
+        checkKept(req, 0, 0, 14);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! The same Queue, and another one, in the place of a registered Queue
+    private replacedQueueTest() {
+        Queue q();
+        Queue other();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            return True;
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        Socket server_socket = getServerSocket();
+        map server_socket.registerQuicDatagramQueue(req.session, req.stream, q), xrange(2);
+        sendAll(s, repeat(req.stream, 3), 100);
+        assertEq(3, q.size(), "each datagram once");
+        hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
+        assertEq(1, r.datagram_qqueues, "one registration");
+        assertEq(1, r.datagram_queue_info, "one Queue");
+        assertEq(300, r.queued_datagram_bytes, "the bytes");
+        server_socket.registerQuicDatagramQueue(req.session, req.stream, other);
+        sendAll(s, repeat(req.stream, 2), 100, 3);
+        r = call_function("dbg_socket_stream_records", server_socket, req.session);
+        assertEq(1, r.datagram_qqueues, "one registration");
+        assertEq(2, r.datagram_queue_info, "the replaced Queue has not been read");
+        assertEq(500, r.queued_datagram_bytes, "the bytes of both");
+        s.cancel();
+        assertEq((3, 4, 0), readToQueueEnd(other), "the later datagrams and the end");
+        assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(3)), "the earlier ones");
+        assertEq(0, q.size(), "without an end");
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! A client's Queue gets the datagrams, and no end when the stream ends, as the last datagrams can arrive later
+    private clientQueueTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            return True;
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Queue q();
+        conn.getSocket().registerQuicDatagramQueue(conn.getSessionId(), req.stream, q);
+        on_exit conn.getSocket().unregisterQuicDatagramQueue(conn.getSessionId(), req.stream);
+        handler.go.push(True);
+        checkResult(True);
+        assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(3)), "the client gets the datagrams");
+        readToEnd(s);
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
+        assertEq(0, q.size(), "no end is pushed");
+    }
+
+    #! The client's I/O thread ends a request with a buffered response; the application reads its datagrams later
+    /** @param order when the datagrams arrive: before the end of the response, after it, or both
+        @param with_queue if True, a Queue is registered before the response ends
+    */
+    private bufferedTest(string order, bool with_queue) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            if (order != "after") {
+                map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+                # the client has acknowledged, and so processed, them before the response is sent
+                if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                    throw "TEST-ERROR", "the client does not acknowledge the datagrams";
+                }
+            }
+            return True;
+        };
+        list<int> expected = map $1, xrange(order == "both" ? 6 : 3);
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(mgr.acquireStream(url + "/action"));
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        Future response = s.submitAsync("GET", "/action").future;
+        hash<auto> req = handler.entered.get(HangGuard);
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        *Queue q;
+        if (with_queue) {
+            q = new Queue();
+            conn.getSocket().registerQuicDatagramQueue(client.session, req.stream, q);
+        }
+        handler.go.push(True);
+        checkResult(True);
+        assertEq(200, response.get(HangGuard).status_code, "the response has ended");
+        # its end is processed, and the stream is closed on both sides
+        requestAfterEnd(req.session);
+        if (order != "before") {
+            map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram($1, 100)),
+                xrange(order == "both" ? 3 : 0, expected.size());
+            waitSent(req.session);
+        }
+        if (with_queue) {
+            assertEq(expected, (map getNumber(q.get(HangGuard)), xrange(q.size())), "the datagrams in the Queue");
+        } else {
+            checkKept(client, expected.size(), expected.size() * 100, 0);
+            assertEq(expected, (map getNumber(s.readDatagram(HangGuard)), xrange(expected.size())),
+                "the application reads the datagrams");
+        }
+        # the application is done with the stream
+        int stream_id = req.stream;
+        remove s;
+        if (with_queue) {
+            conn.getSocket().unregisterQuicDatagramQueue(client.session, stream_id);
+        }
+        server_socket.submitQuicDatagram(req.session, stream_id, makeDatagram(9, 100));
+        waitSent(req.session);
+        checkKept(client, 0, 0, 0);
+        assertEq(0, call_function("dbg_socket_stream_records", client.socket, client.session).application_streams,
+            "no record of the stream is left");
+    }
+
+    #! The response ends before the request: the client's stream stays open, as the server reads no more of the body
+    private openTest(bool with_queue) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            handler.go.get();
+            server_socket.submitQuicResponseStreaming(session_id, stream_id, 200, {"content-type": "text/plain"});
+            server_socket.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+            handler.results.push("answered");
+            # the dispatch asks the client to end the request only when it returns
+            handler.go.get();
+            return True;
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(mgr.acquireStream(url + "/action"));
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        # more than the server lets a stream have in flight
+        Future response = s.submitAsync("POST", "/action", NOTHING, strmul("x", 2 * 1024 * 1024)).future;
+        hash<auto> req = handler.entered.get(HangGuard);
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        *Queue q;
+        if (with_queue) {
+            q = new Queue();
+            conn.getSocket().registerQuicDatagramQueue(client.session, req.stream, q);
+        }
+        handler.go.push(True);
+        assertEq("answered", handler.results.get(HangGuard), "the server has answered");
+        assertEq(200, response.get(HangGuard).status_code, "the response has ended");
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "its end is processed");
+        assertEq(1, call_function("dbg_socket_stream_records", client.socket, client.session).open_bidi_streams,
+            "the stream is open");
+        map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram($1, 100)), xrange(3);
+        waitSent(req.session);
+        if (with_queue) {
+            assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(q.size())), "the datagrams in the Queue");
+        } else {
+            checkKept(client, 3, 300, 0);
+            assertEq((0, 1, 2), (map getNumber(s.readDatagram(HangGuard)), xrange(3)),
+                "the application reads the datagrams");
+        }
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! What arrived before the client's cancel can be read, and nothing is taken after it
+    private cancelledTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                throw "TEST-ERROR", "the client does not acknowledge the datagrams";
+            }
+            handler.results.push("sent");
+            return handler.go.get();
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(startRequest());
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("sent", handler.results.get(HangGuard), "the client has the datagrams");
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        s.cancel();
+        # a second cancel drops nothing either
+        client.socket.cancelQuicStream(client.session, req.stream);
+        map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram(3 + $1, 100)), xrange(3);
+        requestAfterEnd(req.session);
+        checkKept(client, 3, 300, 0);
+        handler.go.push(True);
+        checkResult(True);
+        assertEq((0, 1, 2), (map getNumber(s.readDatagram(HangGuard)), xrange(3)), "the earlier ones");
+        remove s;
+        checkKept(client, 0, 0, 0);
+        assertEq(0, call_function("dbg_socket_stream_records", client.socket, client.session).application_streams,
+            "no record of the stream is left");
+    }
+
+    #! Checks that a client's session has nothing for the datagrams of its streams
+    private checkNoQueue(hash<auto> client) {
+        hash<auto> r = call_function("dbg_socket_stream_records", client.socket, client.session);
+        assertEq(0, r.datagram_qqueues, "no Queue is registered");
+        assertEq(0, r.queued_datagram_bytes, "no bytes are counted");
+        assertEq(0, r.datagram_queue_info, "no Queue is kept in mind");
+        assertEq(0, r.application_streams, "no record of the stream is left");
+        checkKept(client, 0, 0, 0);
+    }
+
+    #! Destroys the last reference to a stream handle in a thread that has been cancelled
+    private static dropCancelled(Queue handles, Queue results) {
+        HttpClientStreamHandle s = handles.get();
+        results.push("taken");
+        try {
+            # cancelled here
+            handles.get();
+            results.push("not cancelled");
+        } catch (hash<ExceptionInfo> ex) {
+            bool cancelled = thread_cancelled();
+            delete s;
+            results.push(ex.err == "THREAD-CANCELLED" && cancelled ? "dropped" : ex);
+        }
+    }
+
+    #! Submits a request in a thread that is cancelled meanwhile, and destroys the stream handle there
+    private static submitCancelled(Queue handles, Queue results) {
+        HttpClientStreamHandle s = handles.get();
+        string result;
+        try {
+            s.submitAsync("GET", "/action");
+            result = "submitted";
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        bool cancelled = thread_cancelled();
+        delete s;
+        results.push(cancelled ? result : "not cancelled");
+    }
+
+    private droppedTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            s.submitQuicDatagram(session_id, stream_id, makeDatagram(0, 100));
+            return handler.go.get();
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(startRequest());
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        assertEq(0, getNumber(s.readDatagram(HangGuard)), "the application reads a datagram");
+        Queue handles();
+        Queue results();
+        int tid = background dropCancelled(handles, results);
+        handles.push(s);
+        remove s;
+        assertEq("taken", results.get(HangGuard), "the thread has the handle");
+        cancel_thread(tid, "test");
+        assertEq("dropped", results.get(HangGuard), "the handle is destroyed");
+        map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram($1, 100)), xrange(3);
+        waitSent(req.session);
+        checkNoQueue(client);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! The application has registered a Queue of its own and does not unregister it
+    private droppedQueueTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(startRequest());
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        Queue q();
+        client.socket.registerQuicDatagramQueue(client.session, req.stream, q);
+        map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram($1, 100)), xrange(3);
+        waitSent(req.session);
+        remove s;
+        map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram(3 + $1, 100)), xrange(3);
+        waitSent(req.session);
+        # no end, as when the Queue is unregistered; what it has is still counted until it is read
+        assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(q.size())), "nothing after the release");
+        Queue late();
+        client.socket.registerQuicDatagramQueue(client.session, req.stream, late);
+        assertEq((0,), readToQueueEnd(late), "a Queue registered after the release gets the end at once");
+        checkNoQueue(client);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    private cancelledQueueTest(bool late) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                throw "TEST-ERROR", "the client does not acknowledge the datagrams";
+            }
+            handler.results.push("sent");
+            return handler.go.get();
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(startRequest());
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq("sent", handler.results.get(HangGuard), "the client has the datagrams");
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        Queue q();
+        if (late) {
+            s.cancel();
+        }
+        client.socket.registerQuicDatagramQueue(client.session, req.stream, q);
+        if (!late) {
+            s.cancel();
+        }
+        map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram(3 + $1, 100)), xrange(3);
+        requestAfterEnd(req.session);
+        assertEq((0, 1, 2, 0), readToQueueEnd(q), "the earlier ones and the end");
+        checkNoQueue(client);
+        remove s;
+        checkNoQueue(client);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! The last reference to a Queue that is not empty is released when its stream is cancelled, without the locks
+    private failedQueueTest(bool server_side) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(startRequest());
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> peer = server_side
+            ? {"socket": server_socket, "session": req.session}
+            : {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        Queue results();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(peer, req.stream, new ConnectionUser(peer, results));
+        });
+        assertEq(0, results.size(), "the connection has the Queue with its value");
+        if (server_side) {
+            server_socket.cancelQuicStream(req.session, req.stream);
+        } else {
+            s.cancel();
+        }
+        assertEq(0, results.get(HangGuard), "another thread uses the connection while the value is released");
+        requestAfterEnd(req.session);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! Returns the sums of the records per stream of all client sessions
+    private hash<auto> getClientRecords() {
+        hash<auto> rv;
+        list<auto> l = call_function("dbg_quic_client_stream_records");
+        assertEq(1, l.size(), "there is one client connection");
+        foreach hash<auto> r in (l) {
+            map rv{$1.key} += $1.value, r.pairIterator();
+        }
+        return rv;
+    }
+
+    #! The I/O thread has opened the stream when the thread that waits for its ID is cancelled
+    /** The stream handle must know the request that it has submitted, or nothing releases it on the connection
+    */
+    private cancelledSubmitTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        assertEq(200, mgr.request(url, "GET", "/plain", NOTHING, NOTHING).status_code, "the connection works");
+        assertEq(0, getClientRecords().application_streams, "no stream is held");
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        Socket sock = cast<Http3ClientConnection>(s.getConnection()).getSocket();
+        Queue handles();
+        Queue results();
+        Counter reached(1);
+        Counter release(1);
+        # the held thread can still use them when this method returns
+        holds += (reached, release);
+        call_function("dbg_http_hold_at", "quic-enqueue-completed", reached, release, sock);
+        int tid = background submitCancelled(handles, results);
+        {
+            on_exit release.dec();
+            handles.push(s);
+            remove s;
+            assertEq(0, reached.waitForZero(HangGuard), "the I/O thread has submitted the request");
+            cancel_thread(tid, "test");
+        }
+        *string result = results.get(HangGuard);
+        assertTrue(result == "submitted" || result == "THREAD-CANCELLED", sprintf("the result: %y", result));
+        hash<auto> req = handler.entered.get(HangGuard);
+        # the handle is gone, so nothing is taken for the stream
+        server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram(0, 100));
+        waitSent(req.session);
+        hash<auto> r = getClientRecords();
+        assertEq(0, r.application_streams, "the stream is released");
+        assertEq(0, r.kept_datagrams, "no datagram is kept");
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! The submission fails after the request was sent: only the connection knows the stream, and releases it
+    private droppedSubmitTest(bool ended) {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                throw "TEST-ERROR", "the client does not acknowledge the datagrams";
+            }
+            handler.results.push("sent");
+            return handler.go.get();
+        };
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection works");
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/action");
+        HttpClientConnection conn = s.getConnection();
+        NormalMember m = cast<NormalMember>(Class::forName("HttpClientIo::HttpClientConnection")
+            .getMember("controller_ref"));
+        AsyncSocketIoController real = m.getValue(conn);
+        m.setValue(conn, new FailingWakeController(real, nothing sub () {
+            hash<auto> req = handler.entered.get(HangGuard);
+            assertEq("sent", handler.results.get(HangGuard), "the client has the datagrams");
+            hash<auto> r = getClientRecords();
+            assertEq((1, 3), (r.application_streams, r.kept_datagrams), "they are kept for the stream");
+            if (ended) {
+                handler.go.push(True);
+                checkResult(True);
+                requestAfterEnd(req.session);
+                assertEq(3, getClientRecords().kept_datagrams, "they are kept after the response, too");
+            }
+        }));
+        on_exit m.setValue(conn, real);
+        assertThrows("TEST-WAKE-ERROR", \conn.submitRequest(), ("GET", "/action"));
+        hash<auto> r = getClientRecords();
+        assertEq(0, r.application_streams, "the stream is released");
+        assertEq(0, r.kept_datagrams, "no datagram is kept");
+        if (!ended) {
+            handler.go.push(True);
+            checkResult(True);
+        }
+        assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
+    }
+
+    #! An HTTPClient gives no access to its socket and does not release the streams of its requests
+    private httpClientTest() {
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            map s.submitQuicDatagram(session_id, stream_id, makeDatagram($1, 100)), xrange(3);
+            if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                throw "TEST-ERROR", "the client does not acknowledge the datagrams";
+            }
+            return True;
+        };
+        HTTPClient hc({"url": url, "http_version": "3.0", "ssl_verify_cert": False, "timeout": HangGuard});
+        on_exit hc.disconnect();
+        *int session;
+        for (int i = 0; i < 100; ++i) {
+            assertEq(200, hc.send(NOTHING, "GET", "/action").status_code, "the request is answered");
+            hash<auto> req = handler.entered.get(HangGuard);
+            assertEq(session ?? req.session, req.session, "the requests use one connection");
+            session = req.session;
+            checkResult(True);
+        }
+        hash<auto> r = getClientRecords();
+        assertEq(0, r.streams, "no record of a stream is left");
+        assertEq(0, r.application_streams, "no stream is held");
+        assertEq(0, r.kept_datagrams, "no datagram is kept");
+        assertEq(0, r.kept_datagram_bytes, "no bytes are counted");
+        assertEq(0, r.datagram_queues, "no stream has an entry");
+    }
+
+    private clientTest() {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            for (int i = 0; i < Many; ++i) {
+                s.submitQuicDatagram(session_id, stream_id, makeDatagram(i, 100));
+                if (!(i % 20)) {
+                    call_function("dbg_quic_wait_idle", session_id, HangGuard);
+                }
+            }
+            # a stream that the client has not opened
+            server_socket.submitQuicDatagram(session_id, stream_id + 40, makeDatagram(0, 100));
+            if (!call_function("dbg_quic_wait_idle", session_id, HangGuard)) {
+                throw "TEST-ERROR", "the client does not acknowledge the datagrams";
+            }
+            handler.results.push("sent");
+            return handler.go.get();
+        };
+        HttpClientStreamHandle s = startRequest();
+        assertEq("sent", handler.results.get(HangGuard), "the server has sent the datagrams");
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> req = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        checkKept(req, MaxDatagrams, MaxDatagrams * 100, Many - MaxDatagrams);
+        Http3ClientStreamHandle h3 = cast<Http3ClientStreamHandle>(s);
+        # the first read registers a Queue, which takes what it has room for
+        assertEq((map $1, xrange(QueueDatagrams)), (map getNumber(h3.readDatagram(HangGuard)), xrange(QueueDatagrams)),
+            "the client reads the first ones");
+        checkKept(req, 0, 0, Many - QueueDatagrams);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! More datagrams than the limit, in both directions, whose receivers read them
+    private readTest() {
+        handler.action = int sub (Socket s, int session_id, int stream_id) {
+            for (int i = 0; i < Many; ++i) {
+                s.submitQuicDatagram(session_id, stream_id, s.readQuicDatagram(session_id, stream_id, HangGuard));
+            }
+            return Many;
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientStreamHandle h3 = cast<Http3ClientStreamHandle>(s);
+        list<int> got = ();
+        for (int i = 0; i < Many; i += 32) {
+            map h3.sendDatagram(makeDatagram(i + $1, 500)), xrange(32);
+            got += map getNumber(h3.readDatagram(HangGuard)), xrange(32);
+        }
+        assertEq((map $1, xrange(Many)), got, "every datagram came back");
+        checkResult(Many);
+        checkKept(req, 0, 0, 0);
+        assertEq(0, log.drops.size(), "nothing is logged");
+    }
+
+    #! As many datagrams as a fast sender sends in a fifth of a second arrive before the reader reads the first one
+    private burstTest() {
+        const int Burst = 2000;
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            for (int i = 0; i < 3; ++i) {
+                handler.go.get();
+                handler.results.push(readAll(s, session_id, stream_id, Burst));
+            }
+            return True;
+        };
+        HttpClientStreamHandle s = startRequest();
+        hash<auto> req = handler.entered.get(HangGuard);
+        for (int i = 0; i < 3; ++i) {
+            sendAll(s, repeat(req.stream, Burst), LargeSize, i * Burst);
+            checkKept(req, Burst, Burst * LargeSize, 0);
+            handler.go.push(True);
+            checkResult((map i * Burst + $1, xrange(Burst)));
+        }
+        checkResult(True);
+        checkKept(req, 0, 0, 0);
+        assertEq(0, log.drops.size(), "nothing is logged");
+    }
+}

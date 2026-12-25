@@ -716,15 +716,9 @@ l50Xb2GWQesIt9k5jF5IOw==
         m_bidi_error_counter.waitForZero(10s);
         assertTrue(m_bidi_error_handler_called, "error handler was called");
 
-        # The server sends an error datagram before closing; read() should
-        # throw CONNECT-DATAGRAM-ERROR when it receives the error envelope
-        try {
-            *auto reply = dg.read(10s);
-            # If we got a value or NOTHING without exception, that's also acceptable
-            assertTrue(True, "error handler: got response without exception");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("CONNECT-DATAGRAM-ERROR", ex.err, "error handler: got expected exception");
-        }
+        # the server sends an error datagram before it ends the stream; it is there also if the end arrives before the
+        # first read
+        assertThrows("CONNECT-DATAGRAM-ERROR", sub () { dg.read(10s); });
     }
 
     # ---- HTTP/2 fallback: datagrams rejected ----

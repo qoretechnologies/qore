@@ -329,6 +329,11 @@ public class Http3ClientConnection inherits HttpClientConnection {
         poll_op.cancelRequest(stream_id);
     }
 
+    #! Releases the datagrams of a request that was cancelled before its caller had its stream ID
+    private releaseDroppedRequestImpl(int stream_id) {
+        releaseStream(stream_id);
+    }
+
     #! Closes the connection (protocol-specific)
     closeImpl(*timeout close_timeout) {
         # a close whose caller gave no reason (qore#7443)

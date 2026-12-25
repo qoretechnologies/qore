@@ -1265,6 +1265,51 @@ QuicSession::QuicSession() : session_id_(next_session_id_.fetch_add(1, std::memo
     // conn_ref_ is value-initialized (zero) by the brace initializer in the header
 }
 
+//! Tells whether a Queue that was registered for datagrams still exists, without a reference to it
+/** The Queue calls its listeners when it is deleted, before its memory is released, and waits here while its size is
+    read.  Lock order: the session's datagram mutex, then this one, then the Queue's; the Queue calls its listeners
+    without its lock.
+*/
+class QuicDatagramQueueWatch : public QoreQueueRoomListener {
+public:
+    DLLLOCAL explicit QuicDatagramQueueWatch(Queue* queue) : queue(queue) {
+    }
+
+    //! The Queue has room, or no longer takes values: a deleted Queue has a negative size
+    DLLLOCAL void roomAvailable() override {
+        std::lock_guard<std::mutex> lg(m);
+        if (queue && static_cast<ptrdiff_t>(queue->size()) < 0) {
+            queue = nullptr;
+        }
+    }
+
+    //! Returns true if the Queue still exists
+    DLLLOCAL bool exists() const {
+        std::lock_guard<std::mutex> lg(m);
+        return queue != nullptr;
+    }
+
+    //! Returns the number of values in the Queue; 0 for a deleted one
+    DLLLOCAL size_t size() const {
+        std::lock_guard<std::mutex> lg(m);
+        ptrdiff_t rv = queue ? static_cast<ptrdiff_t>(queue->size()) : 0;
+        return rv > 0 ? static_cast<size_t>(rv) : 0;
+    }
+
+    //! Removes this listener from the Queue
+    DLLLOCAL void remove() {
+        std::lock_guard<std::mutex> lg(m);
+        if (queue) {
+            qore_queue_ops(queue).removeRoomListener(this);
+            queue = nullptr;
+        }
+    }
+
+private:
+    mutable std::mutex m;
+    Queue* queue;
+};
+
 QuicSession::~QuicSession() {
 #ifdef DEBUG
     // a session that was removed because no handler used it has no running dispatch left (hasHandlerStreams(); #9740)
@@ -1353,15 +1398,16 @@ QuicSession::~QuicSession() {
     // Drop frame-state registrations (destructor derefs each state's queue)
     connect_stream_frame_states_.clear();
 
-    // Release any remaining datagram Queue references registered via
-    // registerDatagramQueue().  markClosed() pushed a NOTHING sentinel already
-    // (if called before destruction); here we just drop the refs.
+    // Release any remaining datagram Queue references registered via registerDatagramQueue(), if markClosed() was not
+    // called: it ends and releases the registrations.  The Queues that are left get no listener of this session
+    for (auto& [queue, dq] : datagram_queue_info_) {
+        dq.watch->remove();
+    }
+    datagram_queue_info_.clear();
     if (!datagram_qqueues_.empty()) {
         ExceptionSink xsink;
-        for (auto& [id, q] : datagram_qqueues_) {
-            if (q) {
-                q->deref(&xsink);
-            }
+        for (auto& [id, r] : datagram_qqueues_) {
+            r.queue->deref(&xsink);
         }
         datagram_qqueues_.clear();
     }
@@ -3720,8 +3766,8 @@ void QuicSession::closeIdleLocked() {
     // (waitForStreamDrain() returning -1, stream data/drain waiters, datagram Queue sentinels) would keep reporting
     // a live session forever.  That is what parks an SSE producer in sendRawStringIntern() against a dead peer: its
     // 1 MB stream buffer never drains, so waitForStreamDrain() returns 1 (timed out) on every call instead of -1
-    // (gone).  markClosed() only takes datagram_mutex_, and mtx_ (held by the caller, recursive) is already ordered
-    // before it on the receive path, so this is safe.
+    // (gone).  markClosed() takes datagram_mutex_, before which mtx_ (held by the caller, recursive) is already ordered
+    // on the receive path, and it releases the datagram Queues with mtx_ held, as the cancel of a stream does.
     markClosed();
     // RFC 9000 Section 10.1: idle timeout is a silent close — no CONNECTION_CLOSE frame is sent.  Do NOT set
     // pending_write_ here; callers must observe isClosed() to tear the session down.
@@ -4088,6 +4134,7 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     stream->method = method;
     stream->path = path;
     stream->state = QuicStreamState::Open;
+    noteApplicationStreamLocked(stream_id);
     notePeerResponseWaitLocked(stream_id);
 
     // Signal that there's data to write
@@ -4229,6 +4276,7 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
         stream->connect_protocol = *proto_val;
         stream->connect_tunnel_active = true;
     }
+    noteApplicationStreamLocked(stream_id);
     notePeerResponseWaitLocked(stream_id);
 
     // Signal that there's data to write (headers)
@@ -5783,6 +5831,10 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
             }
             streams_.erase(it);
             updateKeepAliveAfterStreamStateChangeLocked();
+            if (!is_server_ && !application_releases_streams_) {
+                // no more datagrams are taken for it if it has closed (datagramsEnded())
+                notifyDatagramData();
+            }
             return result;
         }
     }
@@ -6059,11 +6111,35 @@ std::string QuicSession::describeClosedStreamLocked(int64_t stream_id) const {
 }
 
 void QuicSession::removeClosedStream(int64_t stream_id) {
-    releaseStream(stream_id);
+    releaseStreamRecords(stream_id);
 }
 
 void QuicSession::releaseStream(int64_t stream_id) {
+    ExceptionSink xsink;
+    {
+        // released after the locks
+        ReferenceHolder<Queue> queue(&xsink);
+        releaseStreamIntern(stream_id, queue);
+    }
+    xsink.clear();
+}
+
+void QuicSession::releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
+    // first, so that no datagram is taken for the stream after those that are kept are dropped
+    application_streams_.erase(stream_id);
+    releaseStreamRecords(stream_id);
+    if (!is_server_) {
+        // a Queue that the application registered itself and did not unregister; one that is registered after this is
+        // released at once (registerDatagramQueue())
+        queue = takeDatagramRegistration(stream_id);
+    }
+    dropDatagrams(stream_id);
+    // a thread that waits for the datagrams of the stream (datagramsEnded())
+    notifyDatagramData();
+}
+
+void QuicSession::releaseStreamRecordsLocked(int64_t stream_id) {
     peer_reset_streams_.erase(stream_id);
     locally_cancelled_streams_.erase(stream_id);
     // a reset can still arrive while ngtcp2 has the stream open (a client's RESET_STREAM answering this server's
@@ -6071,6 +6147,11 @@ void QuicSession::releaseStream(int64_t stream_id) {
     if (open_bidi_streams_.count(stream_id)) {
         released_open_streams_.insert(stream_id);
     }
+}
+
+void QuicSession::releaseStreamRecords(int64_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    releaseStreamRecordsLocked(stream_id);
 #ifdef DEBUG
     if (!is_server_) {
         qore_dbg_quic_client_stream_call("release", getSessionId(), stream_id);
@@ -6169,6 +6250,8 @@ bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
 }
 
 bool QuicSession::cleanupStream(int64_t stream_id) {
+    // released after the lock
+    EndedDatagramQueue ended;
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 #ifdef DEBUG
     // dbg_quic_wait_session() (qore#9740)
@@ -6246,6 +6329,11 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
         if (notify_data) {
             notifyStreamData();
         }
+    }
+    dropDatagrams(stream_id);
+    // no more datagrams are taken for a released stream (canTakeDatagramLocked())
+    if (is_server_) {
+        endDatagramQueue(stream_id, ended);
     }
     // Non-CONNECT stream cleanup path: deregister Queue / frame state and
     // release references — handler has exited.
@@ -6354,9 +6442,12 @@ const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const 
 }
 
 int QuicSession::resetStream(int64_t stream_id) {
+    // released after the lock
+    EndedDatagramQueue ended;
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     printd(5, "QuicSession::resetStream() stream_id=" QLLD "\n", (int64)stream_id);
     int result = 0;
+    bool tunnel = false;
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
     }
@@ -6388,6 +6479,7 @@ int QuicSession::resetStream(int64_t stream_id) {
                 std::memory_order_release);
             notify_data = true;
         }
+        tunnel = is_server_ && it->second->connect_tunnel_active;
         streams_.erase(it);
         updateKeepAliveAfterStreamStateChangeLocked();
         if (notify_data) {
@@ -6398,6 +6490,14 @@ int QuicSession::resetStream(int64_t stream_id) {
     {
         std::lock_guard<std::mutex> cg(connect_data_mutex_);
         eraseConnectStreamDataLocked(stream_id);
+    }
+    dropDatagrams(stream_id);
+    if (tunnel) {
+        // no more datagrams are taken for it (canTakeDatagramLocked()); those of a request that is not a tunnel are
+        // taken until its dispatch returns, which ends its Queue (cleanupStream())
+        noteCancelledRequestLocked(stream_id);
+        endDatagramQueue(stream_id, ended);
+        notifyDatagramData();
     }
     return result;
 }
@@ -6523,16 +6623,35 @@ void QuicSession::markClosed() {
     // Wake controller-backed waitForStreamDrain() poll operations.
     notifyStreamDrain();
 
+    // the readers of datagrams: a connection that the peer closed has ended them before (endDatagrams())
+    endDatagrams();
+}
+
+void QuicSession::endDatagrams() {
     // Wake handler threads blocked in Queue::get() on registered datagram queues
     // by pushing a NOTHING sentinel to each.  Consistent with the ChannelAction
-    // / SseAction close semantics: sentinel = end-of-stream.
+    // / SseAction close semantics: sentinel = end-of-stream.  The registrations end with it, so that each gets one
+    // end, also if this is called again or the stream ends later; a Queue registered from now on gets its end in
+    // registerDatagramQueue()
     {
-        std::lock_guard<std::mutex> lg(datagram_mutex_);
-        for (auto& [sid, q] : datagram_qqueues_) {
-            if (q) {
-                q->pushAndTakeRef(QoreValue());  // NOTHING sentinel
+        std::unordered_map<int64_t, DatagramRegistration> ended;
+        {
+            std::lock_guard<std::mutex> lg(datagram_mutex_);
+            ended.swap(datagram_qqueues_);
+            for (auto& [sid, r] : ended) {
+                pushDatagramEnd(*r.dq);
+            }
+            // no more datagrams arrive, so none need to be counted
+            for (auto it = datagram_queue_info_.begin(); it != datagram_queue_info_.end();) {
+                it->second.registrations = 0;
+                it = forgetDatagramQueue(it);
             }
         }
+        ExceptionSink xsink;
+        for (auto& [sid, r] : ended) {
+            r.queue->deref(&xsink);
+        }
+        xsink.clear();
     }
 
     // Also wake controller-backed datagram read waiters.
@@ -6698,6 +6817,8 @@ std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
 }
 
 int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, ExceptionSink* xsink) {
+    // released after the lock
+    EndedDatagramQueue ended;
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
     if (!conn_) {
@@ -6844,11 +6965,25 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         qore_dbg_quic_client_stream_call("cancel", getSessionId(), stream_id);
     }
 #endif
+    // nothing more is taken for the stream
+    application_streams_.erase(stream_id);
+    if (application_releases_streams_) {
+        // what arrived before the cancel can be read until the application releases the stream; the records of its
+        // resets are not needed any more, as nothing is sent on it after the cancel (qore#9829)
+        releaseStreamRecordsLocked(stream_id);
+    } else {
+        dropDatagrams(stream_id);
+        noteCancelledRequestLocked(stream_id);
+    }
+    endDatagramQueue(stream_id, ended);
+    // a thread that waits for the datagrams of the stream (datagramsEnded())
+    notifyDatagramData();
+
     return 0;
 }
 
 #ifdef DEBUG
-QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
+QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), nullptr);
     auto set = [&h](const char* key, size_t count) {
@@ -6857,6 +6992,8 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
     set("streams", streams_.size());
     set("open_bidi_streams", open_bidi_streams_.size());
     set("released_open_streams", released_open_streams_.size());
+    set("application_streams", application_streams_.size());
+    set("cancelled_requests", cancelled_requests_.size());
     set("stop_sending_streams", stop_sending_streams_.size());
     set("peer_reset_streams", peer_reset_streams_.size());
     set("locally_cancelled_streams", locally_cancelled_streams_.size());
@@ -6868,7 +7005,18 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
     set("streaming_body_data", streaming_body_data_.size());
     set("stream_input_streams", stream_input_streams_.size());
     set("bound_bodies", bound_bodies_.size());
-    set("datagram_queues", datagram_queues_.size());
+    {
+        std::lock_guard<std::mutex> lg(datagram_mutex_);
+        set("datagram_queues", datagram_queues_.size());
+        set("kept_datagrams", kept_datagrams_);
+        set("kept_datagram_bytes", kept_datagram_bytes_);
+        // as of now: the counts are brought up to date only when they are needed
+        updateDatagramQueues();
+        set("datagram_qqueues", datagram_qqueues_.size());
+        set("datagram_queue_info", datagram_queue_info_.size());
+        set("queued_datagram_bytes", queued_datagram_bytes_);
+        set("dropped_datagrams", dropped_datagrams_);
+    }
     return h.release();
 }
 #endif
@@ -7263,6 +7411,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             std::lock_guard<std::recursive_mutex> lock(session->mtx_);
             session->open_bidi_streams_.erase(stream_id);
             session->stop_sending_streams_.erase(stream_id);
+            session->cancelled_requests_.erase(stream_id);
             // the application released the stream before ngtcp2 closed it: a reset that arrived since is not needed
             if (session->released_open_streams_.erase(stream_id)) {
                 session->peer_reset_streams_.erase(stream_id);
@@ -7337,8 +7486,22 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             }
         }
 
+        // the datagrams of a stream that no dispatch reads; those of others are dropped when the dispatch returns, and
+        // on a client when the application releases the stream
+        if (session->is_server_) {
+            // released with mtx_ held, which the reader of the packets has locked
+            EndedDatagramQueue ended;
+            session->endDatagramQueue(stream_id, ended);
+            auto dit = session->streams_.find(stream_id);
+            if (dit == session->streams_.end() || !dit->second->dispatched) {
+                session->dropDatagrams(stream_id);
+            }
+        }
+
         // Wake controller-backed waitForStreamDrain() poll operations for this stream.
         session->notifyStreamDrain();
+        // and those that wait for its datagrams (datagramsEnded())
+        session->notifyDatagramData();
 
         // a stream that a fast route answered was never reported to Qore: nothing waits for it, and it is erased
         {
@@ -7387,6 +7550,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Extend max remote bidi streams so the peer can open new ones
         if (session->is_server_) {
             ngtcp2_conn_extend_max_streams_bidi(session->conn_, 1);
+            ++session->client_bidi_stream_limit_;
             session->pending_write_.store(true, std::memory_order_release);
         }
     } catch (...) {
@@ -9911,24 +10075,34 @@ int QuicSession::recvDatagramCallback(ngtcp2_conn* conn, uint32_t flags,
     // there directly (handler wakes via Queue::get()); otherwise fall back to the
     // internal deque + CV path for legacy Socket::readQuicDatagram() callers.
     try {
+        // the callbacks of ngtcp2 run with mtx_ held, which the state of the streams needs
+        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
         bool pushed_to_qqueue = false;
+        bool dropped = false;
         {
             std::lock_guard<std::mutex> lg(session->datagram_mutex_);
             auto qit = session->datagram_qqueues_.find(stream_id);
-            if (qit != session->datagram_qqueues_.end() && qit->second) {
-                SimpleRefHolder<BinaryNode> bin(new BinaryNode());
-                if (payload_len > 0) {
-                    bin->append(payload, payload_len);
-                }
-                // pushAndTakeRef transfers ownership to the Queue
-                qit->second->pushAndTakeRef(bin.release());
-                pushed_to_qqueue = true;
+            pushed_to_qqueue = qit != session->datagram_qqueues_.end();
+            if (!session->canTakeDatagramLocked(stream_id, pushed_to_qqueue)) {
+                return 0;
+            }
+            if (pushed_to_qqueue) {
+                dropped = !session->pushDatagram(*qit->second.dq, payload, payload_len);
+            } else if (session->kept_datagrams_ >= session->datagram_limits_.kept
+                    || session->kept_datagram_bytes_ + payload_len > session->datagram_limits_.kept_bytes
+                    || session->connectionDatagramsFull(payload_len)) {
+                dropped = true;
             } else {
-                auto& queue = session->datagram_queues_[stream_id];
-                queue.emplace_back(payload, payload + payload_len);
+                session->datagram_queues_[stream_id].emplace_back(payload, payload + payload_len);
+                ++session->kept_datagrams_;
+                session->kept_datagram_bytes_ += payload_len;
             }
         }
 
+        if (dropped) {
+            session->noteDatagramsDropped(stream_id, 1);
+            return 0;
+        }
         if (pushed_to_qqueue) {
             // Queue has its own CV; no generation counter work needed.
             return 0;
@@ -9945,6 +10119,182 @@ int QuicSession::recvDatagramCallback(ngtcp2_conn* conn, uint32_t flags,
     return 0;
 }
 
+bool QuicSession::canTakeDatagramLocked(int64_t stream_id, bool queued) const {
+    if (!is_server_) {
+        // a client knows the streams that it has opened; the last datagrams of a stream can arrive after its end
+        if (stream_id > max_bidi_stream_id_ || application_reads_no_datagrams_) {
+            return false;
+        }
+        if (queued) {
+            // the registration ends when the application cancels or releases the stream
+            return true;
+        }
+        if (application_releases_streams_) {
+            return application_streams_.count(stream_id) > 0;
+        }
+        return !released_open_streams_.count(stream_id) && !cancelled_requests_.count(stream_id)
+            && (open_bidi_streams_.count(stream_id) || streams_.count(stream_id));
+    }
+    // what remains is a stream that is open, whether or not its request has been handed over, or one that is newer than
+    // all that have opened, whose first packet can arrive after the datagram.  The other reordered case is not told
+    // apart from a closed stream: if stream 8 has opened before the first packet of stream 4, a datagram for stream 4
+    // is dropped, as the network may drop it
+    return stream_id / 4 < client_bidi_stream_limit_ && !isClosedStreamLocked(stream_id)
+        && !cancelled_requests_.count(stream_id) && !released_open_streams_.count(stream_id);
+}
+
+void QuicSession::dropDatagrams(int64_t stream_id) {
+    std::lock_guard<std::mutex> lg(datagram_mutex_);
+    auto it = datagram_queues_.find(stream_id);
+    if (it == datagram_queues_.end()) {
+        return;
+    }
+    kept_datagrams_ -= it->second.size();
+    for (const auto& d : it->second) {
+        kept_datagram_bytes_ -= d.size();
+    }
+    datagram_queues_.erase(it);
+}
+
+void QuicSession::updateDatagramQueue(DatagramQueue& dq) {
+    size_t count = dq.watch->size();
+    while (dq.sizes.size() > count) {
+        dq.bytes -= dq.sizes.front();
+        queued_datagram_bytes_ -= dq.sizes.front();
+        dq.sizes.pop_front();
+    }
+}
+
+std::unordered_map<Queue*, QuicSession::DatagramQueue>::iterator QuicSession::forgetDatagramQueue(
+        std::unordered_map<Queue*, DatagramQueue>::iterator it) {
+    assert(!it->second.registrations);
+    queued_datagram_bytes_ -= it->second.bytes;
+    it->second.watch->remove();
+    return datagram_queue_info_.erase(it);
+}
+
+void QuicSession::updateDatagramQueues() {
+    for (auto it = datagram_queue_info_.begin(); it != datagram_queue_info_.end();) {
+        updateDatagramQueue(it->second);
+        if (!it->second.registrations && !it->second.bytes) {
+            it = forgetDatagramQueue(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool QuicSession::connectionDatagramsFull(size_t len) {
+    if (kept_datagram_bytes_ + queued_datagram_bytes_ + len <= datagram_limits_.connection_bytes) {
+        return false;
+    }
+    // the consumers of the other streams can have read theirs since
+    updateDatagramQueues();
+    return kept_datagram_bytes_ + queued_datagram_bytes_ + len > datagram_limits_.connection_bytes;
+}
+
+bool QuicSession::pushDatagram(DatagramQueue& dq, const uint8_t* data, size_t len) {
+    assert(dq.registrations);
+    updateDatagramQueue(dq);
+    // the number is that of all values in the Queue, whoever pushed them
+    if (dq.queue->getMax() <= 0
+            && (dq.watch->size() >= datagram_limits_.queued || dq.bytes + len > datagram_limits_.queued_bytes)) {
+        return false;
+    }
+    if (connectionDatagramsFull(len)) {
+        return false;
+    }
+    SimpleRefHolder<BinaryNode> bin(new BinaryNode());
+    if (len) {
+        bin->append(data, len);
+    }
+    // the Queue takes the reference unless it is full.  The size is noted first, so that no allocation can fail between
+    // the push and the note; it is taken back if the datagram is not pushed
+    dq.sizes.push_back(static_cast<uint32_t>(len));
+    QoreQueue::TryPushResult rc = QoreQueue::QTP_FULL;
+    try {
+        ExceptionSink xsink;
+        rc = qore_queue_ops(dq.queue).tryPush(&xsink, *bin);
+        xsink.clear();
+    } catch (...) {
+        dq.sizes.pop_back();
+        throw;
+    }
+    if (rc != QoreQueue::QTP_PUSHED) {
+        dq.sizes.pop_back();
+        if (rc == QoreQueue::QTP_FULL) {
+            return false;
+        }
+        // a Queue that is deleted or in an error state took the reference, but does not keep the datagram
+        bin.release();
+        return true;
+    }
+    bin.release();
+    dq.bytes += len;
+    queued_datagram_bytes_ += len;
+    return true;
+}
+
+void QuicSession::pushDatagramEnd(DatagramQueue& dq) noexcept {
+    // the end is noted as an entry without bytes, so that the count of the datagrams before and after it stays right
+    bool noted = false;
+    try {
+        dq.sizes.push_back(0);
+        noted = true;
+        ExceptionSink xsink;
+        QoreQueue::TryPushResult rc = qore_queue_ops(dq.queue).tryPush(&xsink, QoreValue(), true);
+        xsink.clear();
+        if (rc == QoreQueue::QTP_PUSHED) {
+            return;
+        }
+    } catch (...) {
+        printd(0, "QuicSession::pushDatagramEnd(): no memory for the end\n");
+    }
+    if (noted) {
+        dq.sizes.pop_back();
+    }
+}
+
+Queue* QuicSession::endDatagramRegistration(const DatagramRegistration& r) {
+    Queue* queue = r.queue;
+    DatagramQueue& dq = *r.dq;
+    assert(dq.registrations);
+    if (!--dq.registrations) {
+        // the datagrams that have not been read still count for the connection
+        updateDatagramQueue(dq);
+        if (!dq.bytes) {
+            forgetDatagramQueue(datagram_queue_info_.find(queue));
+        }
+    }
+    return queue;
+}
+
+void QuicSession::endDatagramQueue(int64_t stream_id, EndedDatagramQueue& ended) {
+    std::lock_guard<std::mutex> lg(datagram_mutex_);
+    auto it = datagram_qqueues_.find(stream_id);
+    if (it == datagram_qqueues_.end()) {
+        return;
+    }
+    pushDatagramEnd(*it->second.dq);
+    assert(!ended.queue);
+    ended.queue = endDatagramRegistration(it->second);
+    datagram_qqueues_.erase(it);
+}
+
+void QuicSession::noteDatagramsDropped(int64_t stream_id, size_t count) {
+    {
+        std::lock_guard<std::mutex> lg(datagram_mutex_);
+        const bool logged = dropped_datagrams_;
+        dropped_datagrams_ += count;
+        if (logged) {
+            return;
+        }
+    }
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: a datagram for stream %lld was dropped, as those "
+        "received before were not read; others that are dropped on this connection are not logged",
+        (long long)session_id_, (long long)stream_id);
+}
+
 void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
                                          ExceptionSink* xsink) {
     if (!queue) {
@@ -9952,48 +10302,109 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
         return;
     }
 
+    // Contract: caller transfers the Queue reference (matches registerQuicConnectStreamQueue precedent in
+    // QC_Socket.qpp), also if an exception is thrown here; it is the registration's from the point where nothing can
+    // fail, and released on unregister / the end of the stream / the close of the session.  Declared before the locks,
+    // so that the Queue is released after them
+    ReferenceHolder<Queue> holder(queue, xsink);
+    // a Queue that is registered already is replaced
+    ReferenceHolder<Queue> earlier(xsink);
+    // the registration can end at once, see below
+    EndedDatagramQueue ended;
+
     // Drain any already-buffered datagrams from the internal deque into the
     // Queue so no frame is lost in the switch; order is preserved because the
     // deque is drained front-to-back while holding datagram_mutex_, and
     // recvDatagramCallback cannot observe the Queue until after we store the
-    // pointer (same lock).
-    std::lock_guard<std::mutex> lg(datagram_mutex_);
+    // pointer (same lock).  mtx_, which protects the state of the stream, is locked first.
+    std::unique_lock<std::recursive_mutex> lock(mtx_);
+    std::unique_lock<std::mutex> lg(datagram_mutex_);
 
-    // If a Queue is already registered, replace (deref the old one).
-    auto existing = datagram_qqueues_.find(stream_id);
-    if (existing != datagram_qqueues_.end() && existing->second) {
-        existing->second->deref(xsink);
+    // forgets the Queues that have been read or deleted, also one that had the address of this one
+    updateDatagramQueues();
+    auto iit = datagram_queue_info_.find(queue);
+    if (iit != datagram_queue_info_.end() && !iit->second.registrations && !iit->second.watch->exists()) {
+        forgetDatagramQueue(iit);
+        iit = datagram_queue_info_.end();
     }
-
-    // Contract: caller transfers the Queue reference (matches
-    // registerQuicConnectStreamQueue precedent in QC_Socket.qpp).  We own the
-    // ref now and deref on unregister / session teardown.
-    datagram_qqueues_[stream_id] = queue;
+    if (iit == datagram_queue_info_.end()) {
+        DatagramQueue info;
+        info.queue = queue;
+        info.watch = std::make_shared<QuicDatagramQueueWatch>(queue);
+        iit = datagram_queue_info_.emplace(queue, std::move(info)).first;
+        try {
+            qore_queue_ops(queue).addRoomListener(iit->second.watch);
+        } catch (...) {
+            datagram_queue_info_.erase(iit);
+            throw;
+        }
+    }
+    DatagramQueue& dq = iit->second;
+    // an entry left without a registration if this throws is removed by updateDatagramQueues()
+    DatagramRegistration& r = datagram_qqueues_[stream_id];
+    // nothing fails from here on; counted first, so that the replacement of a registration of the same Queue does not
+    // forget it
+    ++dq.registrations;
+    if (r.queue) {
+        earlier = endDatagramRegistration(r);
+    }
+    r = {queue, &dq};
+    holder.release();
 
     // Backfill: push any already-buffered datagrams so the first Queue::get()
     // sees datagrams that arrived before registration.
+    size_t dropped = 0;
     auto dit = datagram_queues_.find(stream_id);
     if (dit != datagram_queues_.end()) {
-        for (auto& buf : dit->second) {
-            SimpleRefHolder<BinaryNode> bin(new BinaryNode());
-            if (!buf.empty()) {
-                bin->append(buf.data(), buf.size());
+        // each datagram is taken out with its counts first, so that they agree if memory runs out
+        auto& kept = dit->second;
+        while (!kept.empty()) {
+            std::vector<uint8_t> buf = std::move(kept.front());
+            kept.pop_front();
+            --kept_datagrams_;
+            kept_datagram_bytes_ -= buf.size();
+            bool pushed = false;
+            try {
+                pushed = pushDatagram(dq, buf.data(), buf.size());
+            } catch (const std::bad_alloc&) {
             }
-            queue->pushAndTakeRef(bin.release());
+            if (!pushed) {
+                ++dropped;
+            }
         }
         datagram_queues_.erase(dit);
+    }
+    lg.unlock();
+    // no more datagrams arrive for a stream that has ended, that the application has released, or whose session has
+    // closed (on a client too): markClosed() sets closed_ before it locks datagram_mutex_, so either it finds this
+    // registration or closed_ is seen here.  A connection that the peer closed is seen here, or, as mtx_ is held,
+    // closes after this, and endDatagrams() finds the registration
+    if (closed_.load(std::memory_order_acquire) || isClosed() || isServerStreamEndedLocked(stream_id)
+            || cancelled_requests_.count(stream_id) || (is_server_ && released_open_streams_.count(stream_id))
+            || (!is_server_ && application_releases_streams_ && datagramsEnded(stream_id))) {
+        endDatagramQueue(stream_id, ended);
+    }
+    lock.unlock();
+    // the Queue has a smaller maximum size, or a limit is reached
+    if (dropped) {
+        noteDatagramsDropped(stream_id, dropped);
     }
 }
 
 void QuicSession::unregisterDatagramQueue(int64_t stream_id, ExceptionSink* xsink) {
+    // released after the lock
+    ReferenceHolder<Queue> queue(takeDatagramRegistration(stream_id), xsink);
+}
+
+Queue* QuicSession::takeDatagramRegistration(int64_t stream_id) {
     std::lock_guard<std::mutex> lg(datagram_mutex_);
     auto it = datagram_qqueues_.find(stream_id);
-    if (it != datagram_qqueues_.end()) {
-        if (it->second) {
-            it->second->deref(xsink);
-        }
-        datagram_qqueues_.erase(it);
+    if (it == datagram_qqueues_.end()) {
+        return nullptr;
     }
+    Queue* queue = endDatagramRegistration(it->second);
+    datagram_qqueues_.erase(it);
+    return queue;
 }
 
 int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t len,
@@ -10063,6 +10474,8 @@ BinaryNode* QuicSession::takeDatagram(int64_t stream_id, ExceptionSink* xsink) {
         }
         data = std::move(it->second.front());
         it->second.pop_front();
+        --kept_datagrams_;
+        kept_datagram_bytes_ -= data.size();
         if (it->second.empty()) {
             datagram_queues_.erase(it);
         }

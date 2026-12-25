@@ -234,6 +234,8 @@ int Http3ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     Http3ClientPollOperationPriv* priv_raw = *priv_holder;
     // the connect timeout also bounds the wait of an extended CONNECT for the server's SETTINGS
     priv_raw->setConnectTimeout(handshake_timeout_ns_ / 1000000LL);
+    // the socket and the operation are not given to any code that could read datagrams or release the streams
+    priv_raw->setNoDatagrams();
 
     // 4. Wrap in QoreObject.
     ReferenceHolder<QoreObject> poll_obj_holder(
@@ -771,7 +773,7 @@ bool Http3ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
         // the call above returns, on every thread, when the stream was cancelled (or the caller closes the connection, if
         // it raised an exception): this client is done with the stream, so the session keeps no record of its cancel or
         // of a reset by the server (qore#9829)
-        qore_socket_object_private(sock_priv).releaseQuicStream(session_id, stream_id);
+        qore_socket_object_private(sock_priv).releaseQuicStream(session_id, stream_id, true);
     }
     return true;
 }

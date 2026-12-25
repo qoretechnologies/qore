@@ -1888,8 +1888,17 @@ QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSin
 
 QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) {
     // see poll_mtx_: abort() and migrateConnection() can be called by other threads (qore#9552)
-    std::lock_guard<std::mutex> poll_lock(poll_mtx_);
-    return continuePollLocked(xsink);
+    std::unique_lock<std::mutex> poll_lock(poll_mtx_);
+    QoreHashNode* rv = continuePollLocked(xsink);
+    // the readers of datagrams are told that the server closed the connection or that it failed, as on a server; an
+    // application that uses this operation directly may keep the socket and the operation
+    if ((*xsink || qcs_state == QCS::CLOSED) && quic_session && quic_session->reportCloseIfNew()) {
+        std::shared_ptr<QuicSession> session = quic_session;
+        // releases the registered Queues
+        poll_lock.unlock();
+        session->endDatagrams();
+    }
+    return rv;
 }
 
 QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* xsink) {
@@ -3202,6 +3211,7 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             // delivered before the close fails the session's remaining watches.
             collectResponseSendResults(it->first, *it->second);
             if (it->second->reportCloseIfNew()) {
+                it->second->endDatagrams();
                 lifecycle_closed_sessions_.push_back(it->first);
             }
             // why the session ended, for diagnostics (qore#7443); formatted only for a session that closes
@@ -3309,6 +3319,7 @@ void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
         if (entry.second->reportCloseIfNew()) {
             ASYNC_IO_TRACE("SocketQuicServerPollOperation::collectSessionLifecycleEvents "
                 "session closed=%lld\n", (long long)entry.first);
+            entry.second->endDatagrams();
             entry.second->cleanupStreamInputStreams();
             lifecycle_closed_sessions_.push_back(entry.first);
         }

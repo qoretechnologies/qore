@@ -58868,6 +58868,52 @@ static QoreValue f_dbg_quic_wait_idle(const QoreListNode* params, RuntimeConfig&
     return dbg_quic_wait_until([&session]() { return session->isSendIdle(); }, static_cast<int>(timeout_ms));
 }
 
+//! Debug-only: gives a QUIC session other limits for the received datagrams that have not been read
+/** A test then reaches a limit with a few datagrams.
+
+    @param session_id the QUIC session ID
+    @param kept the most datagrams for streams without a registered Queue
+    @param kept_bytes their payload bytes
+    @param queued the most values in a registered Queue without a maximum size
+    @param queued_bytes the payload bytes of the datagrams in it
+    @param connection_bytes the payload bytes of all datagrams of the connection
+*/
+static QoreValue f_dbg_quic_set_datagram_limits(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    size_t v[5];
+    for (int i = 0; i < 5; ++i) {
+        int64_t n = get_param_value(params, i + 1).getAsBigInt();
+        if (n <= 0) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_set_datagram_limits(): invalid limit %lld",
+                (long long)n);
+            return QoreValue();
+        }
+        v[i] = static_cast<size_t>(n);
+    }
+    std::shared_ptr<QuicSession> session;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        auto i = dbg_quic_sessions.find(session_id);
+        if (i != dbg_quic_sessions.end()) {
+            session = i->second.lock();
+        }
+    }
+    if (!session) {
+        xsink->raiseException("QUIC-ERROR", "dbg_quic_set_datagram_limits(): no QUIC session with id %lld",
+            (long long)session_id);
+        return QoreValue();
+    }
+    QuicSession::DatagramLimits limits;
+    limits.kept = v[0];
+    limits.kept_bytes = v[1];
+    limits.queued = v[2];
+    limits.queued_bytes = v[3];
+    limits.connection_bytes = v[4];
+    session->dbgSetDatagramLimits(limits);
+    return QoreValue();
+}
+
 // an anonymous namespace, so that the library does not export the std::vector functions for this type
 namespace {
 //! a cancel or a release of a stream of a client's QUIC session
@@ -58877,7 +58923,6 @@ struct DbgQuicClientStreamCall {
     int64_t stream_id;
 };
 }
-
 // a leaf lock: it is taken with the lock of a session held
 static QoreNeverDestroyed<std::mutex> dbg_quic_client_stream_calls_m;
 static bool dbg_quic_client_stream_calls_on = false;
@@ -59128,6 +59173,31 @@ static QoreValue f_dbg_quic_wait_stream_written(const QoreListNode* params, Runt
             return session->dbgStreamBodyWritten(stream_id);
         }
     }
+}
+
+/** The records per stream of each open QUIC client session of the process, as dbg_socket_stream_records() returns them,
+    for a client whose socket no code can get (HTTPClient).  DEBUG builds only.
+*/
+static QoreValue f_dbg_quic_client_stream_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::vector<std::shared_ptr<QuicSession>> sessions;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        for (auto& i : dbg_quic_sessions) {
+            std::shared_ptr<QuicSession> session = i.second.lock();
+            if (session && !session->isServer()) {
+                sessions.push_back(std::move(session));
+            }
+        }
+    }
+    // read without the registry's lock, as the counts take the session's lock
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    for (auto& session : sessions) {
+        if (!session->isClosed()) {
+            rv->push(session->dbgGetStreamRecordCounts(), xsink);
+        }
+    }
+    return rv.release();
 }
 
 //! Debug-only: waits until no QUIC session of the process has data in flight or anything left to write (qore#7452)
@@ -67494,6 +67564,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "session_id");
+    qns.addBuiltinVariant("dbg_quic_client_stream_records", f_dbg_quic_client_stream_records, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo);
     qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -68259,6 +68331,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_wait_idle", f_dbg_quic_wait_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_quic_set_datagram_limits", f_dbg_quic_set_datagram_limits, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "kept", bigIntTypeInfo, QORE_PARAM_NO_ARG, "kept_bytes",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "queued", bigIntTypeInfo, QORE_PARAM_NO_ARG, "queued_bytes",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "connection_bytes");
     qns.addBuiltinVariant("dbg_quic_wait_send_ready", f_dbg_quic_wait_send_ready, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", timeoutTypeInfo, QORE_PARAM_NO_ARG,
         "timeout_ms");

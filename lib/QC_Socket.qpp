@@ -11860,11 +11860,19 @@ nothing Socket::submitQuicDatagram(int session_id, int stream_id, binary data) [
 //! Read the next incoming QUIC datagram for an HTTP/3 stream (RFC 9221/9297)
 /** Blocks until a datagram arrives on the given anchor stream or the timeout expires.
 
+    A connection keeps at most 4096 datagrams and 4 MiB that have not been read, for all of its streams together;
+    further ones are dropped, as the network can drop them.  Those of a stream are dropped when a server's dispatch of
+    the stream returns or the server cancels it, and when a client releases the stream; they can be read after the
+    response has ended.  One thread reads about 20,000 datagrams per second with this method, so a sender that stays
+    faster than the reader loses datagrams.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID (anchor stream)
     @param timeout_ms maximum wait time (default 30 seconds)
 
-    @return the datagram payload as binary data, or @ref nothing on timeout
+    @return the datagram payload as binary data, or @ref nothing on timeout or if no datagram is left and the
+    connection has closed, a server's stream was cancelled or has closed, or a client's stream was cancelled or
+    released.  The end of a response does not end a client's read, as the last datagrams can arrive after it
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active or parameters are invalid
 
@@ -11889,10 +11897,30 @@ nothing Socket::submitQuicDatagram(int session_id, int stream_id, binary data) [
 /** Async-path replacement for @ref readQuicDatagram() — once registered, incoming
     datagrams for @a stream_id are pushed to @a queue (as a @ref binary) by the
     I/O thread; handlers block on @c Queue::get(timeout) for delivery.  A
-    @ref NOTHING sentinel is pushed when the QUIC session is closed.
+    @ref NOTHING sentinel is pushed when the QUIC session is closed; the Queue is then no longer registered.
 
     Any datagrams already buffered internally at registration time are drained
     into the Queue in arrival order so no frame is lost in the switch.
+
+    A datagram that arrives when the Queue has its maximum size is dropped.  A Queue without a maximum size takes
+    datagrams while it has less than 1024 values, whoever pushed them, up to 1 MiB that have not been read, also if it
+    is registered for more than one stream; further ones are dropped.  All unread datagrams of a connection together
+    take up to 8 MiB, including those in a Queue that is no longer registered, until they are read or the Queue is
+    deleted.  The limits in bytes count the payload only; the number of datagrams is limited by the maximum size of the
+    Queue.  The Queue is taken to be read in order: values that other code pushes to it can count as unread datagrams,
+    and a consumer that takes values from the back of the Queue makes the count of bytes inexact.
+
+    The @ref NOTHING sentinel is also pushed when this side cancels the stream with @ref cancelQuicStream(), and on a
+    server when the stream closes, when an extended
+    CONNECT stream is reset with @ref resetQuicStream(), and when a request that is not an extended CONNECT is released
+    with @ref cleanupQuicStream(), as the HTTP server does when its handler has returned; the Queue is then no longer
+    registered.  A Queue registered after that gets the sentinel at once.  A Queue registered for more than one stream
+    gets a sentinel for each of them.  A Queue that is unregistered, or replaced by another one for its stream, gets
+    none.
+
+    On a client connection with a @ref Http3ClientPollOperationBase, the Queue is also unregistered, without a sentinel,
+    when the stream is released with @ref Http3ClientPollOperationBase::releaseStream(); a Queue registered after that
+    gets the sentinel at once.
 
     Call @ref unregisterQuicDatagramQueue() when the handler is done reading.
 
@@ -11920,14 +11948,6 @@ nothing Socket::registerQuicDatagramQueue(int session_id, int stream_id,
     }
     if (stream_id < 0) {
         xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
-        return QoreValue();
-    }
-    // Queue must be unlimited (max = -1) — the recvDatagramCallback runs in the
-    // ngtcp2 C callback and cannot block if the Queue fills up.  Matches the
-    // contract of registerQuicConnectStreamQueue() for the same reason.
-    if (queue->getMax() != -1) {
-        xsink->raiseException("QUIC-ERROR", "Queue must be unlimited (max = -1) for "
-            "datagram delivery; got max = %lld", (long long)queue->getMax());
         return QoreValue();
     }
     // Transfer the ref to QuicSession — it derefs on unregister / teardown.

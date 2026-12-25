@@ -71,6 +71,7 @@
 class QoreDatagramDispatcher;
 class QoreEventNotifier;
 class QoreQueueRoomListener;
+class QuicDatagramQueueWatch;
 class QoreSSLCertificate;
 class QoreSSLPrivateKey;
 struct QoreTlsExporterArgs;
@@ -427,6 +428,41 @@ public:
         limited by the path MTU minus QUIC overhead.
     */
     static constexpr uint64_t QUIC_MAX_DATAGRAM_FRAME_SIZE = 65535;
+
+    //! The most received datagrams that a connection keeps for streams without a registered Queue
+    /** A datagram above a limit is dropped, as the network may drop it (RFC 9221 section 5): datagrams have no flow
+        control, so a peer could otherwise fill the memory.
+
+        Each Socket::readQuicDatagram() is an operation of the I/O thread, so its reader takes about 20,000 datagrams
+        per second and falls behind a faster sender.  The limit covers a burst, or a reader that waits, of 0.4 seconds
+        at 10,000 datagrams per second: at that rate a reader was up to 1,900 behind on a loaded machine
+    */
+    static constexpr size_t QUIC_MAX_KEPT_DATAGRAMS = 4096;
+    //! The payload bytes of the datagrams of @ref QUIC_MAX_KEPT_DATAGRAMS
+    static constexpr size_t QUIC_MAX_KEPT_DATAGRAM_BYTES = 4 * 1024 * 1024;
+    //! The most values in a registered Queue without a maximum size, whoever pushed them
+    /** Lower than @ref QUIC_MAX_KEPT_DATAGRAMS, as a Queue is read without the I/O thread, about 10 times as fast
+    */
+    static constexpr size_t QUIC_MAX_QUEUED_DATAGRAMS = 1024;
+    //! The payload bytes of the datagrams of @ref QUIC_MAX_QUEUED_DATAGRAMS
+    static constexpr size_t QUIC_MAX_QUEUED_DATAGRAM_BYTES = 1024 * 1024;
+    //! The payload bytes of all datagrams of a connection that have not been read
+    /** Includes those in the Queues that are or were registered for its streams, until they are read or the Queue is
+        deleted.  Only the payload counts: the number of the datagrams in a Queue is limited by its maximum size or by
+        @ref QUIC_MAX_QUEUED_DATAGRAMS
+    */
+    static constexpr size_t QUIC_MAX_CONNECTION_DATAGRAM_BYTES = 8 * 1024 * 1024;
+
+    //! The limits of a session for the received datagrams that have not been read
+    /** Always the constants above, except in a test of a debug build (dbgSetDatagramLimits())
+    */
+    struct DatagramLimits {
+        size_t kept = QUIC_MAX_KEPT_DATAGRAMS;
+        size_t kept_bytes = QUIC_MAX_KEPT_DATAGRAM_BYTES;
+        size_t queued = QUIC_MAX_QUEUED_DATAGRAMS;
+        size_t queued_bytes = QUIC_MAX_QUEUED_DATAGRAM_BYTES;
+        size_t connection_bytes = QUIC_MAX_CONNECTION_DATAGRAM_BYTES;
+    };
 
     //! Client source connection ID length (8 bytes is common; server uses NGTCP2_MAX_CIDLEN)
     static constexpr size_t QUIC_CLIENT_SCID_LEN = 8;
@@ -1007,9 +1043,57 @@ public:
         application cannot send on the stream any more, the record is not needed, and a long-lived session must not
         keep one for every stream it served.  A no-op for a stream without records.
 
+        The datagrams that are kept for the stream are dropped, and none is taken for it any more, so this must be
+        called only when the application is done with the stream, not when its response has ended
+        (@ref releaseStreamRecords()).  On a client, a Queue that is still registered for the datagrams is released as
+        by @ref unregisterDatagramQueue(), without a sentinel; a server ends it with the stream or its dispatch.
+
         @param stream_id the HTTP/3 stream ID
     */
     DLLLOCAL void releaseStream(int64_t stream_id);
+
+    //! Releases the records of a stream that nothing sends on any more, but not its datagrams
+    /** Called when a response has ended.  The application can still read the datagrams of the stream, also those that
+        arrive after the end, until it releases the stream (@ref releaseStream()) or the connection closes.
+
+        @param stream_id the HTTP/3 stream ID
+    */
+    DLLLOCAL void releaseStreamRecords(int64_t stream_id);
+
+    //! See @ref releaseStreamRecords(); must be called with mtx_ held
+    DLLLOCAL void releaseStreamRecordsLocked(int64_t stream_id);
+
+    //! Client: the application releases each stream of this session with @ref releaseStream()
+    /** The datagrams of a stream are then taken and kept until it does.  A client without this keeps those of a stream
+        only until the stream has closed and its response has been taken.  Must be called before the first request
+    */
+    DLLLOCAL void setApplicationReleasesStreams() {
+        assert(!is_server_);
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        application_releases_streams_ = true;
+    }
+
+    //! Client: the application cannot read datagrams (it has no access to the socket), so none is taken
+    /** It does not release its streams either, so those that are kept would stay until the connection closes.  Must be
+        called before the first request
+    */
+    DLLLOCAL void setApplicationReadsNoDatagrams() {
+        assert(!is_server_);
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        application_reads_no_datagrams_ = true;
+    }
+
+    //! Returns true if no more datagrams are taken for a stream that has been opened
+    /** Those that are kept can still be read.  Whatever ends the datagrams of a stream calls
+        @ref notifyDatagramData() after that, which wakes the threads that wait for them.  False for a stream that has
+        not been opened.
+
+        @param stream_id the HTTP/3 stream ID
+    */
+    DLLLOCAL bool datagramsEnded(int64_t stream_id) const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return stream_id <= max_bidi_stream_id_ && !canTakeDatagramLocked(stream_id, false);
+    }
 
     //! Returns true if ngtcp2 still has the bidirectional stream open (either side of it has not ended)
     /** A client stream whose response ended while its request side is still open (an extended CONNECT tunnel)
@@ -1100,6 +1184,11 @@ public:
         stream's count of dispatched streams, and its record of a reset by the peer (releaseStream()) (qore#7786)
     */
     DLLLOCAL void eraseClosedServerTunnelLocked(StreamMap::iterator it);
+
+    //! Returns true if a stream of a server has closed; called with the session's mutex held
+    DLLLOCAL bool isServerStreamEndedLocked(int64_t stream_id) const {
+        return is_server_ && isClosedStreamLocked(stream_id);
+    }
 
     //! Reset an HTTP/3 stream by shutting down the read side and cleaning up
     /** Sends STOP_SENDING to the peer and removes the stream from the session map.
@@ -1302,7 +1391,9 @@ public:
     }
 
     //! Returns true exactly once, after the session has closed
-    /** Lets the H3 server poll operation report a per-session close to the
+    /** A client's operation uses it to end the datagrams once (@ref endDatagrams()).
+
+        Lets the H3 server poll operation report a per-session close to the
         controller exactly once, so a persistent dedicated handler thread on a
         multiplexed connection is released on session close — not only on full
         listener shutdown.  mtx_ is recursive, so the inner isClosed() relock
@@ -1330,6 +1421,13 @@ public:
         dbg_reaped_ = true;
     }
 #endif
+
+    //! Ends the datagrams of a closed connection: each registered Queue gets one end, and the waiting readers are woken
+    /** Called by @ref markClosed() and, for a connection that the peer closed or that failed, by the thread
+        that drives it when it sees the close (@ref reportCloseIfNew()): the session is not marked closed then, as the
+        data received before the close stays readable.  Can be called more than once
+    */
+    DLLLOCAL void endDatagrams();
 
     //! Check if session has been marked closed via markClosed()
     DLLLOCAL bool isMarkedClosed() const { return closed_.load(std::memory_order_acquire); }
@@ -1739,13 +1837,22 @@ public:
         Handlers can then block on @c Queue::get(timeout) for async-friendly wait semantics
         — no @c Socket::poll() syscall, no C++-level CV wait across the Qore/C++ boundary.
 
-        On session close (@ref markClosed) a @c NOTHING sentinel is pushed to every registered
-        Queue so blocked readers wake.  The Queue is referenced by this session; callers must
-        call @ref unregisterDatagramQueue() when the stream is no longer reading datagrams to
-        release the reference.
+        When the session closes (@ref endDatagrams), one @c NOTHING sentinel is pushed for every registration, so
+        that blocked readers wake, and the registration is released. This also happens when a client cancels the
+        stream. On a server, it also happens when the stream is cancelled, reset by this side (a tunnel) or closed,
+        and when the dispatch of a request that is not a tunnel returns. A Queue registered after that, or on a
+        client whose application releases its streams (@ref setApplicationReleasesStreams()) after the stream was
+        cancelled or released, gets the datagrams kept for the stream, if any, and then the sentinel at once. The
+        Queue is referenced by this session while it is registered; callers must call @ref unregisterDatagramQueue()
+        when the stream is no longer reading datagrams to release the reference; no sentinel is pushed then.
+
+        A datagram is dropped if the Queue has its maximum size, or, for a Queue without one, if
+        it has @ref QUIC_MAX_QUEUED_DATAGRAMS values or @ref QUIC_MAX_QUEUED_DATAGRAM_BYTES of this
+        session's datagrams, for all the streams that it is or was registered for, and if the
+        session has @ref QUIC_MAX_CONNECTION_DATAGRAM_BYTES that have not been read.
 
         If a Queue is already registered for @a stream_id this call replaces it (the old
-        Queue is dereferenced).  Passing @c nullptr for @a queue is equivalent to
+        Queue is dereferenced and gets no sentinel).  Passing @c nullptr for @a queue is equivalent to
         @ref unregisterDatagramQueue().
 
         @param stream_id the HTTP/3 stream ID (anchor stream)
@@ -1844,7 +1951,13 @@ public:
     /** Tests use it to show that the records of a long-lived session do not grow with the number of streams it has
         finished; see QoreSocketObject::dbgGetStreamRecordCounts()
     */
-    DLLLOCAL QoreHashNode* dbgGetStreamRecordCounts() const;
+    DLLLOCAL QoreHashNode* dbgGetStreamRecordCounts();
+
+    //! Debug-only: gives this session other limits for its received datagrams, so that a test needs only a few
+    DLLLOCAL void dbgSetDatagramLimits(const DatagramLimits& limits) {
+        std::lock_guard<std::mutex> lg(datagram_mutex_);
+        datagram_limits_ = limits;
+    }
 #endif
 
     //! Submit an HTTP/3 GOAWAY shutdown notice (first phase: max stream ID)
@@ -2276,6 +2389,141 @@ private:
             }
         }
     }
+
+    //! Records a new request stream of a client whose application releases its streams; must be called with mtx_ held
+    DLLLOCAL void noteApplicationStreamLocked(int64_t stream_id) {
+        if (application_releases_streams_) {
+            application_streams_.insert(stream_id);
+        }
+    }
+
+    //! Returns true if a received datagram's stream can take it; must be called with mtx_ held
+    /** False if this side has ended or cancelled the stream, or it is closed, or its ID is one that the connection
+        cannot have now; true for a stream that a client may open but whose first packet has not arrived (RFC 9297
+        section 2.1)
+
+        @param stream_id the stream ID of the datagram
+        @param queued true if a Queue is registered for the stream's datagrams; it matters only on a client, where a
+        registered Queue gets every datagram for a stream that has been opened.  On a server a registered Queue gets
+        nothing more once the application is done with the stream, as that is not told apart from a cancel
+        (released_open_streams_)
+    */
+    DLLLOCAL bool canTakeDatagramLocked(int64_t stream_id, bool queued) const;
+
+    //! Records that this side cancelled a request, or reset a tunnel; must be called with mtx_ held
+    /** No more datagrams are taken for it, and a Queue registered for them from now on gets the end at once.  If memory
+        runs out, they are taken until its stream closes or its dispatch returns
+    */
+    DLLLOCAL void noteCancelledRequestLocked(int64_t stream_id) {
+        if (open_bidi_streams_.count(stream_id)) {
+            try {
+                cancelled_requests_.insert(stream_id);
+            } catch (const std::bad_alloc&) {
+            }
+        }
+    }
+
+    //! Drops the datagrams kept for a stream (@ref datagram_queues_)
+    DLLLOCAL void dropDatagrams(int64_t stream_id);
+
+    //! See @ref releaseStream()
+    /** @param stream_id the HTTP/3 stream ID
+        @param queue takes the Queue that was registered for the datagrams, to be released without the locks
+    */
+    DLLLOCAL void releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue);
+
+    //! Removes the registration of a Queue for a stream's datagrams, if any, without a sentinel
+    /** @return the Queue with the reference of the registration, to be released without the locks, or nullptr
+    */
+    DLLLOCAL Queue* takeDatagramRegistration(int64_t stream_id);
+
+    //! The unread datagrams of this session in a Queue, for all the streams that it is or was registered for
+    /** Kept when the last registration of the Queue ends, until the Queue is read or deleted, so that its datagrams
+        still count for the connection.  It holds no reference to the Queue, so that it does not keep the datagrams
+        alive on a connection that is idle: the watch tells whether the Queue still exists.
+    */
+    struct DatagramQueue {
+        Queue* queue = nullptr;      //!< not referenced: valid while registered or while the watch says so
+        std::shared_ptr<QuicDatagramQueueWatch> watch;
+        size_t registrations = 0;    //!< the streams that the Queue is registered for
+        std::deque<uint32_t> sizes;  //!< the sizes of the values pushed here that can be unread, in order
+        size_t bytes = 0;            //!< the sum of @ref sizes
+    };
+
+    //! The registration of a Queue for the datagrams of a stream
+    struct DatagramRegistration {
+        Queue* queue = nullptr;      //!< owns a reference
+        DatagramQueue* dq = nullptr; //!< the entry of @ref datagram_queue_info_
+    };
+
+    //! Puts a datagram in a registered Queue, or drops it if a limit is reached; never blocks
+    /** For the limits, see @ref registerDatagramQueue().  Must be called with datagram_mutex_ held.
+
+        @return false if the datagram was dropped for a limit
+    */
+    DLLLOCAL bool pushDatagram(DatagramQueue& dq, const uint8_t* data, size_t len);
+
+    //! Forgets the datagrams that the consumer has taken from a registered Queue
+    /** A Queue is read in order, so it holds at most as many of the last datagrams pushed as it has entries; entries
+        pushed by others make the count too high.  A consumer that takes from the back of the Queue can make it wrong by
+        the difference of the sizes.  Must be called with datagram_mutex_ held.
+    */
+    DLLLOCAL void updateDatagramQueue(DatagramQueue& dq);
+
+    //! Updates all Queues that are or were registered, and forgets those that need not be counted any more
+    /** Must be called with datagram_mutex_ held
+    */
+    DLLLOCAL void updateDatagramQueues();
+
+    //! Forgets a Queue that is not registered any more; must be called with datagram_mutex_ held
+    DLLLOCAL std::unordered_map<Queue*, DatagramQueue>::iterator forgetDatagramQueue(
+        std::unordered_map<Queue*, DatagramQueue>::iterator it);
+
+    //! Returns true if the unread datagrams of the connection leave no room for another one
+    /** Must be called with datagram_mutex_ held
+
+        @param len the bytes of the other datagram
+    */
+    DLLLOCAL bool connectionDatagramsFull(size_t len);
+
+    //! Ends the registration of a Queue for a stream's datagrams; must be called with datagram_mutex_ held
+    /** The caller removes it from @ref datagram_qqueues_ or replaces it
+
+        @return the Queue with the reference of the registration, to be released without the lock
+    */
+    DLLLOCAL Queue* endDatagramRegistration(const DatagramRegistration& r);
+
+    //! Holds the Queue of an ended registration until the locks of the session are released
+    /** Declared before the lock guards, it is destroyed after them.  A Queue is empty when the application deletes it,
+        but if the constructor of a class derived from Queue registers it and then fails, its values stay in it: the
+        release of the last reference then runs the destructors of the objects in it, which can wait for a thread that
+        uses the session
+    */
+    struct EndedDatagramQueue {
+        ExceptionSink xsink;
+        ReferenceHolder<Queue> queue{&xsink};
+
+        DLLLOCAL ~EndedDatagramQueue() {
+            queue = nullptr;
+            xsink.clear();
+        }
+    };
+
+    //! Pushes the end to the Queue registered for a stream's datagrams, if any, and releases the registration
+    /** If memory runs out, the registration is released without the end
+
+        @param stream_id the HTTP/3 stream ID
+        @param ended takes the Queue
+    */
+    DLLLOCAL void endDatagramQueue(int64_t stream_id, EndedDatagramQueue& ended);
+
+    //! Pushes the end to a datagram Queue, whatever its size, as nothing may wait for room
+    /** Must be called with datagram_mutex_ held; never throws: without memory for it, there is no end
+    */
+    DLLLOCAL static void pushDatagramEnd(DatagramQueue& dq) noexcept;
+
+    //! Counts datagrams dropped for a limit and logs the first drop of the connection
+    DLLLOCAL void noteDatagramsDropped(int64_t stream_id, size_t count);
 
     //! Returns true if ngtcp2 has closed a client-initiated bidirectional stream; must be called with mtx_ held
     /** See @ref open_bidi_streams_
@@ -2749,6 +2997,28 @@ private:
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> released_open_streams_;
 
+    //! The streams of requests that this side cancelled (cancelStream()), and of the tunnels that a server reset
+    /** For their datagrams (canTakeDatagramLocked()); @ref application_streams_ tells it for a client whose application
+        releases its streams.
+        Released when ngtcp2 closes the stream (streamCloseCallback()); a subset of @ref open_bidi_streams_, so bounded
+        the same way.  Protected by mtx_.
+    */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_set<int64_t> cancelled_requests_;
+
+    //! Client: the request streams that the application has neither released (releaseStream()) nor cancelled
+    /** The datagrams of these are taken, also after the stream has closed.  Used only with
+        @ref application_releases_streams_; bounded by the streams that the application holds.  Protected by mtx_.
+    */
+    // keyed by stream ID (std::hash): the IDs of the client's own streams (qore#7750)
+    std::unordered_set<int64_t> application_streams_;
+
+    //! Client: see setApplicationReleasesStreams(); protected by mtx_
+    bool application_releases_streams_ = false;
+
+    //! Client: see setApplicationReadsNoDatagrams(); protected by mtx_
+    bool application_reads_no_datagrams_ = false;
+
     //! server: the streams whose client the server asked to stop sending (STOP_SENDING with H3_NO_ERROR,
     //! stopReadingStreamLocked())
     /** The client's RESET_STREAM with H3_NO_ERROR that answers it ends the client's half as asked, and is not reported
@@ -3109,24 +3379,42 @@ private:
     //! Per-stream incoming datagram queue (RFC 9221/9297)
     /** Keyed by stream_id.  recvDatagramCallback routes datagrams here based on
         the quarter-stream-ID in the datagram payload.
-        Protected by datagram_mutex_.
+        Protected by datagram_mutex_; bounded by @ref QUIC_MAX_KEPT_DATAGRAMS and
+        @ref QUIC_MAX_KEPT_DATAGRAM_BYTES for the connection.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::deque<std::vector<uint8_t>>> datagram_queues_;
+    //! the number of datagrams in @ref datagram_queues_ and their bytes; protected by datagram_mutex_
+    size_t kept_datagrams_ = 0;
+    size_t kept_datagram_bytes_ = 0;
+    //! the received datagrams dropped for a limit; protected by datagram_mutex_
+    uint64_t dropped_datagrams_ = 0;
+
+    //! the bidirectional streams that the client may have opened so far (server); protected by mtx_
+    int64_t client_bidi_stream_limit_ = QUIC_INITIAL_MAX_STREAMS_BIDI;
 
     //! Per-stream handler-registered Qore Queue for async datagram delivery (RFC 9221/9297)
     /** When an entry exists for a stream_id, @ref recvDatagramCallback pushes the datagram
         payload (as a @ref BinaryNode) to this Queue instead of the internal deque.  Enables
         handler-side @c Queue::get(timeout) waits with no handler-thread syscall.  The Queue
         reference is owned by this session (ref'd on register, deref'd on unregister / session
-        teardown / destructor).  Populated and consumed under @ref datagram_mutex_.
+        teardown / the end of the stream).  Populated and consumed under @ref datagram_mutex_.
 
         @since %Qore 3.0
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
-    std::unordered_map<int64_t, Queue*> datagram_qqueues_;
+    std::unordered_map<int64_t, DatagramRegistration> datagram_qqueues_;
+    //! The unread datagrams in the Queues that are or were registered; protected by datagram_mutex_
+    /** An entry without a registration is removed at the latest when a Queue is registered or the connection's limit is
+        reached and its Queue has been read or deleted
+    */
+    std::unordered_map<Queue*, DatagramQueue> datagram_queue_info_;
+    //! the sum of the bytes of @ref datagram_queue_info_; protected by datagram_mutex_
+    size_t queued_datagram_bytes_ = 0;
+    //! see @ref DatagramLimits; protected by datagram_mutex_
+    DatagramLimits datagram_limits_;
 
-    std::mutex datagram_mutex_;  //!< protects datagram_queues_ and datagram_qqueues_
+    mutable std::mutex datagram_mutex_;  //!< protects datagram_queues_, datagram_qqueues_ and datagram_queue_info_
 
     //! Socket objects to wake when controller-backed datagram reads can make progress
     std::mutex datagram_waiters_mtx_;
