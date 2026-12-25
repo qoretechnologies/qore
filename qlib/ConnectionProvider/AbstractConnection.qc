@@ -3019,24 +3019,29 @@ conn.checkSandboxAccess(True);
         return HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url);
     }
 
-    # Create the closure in a static method so it never captures self. A closure bound to a deleted self
-    # raises before the body can check whether the connection still exists (qore#10037).
-    private:internal static code<nothing()> firstConnectionCallback(AbstractConnection conn) {
-        auto target := conn;
+    # Returns the callback for the first connection of a client, which can outlive this connection (qore#10037). A
+    # closure of an object does not keep the object alive, and calling it after the object was deleted raises
+    # OBJECT-ALREADY-DELETED, as does code in it that uses the object when another thread deletes it meanwhile. The
+    # callback is made in a static method, so that it is no closure of the connection itself and can handle that. The
+    # same error of another object, while "probe" can still use the connection, is not hidden. No weak reference is
+    # used, as the module would need %allow-weak-references, which a Program with locked parse options refuses in
+    # Program::loadApplyToUserModule().
+    private:internal static code<nothing()> firstConnectionCallback(code<nothing()> update, code<auto()> probe) {
         return sub () {
-            if (*AbstractConnection live = target) {
+            try {
+                update();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+                bool gone;
                 try {
-                    live.last_check = now_us();
-                    live.handleConnected();
-                } catch (hash<ExceptionInfo> ex) {
-                    # A strong reference protects against release, but another thread can still explicitly
-                    # delete this connection between the binding and either access. Check the weak target again.
-                    if (ex.err != "OBJECT-ALREADY-DELETED") {
-                        rethrow;
-                    }
-                    if (*AbstractConnection remaining = target) {
-                        rethrow;
-                    }
+                    probe();
+                } catch (hash<ExceptionInfo> ex0) {
+                    gone = ex0.err == "OBJECT-ALREADY-DELETED";
+                }
+                if (!gone) {
+                    rethrow;
                 }
             }
         };
@@ -3054,7 +3059,13 @@ conn.checkSandboxAccess(True);
         @param o the object created by getAsyncImpl(); objects that do not support it are left as they are
     */
     private:internal watchFirstConnection(object o) {
-        code<nothing()> cb = AbstractConnection::firstConnectionCallback(self);
+        code<nothing()> cb = AbstractConnection::firstConnectionCallback(sub () {
+            last_check = now_us();
+            handleConnected();
+        }, auto sub () {
+            # reading a member raises OBJECT-ALREADY-DELETED if this object was deleted
+            return last_check;
+        });
         if (o instanceof HttpClientIo::HttpClientConnectionManager) {
             cast<HttpClientIo::HttpClientConnectionManager>(o).setFirstConnectionCallback(cb, creator_proof);
         } else if (o.hasCallableMethod("setFirstConnectionCallback")) {

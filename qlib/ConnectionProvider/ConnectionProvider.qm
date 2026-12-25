@@ -27,7 +27,6 @@
 %requires qore >= 3.0
 
 %modern
-%allow-weak-references
 
 %requires(reexport) Util >= 3.10
 %requires Logger >= 1.8
