@@ -188,6 +188,11 @@ hash<Child<int>> child(("value": 1, "name": "one"));
 hash<Parent<?>> parent = child;
     @endcode
 
+    If two Programs each parse the same source of such a <tt>Child&lt;T&gt;</tt>, <tt>Child&lt;int&gt;</tt> is the same
+    type in both, but a value from the other Program is not accepted as <tt>Child&lt;?&gt;</tt>, nor is a value of a
+    hashdecl that inherits <tt>Child&lt;int&gt;</tt> accepted as <tt>Child&lt;int&gt;</tt>. To use the values in both
+    Programs without this restriction, declare the generic hashdecl in one module that both load.
+
     Some builtin APIs also expose generic hashdecl result records. The type
     argument ties the record payload back to the producing generic class:
 
