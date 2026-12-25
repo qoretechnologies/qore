@@ -3220,13 +3220,18 @@ private:
 
     DLLLOCAL void wakeStreamDrainWaiters();
 
-    //! Socket objects to wake when stream data notifications fire (headers-only body streaming)
-    /** Signaled by h3RecvDataCallback and h3EndStreamCallback when data arrives or
-        a dispatched stream completes.  Used by the controller-backed
-        readQuicStreamDataBlock() poll operation.
+    //! Socket objects to wake when stream data notifications fire (server headers-only and client reads; qore#9949)
+    /** Signaled by h3RecvDataCallback, markStreamComplete, and peer stream resets when data arrives or
+        a stream completes/resets.  Used by the controller-backed readQuicStreamDataBlock() poll operation.
     */
     std::mutex stream_data_waiters_mtx_;
     std::unordered_map<QoreObject*, size_t> stream_data_waiters_;
+    //! Fast-path flag indicating whether any socket is registered in stream_data_waiters_ (qore#9949)
+    /** Updated under stream_data_waiters_mtx_ with memory_order_seq_cst so notifyStreamData() avoids
+        locking stream_data_waiters_mtx_ when no waiter is registered while preventing lost wakes against
+        registerStreamDataWaiter() -> takeStreamData().
+    */
+    std::atomic<bool> has_stream_data_waiters_{false};
 
     DLLLOCAL void notifyStreamData();
     DLLLOCAL void wakeStreamDataWaiters();
