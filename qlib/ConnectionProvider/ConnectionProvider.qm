@@ -434,7 +434,8 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       @ref sandbox_isolation_domains "isolation domain" runs has the authority of the host only if code that no
       sandbox governs registered it; one that code a sandbox governs registered, such as a closure of the host that
       a trusted sandbox registers, runs governed by the domain, so that sandboxed code cannot choose which code of the
-      host runs with its authority (see @ref sandbox_process_wide_registries;
+      host runs with its authority; it also runs governed by the domain for a caller whose %Program is restricted with
+      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9620">issue 9620</a>)
 
     @section connectionprovider_3_21 ConnectionProvider 3.21
