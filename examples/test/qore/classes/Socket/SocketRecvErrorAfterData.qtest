@@ -1,0 +1,378 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** An error of the connection that a read finds after data is not lost: the read returns the data, and the next call
+    that reads from the socket or checks for data raises the error, so that a broken transfer does not look complete
+    (qore#9962)
+
+    The peer resets its connection with dbg_reset_socket(), which waits until the data has arrived, so the data and the
+    reset are both there when the test reads, and no case depends on time.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpStreamClient
+%requires HttpClientIo
+%requires ../../../TestCertificates.qm
+
+%exec-class SocketRecvErrorAfterDataTest
+
+class SocketRecvErrorAfterDataTest inherits QUnit::Test {
+    public {
+        #! upper bound on any blocking operation; reaching it fails the test
+        const Timeout = 60s;
+
+        const Data = strmul("x", 20000);
+
+        #! the part of a transfer that arrives before the connection is reset in its middle: more than one read returns
+        const Part = strmul("y", 3 * 1024 * 1024);
+
+        #! the last of it, small enough for the buffers of the sockets, so that sending it does not wait for the reader
+        const LastSize = 50000;
+
+        #! the calls that report the error after the read that returned the data
+        const NextCalls = {
+            "recvBinary(-1)": auto sub (Socket s) { return s.recvBinary(-1, Timeout); },
+            "recv(-1)": auto sub (Socket s) { return s.recv(-1, Timeout); },
+            "recvBinary(5)": auto sub (Socket s) { return s.recvBinary(5, Timeout); },
+            "recvi4()": auto sub (Socket s) { return s.recvi4(Timeout); },
+            "isDataAvailable()": auto sub (Socket s) { return s.isDataAvailable(Timeout); },
+            "readHTTPHeader()": auto sub (Socket s) { return s.readHTTPHeader(Timeout); },
+            "recvToOutputStream(-1)": auto sub (Socket s) {
+                s.recvToOutputStream(new BinaryOutputStream(), -1, Timeout);
+                return NOTHING;
+            },
+        };
+    }
+
+    constructor() : Test("SocketRecvErrorAfterDataTest", "1.0", \ARGV) {
+        foreach bool tls in ((False, True)) {
+            string pfx = tls ? "TLS: " : "TCP: ";
+            foreach string call in (keys NextCalls) {
+                addTestCase(pfx + "data, then a reset: reported by " + call, \resetTest(), (tls, call));
+            }
+            addTestCase(pfx + "recv(-1) returns the data as well", \stringTest(), (tls,));
+            foreach string call in (("recvBinary(-1)", "recv(-1)")) {
+                foreach string order in (("with the data", "after the data", "at any time")) {
+                    addTestCase(sprintf("%s3 MB, then a reset in the middle of the transfer: seen by %s %s", pfx, call,
+                        order), \transferTest(), (tls, call, order));
+                }
+            }
+            addTestCase(pfx + "a reset without data", \noDataTest(), (tls,));
+            addTestCase(pfx + "data, then a normal close", \closeTest(), (tls,));
+            addTestCase(pfx + "data in the socket buffer is returned before the error", \bufferTest(), (tls,));
+            addTestCase(pfx + "the error does not outlive the connection", \reconnectTest(), (tls,));
+            addTestCase((tls ? "HTTPS" : "HTTP") + ": a body that ends with the connection", \httpTest(), (tls,));
+            addTestCase((tls ? "HTTPS" : "HTTP") + ": a request is sent again after a reset in its response body",
+                \resendTest(), (tls,));
+        }
+        set_return_value(main());
+    }
+
+    #! returns two connected sockets
+    private list<Socket> connectSockets(bool tls, *Socket client) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        client = client ?? new Socket();
+        string target = "127.0.0.1:" + listener.getPort();
+        if (!tls) {
+            client.connect(target, Timeout);
+            return (client, listener.accept(Timeout));
+        }
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        Queue accepted();
+        background sub () {
+            try {
+                accepted.push(listener.acceptSSL(Timeout));
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        client.connectSSL(target, Timeout);
+        auto peer = accepted.get(Timeout);
+        assertEq(NT_OBJECT, peer.typeCode(), sprintf("accepted: %y", peer));
+        return (client, peer);
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the function that resets a connection is only in debug builds");
+        }
+    }
+
+    #! the call raises the error of the reset
+    private assertReset(bool tls, code call, string msg) {
+        *hash<ExceptionInfo> ex;
+        try {
+            auto rv = call();
+            fail(sprintf("%s: no exception; returned type %y", msg, rv.type()));
+            return;
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq(tls ? "SOCKET-SSL-ERROR" : "SOCKET-RECV-ERROR", ex.err, msg + ": " + ex.desc);
+        assertRegex("reset", ex.desc, msg);
+        assertEq(ECONNRESET, ex.arg, msg + ": the errno");
+    }
+
+    resetTest(bool tls, string call) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send(Data);
+        call_function("dbg_reset_socket", l[1]);
+        binary got = readData(l[0]);
+        assertEq(Data.size(), got.size(), "the data is returned");
+        assertTrue(l[0].isOpen(), "the socket is open until the error is raised");
+        assertReset(tls, auto sub () { return NextCalls{call}(l[0]); }, call);
+        # raised once: the end of the connection follows
+        if (l[0].isOpen()) {
+            assertEq(0, l[0].recvBinary(-1, Timeout).size(), "the end of the connection");
+        }
+        assertFalse(l[0].isOpen(), "closed after the end of the connection");
+    }
+
+    #! reads all the data that the peer sent, in as many calls as it takes
+    private binary readData(Socket s) {
+        binary rv = binary();
+        while (rv.size() < Data.size()) {
+            rv += s.recvBinary(-1, Timeout);
+        }
+        return rv;
+    }
+
+    stringTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("abc");
+        call_function("dbg_reset_socket", l[1]);
+        assertEq("abc", l[0].recv(-1, Timeout));
+        assertReset(tls, auto sub () { return l[0].recv(-1, Timeout); }, "recv(-1)");
+    }
+
+    #! a reader that reads until the end of the connection gets all the data and then the error, whenever the reset comes
+    /** "with the data": the reset is there before the read that returns the last data;
+        "after the data": the reader has all the data before the connection is reset;
+        "at any time": the peer sends the last data and resets while the reader reads, so both orders occur
+
+        The peer sends the last data when the reader has the rest: it then fits the receive window, without which
+        dbg_reset_socket() does not reset the connection
+    */
+    transferTest(bool tls, string call, string order) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        # the reader's permission to reset the connection, and what the peer reports
+        Queue go();
+        Queue done();
+        background sub () {
+            try {
+                l[1].send(Part.substr(0, Part.size() - LastSize));
+                if (order != "after the data") {
+                    go.get(Timeout);
+                }
+                l[1].send(Part.substr(Part.size() - LastSize));
+                if (order == "after the data") {
+                    go.get(Timeout);
+                }
+                call_function("dbg_reset_socket", l[1]);
+                done.push("reset");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err + ": " + ex.desc);
+            }
+        }();
+
+        int got = 0;
+        # the peer goes on when the reader has this much
+        int stop = Part.size() - (order == "after the data" ? 0 : LastSize);
+        while (got < stop) {
+            got += NextCalls{call}(l[0]).size();
+        }
+        assertEq(stop, got, "the peer waits");
+        go.push(True);
+        if (order == "with the data") {
+            assertEq("reset", done.get(Timeout));
+        }
+        while (got < Part.size()) {
+            got += NextCalls{call}(l[0]).size();
+        }
+        assertEq(Part.size(), got, "all the data is returned");
+        assertReset(tls, auto sub () { return NextCalls{call}(l[0]); }, order);
+        if (order != "with the data") {
+            assertEq("reset", done.get(Timeout));
+        }
+    }
+
+    noDataTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        call_function("dbg_reset_socket", l[1]);
+        assertReset(tls, auto sub () { return l[0].recvBinary(-1, Timeout); }, "no data");
+    }
+
+    closeTest(bool tls) {
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("abc");
+        l[1].close();
+        binary got = binary();
+        while (l[0].isOpen()) {
+            got += l[0].recvBinary(-1, Timeout);
+        }
+        assertEq(binary("abc"), got, "no error for a normal close");
+    }
+
+    bufferTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("GET / HTTP/1.1\r\nHost: x\r\n\r\nrest");
+        call_function("dbg_reset_socket", l[1]);
+        # the read of the header leaves the rest in the buffer of the socket
+        assertEq("GET", l[0].readHTTPHeader(Timeout).method);
+        assertEq(binary("rest"), l[0].recvBinary(-1, Timeout));
+        assertReset(tls, auto sub () { return l[0].recvBinary(-1, Timeout); }, "after the buffer");
+    }
+
+    reconnectTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        l[1].send("abc");
+        call_function("dbg_reset_socket", l[1]);
+        assertEq(binary("abc"), l[0].recvBinary(-1, Timeout));
+        l[0].close();
+        list<Socket> l2 = connectSockets(tls, l[0]);
+        on_exit map $1.close(), l2;
+        l2[1].send("new");
+        assertEq(binary("new"), l2[0].recvBinary(-1, Timeout));
+        assertTrue(l2[0].isOpen());
+    }
+
+    #! an error of the connection means that a body that ends with the connection is not complete (RFC 9112 section 8)
+    httpTest(bool tls) {
+        checkDebug();
+        foreach bool reset in ((False, True)) {
+            foreach string way in (("body", "output stream", "chunks")) {
+                Socket listener();
+                listener.bind("127.0.0.1:0", True);
+                listener.listen();
+                on_exit listener.close();
+                listener.setCertificate(TestCertificates::CertPem);
+                listener.setPrivateKey(TestCertificates::KeyPem);
+                Queue served();
+                background sub () {
+                    try {
+                        Socket conn = tls ? listener.acceptSSL(Timeout) : listener.accept(Timeout);
+                        conn.readHTTPHeader(Timeout);
+                        conn.send("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\npart");
+                        if (reset) {
+                            call_function("dbg_reset_socket", conn);
+                        } else {
+                            conn.close();
+                        }
+                        served.push("ok");
+                    } catch (hash<ExceptionInfo> ex) {
+                        served.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                HTTPClient hc({
+                    "url": sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", listener.getPort()),
+                    "timeout": Timeout,
+                    "connect_timeout": Timeout,
+                    "ssl_verify_cert": False,
+                });
+                string result;
+                try {
+                    if (way == "body") {
+                        result = hc.get("/");
+                    } else if (way == "chunks") {
+                        hash<auto> info;
+                        HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/", NOTHING, NOTHING,
+                            \info);
+                        on_exit stream.close();
+                        binary all = binary();
+                        while (*binary chunk = stream.readChunk(Timeout)) {
+                            all += chunk;
+                        }
+                        result = all.toString();
+                    } else {
+                        BinaryOutputStream os();
+                        hc.send(os, NOTHING, "GET", "/");
+                        result = os.getData().toString();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    result = "error: " + ex.err;
+                }
+                assertEq("ok", served.get(Timeout), "the server");
+                string msg = sprintf("%s, %s", way, reset ? "reset" : "normal close");
+                if (reset) {
+                    assertRegex("^error: ", result, msg);
+                } else {
+                    assertEq("part", result, msg);
+                }
+            }
+        }
+    }
+
+    #! a request with an idempotent method whose response is cut by a reset is sent again, with TLS as without it
+    resendTest(bool tls) {
+        checkDebug();
+        foreach string api in (("request", "requestAsync")) {
+            Socket listener();
+            listener.bind("127.0.0.1:0", True);
+            listener.listen();
+            on_exit listener.close();
+            listener.setCertificate(TestCertificates::CertPem);
+            listener.setPrivateKey(TestCertificates::KeyPem);
+            Queue served();
+            background sub () {
+                try {
+                    foreach bool reset in ((True, False)) {
+                        Socket conn = tls ? listener.acceptSSL(Timeout) : listener.accept(Timeout);
+                        conn.readHTTPHeader(Timeout);
+                        conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 8\r\n\r\n"
+                            + (reset ? "part" : "complete"));
+                        if (reset) {
+                            call_function("dbg_reset_socket", conn);
+                        } else {
+                            conn.close();
+                        }
+                    }
+                    served.push("two requests");
+                } catch (hash<ExceptionInfo> ex) {
+                    served.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 1,
+                "protocol": "h1",
+                "request_timeout": Timeout,
+                "accept_all_certs": True,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", listener.getPort());
+            string result;
+            try {
+                hash<auto> response = api == "request"
+                    ? mgr.request(url, "GET", "/")
+                    : mgr.requestAsync(url, "GET", "/").get();
+                result = response.body;
+            } catch (hash<ExceptionInfo> ex) {
+                # the server waits for the second request otherwise
+                listener.close();
+                result = sprintf("error: %s: %s", ex.err, ex.desc);
+            }
+            assertEq("complete", result, api);
+            assertEq("two requests", served.get(Timeout), api + ": the server");
+        }
+    }
+}

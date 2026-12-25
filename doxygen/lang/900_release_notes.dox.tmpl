@@ -5326,6 +5326,10 @@
       @ref Qore::SQL::Datasource::inTransaction() "Datasource::inTransaction()" false, sends mutation observers
       one outcome per execution without a transaction start and raises no rollback warning on close (#9797).
 
+    - an error of the connection that @ref Qore::Socket::recv() "Socket::recv()" or
+      @ref Qore::Socket::recvBinary() "recvBinary()" with size \c <= \c 0 finds after data is raised by the next read,
+      and an HTTP response body that ends with the connection fails with it instead of looking complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/9962">issue 9962</a>)
     - @ref Qore::Socket::connect() "Socket::connect()" and @ref Qore::Socket::startPollConnect() "Socket::startPollConnect()"
       no longer fail with \c SOCKET-CONNECT-ERROR (<tt>Broken pipe</tt>) when the server accepts and closes the
       connection before the non-blocking connect confirmation runs; the connect now succeeds and the next I/O

@@ -2819,6 +2819,20 @@ struct qore_socket_private : public QoreReferenceCounter {
     size_t buflen = 0,
         bufoffset = 0;
 
+    //! The error of a read that already had data to return; the next read raises it (qore#9962)
+    /** The operating system reports an error of the connection, such as a reset by the peer, only once: a later read
+        finds the end of the connection, as if the peer had closed it normally.  Protected as @ref buflen.
+    */
+    struct DeferredRecvError {
+        std::string err;
+        std::string desc;
+        //! the errno; 0 if there is none
+        int64 en = 0;
+        //! the number of the TLS alert that the peer sent; -1 if there is none
+        int64 ssl_alert = -1;
+    };
+    std::unique_ptr<DeferredRecvError> deferred_recv_error;
+
     std::atomic<int64> tl_warning_us{0};     // timeout threshold for network action warning in microseconds
     std::atomic<double> tp_warning_bs{0.0};  // throughput warning threshold in B/s
     std::atomic<int64> tp_bytes_sent{0};  // throughput: bytes sent
@@ -3478,6 +3492,12 @@ public:
         if (sock == QORE_INVALID_SOCKET) {
             return 0;
         }
+#ifdef DEBUG
+        // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
+        if (dbgAbortiveCloseLocked()) {
+            return 0;
+        }
+#endif
         sendTlsCloseNotifyLocked();
         return ::shutdown(sock, SHUTDOWN_ARG);
     }
@@ -3518,6 +3538,11 @@ public:
     DLLLOCAL std::shared_ptr<Http2Session> getH2SessionForClose() {
         CloseLockHelper cl(*this);
         return h2_session;
+    }
+
+    //! Returns true if this process has closed the socket or has started to close it (see prepareForClose())
+    DLLLOCAL bool isLocalClose() {
+        return !isOpen() || pre_close_interrupt_fired.load(std::memory_order_acquire);
     }
 
     //! Interrupts any in-flight sync I/O on this socket without taking the
@@ -3936,6 +3961,7 @@ public:
         if (bufoffset) {
             bufoffset = 0;
         }
+        deferred_recv_error.reset();
         if (del) {
             del = false;
         }
@@ -5532,6 +5558,20 @@ public:
         }
 #endif
     }
+
+    //! Takes the exception of a failed read that has data to return and keeps it for the next read (qore#9962)
+    DLLLOCAL void deferRecvError(ExceptionSink* xsink);
+
+    //! Raises the exception kept by deferRecvError(), if any; a TLS connection is closed then, as after any failed read
+    /** Must be called by each read of the connection, and each check for data to read, when no buffered data is left
+
+        @return true if an exception was raised
+    */
+    DLLLOCAL bool raiseDeferredRecvError(ExceptionSink* xsink) {
+        return deferred_recv_error && raiseDeferredRecvErrorIntern(xsink);
+    }
+
+    DLLLOCAL bool raiseDeferredRecvErrorIntern(ExceptionSink* xsink);
 
     //! read one byte from buffer
     /**

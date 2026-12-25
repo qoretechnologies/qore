@@ -5913,6 +5913,10 @@ int qore_socket_object_private::checkIdleDataForAsyncPollLocked(ExceptionSink* x
     if (buffered_is_data && p->buflen > 0) {
         return 1;
     }
+    // the connection has failed (qore#9962)
+    if (p->deferred_recv_error) {
+        return -1;
+    }
     if (p->ssl) {
         // TLS connection: use SSL_peek to drain TLS post-handshake records
         // (for example TLS 1.3 NewSessionTicket). SSL_peek consumes such

@@ -1154,6 +1154,11 @@ private:
     //! Starts receiving the size line of the next chunk of a chunked body
     DLLLOCAL QoreHashNode* readNextChunkSize(ExceptionSink* xsink);
 
+    //! Fails the request with the error of a read of the response body; clears \a poll_xsink
+    /** A failure of the transport is \c SOCKET-RECV-ERROR for a plain and for a TLS connection (qore#9962).
+    */
+    DLLLOCAL void setBodyReadError(ExceptionSink& poll_xsink, const char* default_desc, ExceptionSink* xsink);
+
     //! Raises the error for a connection closed before the end of the body
     DLLLOCAL void setBodyClosedError(int64_t received, int64_t size, const char* what, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* handleRecvBodyClose(ExceptionSink* xsink);

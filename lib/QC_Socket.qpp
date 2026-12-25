@@ -3677,7 +3677,9 @@ AbstractPollOperation<auto> Socket::startPollRecvBinary(int size) [flags=NAMED_A
     will be read until the connection would block or at most 640KB of data has been read
 
     The @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" call will return a binary
-    object after a successful poll for inbound socket data; whatever data can be read will be returned
+    object after a successful poll for inbound socket data; whatever data can be read will be returned; an error of the
+    connection that comes after data, such as a reset by the remote end, is raised by the next operation that reads
+    from the socket, and the socket stays open until then
 
     @since %Qore 2.0
 */
@@ -5146,7 +5148,9 @@ while (sock.isOpen()) {
     remaining data or an empty string and closes the socket instead of throwing \c SOCKET-CLOSED)
     @throw SOCKET-RECV-ERROR there was an error receiving the data, or the memory for the data could not be
     allocated; the memory grows as the data arrives, and a read whose memory cannot grow shuts the connection down, as
-    the rest of the data cannot be told apart from what follows it
+    the rest of the data cannot be told apart from what follows it; when \a size \c <= \c 0, an error of the
+    connection that comes after data, such as a reset by the remote end, is raised by the next call that reads from the
+    socket or checks for data: this call returns the data, and the socket stays open until then
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw SOCKET-SSL-ERROR there was an SSL error while reading data from the socket
 
@@ -5203,7 +5207,9 @@ while (sock.isOpen()) {
     remaining data or an empty binary and closes the socket instead of throwing \c SOCKET-CLOSED)
     @throw SOCKET-RECV-ERROR there was an error receiving the data, or the memory for the data could not be
     allocated; the memory grows as the data arrives, and a read whose memory cannot grow shuts the connection down, as
-    the rest of the data cannot be told apart from what follows it
+    the rest of the data cannot be told apart from what follows it; when \a size \c <= \c 0, an error of the
+    connection that comes after data, such as a reset by the remote end, is raised by the next call that reads from the
+    socket or checks for data: this call returns the data, and the socket stays open until then
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw SOCKET-SSL-ERROR there was an SSL error while reading data from the socket
 
@@ -5251,7 +5257,9 @@ while (have < content_length) {
 
     @return the number of bytes received; 0 if the peer has closed the connection and no data remains, in which case the
     socket is closed.  A read that returns the last data can have seen the end of the connection already: the socket is
-    then closed, and the next call raises \c SOCKET-NOT-OPEN
+    then closed, and the next call raises \c SOCKET-NOT-OPEN.  An error of the connection that comes after data, such as a
+    reset by the remote end, is raised by the next call that reads from the socket: this call returns the data, and the
+    socket stays open until then
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-CLOSED another thread closed the socket while the read was waiting

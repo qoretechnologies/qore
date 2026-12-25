@@ -28,6 +28,7 @@ class RecvAvailableBinaryTest inherits QUnit::Test {
             addTestCase(label + ": a large body", \largeTest(), (tls,));
             addTestCase(label + ": a timeout takes nothing", \timeoutTest(), (tls,));
             addTestCase(label + ": the peer closes the connection", \closeTest(), (tls,));
+            addTestCase(label + ": the peer resets the connection after its data", \resetTest(), (tls,));
         }
         addTestCase("TLS: a record that arrives in part", \partialRecordTest());
         addTestCase("TLS: the start of the next record is always there", \steadyRecordsTest());
@@ -87,6 +88,48 @@ class RecvAvailableBinaryTest inherits QUnit::Test {
             }
         }
         return rv;
+    }
+
+    #! the data is returned first, and the next read raises the error, also if the variable has data already
+    resetTest(bool tls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the function that resets a connection is only in debug builds");
+        }
+        # with a maximum of 1000, the read that returns the last data meets the reset; with one of 7, a later read does;
+        # without data, the first read raises the error at once
+        foreach hash<auto> h in (
+            {"max": 1000, "data": "abcdefghijklmnopqrst"},
+            {"max": 7, "data": "abcdefghijklmnopqrst"},
+            {"max": 1000, "data": ""},
+        ) {
+            string label = sprintf("max: %d, data: %d bytes", h.max, h.data.size());
+            (Socket client, Socket s) = connect(tls);
+            on_exit { client.close(); s.close(); }
+            # the read of the header leaves a part of the body in the buffer of the socket
+            client.send("POST / HTTP/1.1\r\nHost: x\r\n\r\n" + h.data.substr(0, 10));
+            if (h.data) {
+                client.send(h.data.substr(10));
+            }
+            call_function("dbg_reset_socket", client);
+            assertEq("POST", s.readHTTPHeader(Guard).method, label);
+            binary body = binary("old");
+            int size = 3;
+            while (size < 3 + h.data.size()) {
+                int received = s.recvAvailableBinary(\body, min(h.max, h.max == 7 ? 23 - size : h.max), Guard);
+                assertGt(0, received, label);
+                size += received;
+            }
+            assertEq("old" + h.data, body.toString(), label);
+            assertTrue(s.isOpen(), label + ": the socket is open until the error is raised");
+            try {
+                int received = s.recvAvailableBinary(\body, 10, Guard);
+                fail(sprintf("%s: no exception; received: %d", label, received));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(tls ? "SOCKET-SSL-ERROR" : "SOCKET-RECV-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("reset", ex.desc, label);
+            }
+            assertEq("old" + h.data, body.toString(), label + ": the variable keeps its value");
+        }
     }
 
     maxTest(bool tls) {
