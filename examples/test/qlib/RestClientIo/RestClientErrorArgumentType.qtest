@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires AwsRestClient
+%requires DataStreamClientIo
+%requires ServerSentEventClient
+%requires AnthropicRestClient
+
+%exec-class RestClientErrorArgumentTypeTest
+
+#! answers each request with an error response; the body echoes the token of the request for a path with "echo"
+class ErrorHandler inherits HttpServer::AbstractHttpRequestHandler {
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string text = hdr.path =~ /echo/ ? "token " + (hdr.authorization ?? hdr."x-api-key" ?? "none") : "no such order";
+        # an error with a code, a description and an argument of its own
+        hash<auto> rv = hdr.path =~ /typed/
+            ? {"err": "ORDER-ERROR", "desc": "the order failed", "arg": {"text": text}}
+            : {"message": text};
+        return <HttpHandlerResponseInfo>{
+            "code": 422,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json(rv),
+        };
+    }
+}
+
+#! The argument of the exception for an error response has the same type whether or not anything in it is redacted
+/** With a hashdecl in one case, code that reads a key that the hashdecl does not declare, such as \c ex.arg.err, raised
+    INVALID-MEMBER in its own error handler (qore#10064).
+*/
+class RestClientErrorArgumentTypeTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer http;
+        string url;
+        const Token = "dummy-token-value-0123456789";
+    }
+
+    constructor() : Test("RestClientErrorArgumentType", "1.0") {
+        http = new HttpServer::HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        http.setDefaultHandler("error", new ErrorHandler());
+        hash<auto> l = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        url = "http://127.0.0.1:" + l.port;
+        on_exit delete http;
+        addTestCase("RestClient", \syncTest());
+        addTestCase("RestClientIo", \ioTest());
+        addTestCase("RestClientIo: asynchronous requests", \asyncTest());
+        addTestCase("RestClientIo: event streams", \sseTest());
+        addTestCase("a client with a URL path mask", \pathMaskTest());
+        addTestCase("AwsRestClientIo", \awsTest());
+        addTestCase("DataStreamClientIo", \dataStreamTest());
+        addTestCase("DataStreamClientIo: streams", \dataStreamRecvTest());
+        addTestCase("ServerSentEventClient", \sseClientTest());
+        addTestCase("AnthropicRestClientIo", \llmTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> getOptions() {
+        return {"url": url, "data": "json"};
+    }
+
+    #! makes the request with nothing to redact and with an echoed token; both arguments must have the same type
+    /** @param what the label
+        @param request makes the request to the path
+        @param err the error code for a response without an error code of its own
+        @param typed_response if the error for such a response always has the hashdecl of the response
+    */
+    private check(string what, code<auto (string)> request, string err = "REST-RESPONSE-ERROR",
+            bool typed_response = False) {
+        hash<string, string> types;
+        foreach string path in ("/plain", "/echo", "/typed", "/typed-echo") {
+            string label = what + ": " + path;
+            try {
+                request(path);
+                assertTrue(False, label + ": the request should have failed");
+            } catch (hash<ExceptionInfo> ex) {
+                bool typed = path =~ /typed/;
+                assertEq(typed ? "ORDER-ERROR" : err, ex.err, label);
+                assertEq(-1, sprintf("%y", ex).find(Token), label);
+                if (path =~ /echo/) {
+                    # the server's text with the token of the request is there, with the token redacted
+                    assertGt(-1, sprintf("%y", ex.arg).find("token "), label + ": premise");
+                }
+                types{path} = ex.arg.fullType();
+                if (!typed) {
+                    assertEq(422, ex.arg.status_code, label);
+                }
+                if (typed || !typed_response) {
+                    assertEq(-1, types{path}.find("RestResponseInfo"), label);
+                    # the read of a key that is not in the response: INVALID-MEMBER with a hashdecl
+                    assertNothing(ex.arg.no_such_key, label);
+                }
+            }
+        }
+        assertEq(types."/plain", types."/echo", what);
+        assertEq(types."/typed", types."/typed-echo", what);
+    }
+
+    syncTest() {
+        # the synchronous client gives the information of the response
+        RestClient::RestClient client(getOptions() + {"token": Token});
+        foreach string path in ("/plain", "/echo") {
+            try {
+                client.get(path);
+                assertTrue(False, "the request should have failed");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(-1, sprintf("%y", ex).find(Token), path);
+                assertEq(-1, ex.arg.fullType().find("Info"), path + ": " + ex.arg.fullType());
+                assertNothing(ex.arg.no_such_key, path);
+            }
+        }
+    }
+
+    ioTest() {
+        RestClientIo::RestClientIo client(getOptions() + {"token": Token});
+        check("get", auto sub (string path) { return client.restGet(path); });
+        check("post", auto sub (string path) { return client.restPost(path, {"a": 1}); });
+        # no credentials, so nothing can be redacted
+        RestClientIo::RestClientIo plain(getOptions());
+        check("no token", auto sub (string path) { return plain.restGet(path); });
+    }
+
+    asyncTest() {
+        RestClientIo::RestClientIo client(getOptions() + {"token": Token});
+        check("future", auto sub (string path) { return client.restGetAsync(path).get(); });
+    }
+
+    sseTest() {
+        RestClientIo::RestClientIo client(getOptions() + {"token": Token});
+        check("reader", auto sub (string path) { return client.restSseReader("GET", path); });
+    }
+
+    pathMaskTest() {
+        RestClientIo::RestClientIo client(getOptions() + {"token": Token});
+        client.setUrlPathMask(string sub (string path) { return replace(path, "hook-", "<masked>-"); });
+        check("path mask", auto sub (string path) { return client.restGet(path); });
+        check("path mask, masked", auto sub (string path) { return client.restGet(path + "/hook-1"); });
+    }
+
+    awsTest() {
+        AwsRestClient::AwsRestClientIo client(getOptions() + {
+            "aws_keyid": "dummy-key",
+            "aws_secret": "dummy-secret-value",
+            "aws_region": "us-east-1",
+            "aws_service": "execute-api",
+        });
+        check("aws", auto sub (string path) { return client.restGet(path); });
+    }
+
+    dataStreamTest() {
+        DataStreamClient::DataStreamClientIo client(getOptions() + {"token": Token});
+        check("data stream", auto sub (string path) { return client.restGet(path); },
+            "DATASTREAM-CLIENT-RECEIVE-ERROR", True);
+    }
+
+    dataStreamRecvTest() {
+        DataStreamClient::DataStreamClientIo client(getOptions() + {"token": Token});
+        check("data stream reception", auto sub (string path) {
+            client.recvDataStream(sub (auto data) {}, sub (*string err) {}, "GET", path);
+            return NOTHING;
+        }, "DATASTREAM-CLIENT-RECEIVE-ERROR");
+    }
+
+    sseClientTest() {
+        foreach string path in ("/plain", "/echo") {
+            try {
+                ServerSentEventClient::ServerSentEventClient client({
+                    "url": replace(url, "http://", "sse://") + path,
+                    "headers": {"Authorization": "Bearer " + Token},
+                });
+                client.connect();
+                assertTrue(False, path + ": the connection should have failed");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, path);
+                assertEq(-1, sprintf("%y", ex).find(Token), path);
+                assertEq(422, ex.arg.status_code, path);
+                assertEq(-1, ex.arg.fullType().find("Info"), path + ": " + ex.arg.fullType());
+                assertNothing(ex.arg.no_such_key, path);
+            }
+        }
+    }
+
+    llmTest() {
+        AnthropicRestClient::AnthropicRestClientIo client(getOptions() + {"apikey": Token});
+        check("llm", auto sub (string path) { return client.restPost(path, {"a": 1}); });
+    }
+}

@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.8";
+    version = "1.9";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -342,6 +342,12 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_9 v1.9
+    - the argument of an exception that
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()" masks
+      always has the same type, whatever it holds
+      (<a href="https://github.com/qoretechnologies/qore/issues/10064">issue 10064</a>)
 
     @section logger_v1_8 v1.8
     - added @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()"
@@ -5436,9 +5442,10 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         is not masked by either method.  An exception without an error code gives @ref MaskFailedErr and
         @ref MaskFailedDesc.
 
-        If the argument of the result is equal to that of \a ex (nothing was masked in it), the result has the
-        argument of \a ex itself, so that code that recognizes an exception by its argument, such as
-        @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()", recognizes the exception that the
+        The argument of the result is the one that \a masker returned, also when nothing was masked in it, so that its
+        type does not depend on its contents (qore#10064).  Only a \c THREAD-CANCELLED exception keeps its own argument
+        if the masked one is equal to it, so that
+        @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()" recognizes the exception that the
         block rethrows.
 
         This method does not change the chain of the exception being handled: only the code of the
@@ -5498,9 +5505,11 @@ on_error {
             }
             return safe;
         }
-        # an argument that the masking left as it was is the exception's own (compared as values, as a mask returns a
-        # copy)
-        if (exists rv && rv.arg === ex.arg) {
+        # the argument of a cancellation that the masking left as it was is the exception's own, by which
+        # CancellationScope::isOwn() recognizes it (compared as values, as a mask returns a copy).  Any other argument is
+        # always the masked one: a hashdecl in the exception's own argument would be there or not depending on whether
+        # anything was masked (qore#10064)
+        if (exists rv && ex.err === "THREAD-CANCELLED" && rv.arg === ex.arg) {
             rv.arg = ex.arg;
         }
         return rv;
