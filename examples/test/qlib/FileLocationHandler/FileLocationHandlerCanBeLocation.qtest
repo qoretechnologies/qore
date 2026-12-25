@@ -7,7 +7,6 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FileLocationHandler
-%requires FsUtil
 
 %exec-class FileLocationHandlerCanBeLocationTest
 
@@ -17,7 +16,7 @@ class FileLocationHandlerCanBeLocationTest inherits QUnit::Test {
         addTestCase("strings that can be a location", \locationTest());
         addTestCase("texts with a line break", \lineBreakTest());
         addTestCase("line breaks in a location with a scheme", \schemeTest());
-        addTestCase("the options of a data:// location can name another location", \optionTest());
+        addTestCase("the options of a data:// location", \optionTest());
         addTestCase("texts with a byte order mark", \byteOrderMarkTest());
         addTestCase("strings with bytes that are no characters", \invalidTest());
         set_return_value(main());
@@ -81,17 +80,14 @@ class FileLocationHandlerCanBeLocationTest inherits QUnit::Test {
     }
 
     optionTest() {
-        TmpFile f();
-        f.file.write("keep");
-        f.file.close();
         foreach string text in ("a", "a\nb") {
-            string str = sprintf("data://%s{encoding_errors=$<file://%s>}", text, f.path);
+            string str = sprintf("data://%s{encoding_errors=keep}", text);
             assertTrue(FileLocationHandler::canBeLocation(str), str);
             assertEq(text, FileLocationHandler::getTextFileFromLocation(str), str);
-            # the value of the option is what the other location has
-            str = sprintf("data://%s{encoding_errors=$<file://%s.none>}", text, f.path);
+            # it can be a location, and its options are refused when it is read: they are literal values
+            str = sprintf("data://%s{encoding_errors=$<data://keep>}", text);
             assertTrue(FileLocationHandler::canBeLocation(str), str);
-            assertThrows("FILE-OPEN2-ERROR", \FileLocationHandler::getTextFileFromLocation(), str);
+            assertThrows("PARSE-ERROR", \FileLocationHandler::getTextFileFromLocation(), str);
         }
     }
 

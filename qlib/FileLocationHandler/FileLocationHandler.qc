@@ -1727,8 +1727,8 @@ string text = FileLocationHandler::canBeLocation(str) && str !~ /^\s*{/
         - @ref True does not mean that the string has one line or that it is short, and in both cases it can hold
           credentials: mask it before it is logged or given in an error
         - code that decides which locations it accepts has to check the options of a location as well: braces at the end
-          of a string are options, also of a \c data:// location, and the value of an option can name another location,
-          which is read for it (see @ref Util::parse_to_qore_value() "parse_to_qore_value()")
+          of a string are options, also of a \c data:// location (see @ref filelocationhandler_options and
+          @ref FileLocationHandler::get_location_options() "get_location_options()")
 
         @since %FileLocationHandler 3.13
     */
