@@ -6761,7 +6761,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         /** API documents written by hand often take the same responses or parameters into each path with an alias, so a
             short document can have many values
 
-            @since RestSchemaValidator 2.12
+            @since RestSchemaValidator 2.15
         */
         const MinYamlDocumentAliasNodes = 100000;
 
@@ -6771,7 +6771,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return the limits that \c yaml_peer_parse_options() of the yaml module returns for the size of the text, with
             at least @ref MinYamlDocumentAliasNodes as \c max_alias_nodes
 
-            @since RestSchemaValidator 2.12
+            @since RestSchemaValidator 2.15
         */
         static hash<YamlParseOptions> getYamlDocumentLimits(string str) {
             hash<YamlParseOptions> rv = yaml_peer_parse_options(str.size());

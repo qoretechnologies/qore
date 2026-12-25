@@ -30,7 +30,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) RestSchemaDataProvider
-%requires(reexport) OpenApi3
+%requires(reexport) OpenApi3 >= 1.10
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
