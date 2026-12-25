@@ -43,7 +43,8 @@ class SandboxedErrorType inherits QoreStringDataType {
 /** HashDataType::getDefaultValue() checks the default value of the type once and records the result for every
     caller: a check that fails in the context of its caller (a sandbox that denies something to the code of a type, a
     cancelled thread, an exhausted stack) does not remove the default value for the other callers, and a value that
-    the type refuses is still removed.  A failed check by a sandboxed caller gives it no default value, whatever the
+    the type refuses is still removed.  The same applies to a default value that is first read in the check of another
+    value, which reaches its limit.  A failed check by a sandboxed caller gives it no default value, whatever the
     error, and is not kept.  A union does not try its next alternative when the check of one is cancelled.
 */
 class HashDataTypeDefaultCheckTest inherits QUnit::Test {
@@ -67,6 +68,8 @@ auto sub read_default(object t) {
 
         addTestCase("a sandbox denial does not remove the default value", \sandboxDenial());
         addTestCase("an error of the checking thread does not remove the default value", \contextError());
+        addTestCase("the limit of the check of another value does not remove the default value", \outerLimit());
+        addTestCase("a refused default value is removed in the check of another value", \refusedInOuterCheck());
         addTestCase("a refused default value is removed", \refused());
         addTestCase("a refused default value read first by a sandboxed caller", \refusedSandboxedFirst());
         addTestCase("any failed check of a sandboxed caller is not kept", \sandboxedError());
@@ -100,6 +103,80 @@ auto sub read_default(object t) {
             remove ct.err;
             assertEq({"a": "x"}, t.getDefaultValue(), err);
         }
+    }
+
+    #! Runs code in the check of another value, after the given number of checks
+    /** @return the value that the code returns, or the code of the error that ends the check of the other value
+    */
+    private static auto runInCheck(code run, int checks) {
+        try {
+            # the check of a value without parts can use 5000 checks
+            return ValueCheckBudget::run(1, auto sub () {
+                ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+                budget.enter(ValueCheckBudget::Counted);
+                on_exit budget.leave(ValueCheckBudget::Counted);
+                budget.use(checks);
+                return run();
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Reads the default value of a type in the check of another value, after the given number of checks
+    private static auto readInCheck(HashDataType t, int checks) {
+        return HashDataTypeDefaultCheckTest::runInCheck(auto sub () { return t.getDefaultValue(); }, checks);
+    }
+
+    outerLimit() {
+        HashDataType t("limit");
+        t.addField(new QoreDataField("a", "a", IntType, 1));
+        t.addField(new QoreDataField("b", "b", StringType, "x"));
+        assertEq("SCHEMA-CHECK-LIMIT-ERROR", HashDataTypeDefaultCheckTest::readInCheck(t, 5000));
+        # the default value is kept for the next caller
+        assertEq({"a": 1, "b": "x"}, t.getDefaultValue());
+
+        # the check of a value without the field reads the default value of the field's type; an optional type does not
+        # read it when the field is added
+        HashDataType inner("inner");
+        inner.addField(new QoreDataField("a", "a", IntType, 1));
+        HashDataType record(AutoHashOrNothingType);
+        record.addField(new QoreDataField("inner", "inner", inner));
+        assertEq("SCHEMA-CHECK-LIMIT-ERROR",
+            HashDataTypeDefaultCheckTest::runInCheck(auto sub () { return record.acceptsValue({}); }, 5000));
+        assertEq({"inner": {"a": 1}}, record.acceptsValue({}));
+
+        # a default value that the type refuses is removed by the next check that ends with a result
+        HashDataType refused("refused");
+        refused.addField(new QoreDataField("a", "a", IntType, 1));
+        refused.addField(new QoreDataField("b", "b", IntType));
+        assertEq("SCHEMA-CHECK-LIMIT-ERROR", HashDataTypeDefaultCheckTest::readInCheck(refused, 5000));
+        assertEq(NOTHING, refused.getDefaultValue());
+
+        # the limit was reached by the default value itself: it is removed
+        ContextErrorType ct();
+        HashDataType own("own");
+        own.addField(new QoreDataField("a", "a", ct, "x"));
+        ct.err = "SCHEMA-CHECK-LIMIT-ERROR";
+        assertEq(NOTHING, own.getDefaultValue());
+        remove ct.err;
+        assertEq(NOTHING, own.getDefaultValue());
+    }
+
+    refusedInOuterCheck() {
+        # the check of the other value has enough checks left, so the result is that of the default value
+        HashDataType t("accepted");
+        t.addField(new QoreDataField("a", "a", IntType, 1));
+        assertEq({"a": 1}, HashDataTypeDefaultCheckTest::readInCheck(t, 10));
+        assertEq({"a": 1}, t.getDefaultValue());
+        # once it has been checked, reading it needs no checks
+        assertEq({"a": 1}, HashDataTypeDefaultCheckTest::readInCheck(t, 5000));
+
+        t = new HashDataType("refused");
+        t.addField(new QoreDataField("a", "a", IntType, 1));
+        t.addField(new QoreDataField("b", "b", IntType));
+        assertEq(NOTHING, HashDataTypeDefaultCheckTest::readInCheck(t, 10));
+        assertEq(NOTHING, t.getDefaultValue());
     }
 
     refused() {

@@ -365,6 +365,8 @@ auto v = t.getDefaultValue();
 
         @throw STACK-LIMIT-EXCEEDED the stack was exhausted while the default value was checked
         @throw THREAD-CANCELLED the thread was cancelled while the default value was checked
+        @throw SCHEMA-CHECK-LIMIT-ERROR the default value was read in the check of another value, which reached its
+        limit; see @ref dataprovider_check_limit
 
         @note The default value is checked against the type when it is first read, and the result is kept for every
         caller of the type: a default value that the type refuses is removed.  A check that fails in the context of
@@ -423,9 +425,15 @@ auto v = t.getDefaultValue();
     }
 
     #! Returns True if the error raised by the check of the default value means that the check failed in the context
-    #! of its caller, whatever the value: an exhausted stack or a cancelled thread; see getDefaultValue()
+    #! of its caller, whatever the value: an exhausted stack, a cancelled thread, or the limit of the check of another
+    #! value that is in progress in this thread; see getDefaultValue()
     private:internal static bool isContextError(string err) {
-        return err == "STACK-LIMIT-EXCEEDED" || err == "THREAD-CANCELLED";
+        if (err == "STACK-LIMIT-EXCEEDED" || err == "THREAD-CANCELLED") {
+            return True;
+        }
+        # the check of the default value is counted in the check in progress, if any, with whatever error it ends
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        return budget && budget.isUsedUp();
     }
 
     #! Checks the fields that are not declared; see @ref ValueCheckBudget::run()
