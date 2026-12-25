@@ -175,6 +175,9 @@ one: they check a cached value where they read it.
 
 - `q_user_code_runs` (`lib/thread.cpp`) counts, for each thread, the bodies and initializers of user code that were
   entered.  Code that evaluates a user expression outside of `UserVariantBase::evalIntern()` must raise it.
+  A direct call that runs the callee's IR or native code without `UserVariantBase::evalIntern()` does not raise the
+  count: the calling frame drops its cached values at the call instruction (`invalidateExternalCaches()`), so neither
+  of the two mechanisms can replace the other.
 - The interpreter compares it with the count that the frame saw last before it reads a value from the slot cache of a
   local that is not IR-only (`checkCachedLocal()`), and drops the cached values if it changed.
 - Native code does the same for each cached top-level local before it reads the cache
