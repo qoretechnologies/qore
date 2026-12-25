@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  KatanaDataProvider.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -357,8 +359,10 @@ public class KatanaDataProviderTest inherits QUnit::Test {
 
     #! Walks every watch provider and verifies its example event data is well-formed
     testExampleEventData() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         checkJson();
-        KatanaDataProvider::KatanaDataProvider provider(NOTHING);
+        KatanaDataProvider::KatanaDataProvider provider({"katanarestclient_options": {"url": server.url}});
         AbstractDataProvider events = provider.getChildProvider("events");
         # filter out the framework-injected __call__ child — it's not observable, so
         # iterating it through getExampleEventData() would throw INVALID-OPERATION
@@ -379,6 +383,7 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             ++checked;
         }
         assertGt(0, checked, "checked at least one event example");
+        assertTrue(server.received());
     }
 
     ########################################################################

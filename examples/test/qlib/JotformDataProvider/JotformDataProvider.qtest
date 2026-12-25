@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP client requests to a loopback server
 
 /*  JotformDataProvider.qtest Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
@@ -108,6 +109,7 @@ class FakeJotformHandler inherits AbstractHttpRequestHandler {
 
 public class JotformDataProviderTest inherits QUnit::Test {
     private {
+        string local_url;
         #! JotForm REST client for integration tests
         *JotformRestClient::JotformRestClientIo client;
 
@@ -160,6 +162,14 @@ public class JotformDataProviderTest inherits QUnit::Test {
             }
         }
 
+        # Metadata enumeration can request sample records. Keep the fixture alive through all cases.
+        HttpServer local_server(<HttpServerOptionInfo>{
+            "logger": new Logger("local", LoggerLevel::getLevelError()),
+        });
+        on_exit local_server.stop();
+        int port = local_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        local_server.setDefaultHandler("test", new FakeJotformHandler());
+        local_url = "http://127.0.0.1:" + port;
         set_return_value(main());
     }
 
@@ -368,30 +378,18 @@ public class JotformDataProviderTest inherits QUnit::Test {
     private checkJson() {
     }
 
-    #! Creates a JotformDataProvider for unit tests
-    /** Catches connection errors and skips the test (for CI where external APIs may be unavailable)
-        @return the provider, or NOTHING if the test should be skipped
-    */
-    private *JotformDataProvider::JotformDataProvider tryCreateProvider() {
-        try {
-            return new JotformDataProvider::JotformDataProvider({"apikey": "x"});
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to JotForm API: %s", ex.desc));
-            }
-            rethrow;
-        }
+    private JotformDataProvider::JotformDataProvider createLocalProvider() {
+        return new JotformDataProvider::JotformDataProvider({
+            "jotformrestclient_options": {"url": local_url},
+            "apikey": "x",
+        });
     }
 
     #! Basic sanity tests - provider instantiation
     sanityTests() {
         checkJson();
         # Test creating provider with fake credentials
-        *JotformDataProvider::JotformDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        JotformDataProvider::JotformDataProvider prov = createLocalProvider();
         assertEq("jotform", prov.getName());
         assertEq("JotForm data provider for form and submission management", prov.getDesc());
     }
@@ -419,10 +417,7 @@ public class JotformDataProviderTest inherits QUnit::Test {
             DataProvider::DataProviderActionCatalog::getAppActionEx("JotForm", "get-forms")
                 .options{"orderby"}.display_name);
         checkJson();
-        *JotformDataProvider::JotformDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        JotformDataProvider::JotformDataProvider prov = createLocalProvider();
         hash<DataProviderInfo> info = prov.getInfo();
 
         assertTrue(info.supports_children);
@@ -439,10 +434,7 @@ public class JotformDataProviderTest inherits QUnit::Test {
     #! Child provider tests - verify hierarchy
     childProviderTests() {
         checkJson();
-        *JotformDataProvider::JotformDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        JotformDataProvider::JotformDataProvider prov = createLocalProvider();
 
         # Check child provider names
         list<string> children = prov.getChildProviderNames();
@@ -556,7 +548,7 @@ public class JotformDataProviderTest inherits QUnit::Test {
     #! Negative tests - test error handling and invalid inputs
     negativeTests() {
         checkJson();
-        JotformDataProvider::JotformDataProvider prov({"apikey": "invalid-token"});
+        JotformDataProvider::JotformDataProvider prov = createLocalProvider();
 
         # Test getting non-existent child provider
         assertThrows("INVALID-CHILD-PROVIDER", sub() {
@@ -574,27 +566,19 @@ public class JotformDataProviderTest inherits QUnit::Test {
     cornerCaseTests() {
         checkJson();
         # Test with different API domains
-        # Note: these create actual connections, so catch connection errors in CI
-        try {
-            JotformRestClient::JotformRestClient clientStandard({"apikey": "x", "api_domain": "api.jotform.com"});
-            assertEq("https://api.jotform.com", clientStandard.getURL());
+        # Check default URL selection without opening a connection.
+        JotformRestClient::JotformRestClient clientStandard({"apikey": "x", "api_domain": "api.jotform.com"}, True);
+        assertEq("https://api.jotform.com", clientStandard.getURL());
 
-            JotformRestClient::JotformRestClient clientEU({"apikey": "x", "api_domain": "eu-api.jotform.com"});
-            assertEq("https://eu-api.jotform.com", clientEU.getURL());
+        JotformRestClient::JotformRestClient clientEU({"apikey": "x", "api_domain": "eu-api.jotform.com"}, True);
+        assertEq("https://eu-api.jotform.com", clientEU.getURL());
 
-            JotformRestClient::JotformRestClient clientHIPAA({"apikey": "x", "api_domain": "hipaa-api.jotform.com"});
-            assertEq("https://hipaa-api.jotform.com", clientHIPAA.getURL());
+        JotformRestClient::JotformRestClient clientHIPAA({"apikey": "x", "api_domain": "hipaa-api.jotform.com"}, True);
+        assertEq("https://hipaa-api.jotform.com", clientHIPAA.getURL());
 
-            # Test default domain
-            JotformRestClient::JotformRestClient clientDefault({"apikey": "x"});
-            assertEq("https://api.jotform.com", clientDefault.getURL());
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to JotForm API: %s", ex.desc));
-            }
-            rethrow;
-        }
+        # Test default domain
+        JotformRestClient::JotformRestClient clientDefault({"apikey": "x"}, True);
+        assertEq("https://api.jotform.com", clientDefault.getURL());
     }
 
     #! Connection tests - verify connection scheme registration

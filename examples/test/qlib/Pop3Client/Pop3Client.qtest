@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 %modern
 
@@ -12,6 +13,7 @@
 %requires SmtpClient
 %requires Pop3Client
 %requires QUnit
+%requires ../../ClosingTestServer.qm
 %requires ../../LiveProviderTest.qm
 
 %exec-class Pop3ClientTest
@@ -74,7 +76,10 @@ public class Pop3ClientTest inherits QUnit::Test {
         # Test that new API methods exist (Pop3Client 2.1)
         # Use a very short connect timeout to avoid long waits when testing method existence
         # These methods will try to connect, which will fail fast with the short timeout
-        Pop3Client p3c("pop3://user:pass@host.com", {"connect_timeout": 100});
+        ClosingTestServer::ClosingTestServer server();
+        on_exit server.stop();
+        string target = "127.0.0.1:" + server.getPort();
+        Pop3Client p3c("pop3://user:pass@" + target, {"connect_timeout": 100});
 
         # Verify the client is not connected initially
         assertFalse(p3c.isConnected(), "client should not be connected initially");
@@ -136,7 +141,7 @@ public class Pop3ClientTest inherits QUnit::Test {
 
         # Test getInfo() method - doesn't require connection
         hash<auto> info = p3c.getInfo();
-        assertEq("host.com:110", info.target, "getInfo() returns correct target");
+        assertEq(target, info.target, "getInfo() returns correct target");
         assertFalse(info.ssl, "getInfo() returns correct ssl flag");
         assertEq("user", info.user, "getInfo() returns correct user");
         assertEq("pass", info.pass, "getInfo() returns correct pass");

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP client requests to a loopback server
 
 /*  ShipStationDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -484,22 +485,12 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
     #! Corner case tests - edge cases and boundary conditions
     cornerCaseTests() {
         checkJson();
-        # Test REST client URL
-        # Note: this creates an actual connection, so catch connection errors in CI
-        try {
-            ShipStationRestClient::ShipStationRestClient client1({
-                "api_key": "x",
-                "api_secret": "y",
-            });
-            assertTrue(client1.getURL() =~ /ssapi\.shipstation\.com$/);
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to ShipStation API: %s", ex.desc));
-                return;
-            }
-            rethrow;
-        }
+        # Check the default URL without opening a connection.
+        ShipStationRestClient::ShipStationRestClient client1({
+            "api_key": "x",
+            "api_secret": "y",
+        }, True);
+        assertTrue(client1.getURL() =~ /ssapi\.shipstation\.com$/);
 
         # Test missing credentials throws error
         assertThrows("SHIPSTATION-ERROR", sub() {

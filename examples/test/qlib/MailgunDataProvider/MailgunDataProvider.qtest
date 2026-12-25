@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP client requests to a loopback server
 
 /*  MailgunDataProvider.qtest Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
@@ -91,6 +92,7 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
 
 public class MailgunDataProviderTest inherits QUnit::Test {
     private {
+        string local_url;
         #! Mailgun REST client for integration tests
         *MailgunRestClient::MailgunRestClientIo client;
 
@@ -146,23 +148,22 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             }
         }
 
+        # Metadata enumeration can request sample records. Keep the fixture alive through all cases.
+        HttpServer local_server(<HttpServerOptionInfo>{
+            "logger": new Logger("local", LoggerLevel::getLevelError()),
+        });
+        on_exit local_server.stop();
+        int port = local_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        local_server.setDefaultHandler("test", new FakeMailgunHandler());
+        local_url = "http://127.0.0.1:" + port;
         set_return_value(main());
     }
 
-    #! Creates a MailgunDataProvider for unit tests
-    /** Catches connection errors and skips the test (for CI where external APIs may be unavailable)
-        @return the provider, or NOTHING if the test should be skipped
-    */
-    private *MailgunDataProvider::MailgunDataProvider tryCreateProvider() {
-        try {
-            return new MailgunDataProvider::MailgunDataProvider({"apikey": "x"});
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Mailgun API: %s", ex.desc));
-            }
-            rethrow;
-        }
+    private MailgunDataProvider::MailgunDataProvider createLocalProvider() {
+        return new MailgunDataProvider::MailgunDataProvider({
+            "mailgunrestclient_options": {"url": local_url},
+            "apikey": "x",
+        });
     }
 
     #! Sets up the Mailgun client for integration tests
@@ -196,10 +197,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
     sanityTests() {
         checkJson();
         # Test creating provider with fake credentials
-        *MailgunDataProvider::MailgunDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        MailgunDataProvider::MailgunDataProvider prov = createLocalProvider();
         assertEq("mailgun", prov.getName());
         assertEq("Mailgun data provider for email sending and management", prov.getDesc());
     }
@@ -225,10 +223,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
     #! Metadata tests - verify provider info structure
     metadataTests() {
         checkJson();
-        *MailgunDataProvider::MailgunDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        MailgunDataProvider::MailgunDataProvider prov = createLocalProvider();
         hash<DataProviderInfo> info = prov.getInfo();
 
         assertTrue(info.supports_children);
@@ -246,10 +241,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
     #! Child provider tests - verify hierarchy
     childProviderTests() {
         checkJson();
-        *MailgunDataProvider::MailgunDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        MailgunDataProvider::MailgunDataProvider prov = createLocalProvider();
 
         # Check child provider names
         list<string> children = prov.getChildProviderNames();
@@ -402,10 +394,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
     #! Negative tests - test error handling and invalid inputs
     negativeTests() {
         checkJson();
-        *MailgunDataProvider::MailgunDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        MailgunDataProvider::MailgunDataProvider prov = createLocalProvider();
 
         # Test getting non-existent child provider
         assertThrows("INVALID-CHILD-PROVIDER", sub() {
@@ -425,29 +414,20 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         # Test with different API regions
         # Note: URL includes credentials since Mailgun uses HTTP Basic Auth
         # Note: Base URL does not include /v3 - version is added per-endpoint to support both v3 and v4 APIs
-        # Note: these create actual connections, so catch connection errors in CI
-        try {
-            MailgunRestClient::MailgunRestClient clientUS({"apikey": "x", "api_region": "US"});
-            assertTrue(clientUS.getURL() =~ /api\.mailgun\.net$/);
+        # Check default URL selection without opening a connection.
+        MailgunRestClient::MailgunRestClient clientUS({"apikey": "x", "api_region": "US"}, True);
+        assertTrue(clientUS.getURL() =~ /api\.mailgun\.net$/);
 
-            MailgunRestClient::MailgunRestClient clientEU({"apikey": "x", "api_region": "EU"});
-            assertTrue(clientEU.getURL() =~ /api\.eu\.mailgun\.net$/);
+        MailgunRestClient::MailgunRestClient clientEU({"apikey": "x", "api_region": "EU"}, True);
+        assertTrue(clientEU.getURL() =~ /api\.eu\.mailgun\.net$/);
 
-            # Test default region
-            MailgunRestClient::MailgunRestClient clientDefault({"apikey": "x"});
-            assertTrue(clientDefault.getURL() =~ /api\.mailgun\.net$/);
+        # Test default region
+        MailgunRestClient::MailgunRestClient clientDefault({"apikey": "x"}, True);
+        assertTrue(clientDefault.getURL() =~ /api\.mailgun\.net$/);
 
-            # the async client uses the same regional URLs
-            assertEq("https://api.eu.mailgun.net",
-                new MailgunRestClient::MailgunRestClientIo({"apikey": "x", "api_region": "EU"}).getUrl());
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Mailgun API: %s", ex.desc));
-                return;
-            }
-            rethrow;
-        }
+        # the async client uses the same regional URLs
+        assertEq("https://api.eu.mailgun.net",
+            new MailgunRestClient::MailgunRestClientIo({"apikey": "x", "api_region": "EU"}).getUrl());
 
         # Test invalid region throws error
         assertThrows("MAILGUN-ERROR", sub() {

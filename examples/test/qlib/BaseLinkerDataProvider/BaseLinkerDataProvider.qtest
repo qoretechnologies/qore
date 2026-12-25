@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - example data fallback after a loopback HTTP error
 
 /*  BaseLinkerDataProvider.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -242,10 +244,12 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
 
     #! Verifies every watch provider returns a journal-log-shaped example payload.
     /** Exercises the fallback path in BaseLinkerWatchDataProviderBase::getExampleEventDataImpl()
-        (triggered when no live client is attached) to ensure flow-builder previews work
+        (triggered when the local server returns an error) to ensure flow-builder previews work
         without credentials and conform to BaseLinkerJournalLogDataType.
     */
     exampleEventDataTests() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         hash<string, int> expected_fields = {
             "log_id": NT_INT,
             "log_type": NT_INT,
@@ -258,8 +262,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             *Class cls = BaseLinkerDataProvider::BaseLinkerEventsDataProvider::ChildMap{event_name};
             assertEq(True, exists cls, sprintf("watch class registered for %y", event_name));
 
-            # Construct the watch provider with no client; the fallback path produces fake data.
-            object watch = cls.newObject();
+            object watch = cls.newObject({"baselinkerrestclient_options": {"url": server.url}});
             auto example = watch.getExampleEventData(event_name);
             assertEq(NT_HASH, example.typeCode(),
                 sprintf("%s: getExampleEventData returns a hash", event_name));
@@ -271,6 +274,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             assertEq(log_type, example.log_type,
                 sprintf("%s: example log_type is %d", event_name, log_type));
         }
+        assertTrue(server.received());
     }
 
     #! Instantiates representative type classes and verifies the declared Fields catalog.

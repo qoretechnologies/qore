@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  Http2Integration.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -34,6 +35,7 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires Logger
 %requires json
 %requires HttpServerUtil
@@ -246,6 +248,9 @@ public class Http2IntegrationTest inherits QUnit::Test {
         reports the reason; its answer is checked otherwise
     */
     testExternal() {
+        if (!LiveProvider::enabled("httpbin")) {
+            testSkip("The external HTTP/2 case requires QORE_TEST_LIVE_PROVIDERS=httpbin");
+        }
         HTTPClient client({
             "url": "https://httpbin.org",
             "http_version": "auto",
