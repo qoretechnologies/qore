@@ -14321,6 +14321,7 @@ public class RestConnection inherits AbstractRestConnection {
     */
     static string selectEndpointUrl(*string url, string endpoint, *list<string> placeholders, *string name,
             *string endpoint_option) {
+        string conn_label = name.val() ? sprintf("the connection %y", name) : "the connection";
         hash<auto> eh;
         try {
             eh = parse_url(endpoint);
@@ -14329,15 +14330,15 @@ public class RestConnection inherits AbstractRestConnection {
                 throw "CONNECTION-URL-ERROR", sprintf("option %y must be a valid URL beginning with \"http://\" or "
                     "\"https://\"", endpoint_option);
             }
-            throw "CONNECTION-URL-ERROR", sprintf("the connection %y has an endpoint URL that cannot be parsed", name);
+            throw "CONNECTION-URL-ERROR", sprintf("%s has an endpoint URL that cannot be parsed", conn_label);
         }
         if (!eh.protocol.val() || !eh.host.val()) {
             if (endpoint_option.val()) {
                 throw "CONNECTION-URL-ERROR", sprintf("option %y must begin with \"http://\" or \"https://\" and "
                     "include a host", endpoint_option);
             }
-            throw "CONNECTION-URL-ERROR", sprintf("the connection %y endpoint URL must begin with \"http://\" or "
-                "\"https://\" and include a host", name);
+            throw "CONNECTION-URL-ERROR", sprintf("%s endpoint URL must begin with \"http://\" or \"https://\" and "
+                "include a host", conn_label);
         }
         if (endpoint_option.val() && eh.protocol.lwr() != "http" && eh.protocol.lwr() != "https") {
             throw "CONNECTION-URL-ERROR", sprintf("option %y must begin with \"http://\" or \"https://\"",
@@ -14349,7 +14350,7 @@ public class RestConnection inherits AbstractRestConnection {
                 uh = parse_url(url);
             } catch (hash<ExceptionInfo> ex) {
                 # the message of the exception of parse_url() can hold the URL, with a password
-                throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", name);
+                throw "CONNECTION-URL-ERROR", sprintf("%s has a URL that cannot be parsed", conn_label);
             }
             if (uh.host.val() && uh.host.lwr() != "x") {
                 int port = uh.port ?? RestConnection::getUrlDefaultPort(uh.protocol, eh);

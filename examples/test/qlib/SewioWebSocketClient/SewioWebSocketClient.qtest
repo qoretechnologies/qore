@@ -184,8 +184,10 @@ class SewioWebSocketClientTest inherits QUnit::Test {
             assertTrue(pi.ok, tc.label + ": ping() succeeds");
             tc.handler.seen_headers.get(5s);
 
-            # 3. hasDataProvider() / getDataProvider()
+            # 3. hasDataProvider() / getDataProvider() / child capabilities
             assertFalse(conn.hasDataProvider(), tc.label + ": hasDataProvider() returns False");
+            assertFalse(conn.children_can_support_observers, tc.label + ": children_can_support_observers is False");
+            assertFalse(conn.children_can_support_messages, tc.label + ": children_can_support_messages is False");
             assertThrows("DATA-PROVIDER-ERROR", \conn.getDataProvider(), NOTHING,
                 tc.label + ": getDataProvider() throws DATA-PROVIDER-ERROR");
 

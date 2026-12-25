@@ -16,7 +16,6 @@
 %requires HttpServer
 %requires WebSocketHandler
 %requires ../../TlsClientOptionsFixture.qm
-%requires HttpServer
 
 %requires json
 %requires ../../RefusedQuicPort.qm
@@ -651,6 +650,30 @@ public class Main inherits QUnit::Test {
         hash<auto> hdr = ws_handler.seen_headers.get(5s);
         assertFalse(exists hdr.authorization,
             "Discord startPollConnect() does not leak gateway token as HTTP Authorization header");
+
+        # 4. User subclass of WebSocketConnectionObject that overrides ONLY getDataProvider() (not hasDataProvider())
+        UserDpOnlyWsConnection user_conn({
+            "name": "user-dp-only",
+            "desc": "user dp only",
+            "url": "ws://127.0.0.1:1",
+        });
+        assertTrue(user_conn.hasDataProvider(), "user subclass keeps inherited hasDataProvider() == True");
+        assertEq("DummyUserDataProvider", user_conn.getDataProvider().className(),
+            "user subclass overriding only getDataProvider() still works");
+    }
+}
+
+class DummyUserDataProvider inherits DataProvider::AbstractDataProvider {
+    string getName() { return "dummy-user"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"type": "DummyUserDataProvider"}; }
+}
+
+class UserDpOnlyWsConnection inherits WebSocketConnectionObject {
+    constructor(hash<auto> config, *hash<auto> attr) : WebSocketConnectionObject(config, attr) {
+    }
+
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        return new DummyUserDataProvider();
     }
 }
 

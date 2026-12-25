@@ -35,7 +35,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module ConfluenceRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Confluence Cloud REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -120,6 +120,10 @@ printf("Spaces: %Y\n", result.body);
     the next page carrying an opaque cursor.  Page on the presence of \c _links.next; there is no total.
 
     @section confluencerestclientrelnotes Release Notes
+
+    @subsection confluencerestclientv1_2 ConfluenceRestClient v1.2
+    - do not repeat the raw \c site option value in \c CONFLUENCE-SITE-ERROR when it specifies an unsupported scheme
+      (<a href="https://github.com/qoretechnologies/qore/issues/10098">issue 10098</a>)
 
     @subsection confluencerestclientv1_1 ConfluenceRestClient v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -249,8 +253,8 @@ public class ConfluenceRestClientBase {
         if (m) {
             string scheme = m[0].lwr();
             if (scheme != "http" && scheme != "https" && scheme != "confluence") {
-                throw "CONFLUENCE-SITE-ERROR", sprintf("Confluence site %y names scheme %y; expecting "
-                    "\"https\"", site, scheme);
+                throw "CONFLUENCE-SITE-ERROR", sprintf("Confluence \"site\" option names unsupported scheme %y; "
+                    "expecting \"https\"", scheme);
             }
             url = regex_subst(url, "^confluence://", "https://");
         } else {

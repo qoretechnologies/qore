@@ -34,6 +34,9 @@
 %requires RestClient
 %requires RestClientIo
 %requires WooCommerceRestClient
+%requires UnstructuredRestClient
+%requires SalesforceRestClient
+%requires ConfluenceRestClient
 
 %requires json
 
@@ -266,14 +269,53 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
             RestConnection::selectEndpointUrl(NOTHING, "shop.example.com", NOTHING, "myconn", "custom_opt");
         }, NOTHING, "selectEndpointUrl names endpoint_option when provided");
 
-        # Password in invalid endpoint must never appear in exception message
+        # Password in invalid endpoint (both schemeless and complete address) must never appear in exception message
+        foreach string bad_ep in (("user:s3cr3tpass@shop.example.com", "ftp://user:s3cr3tpass@shop.example.com",
+                "https://user:s3cr3tpass@shop.example.com:badport")) {
+            try {
+                RestConnection::selectEndpointUrl(NOTHING, bad_ep, NOTHING, "myconn", "store_url");
+                fail("expected CONNECTION-URL-ERROR for " + bad_ep);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-URL-ERROR", ex.err);
+                assertFalse(ex.desc.find("s3cr3tpass") >= 0, "error message does not leak password");
+            }
+        }
+
+        # Nameless connection must not say "the connection null"
         try {
-            RestConnection::selectEndpointUrl(NOTHING, "user:s3cr3tpass@shop.example.com", NOTHING, "myconn",
-                "store_url");
-            assertTrue(False, "expected CONNECTION-URL-ERROR");
+            RestConnection::selectEndpointUrl(NOTHING, "shop.example.com");
+            fail("expected CONNECTION-URL-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("CONNECTION-URL-ERROR", ex.err);
-            assertFalse(ex.desc.find("s3cr3tpass") >= 0, "error message does not leak password");
+            assertFalse(ex.desc.find("null") >= 0, "nameless connection error does not say null");
+        }
+
+        # Sibling modules (qore#10098): UnstructuredRestClient platform_url, SalesforceRestClient instance_url /
+        # id_service_url, and ConfluenceRestClient site error redaction
+        assertThrows("CONNECTION-URL-ERROR", "platform_url.*http://.*https://", sub () {
+            UnstructuredPlatformRestClientIo::getPlatformOptions({"platform_url": "platform.example.com"});
+        }, NOTHING, "UnstructuredRestClient rejects schemeless platform_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "instance_url.*http://.*https://", sub () {
+            new SalesforceRestClient({
+                "username": "u", "password": "p", "oauth2_client_id": "id", "oauth2_client_secret": "sec",
+                "instance_url": "my.salesforce.com",
+            }, True);
+        }, NOTHING, "SalesforceRestClient rejects schemeless instance_url");
+
+        assertThrows("CONNECTION-URL-ERROR", "id_service_url.*http://.*https://", sub () {
+            new SalesforceRestClient({
+                "username": "u", "password": "p", "oauth2_client_id": "id", "oauth2_client_secret": "sec",
+                "id_service_url": "login.salesforce.com",
+            }, True);
+        }, NOTHING, "SalesforceRestClient rejects schemeless id_service_url");
+
+        try {
+            ConfluenceRestClientBase::getUrlForSite(NOTHING, "ftp://user:s3cr3tpass@example.atlassian.net");
+            fail("expected CONFLUENCE-SITE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONFLUENCE-SITE-ERROR", ex.err);
+            assertFalse(ex.desc.find("s3cr3tpass") >= 0, "Confluence site error does not repeat raw site value");
         }
 
         # Valid http:// and https:// endpoints still work

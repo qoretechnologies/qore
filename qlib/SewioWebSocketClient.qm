@@ -337,6 +337,12 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
         return False;
     }
 
+    #! Clears child data provider capabilities inherited from @ref WebSocketClient::WebSocketConnectionObject
+    private setChildCapabilities() {
+        children_can_support_observers = False;
+        children_can_support_messages = False;
+    }
+
     #! Maps \c sewiows and \c sewiowss to \c ws and \c wss for @ref startPollConnect()
     private string getPollConnectUrl(WebSocketConnectionObject src) {
         if (src.url =~ /^sewiowss:/i) {

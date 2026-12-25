@@ -95,8 +95,9 @@ printf("Status: %Y\n", result.body);
 
     @subsection woocommercerestclientv1_3 WooCommerceRestClient v1.3
     - validate \c store_url via @ref RestClient::RestConnection::selectEndpointUrl()
-      "RestConnection::selectEndpointUrl()" so addresses without \c http:// or \c https:// raise a clear
-      \c CONNECTION-URL-ERROR naming \c store_url
+      "RestConnection::selectEndpointUrl()" so addresses without \c http:// or \c https:// (including a
+      \c "host:port" value that was previously accepted over plain HTTP) raise a clear \c CONNECTION-URL-ERROR naming
+      \c store_url when the client or connection is created
       (<a href="https://github.com/qoretechnologies/qore/issues/10098">issue 10098</a>)
 
     @subsection woocommercerestclientv1_2 WooCommerceRestClient v1.2
@@ -178,6 +179,7 @@ WooCommerceRestClient wc({
 
         @throw RESTCLIENT-ERROR invalid option passed to constructor, unsupported data serialization, etc
         @throw WOOCOMMERCE-ERROR missing required option
+        @throw CONNECTION-URL-ERROR \c store_url does not begin with \c http:// or \c https:// or has no host
     */
     constructor(hash<auto> opts, *softbool do_not_connect)
             : RestClient(WooCommerceRestClient::getOptions(opts), do_not_connect) {
@@ -353,6 +355,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+        @throw CONNECTION-URL-ERROR \c store_url does not begin with \c http:// or \c https:// or has no host
 
         The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
         endpoint at its default port selects the service endpoint.
@@ -381,6 +384,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         - tags (optional hash): tags for the connection; no default value
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw CONNECTION-URL-ERROR \c store_url does not begin with \c http:// or \c https:// or has no host
     */
     constructor(hash<auto> config, *hash<auto> attr)
             : RestConnection(WooCommerceRestConnection::getConfig(config), attr) {
