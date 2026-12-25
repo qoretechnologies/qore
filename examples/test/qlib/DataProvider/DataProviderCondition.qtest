@@ -1,0 +1,837 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires reflection
+%requires ./ConditionRows.qm
+
+%exec-class DataProviderConditionTest
+
+class SubDataType inherits HashDataType {
+    constructor() : HashDataType("Sub") {
+        addField(new QoreDataField("leaf", "leaf", AbstractDataProviderType::get(StringOrNothingType)));
+    }
+}
+
+class MetaDataType inherits HashDataType {
+    constructor() : HashDataType("Meta") {
+        addField(new QoreDataField("tag", "tag", AbstractDataProviderType::get(StringOrNothingType)));
+        addField(new QoreDataField("sub", "sub", new SubDataType()));
+    }
+}
+
+class RecordDataType inherits HashDataType {
+    constructor() : HashDataType("Record") {
+        addField(new QoreDataField("id", "id", AbstractDataProviderType::get(IntType)));
+        addField(new QoreDataField("name", "name", AbstractDataProviderType::get(StringOrNothingType)));
+        addField(new QoreDataField("notes", "notes", AbstractDataProviderType::get(StringOrNothingType)));
+        addField(new QoreDataField("count", "count", AbstractDataProviderType::get(IntOrNothingType)));
+        addField(new QoreDataField("rate", "rate", AbstractDataProviderType::get(FloatOrNothingType)));
+        addField(new QoreDataField("due", "due", AbstractDataProviderType::get(DateOrNothingType)));
+        addField(new QoreDataField("active", "active", AbstractDataProviderType::get(BoolOrNothingType)));
+        addField(new QoreDataField("tags", "tags", AbstractDataProviderType::get(AutoListOrNothingType)));
+        addField(new QoreDataField("meta", "meta", new MetaDataType()));
+        addField(new QoreDataField("free", "free", AbstractDataProviderType::get(AutoHashOrNothingType)));
+        addField(new QoreDataField("any", "any", AbstractDataProviderType::get(AutoType)));
+    }
+}
+
+#! A provider that compares the condition of updates and deletes with its records
+class MemoryProvider inherits AbstractDataProvider {
+    public {
+        list<hash<auto>> rows;
+        int reads = 0;
+        int changes = 0;
+        #! If @ref False, the names and types of the fields are not given to the check
+        bool typed = True;
+
+        const Info = <DataProviderInfo>{
+            "type": "MemoryProvider",
+            "has_record": True,
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+        };
+    }
+
+    private {
+        static RecordDataType record_type();
+    }
+
+    constructor(list<hash<auto>> rows) {
+        self.rows = rows;
+    }
+
+    string getName() {
+        return "memory";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return Info;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record_type.getFields();
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        return change(where_cond);
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return change(where_cond);
+    }
+
+    private int change(*hash<auto> where_cond) {
+        *DataProviderCondition cond = DataProviderCondition::prepare(where_cond,
+            typed ? record_type.getFields() : NOTHING);
+        ++reads;
+        int rv = 0;
+        map ++rv, rows, !cond || cond.fits($1);
+        changes += rv;
+        return rv;
+    }
+}
+
+public class DataProviderConditionTest inherits QUnit::Test {
+    private {
+        const Row = {
+            "id": 1,
+            "name": "beta",
+            "count": 5,
+            "rate": 0.5,
+            "due": 2026-01-16T10:00:00Z,
+            "active": True,
+            "tags": ("a", "b"),
+            "meta": {"tag": "t1"},
+            "free": {"k": "v1", "n": 5, "d": "2026-01-16T10:00:00Z"},
+            "any": "yes",
+        };
+
+        const NumberField = <ConditionField>{"name": "count", "hit": 5, "low": 4, "high": 6, "text": "5",
+            "wrong": ("abc", "5x", True, 2026-01-16T10:00:00Z, @nan@n)};
+        const DateField = <ConditionField>{
+            "name": "due",
+            "hit": 2026-01-16T10:00:00Z,
+            "low": 2026-01-15T10:00:00Z,
+            "high": 2026-01-17T10:00:00Z,
+            "text": "2026-01-16T12:00:00+02:00",
+            "wrong": ("abc", "2026-02-30", 5, True),
+        };
+        const Data = <ConditionData>{
+            "text": <ConditionField>{"name": "name", "hit": "beta", "low": "alpha", "high": "gamma",
+                "wrong": (5, 0, 1.5, True, False, 2026-01-16T10:00:00Z, <00>)},
+            "number": NumberField,
+            "date": DateField,
+            "unset": "notes",
+            "hash_name": "meta",
+            "hash_key": "tag",
+            "hash_hit": "t1",
+            "hash_miss": "t2",
+            "list_name": "tags",
+            "list_hit": ("a", "b"),
+        };
+    }
+
+    constructor() : Test("DataProviderConditionTest", "1.0") {
+        addTestCase("the common table", \commonTableTest());
+        addTestCase("dates that the record holds as text", \dateTextTest());
+        addTestCase("many records", \manyRecordsTest());
+        addTestCase("fields without a type", \untypedTest());
+        addTestCase("values of the record that cannot be compared", \recordValueTest());
+        addTestCase("values of the record that cannot be read as the type of the field", \unreadableTest());
+        addTestCase("expressions", \expressionTest());
+        addTestCase("the prepared condition", \preparedTest());
+        addTestCase("no value in an error", \markerTest());
+        addTestCase("lists", \listTest());
+        addTestCase("numbers, booleans and dates", \scalarTest());
+        addTestCase("searches", \searchTest());
+        set_return_value(main());
+    }
+
+    private runTable(string label, MemoryProvider p, hash<ConditionData> data = Data) {
+        code requests = hash<auto> sub () {
+            hash<auto> rv = {"reads": p.reads, "changes": p.changes};
+            p.reads = p.changes = 0;
+            return rv;
+        };
+        ConditionTable::check(self, label + " update", data, int sub (hash<auto> cond) {
+            return p.updateRecords({"name": "x"}, cond);
+        }, requests);
+        ConditionTable::check(self, label + " delete", data, int sub (hash<auto> cond) {
+            return p.deleteRecords(cond);
+        }, requests);
+    }
+
+    commonTableTest() {
+        MemoryProvider p((Row,));
+        runTable("fits()", p);
+        # a hash that accepts any key
+        runTable("free hash", p, cast<hash<ConditionData>>(Data + {
+            "hash_name": "free",
+            "hash_key": "k",
+            "hash_hit": "v1",
+            "hash_miss": "v2",
+            "hash_typed": False,
+        }));
+    }
+
+    dateTextTest() {
+        # the service's text in different forms of the same time
+        foreach string text in ("2026-01-16T10:00:00Z", "2026-01-16T10:00:00.000Z", "2026-01-16T12:00:00+02:00",
+                "2026-01-16 10:00:00Z") {
+            runTable("date as " + text, new MemoryProvider((Row + {"due": text},)));
+        }
+        MemoryProvider p((Row + {"due": "2026-01-16"},));
+        assertEq(1, p.deleteRecords({"due": 2026-01-16}), "a date without a time fits");
+        assertEq(0, p.deleteRecords({"due": 2026-01-17}), "another date without a time does not fit");
+        assertEq(1, p.deleteRecords({"due": dp_op_lt(2026-01-17)}), "a date without a time is compared as a date");
+    }
+
+    manyRecordsTest() {
+        # a record without values and one with values that are false must not be taken for each other
+        list<hash<auto>> rows = map Row + {"id": $1, "count": $1, "name": "n" + $1}, (1, 2, 3, 4, 5);
+        rows += {"id": 6};
+        rows += Row + {"id": 7, "count": 0, "name": "", "active": False, "rate": 0.0};
+        MemoryProvider p(rows);
+        list<hash<auto>> cases = (
+            {"n": 7, "c": NOTHING},
+            {"n": 7, "c": {}},
+            {"n": 1, "c": {"count": NOTHING}},
+            {"n": 6, "c": {"count": dp_op_ne(NOTHING)}},
+            {"n": 1, "c": {"count": 0}},
+            {"n": 1, "c": {"name": ""}},
+            {"n": 1, "c": {"name": NOTHING}},
+            {"n": 1, "c": {"active": False}},
+            {"n": 5, "c": {"active": True}},
+            {"n": 1, "c": {"rate": 0.0}},
+            {"n": 5, "c": {"rate": 0.5}},
+            {"n": 5, "c": {"rate": dp_op_eq("0.5")}},
+            {"n": 3, "c": {"count": dp_op_lt(3)}},
+            {"n": 2, "c": {"count": dp_op_gt(3)}},
+            {"n": 3, "c": {"count": dp_op_between(2, 4)}},
+            {"n": 2, "c": {"count": dp_op_in(2, 4, 99)}},
+            {"n": 5, "c": {"count": dp_op_not(dp_op_in(2, 4, 99))}},
+            {"n": 2, "c": {"name": dp_op_in("n1", "n2", "x")}},
+            {"n": 5, "c": {"name": dp_op_like("n%")}},
+            {"n": 1, "c": {"name": dp_op_like("%3")}},
+            {"n": 1, "c": {"name": dp_op_like("%3"), "count": 3}},
+            {"n": 0, "c": {"name": dp_op_like("%3"), "count": 4}},
+            {"n": 6, "c": {"meta": {"tag": "t1"}}},
+            {"n": 1, "c": {"meta": {"tag": NOTHING}}},
+            {"n": 7, "c": {"meta": {"sub": {"leaf": NOTHING}}}},
+            {"n": 6, "c": {"meta": {"tag": "t1", "sub": {"leaf": NOTHING}}}},
+        );
+        foreach hash<auto> i in (cases) {
+            assertEq(i.n, p.deleteRecords(i.c), sprintf("delete %y", i.c));
+            assertEq(i.n, p.updateRecords({"name": "x"}, i.c), sprintf("update %y", i.c));
+        }
+
+        # "rate" is a float: a condition that is refused changes no record
+        foreach auto arg in (({}, {"x": 1}, (1,), "abc", NOTHING)) {
+            p.changes = 0;
+            foreach string op in ((">", ">=", "<", "<=")) {
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"rate\"", sub () {
+                    p.deleteRecords({"rate": ConditionTable::op(op, arg)});
+                });
+            }
+            assertEq(0, p.changes);
+        }
+
+        # each reference is resolved once for all records
+        int calls = 0;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++calls;
+            return val == "c" ? 3 : "n3";
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        hash<auto> cref = {"tmpl_context": "static", "tmpl_value": "c", "raw": "$static:c"};
+        hash<auto> nref = {"tmpl_context": "static", "tmpl_value": "n", "raw": "$static:n"};
+        assertEq(1, p.deleteRecords({"count": cref, "name": dp_op_in("x", nref)}));
+        assertEq(2, calls, "two references are resolved once each for 7 records");
+        # no reference is resolved for a condition with an invalid name
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", sub () {
+            p.deleteRecords({"count": cref, "meta.tag": "x"});
+        });
+        assertEq(2, calls);
+    }
+
+    untypedTest() {
+        # without a record type, names are not checked, and values are compared by their own types
+        DataProviderCondition cond = DataProviderCondition::prepare({"other": NOTHING});
+        assertTrue(cond.fits(Row));
+        list<hash<auto>> refused = (
+            {"name": {}},
+            {"name.x": 1},
+            {"name": dp_op_gt({})},
+            {"name": dp_op_gt(NOTHING)},
+            {"name": dp_op_ne({})},
+            {"name": dp_op_ne({"x": 1})},
+            {"name": dp_op_in()},
+            {"name": {"x": dp_op_eq(1)}},
+        );
+        foreach hash<auto> c in (refused) {
+            assertThrows("WHERE-ERROR", "field \"name", sub () { DataProviderCondition::prepare(c); }, NOTHING,
+                sprintf("%y", c));
+        }
+
+        # the common table without the rows that need types
+        MemoryProvider p((Row,));
+        list<hash<auto>> cases = (
+            {"n": 1, "c": {"free": {"k": "v1"}}},
+            {"n": 0, "c": {"free": {"k": "v2"}}},
+            {"n": 1, "c": {"free": {"n": 5}}},
+            {"n": 1, "c": {"free": {"n": "5"}}},
+            {"n": 0, "c": {"free": {"n": "5x"}}},
+            {"n": 1, "c": {"free": {"d": 2026-01-16T10:00:00Z}}},
+            {"n": 0, "c": {"free": {"d": 2026-01-17T10:00:00Z}}},
+            {"n": 1, "c": {"free": {"other": NOTHING}}},
+            {"n": 0, "c": {"free": {"other": 0}}},
+            {"n": 0, "c": {"free": {"other": ""}}},
+            {"n": 0, "c": {"free": {"k": ("v1",)}}},
+            {"n": 1, "c": {"any": "yes"}},
+            {"n": 0, "c": {"any": "no"}},
+            {"n": 1, "c": {"any": dp_op_ne("no")}},
+            {"n": 1, "c": {"any": dp_op_ne(("yes",))}},
+            {"n": 1, "c": {"any": dp_op_in(0, "yes")}},
+        );
+        # text that is not a number or a date is not compared with one
+        refused = (
+            {"free": {"k": 0}}, {"free": {"k": 2026-01-17T10:00:00Z}}, {"any": 0}, {"any": dp_op_ne(0)},
+            {"any": dp_op_in(0, "no")}, {"any": dp_op_not(dp_op_in(0, "no"))},
+        );
+        foreach bool typed in ((True, False)) {
+            p.typed = typed;
+            foreach hash<auto> i in (cases) {
+                assertEq(i.n, p.deleteRecords(i.c), sprintf("typed %y: %y", typed, i.c));
+            }
+            p.changes = 0;
+            foreach hash<auto> c in (refused) {
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field", sub () { p.deleteRecords(c); }, NOTHING,
+                    sprintf("typed %y: %y", typed, c));
+            }
+            assertEq(0, p.changes);
+        }
+    }
+
+    recordValueTest() {
+        # the record contradicts its type, or an untyped value has no order: neither "fits" nor "does not fit"
+        list<hash<auto>> cases = (
+            {"r": {"count": "abc"}, "c": {"count": dp_op_gt(3)}},
+            {"r": {"count": "abc"}, "c": {"count": dp_op_not(dp_op_gt(3))}},
+            {"r": {"count": {"x": 1}}, "c": {"count": dp_op_lt(3)}},
+            {"r": {"due": "soon"}, "c": {"due": dp_op_between(2026-01-01, 2026-02-01)}},
+            {"r": {"any": 5}, "c": {"any": dp_op_gt("a")}},
+            {"r": {"any": (1, 2)}, "c": {"any": dp_op_gt(1)}},
+            {"r": {"name": {"x": 1}}, "c": {"name": dp_op_like("%")}},
+            {"r": {"meta": "text"}, "c": {"meta": {"tag": NOTHING}}},
+            {"r": {"free": ({"k": 1},)}, "c": {"free": {"k": 1}}},
+            {"r": {"free": {"k": "v1"}}, "c": {"free": {"k": False}}},
+        );
+        foreach hash<auto> i in (cases) {
+            MemoryProvider p((Row + i.r,));
+            assertThrows("DELETE-RECORDS-ERROR", sprintf("WHERE-ERROR: field \"%s", i.c.firstKey()),
+                sub () { p.deleteRecords(i.c); }, NOTHING, sprintf("%y, %y", i.r, i.c));
+            assertEq(0, p.changes);
+        }
+        # text that is a number is compared as one
+        MemoryProvider p((Row + {"count": "10"},));
+        assertEq(1, p.deleteRecords({"count": dp_op_gt(9)}));
+        assertEq(1, p.deleteRecords({"count": 10}));
+        assertEq(0, p.deleteRecords({"count": 9}));
+    }
+
+    unreadableTest() {
+        list<auto> no_number = ("abc", "5x", "0x5", " ", True, 2026-01-01, <05>, (5,), {"x": 5});
+        list<auto> no_date = ("soon", "2026-02-30", "5", 5, 2.5, True, <05>, (2026-01-01,), {"x": 2026-01-01});
+        list<hash<auto>> cases = (
+            {"f": "count", "low": 5, "high": 6, "vals": no_number},
+            {"f": "rate", "low": 0.5, "high": 0.7, "vals": no_number},
+            {"f": "any", "low": 5n, "high": 6n, "vals": no_number},
+            {"f": "due", "low": Row.due, "high": 2026-02-01T00:00:00Z, "vals": no_date},
+            {"f": "any", "low": Row.due, "high": 2026-02-01T00:00:00Z, "vals": no_date},
+        );
+        foreach hash<auto> c in (cases) {
+            foreach auto val in (c.vals) {
+                # the first record can be compared, but it must not be changed either
+                MemoryProvider p((Row + {c.f: c.low}, Row + {c.f: val}));
+                code changes = int sub () { return p.changes; };
+                ConditionTable::checkUnreadable(self, "DELETE-RECORDS-ERROR", c.f, c.low, c.high,
+                    int sub (hash<auto> cond) { return p.deleteRecords(cond); }, changes);
+                ConditionTable::checkUnreadable(self, "UPDATE-RECORDS-ERROR", c.f, c.low, c.high,
+                    int sub (hash<auto> cond) { return p.updateRecords({"name": "x"}, cond); }, changes);
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", sub () { p.deleteRecords({c.f: c.low}); });
+            }
+            # no value is not a value that cannot be read
+            foreach auto val in ((NOTHING, NULL, "")) {
+                MemoryProvider p((Row + {c.f: val},));
+                string label = sprintf("%s: %y", c.f, val);
+                assertEq(0, p.deleteRecords({c.f: c.low}), label);
+                assertEq(1, p.deleteRecords({c.f: dp_op_ne(c.low)}), label);
+                assertEq(0, p.deleteRecords({c.f: dp_op_in(c.low, c.high)}), label);
+            }
+        }
+
+        # text and lists
+        foreach auto val in ((("beta",), {"x": "beta"}, <00>)) {
+            foreach hash<auto> op in ((dp_op_eq("beta"), dp_op_ne("beta"), dp_op_in("beta", "x"),
+                    dp_op_not(dp_op_eq("beta")))) {
+                MemoryProvider p((Row, Row + {"name": val}));
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"name\"", sub () {
+                    p.deleteRecords({"name": op});
+                }, NOTHING, sprintf("%y %y", val, op));
+                assertEq(0, p.changes);
+            }
+        }
+        MemoryProvider tp((Row + {"name": 5, "tags": "a"},));
+        assertEq(1, tp.deleteRecords({"name": dp_op_ne("beta")}));
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"tags\"", sub () {
+            tp.deleteRecords({"tags": dp_op_ne(("a", "b"))});
+        });
+
+        # searches use the same comparison
+        RecordDataType t();
+        foreach hash<auto> op in (ConditionTable::getComparisons(5, 6)) {
+            assertThrows("WHERE-ERROR", "field \"count\"", sub () {
+                DataProviderCondition::prepare({"count": op}, t.getFields(), NOTHING, True).fits({"count": "abc"});
+            }, NOTHING, sprintf("%y", op));
+        }
+        foreach string dpql in ("@count != 5", "@name == 'x' || @count != 5", "!(@count == 5)", "!(@count in (5, 6))",
+                "@name == 'beta' && !(@due == '2026-01-15')") {
+            assertThrows("WHERE-ERROR", "cannot be read as a value of the field", sub () {
+                DataProviderCondition::prepare(DataProvider::parseDpqlExpression(dpql), t.getFields())
+                    .fits(Row + {"count": "abc", "due": "soon"});
+            }, NOTHING, dpql);
+        }
+    }
+
+    expressionTest() {
+        RecordDataType t();
+        code fits = bool sub (string dpql, *hash<auto> rec) {
+            return DataProviderCondition::prepare(DataProvider::parseDpqlExpression(dpql), t.getFields())
+                .fits(rec ?? Row);
+        };
+        foreach string dpql in ("@name == 'beta'", "@name != 'x' && @count > 4", "@name == 'x' || @count >= 5",
+                "!(@name == 'x')", "@count between 4 and 6", "@count in (4, 5)", "@meta.tag == 't1'",
+                "@free.k == 'v1'", "@due > '2026-01-15'", "!(@name == 'x' || !(@count == 5))") {
+            assertTrue(fits(dpql), dpql);
+        }
+        foreach string dpql in ("@name == 'x'", "@name != 'x' && @count > 5", "@name == 'x' || @count > 5",
+                "!(@name == 'beta')", "@count between 6 and 7", "@count in (4, 6)", "@meta.tag == 't2'",
+                "@due < '2026-01-15'") {
+            assertFalse(fits(dpql), dpql);
+        }
+        # the parts of logical operators are checked at every level, whether or not they decide the result
+        foreach string dpql in ("@name == 5", "@name == 'beta' || @count > 'abc'", "@name == 'x' && @other == 1",
+                "!(@name == 'x' || !(@count == 'abc'))", "@name.x == 1", "@meta.other == 1", "@count > @id",
+                "'beta' == @name", "length(@name) == 4") {
+            assertThrows("WHERE-ERROR", sub () { fits(dpql); }, NOTHING, dpql);
+        }
+        hash<DataProviderFieldReference> name = <DataProviderFieldReference>{"field": "name"};
+        list<hash<DataProviderExpression>> refused = (
+            <DataProviderExpression>{"exp": DP_OP_AND, "args": ()},
+            <DataProviderExpression>{"exp": DP_OP_OR, "args": (True,)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (name,)},
+            <DataProviderExpression>{"exp": "bogus", "args": (name, "x")},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (name,)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (name, "a", "b")},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_NE, "args": (name, {})},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_BETWEEN, "args": (name, "a")},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (name, ())},
+        );
+        foreach hash<DataProviderExpression> exp in (refused) {
+            assertThrows("WHERE-ERROR", sub () { DataProviderCondition::prepare(exp, t.getFields()); }, NOTHING,
+                sprintf("%y", exp));
+        }
+    }
+
+    preparedTest() {
+        RecordDataType t();
+        assertEq(NOTHING, DataProviderCondition::prepare(NOTHING, t.getFields()));
+        assertEq(NOTHING, DataProviderCondition::prepare({}, t.getFields()));
+
+        *hash<auto> given;
+        AbstractDataProvider::clearTemplateCallbacks();
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        hash<auto> cref = {"tmpl_context": "static", "tmpl_value": "v", "raw": "$static:v"};
+        assertThrows("TEMPLATE-RESOLUTION-ERROR", "field \"name\"", sub () {
+            DataProviderCondition::prepare({"name": cref}, t.getFields());
+        });
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            given = tc;
+            if (val == "bad") {
+                throw "MY-ERROR", "no such value", {"code": 1};
+            }
+            return "beta";
+        });
+        DataProviderCondition cond = DataProviderCondition::prepare({"name": cref, "count": 5, "id": dp_op_eq(1)},
+            t.getFields(), {"key": "ctx"});
+        assertEq({"key": "ctx"}, given, "the context is given to the callback");
+        assertEq({"name": "beta", "count": 5, "id": {"op": "==", "arg": 1}}, cond.getCondition(),
+            "the resolved condition");
+        assertEq(("name", "count", "id"), (map $1.field, cond.getTerms()));
+        assertTrue(cond.fits(Row));
+        assertFalse(cond.fits(Row + {"count": 6}));
+
+        # the object cannot be made or changed by another way than the check
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "no variants were accessible", sub () {
+            Class::forName("DataProvider::DataProviderCondition").newObject({}, ());
+        });
+        hash<auto> copy = cond.getCondition();
+        copy.name = "x";
+        list<hash<DataProviderConditionTerm>> terms = cond.getTerms();
+        terms[0].arg = "x";
+        assertEq("beta", cond.getCondition().name);
+        assertEq("beta", cond.getTerms()[0].arg);
+        # a hash with the same keys is a condition like any other
+        assertThrows("WHERE-ERROR", "field \"cond\" is not a field", sub () {
+            DataProviderCondition::prepare({"cond": {}, "terms": ()}, t.getFields());
+        });
+        MemoryProvider p((Row,));
+        assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD", sub () {
+            p.deleteRecords({"cond": {}, "terms": ()});
+        });
+        assertEq(0, p.changes);
+
+        # the comparisons inside logical operators
+        cond = DataProviderCondition::prepare(
+            DataProvider::parseDpqlExpression("@name == 'x' || !(@meta.tag == 'y' && @count > 5)"), t.getFields());
+        assertEq(1, cond.getTerms().size());
+        assertEq((("name",), ("meta", "tag"), ("count",)), (map $1.path, cond.getComparisons()));
+
+        # the callback's error can have the value, so only the name of the field is given on
+        try {
+            DataProviderCondition::prepare({"meta": {"tag": cref + {"tmpl_value": "bad"}}}, t.getFields());
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEMPLATE-RESOLUTION-ERROR", ex.err);
+            assertRegex("field \"meta.tag\"", ex.desc);
+            assertNothing(ex.arg);
+        }
+        # a denial by a sandbox or security policy keeps its code
+        AbstractDataProvider::clearTemplateCallbacks();
+        string denial = DpqlSandboxDenialErrorCodes.firstKey();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            throw denial, "secret";
+        });
+        assertThrows(denial, "field \"name\"", sub () {
+            DataProviderCondition::prepare({"name": cref}, t.getFields());
+        });
+    }
+
+    markerTest() {
+        # the record has the text in fields of each type
+        const string M = ConditionTable::Marker;
+        MemoryProvider p((Row + {"name": M, "count": M, "due": M, "tags": (M, {"x": M}), "any": M},));
+        ConditionTable::checkMarker(self, "update", Data, int sub (hash<auto> cond) {
+            return p.updateRecords({"name": "x"}, cond);
+        });
+        ConditionTable::checkMarker(self, "delete", Data, int sub (hash<auto> cond) {
+            return p.deleteRecords(cond);
+        });
+        p.typed = False;
+        ConditionTable::checkMarker(self, "delete without types", Data, int sub (hash<auto> cond) {
+            return p.deleteRecords(cond);
+        });
+        # expressions
+        RecordDataType t();
+        hash<DataProviderFieldReference> name = <DataProviderFieldReference>{"field": "count"};
+        list<hash<DataProviderExpression>> refused = (
+            <DataProviderExpression>{"exp": DP_OP_AND, "args": (M,)},
+            <DataProviderExpression>{"exp": DP_OP_AND, "args": ({"x": M},)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (M, name)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": ({"x": M}, M)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (name, M)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (name, M, M)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (name, M)},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (name, (M,))},
+            <DataProviderExpression>{"exp": M, "args": (name, M)},
+            <DataProviderExpression>{"exp": M, "args": (M,)},
+        );
+        foreach hash<DataProviderExpression> exp in (refused) {
+            string label = sprintf("expression %d", $#);
+            try {
+                DataProviderCondition::prepare(exp, t.getFields());
+                fail(label + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("WHERE-ERROR", ex.err, label);
+                assertEq(-1, sprintf("%N", ex).find(M), label);
+            }
+        }
+        # text with an invalid encoding
+        string bad = binary_to_string(<ff4d>, "UTF-8");
+        foreach hash<auto> i in ((
+            {"r": bad, "c": {"name": dp_op_regex("M")}},
+            {"r": "M", "c": {"name": dp_op_regex(bad)}},
+            {"r": "M", "c": {"count": dp_op_eq(bad)}},
+            {"r": "M", "c": {"due": dp_op_eq(bad)}},
+        )) {
+            MemoryProvider bp((Row + {"name": i.r},));
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field", sub () { bp.deleteRecords(i.c); });
+        }
+    }
+
+    #! Returns True if there is no value anywhere in the value
+    private static bool hasNone(auto val) {
+        if (val.typeCode() == NT_LIST) {
+            foreach auto elem in (val) {
+                if (DataProviderConditionTest::hasNone(elem)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        return val.typeCode() == NT_HASH
+            ? DataProviderConditionTest::hasNone(val.values())
+            : !exists val || val === NULL;
+    }
+
+    listTest() {
+        # the record's list, the condition's list, the number of records that fit
+        list<list<auto>> rows = (
+            ((), (), 1),
+            ((), (NOTHING,), 0),
+            ((NOTHING,), (NOTHING,), 1),
+            ((NOTHING,), (NULL,), 1),
+            ((NOTHING,), (False,), 0),
+            ((NOTHING,), (0,), 0),
+            ((NOTHING,), ("",), 0),
+            ((False,), (NOTHING,), 0),
+            ((False,), (0,), 0),
+            ((0,), (False,), 0),
+            ((1,), (True,), 0),
+            ((5,), (True,), 0),
+            (("true",), (True,), 0),
+            ((2026-01-01,), (True,), 0),
+            ((True,), (True,), 1),
+            (("1",), (1,), 0),
+            ((1,), ("1",), 0),
+            (("0",), (0,), 0),
+            ((1,), (1,), 1),
+            ((1,), (1.0,), 1),
+            ((1.0,), (1n,), 1),
+            ((9007199254740993,), (9007199254740992.0,), 0),
+            (("a", "b"), ("a", "b"), 1),
+            (("a", "b"), ("b", "a"), 0),
+            (("a", "b"), ("a",), 0),
+            (("a",), ("a", NOTHING), 0),
+            ((("a", 1), "b"), (("a", 1), "b"), 1),
+            ((("a", 1), "b"), (("a", "1"), "b"), 0),
+            (("2026-01-16T10:00:00.000Z",), (2026-01-16T10:00:00Z,), 1),
+            (("2026-01-16T10:00:00.000Z",), (2026-01-17T10:00:00Z,), 0),
+            ((2026-01-16T10:00:00Z,), ("2026-01-16T12:00:00+02:00",), 1),
+            ((<01>,), (<01>,), 1),
+            ((<01>,), (<02>,), 0),
+            (({"a": 1, "b": "x"},), ({"b": "x", "a": 1},), 1),
+            (({"a": 1, "b": "x"},), ({"a": 1},), 0),
+            (({"a": 1},), ({"a": 1, "b": "x"},), 0),
+            (({"a": 1},), ({"a": 1, "b": NOTHING},), 1),
+            (({"a": 1},), ({"a": "1"},), 0),
+            (({"a": 1, "b": False},), ({"a": 1, "b": NOTHING},), 0),
+            (({"a": {"b": ("1",)}},), ({"a": {"b": (1,)}},), 0),
+            (({"a": {"b": (1,)}},), ({"a": {"b": (1,)}},), 1),
+            (({"a": 1},), ("a",), 0),
+        );
+        *auto value;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            return value;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        hash<auto> ref = {"tmpl_context": "static", "tmpl_value": "v", "raw": "$static:v"};
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y, %y", row[0], row[1]);
+            MemoryProvider p((Row + {"tags": row[0], "any": row[0]},));
+            foreach string field in (("tags", "any")) {
+                assertEq(row[2], p.deleteRecords({field: row[1]}), field + ": " + label);
+                assertEq(row[2], p.deleteRecords({field: dp_op_eq(row[1])}), field + " ==: " + label);
+                assertEq(1 - row[2], p.deleteRecords({field: dp_op_ne(row[1])}), field + " !=: " + label);
+                assertEq(row[2], p.deleteRecords({field: {"op": "in", "arg": (("other",), row[1])}}),
+                    field + " in: " + label);
+                value = row[1];
+                if (!DataProviderConditionTest::hasNone(value)) {
+                    assertEq(row[2], p.deleteRecords({field: ref}), field + " reference: " + label);
+                } else {
+                    assertThrows("DELETE-RECORDS-ERROR", "has no value", sub () { p.deleteRecords({field: ref}); });
+                }
+            }
+        }
+        # what is not data is refused, also in a hash in a list and in the value of a reference
+        list<auto> refused = (
+            ({},),
+            ({"a": {}},),
+            ({"a.b": 1},),
+            ({"a": dp_op_eq(1)},),
+            ({"a": {"op": "bogus", "arg": 1}},),
+            ({"a": (dp_op_eq(1),)},),
+            (({"a": <DataProviderFieldReference>{"field": "name"}},),),
+            (<DataProviderFieldReference>{"field": "name"},),
+            (@nan@,),
+            ({"a": @nan@},),
+        );
+        MemoryProvider p((Row,));
+        foreach auto v in (refused) {
+            value = v;
+            string label = sprintf("refused list %d", $#);
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"any", sub () {
+                p.deleteRecords({"any": v});
+            }, NOTHING, label);
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"any", sub () {
+                p.deleteRecords({"any": dp_op_ne(v)});
+            }, NOTHING, label);
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"any", sub () {
+                p.deleteRecords({"any": ref});
+            }, NOTHING, label);
+        }
+        assertEq(0, p.reads);
+        # the elements of a list with a declared type
+        hash<string, AbstractDataField> fields = {
+            "ints": new QoreDataField("ints", "ints", AbstractDataProviderType::get(new Type("list<int>"))),
+            "metas": new QoreDataField("metas", "metas", new ListDataType("Metas", new MetaDataType())),
+        };
+        assertTrue(DataProviderCondition::prepare({"ints": ("1", 2)}, fields).fits({"ints": (1, 2)}));
+        assertThrows("WHERE-ERROR", "\"ints\"", sub () { DataProviderCondition::prepare({"ints": ("x",)}, fields); });
+        assertTrue(DataProviderCondition::prepare({"metas": ({"tag": "a"},)}, fields).fits({"metas": ({"tag": "a"},)}));
+        assertThrows("WHERE-ERROR", "\"metas.bogus\"", sub () {
+            DataProviderCondition::prepare({"metas": ({"bogus": NOTHING},)}, fields);
+        });
+        assertThrows("WHERE-ERROR", "\"metas.sub.bogus\"", sub () {
+            DataProviderCondition::prepare({"metas": ({"sub": {"bogus": 1}},)}, fields);
+        });
+    }
+
+    scalarTest() {
+        const int Big = 9007199254740993;
+        # the record's value, the condition's value, and the result of ==, <, >; without the last two it has no order
+        list<list<auto>> rows = (
+            (Big, 9007199254740992.0, 0, 0, 1),
+            (9007199254740992.0, Big, 0, 1, 0),
+            (9007199254740992.0, 9007199254740992, 1, 0, 0),
+            (Big, 9007199254740992n, 0, 0, 1),
+            (9007199254740992.0, 9007199254740993n, 0, 1, 0),
+            (9007199254740992.0, 9007199254740992.5n, 0, 1, 0),
+            (Big, 9007199254740993n, 1, 0, 0),
+            (Big, "9007199254740992", 0, 0, 1),
+            (string(Big), 9007199254740992.0, 0, 0, 1),
+            (9007199254740992.0, string(Big), 0, 1, 0),
+            (5, 5.0, 1, 0, 0),
+            (5, 5.5, 0, 1, 0),
+            (0.1, 0.1n, 1, 0, 0),
+            ("0.1", 0.1, 1, 0, 0),
+            (0.2, 0.1n, 0, 0, 1),
+            (5, @inf@, 0, 1, 0),
+            (@nan@, 5, 0, 0, 0),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y %s, %y %s", row[0], row[0].type(), row[1], row[1].type());
+            MemoryProvider p((Row + {"any": row[0]},));
+            assertEq(row[2], p.deleteRecords({"any": row[1]}), label);
+            assertEq(1 - row[2], p.deleteRecords({"any": dp_op_ne(row[1])}), label + " !=");
+            assertEq(row[3], p.deleteRecords({"any": dp_op_lt(row[1])}), label + " <");
+            assertEq(row[4], p.deleteRecords({"any": dp_op_gt(row[1])}), label + " >");
+        }
+        # a boolean is no number; a boolean field can be stored as 1 or 0
+        rows = (
+            (0, True, 0), (1, True, 1), (0, False, 1), (1, False, 0), (1.0, True, 1), (0n, False, 1),
+            (True, True, 1), (True, False, 0), ("true", True, 1), ("false", True, 0),
+            ("false", False, 1), (True, "true", 0), (NOTHING, False, 0), (NULL, True, 0),
+        );
+        foreach list<auto> row in (rows) {
+            MemoryProvider p((Row + {"any": row[0]},));
+            assertEq(row[2], p.deleteRecords({"any": row[1]}), sprintf("%y", row));
+            assertEq(1 - row[2], p.deleteRecords({"any": dp_op_ne(row[1])}), sprintf("!= %y", row));
+        }
+        # any other value is neither equal nor not equal to a boolean: a change of all or of no records is refused
+        foreach auto val in ((5, -1, 2.5, 0.5, 2n, "yes", "1", "TRUE", "", 2026-01-01, <01>, (True,), {"x": True})) {
+            foreach string field in (("active", "any")) {
+                # the first record fits "!= False" and "== True", so it must not be changed either
+                MemoryProvider p((Row + {"any": True}, Row + {field: val}));
+                foreach auto arg in ((True, False)) {
+                    foreach hash<auto> op in ((dp_op_eq(arg), dp_op_ne(arg), dp_op_not(dp_op_eq(arg)),
+                            dp_op_not(dp_op_ne(arg)), dp_op_in(arg))) {
+                        assertThrows("DELETE-RECORDS-ERROR", sprintf("WHERE-ERROR: field \"%s\": the record has",
+                            field), sub () { p.deleteRecords({field: op}); }, NOTHING,
+                            sprintf("%s: %y %y", field, val, op));
+                    }
+                }
+                assertEq(0, p.changes);
+            }
+        }
+        # the text of a boolean for a boolean field
+        MemoryProvider p((Row,));
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) { return val; });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        code ref = hash<auto> sub (string v) {
+            return {"tmpl_context": "static", "tmpl_value": v, "raw": "$static:" + v};
+        };
+        assertEq(1, p.deleteRecords({"active": dp_op_eq("true")}));
+        assertEq(1, p.deleteRecords({"active": ref("true")}));
+        assertEq(0, p.deleteRecords({"active": ref("false")}));
+        assertEq(1, p.deleteRecords({"active": dp_op_ne("false")}));
+        assertEq(0, p.deleteRecords({"active": dp_op_in("false",)}));
+        foreach auto v in (("True", "TRUE", "yes", "1", "0", "", " true", "true\n", 1, 0)) {
+            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"active\"", sub () {
+                p.deleteRecords({"active": dp_op_eq(v)});
+            }, NOTHING, sprintf("%y", v));
+        }
+        # both dates relative
+        MemoryProvider rp((Row + {"due": 5D},));
+        assertEq(1, rp.deleteRecords({"due": dp_op_eq(5D)}));
+        assertEq(1, rp.deleteRecords({"due": dp_op_gt(1D)}));
+        assertEq(0, rp.deleteRecords({"due": dp_op_lt(1D)}));
+        assertEq(1, rp.deleteRecords({"due": dp_op_between(1D, 5D)}));
+        assertThrows("DELETE-RECORDS-ERROR", "relative date", sub () {
+            rp.deleteRecords({"due": dp_op_gt(2026-01-01)});
+        });
+        MemoryProvider lp((Row + {"tags": (2026-01-01,)},));
+        assertThrows("DELETE-RECORDS-ERROR", "relative date", sub () { lp.deleteRecords({"tags": (5D,)}); });
+        # an empty list and the wrong order say what to do
+        assertThrows("DELETE-RECORDS-ERROR", "skip the operation if the selection is empty", sub () {
+            p.deleteRecords({"count": dp_op_in(())});
+        });
+        assertThrows("DELETE-RECORDS-ERROR", "skip the operation if the selection is empty", sub () {
+            p.deleteRecords({"count": dp_op_not({"op": "in", "arg": ()})});
+        });
+        assertThrows("DELETE-RECORDS-ERROR", "must not be greater", sub () {
+            p.deleteRecords({"count": dp_op_between(6, 4)});
+        });
+    }
+
+    searchTest() {
+        RecordDataType t();
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            return val == "list" ? () : NOTHING;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        hash<auto> none = {"tmpl_context": "static", "tmpl_value": "none", "raw": "$static:none"};
+        hash<auto> lref = {"tmpl_context": "static", "tmpl_value": "list", "raw": "$static:list"};
+        code fits = bool sub (hash<auto> cond) {
+            return DataProviderCondition::prepare(cond, t.getFields(), NOTHING, True).fits(Row);
+        };
+        # an empty selection gives no record in a search
+        assertFalse(fits({"count": {"op": "in", "arg": ()}}));
+        assertFalse(fits({"count": {"op": "in", "arg": lref}}));
+        assertTrue(fits({"count": dp_op_not({"op": "in", "arg": ()})}));
+        assertTrue(fits({"notes": none}));
+        assertFalse(fits({"name": none}));
+        # everything else is refused as in an update
+        foreach hash<auto> cond in (({"other": 1}, {"count": {"op": "in", "arg": 5}}, {"count": dp_op_between(6, 4)},
+                {"name": {}}, {"count": dp_op_gt("x")})) {
+            assertThrows("WHERE-ERROR", sub () { fits(cond); });
+        }
+        # the same conditions in an update or a delete
+        foreach hash<auto> cond in (({"count": {"op": "in", "arg": lref}}, {"notes": none}, {"notes": dp_op_eq(none)},
+                {"meta": {"tag": none}}, {"tags": ("a", none)})) {
+            assertThrows("WHERE-ERROR", sub () { DataProviderCondition::prepare(cond, t.getFields()); }, NOTHING,
+                sprintf("%y", cond));
+        }
+    }
+}
