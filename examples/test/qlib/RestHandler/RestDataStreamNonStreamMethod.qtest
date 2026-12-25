@@ -1,0 +1,501 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - live HTTP/1.1, HTTP/2 and HTTP/3 RestHandler DataStream request body delivery
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires RestHandler
+%requires HttpClientIo
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class RestDataStreamNonStreamMethodTest
+
+#! Stream handler for methods that DO read a stream
+class EchoStreamHandler inherits AbstractRestStreamRequestHandler {
+    private {
+        binary received = binary();
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractRestStreamRequestHandler(cx, ah) {
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+        if (v.data instanceof binary) {
+            received += v.data;
+        } else if (v.data instanceof string) {
+            received += binary(v.data);
+        }
+    }
+
+    private auto sendImpl() {
+        return NOTHING;
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        return {
+            "code": 200,
+            "body": make_json({"streamed": True, "size": received.size(), "text": received.toString("UTF-8")}),
+            "hdr": {"Content-Type": MimeTypeJson},
+        };
+    }
+}
+
+#! REST class with a non-stream method (post) AND a stream method (streamPut)
+class ProbeRestClass inherits AbstractRestClass {
+    public {
+        int post_calls = 0;
+    }
+
+    string name() {
+        return "probe";
+    }
+
+    #! Non-stream method: no streamPost() exists; must receive the decoded body in cx.body / ah
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        ++post_calls;
+        if (ah.nested_call && cx.rh_ref) {
+            auto inner = cx.rh_ref.handleExternalRequest("GET", "/probe");
+            return RestHandler::makeResponse(200, {
+                "has_body": exists cx.body,
+                "body": cx.body,
+                "ah_val": ah.val,
+                "inner_ok": inner.body.ok,
+            });
+        }
+        return RestHandler::makeResponse(200, {
+            "has_body": exists cx.body,
+            "body": cx.body,
+            "ah_val": ah.val,
+        });
+    }
+
+    hash<auto> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+
+    #! Stream method: reads the streamed body directly
+    AbstractRestStreamRequestHandler streamPut(hash<auto> cx, *hash<auto> ah) {
+        return new EchoStreamHandler(cx, ah);
+    }
+}
+
+class ProbeRestHandler inherits RestHandler {
+    public {
+        ProbeRestClass probe_cls;
+    }
+
+    constructor() : RestHandler(new PermissiveAuthenticator()) {
+        probe_cls = new ProbeRestClass();
+        addClass(probe_cls);
+    }
+}
+
+class RestDataStreamNonStreamMethodTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RestDataStreamNonStreamMethod", "1.0", \ARGV) {
+        foreach string loop_proto in ("h1", "h2", "h3") {
+            string proto = loop_proto;
+            addTestCase(sprintf("%s: non-stream method with DataStream-Content-Type (plain, with Content-Length)",
+                proto), sub () { testNonStream(proto, False, True); });
+            addTestCase(sprintf("%s: non-stream method with DataStream-Content-Type (plain, no Content-Length)",
+                proto), sub () { testNonStream(proto, False, False); });
+            addTestCase(sprintf("%s: non-stream method with DataStream-Content-Type (gzip, with Content-Length)",
+                proto), sub () { testNonStream(proto, True, True); });
+            addTestCase(sprintf("%s: non-stream method with DataStream-Content-Type (gzip, no Content-Length)",
+                proto), sub () { testNonStream(proto, True, False); });
+            addTestCase(sprintf("%s: stream method with DataStream-Content-Type still streams",
+                proto), sub () { testStreamMethod(proto); });
+            addTestCase(sprintf("%s: non-stream error cases (413/415/409/400/empty/abort)", proto),
+                sub () { testErrorCases(proto); });
+            addTestCase(sprintf("%s: max_decoded_body_size enforced independently of max_request_body_size (B4)",
+                proto), sub () { testDecodedBodyLimit(proto); });
+        }
+        addTestCase("H2/H3: ordinary and DataStream POST to sandboxed RestHandler (B1)",
+            \testSandboxedRestHandler());
+        addTestCase("H2/H3: ordinary POST with empty body does not trigger stream-body read (B2)",
+            \testOrdinaryEmptyPost());
+        addTestCase("H2/H3: nested handleExternalRequest() inside POST does not read outer stream (B3)",
+            \testNestedExternalRequest());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(string proto, *int max_body_size, *int max_decoded_size) {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+            "max_request_body_size": max_body_size,
+        });
+        ProbeRestHandler rh();
+        server.setHandler("rest", "", NOTHING, rh);
+        server.setDefaultHandler("rest", rh);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": proto == "h1" ? "1.1" : "auto",
+            "enable_h3": proto == "h3",
+        };
+        if (exists max_decoded_size) {
+            lopts.max_decoded_body_size = max_decoded_size;
+        }
+        int port = server.addListener(lopts).port;
+        server.waitForAsyncIo();
+        return {
+            "server": server,
+            "rh": rh,
+            "url": sprintf("https://127.0.0.1:%d", port),
+        };
+    }
+
+    private hash<auto> sendRequest(string proto, string url, string method, string path, hash<auto> hdrs,
+            binary raw_body, bool with_content_length) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        if (with_content_length) {
+            return mgr.request(url, method, path, hdrs, raw_body);
+        }
+        # Send without Content-Length (chunked on H1.1, streaming DATA frames without Content-Length on H2/H3)
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming(method, path, hdrs, True);
+        int mid = raw_body.size() / 2;
+        if (mid > 0) {
+            stream.sendData(raw_body.substr(0, mid), False);
+            stream.sendData(raw_body.substr(mid), True);
+        } else {
+            stream.sendData(raw_body, True);
+        }
+        binary resp_body = binary();
+        while (True) {
+            auto ev = stream.readData(30s);
+            if (!exists ev) {
+                break;
+            }
+            if (ev instanceof binary) {
+                resp_body += ev;
+            } else if (ev instanceof string) {
+                resp_body += binary(ev);
+            } else if (ev.typeCode() == NT_HASH && ev.end_stream) {
+                break;
+            }
+        }
+        hash<auto> resp = stream.getResponse();
+        return {
+            "status_code": resp.status_code,
+            "body": resp_body.size() ? resp_body.toString("UTF-8")
+                : (resp.body instanceof binary ? resp.body.toString("UTF-8") : resp.body),
+        };
+    }
+
+    private testNonStream(string proto, bool compressed, bool with_content_length) {
+        hash<auto> env = startServer(proto);
+        on_exit env.server.stop();
+
+        string json_payload = make_json({"val": "hello-" + proto, "n": 42});
+        binary wire_body = compressed ? gzip(json_payload) : binary(json_payload);
+        hash<auto> hdrs = {
+            "Content-Type": MimeTypeJson,
+            "Accept": MimeTypeJson,
+            "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+        };
+        if (compressed) {
+            hdrs."Content-Encoding" = "gzip";
+        }
+
+        hash<auto> resp = sendRequest(proto, env.url, "POST", "/probe", hdrs, wire_body, with_content_length);
+        assertEq(200, resp.status_code, sprintf("%s compressed=%y cl=%y: status 200", proto, compressed,
+            with_content_length));
+        hash<auto> data = parse_json(resp.body);
+        assertTrue(data.has_body, sprintf("%s compressed=%y cl=%y: method received body", proto, compressed,
+            with_content_length));
+        assertEq("hello-" + proto, data.ah_val, sprintf("%s compressed=%y cl=%y: body reflected in args", proto,
+            compressed, with_content_length));
+        assertEq(42, data.body.n, sprintf("%s compressed=%y cl=%y: body field preserved", proto, compressed,
+            with_content_length));
+    }
+
+    private testStreamMethod(string proto) {
+        hash<auto> env = startServer(proto);
+        on_exit env.server.stop();
+
+        binary wire_body = binary("stream-payload-" + proto);
+        hash<auto> hdrs = {
+            "Content-Type": MimeTypeOctetStream,
+            "Accept": MimeTypeJson,
+            "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+        };
+        hash<auto> resp = sendRequest(proto, env.url, "PUT", "/probe", hdrs, wire_body, False);
+        assertEq(200, resp.status_code, proto + ": stream method returned 200");
+        hash<auto> data = parse_json(resp.body);
+        assertTrue(data.streamed, proto + ": stream method handled the stream");
+        assertEq("stream-payload-" + proto, data.text, proto + ": stream method received full payload");
+    }
+
+    private testErrorCases(string proto) {
+        # Small max_request_body_size (256 bytes) to exercise 413 both on raw size and after gzip decompression
+        hash<auto> env = startServer(proto, 256);
+        on_exit env.server.stop();
+
+        hash<auto> base_hdrs = {
+            "Content-Type": MimeTypeJson,
+            "Accept": MimeTypeJson,
+            "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+        };
+
+        foreach bool cl in (True, False) {
+            # 1. Body too large (raw > 256 bytes) -> 413
+            binary big_raw = binary(make_json({"val": strmul("x", 400)}));
+            hash<auto> r1 = sendRequest(proto, env.url, "POST", "/probe", base_hdrs, big_raw, cl);
+            assertEq(413, r1.status_code, sprintf("%s cl=%y: raw body > limit returns 413", proto, cl));
+
+            # 2. Compressed body <= 256 bytes on wire, > 256 bytes unpacked -> 413
+            binary big_gz = gzip(make_json({"val": strmul("a", 2000)}));
+            assertLt(256, big_gz.size(), "compressed body fits below wire limit");
+            hash<auto> r2 = sendRequest(proto, env.url, "POST", "/probe",
+                base_hdrs + {"Content-Encoding": "gzip"}, big_gz, cl);
+            assertEq(413, r2.status_code, sprintf("%s cl=%y: unpacked body > limit returns 413", proto, cl));
+
+            # 3. Unknown Content-Encoding -> 415
+            hash<auto> r3 = sendRequest(proto, env.url, "POST", "/probe",
+                base_hdrs + {"Content-Encoding": "unknown-codec"}, binary('{"val":"x"}'), cl);
+            assertEq(415, r3.status_code, sprintf("%s cl=%y: unknown Content-Encoding returns 415", proto, cl));
+
+            # 4. Broken gzip data -> 409 (except H1 with Content-Length where legacy path returns 500)
+            hash<auto> r4 = sendRequest(proto, env.url, "POST", "/probe",
+                base_hdrs + {"Content-Encoding": "gzip"}, binary("not-valid-gzip-bytes"), cl);
+            int expected_gz_code = (proto == "h1" && cl) ? 500 : 409;
+            assertEq(expected_gz_code, r4.status_code,
+                sprintf("%s cl=%y: broken gzip returns %d", proto, cl, expected_gz_code));
+
+            # 5. Invalid UTF-8 -> 400
+            hash<auto> r5 = sendRequest(proto, env.url, "POST", "/probe", base_hdrs, <fffe>, cl);
+            assertEq(400, r5.status_code, sprintf("%s cl=%y: invalid UTF-8 returns 400", proto, cl));
+
+            # 6. Invalid JSON -> 400
+            hash<auto> r6 = sendRequest(proto, env.url, "POST", "/probe", base_hdrs, binary("{not json"), cl);
+            assertEq(400, r6.status_code, sprintf("%s cl=%y: invalid JSON returns 400", proto, cl));
+
+            # 7. Empty body -> 200 with has_body=False
+            hash<auto> r7 = sendRequest(proto, env.url, "POST", "/probe", base_hdrs, binary(), cl);
+            assertEq(200, r7.status_code, sprintf("%s cl=%y: empty body returns 200", proto, cl));
+            hash<auto> d7 = parse_json(r7.body);
+            assertFalse(d7.has_body, sprintf("%s cl=%y: empty body has_body=False", proto, cl));
+        }
+
+        # 8. Client aborts mid-body on H2/H3 -> method is never called
+        if (proto != "h1") {
+            int calls_before = env.rh.probe_cls.post_calls;
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr.closeAll();
+            HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+            stream.startStreaming("POST", "/probe", base_hdrs, True);
+            stream.sendData(binary('{"val":"part'), False);
+            stream.cancel();
+            mgr.closeAll();
+            usleep(100ms);
+            assertEq(calls_before, env.rh.probe_cls.post_calls,
+                proto + ": aborted stream mid-body does not invoke REST method");
+        }
+    }
+
+    #! B4: max_decoded_body_size must be enforced even when max_request_body_size is unset (default)
+    private testDecodedBodyLimit(string proto) {
+        hash<auto> env = startServer(proto, NOTHING, 1024);
+        on_exit env.server.stop();
+
+        hash<auto> hdrs = {
+            "Content-Type": MimeTypeJson,
+            "Accept": MimeTypeJson,
+            "Content-Encoding": "gzip",
+            "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+        };
+        binary gz_bomb = gzip(make_json({"val": strmul("Z", 4096)}));
+        assertLt(512, gz_bomb.size(), "compressed payload is small on wire");
+        foreach bool cl in (True, False) {
+            hash<auto> r = sendRequest(proto, env.url, "POST", "/probe", hdrs, gz_bomb, cl);
+            assertEq(413, r.status_code,
+                sprintf("%s cl=%y: decompressed size > max_decoded_body_size returns 413 (B4)", proto, cl));
+        }
+    }
+
+    #! B1: ordinary POST and DataStream POST over H2/H3 to a RestHandler declared in a sandboxed Program
+    private testSandboxedRestHandler() {
+        Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        SandboxManager sm();
+        tenant.setSandboxManager(sm);
+        tenant.parse("
+%requires RestHandler
+%requires json
+class TenantProbeClass inherits AbstractRestClass {
+    string name() { return 'probe'; }
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {'has_body': exists cx.body, 'val': ah.val});
+    }
+}
+class TenantRestHandler inherits RestHandler {
+    constructor() : RestHandler(new PermissiveAuthenticator()) {
+        addClass(new TenantProbeClass());
+    }
+}
+RestHandler sub make_handler() {
+    return new TenantRestHandler();
+}
+", "sandboxed_rest_handler");
+
+        RestHandler rh = tenant.callFunction("make_handler");
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        server.setHandler("rest", "", NOTHING, rh);
+        server.setDefaultHandler("rest", rh);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        foreach string proto in ("h2", "h3") {
+            # 1. Ordinary POST (no DataStream-Content-Type)
+            hash<auto> r1 = sendRequest(proto, url, "POST", "/probe", {
+                "Content-Type": MimeTypeJson,
+                "Accept": MimeTypeJson,
+            }, binary(make_json({"val": "plain-" + proto})), True);
+            assertEq(200, r1.status_code, sprintf("%s B1: ordinary POST to sandboxed RestHandler returns 200 (body=%y)",
+                proto, r1.body));
+            hash<auto> d1 = parse_json(r1.body);
+            assertTrue(d1.has_body, proto + " B1: ordinary POST body present");
+            assertEq("plain-" + proto, d1.val, proto + " B1: ordinary POST value intact");
+
+            # 2. DataStream POST to sandboxed RestHandler
+            hash<auto> r2 = sendRequest(proto, url, "POST", "/probe", {
+                "Content-Type": MimeTypeJson,
+                "Accept": MimeTypeJson,
+                "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+            }, binary(make_json({"val": "ds-" + proto})), False);
+            assertEq(200, r2.status_code, proto + " B1: DataStream POST to sandboxed RestHandler returns 200");
+            hash<auto> d2 = parse_json(r2.body);
+            assertTrue(d2.has_body, proto + " B1: DataStream POST body present");
+            assertEq("ds-" + proto, d2.val, proto + " B1: DataStream POST value intact");
+        }
+    }
+
+    #! B2: ordinary H2/H3 POST with empty body (no DataStream-Content-Type) must not trigger readWholeStreamBody()
+    private testOrdinaryEmptyPost() {
+        foreach string proto in ("h2", "h3") {
+            hash<auto> env = startServer(proto);
+            on_exit env.server.stop();
+
+            hash<auto> r = sendRequest(proto, env.url, "POST", "/probe", {
+                "Accept": MimeTypeJson,
+            }, binary(), True);
+            assertEq(200, r.status_code, proto + " B2: ordinary empty POST returned 200");
+            hash<auto> d = parse_json(r.body);
+            assertFalse(d.has_body, proto + " B2: empty body has_body is False");
+            assertEq(1, env.rh.probe_cls.post_calls, proto + " B2: handler ran once");
+        }
+    }
+
+    #! B3: nested handleExternalRequest() inside an H2/H3 POST must not read the outer request's stream
+    private testNestedExternalRequest() {
+        foreach string proto in ("h2", "h3") {
+            Logger logger("test", LoggerLevel::getLevelFatal());
+            HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+            ProbeRestHandler rh();
+            # Expose rh via a subclass override of getRestClassContext / handleRequest wrapper?
+            # Simpler: call handleExternalRequest() directly from a nested class
+            RestHandler nested_rh(new PermissiveAuthenticator());
+            nested_rh.addClass(new NestedCallRestClass(nested_rh));
+            server.setHandler("rest", "", NOTHING, nested_rh);
+            server.setDefaultHandler("rest", nested_rh);
+            int port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+                "enable_h3": proto == "h3",
+            }).port;
+            server.waitForAsyncIo();
+            on_exit server.stop();
+
+            string url = sprintf("https://127.0.0.1:%d", port);
+            hash<auto> r = sendRequest(proto, url, "POST", "/nested", {
+                "Content-Type": MimeTypeJson,
+                "Accept": MimeTypeJson,
+            }, binary(make_json({"val": "outer-" + proto})), True);
+            assertEq(200, r.status_code, proto + " B3: nested handleExternalRequest() succeeded");
+            hash<auto> d = parse_json(r.body);
+            assertEq("outer-" + proto, d.outer_val, proto + " B3: outer body intact");
+            assertTrue(d.inner_ok, proto + " B3: inner handleExternalRequest() returned ok");
+        }
+    }
+}
+
+class NestedCallRestClass inherits AbstractRestClass {
+    private {
+        RestHandler rh;
+    }
+
+    constructor(RestHandler rh) {
+        self.rh = rh;
+    }
+
+    string name() {
+        return "nested";
+    }
+
+    hash<auto> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        auto inner = rh.handleExternalRequest("GET", "/nested");
+        return RestHandler::makeResponse(200, {
+            "outer_val": ah.val,
+            "inner_ok": inner.ok,
+        });
+    }
+}

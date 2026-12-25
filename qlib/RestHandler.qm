@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -485,6 +485,12 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
+    @section rh_1_12 RestHandler v1.12
+    - HTTP/2 and HTTP/3 requests carrying \c DataStream-Content-Type that target a REST method without a stream
+      handler now read the streamed body whole (with \c Content-Encoding decompression and \c max_request_body_size
+      enforcement) instead of passing an empty body to the method
+      (<a href="https://github.com/qoretechnologies/qore/issues/9843">issue 9843</a>)
+
     @section rh_1_11 RestHandler v1.11
     - a handler no longer sets its logger in its schema validator, which can be shared or published and immutable:
       the validator logs into it in the handler's view of it (see
@@ -714,6 +720,7 @@ Content-Length: 16
     body reader of the request from here
 */
 thread_local *list<*HttpServer::Http1BodyReader> rest_body_readers;
+thread_local *list<*hash<auto>> rest_stream_body_info;
 
 #! The names of the arguments that REST handlers parsed from the query of the request target of the requests that
 #! they dispatch on the thread, the innermost last (qore#9161)
@@ -1402,6 +1409,122 @@ public namespace RestHandler {
             }
         }
 
+        #! Reads an HTTP/2 or HTTP/3 body that the server left to a stream request whole, for a method without a
+        #! stream handler (qore#9843)
+        /** Reads all DATA frames from the multiplexed stream, applies Content-Encoding decompression if present,
+            and decodes/deserializes the body identically to readBodyWhole().
+
+            @return an error response if the body cannot be read, decoded or deserialized, otherwise @ref nothing
+        */
+        private:internal *hash<HttpHandlerResponseInfo> readMultiplexedBodyWhole(HttpListenerInterface listener,
+                RestHandler rh, Socket s, hash<auto> stream_info, reference<hash<auto>> cx,
+                reference<*hash<auto>> ah) {
+            on_exit {
+                if (stream_info.resume_body_streaming) {
+                    stream_info.resume_body_streaming();
+                }
+            }
+            int sid = stream_info.stream_id;
+            int max_body = stream_info.max_request_body_size
+                ? stream_info.max_request_body_size
+                : HttpServer::DefaultMaxRequestBodySize;
+            binary raw = binary();
+            if (stream_info.http3) {
+                int session_id = stream_info.session_id;
+                try {
+                    while (True) {
+                        *binary chunk = s.readQuicStreamDataBlock(session_id, sid, HttpServer::ReadTimeout);
+                        if (!chunk) {
+                            break;
+                        }
+                        raw += chunk;
+                        if (max_body > 0 && raw.size() > max_body) {
+                            throw "HTTP-BODY-TOO-LARGE", sprintf("HTTP/3 request body size %d exceeds maximum "
+                                "allowed body size %d", raw.size(), max_body);
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "QUIC-STREAM-TIMEOUT") {
+                        return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(408,
+                            "Request Timeout", rh.errorResponseHeaders(cx)));
+                    }
+                    rethrow;
+                }
+                if (*hash<auto> trailers = s.getQuicStreamTrailers(session_id, sid)) {
+                    cx.trailers = trailers;
+                }
+            } else {
+                Queue body_queue;
+                if (*code<Queue(*int)> open_body_queue = stream_info.open_body_queue) {
+                    body_queue = open_body_queue();
+                } else {
+                    *code<nothing(Queue)> register_body_queue = stream_info.register_body_queue;
+                    if (!register_body_queue) {
+                        throw "HTTP2-BODY-STREAMING-ERROR", sprintf("body_streaming dispatch missing "
+                            "register_body_queue closure for stream %d", sid);
+                    }
+                    body_queue = new Queue(-1);
+                    register_body_queue(body_queue);
+                }
+                bool h2_complete = False;
+                while (True) {
+                    auto chunk;
+                    try {
+                        chunk = body_queue.get(HttpServer::ReadTimeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "QUEUE-TIMEOUT") {
+                            return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(408,
+                                "Request Timeout", rh.errorResponseHeaders(cx)));
+                        }
+                        rethrow;
+                    }
+                    if (chunk.typeCode() == NT_HASH) {
+                        throw chunk.err, chunk.desc;
+                    }
+                    if (!(chunk instanceof binary)) {
+                        h2_complete = True;
+                        break;
+                    }
+                    raw += chunk;
+                    if (max_body > 0 && raw.size() > max_body) {
+                        throw "HTTP-BODY-TOO-LARGE", sprintf("HTTP/2 request body size %d exceeds maximum "
+                            "allowed body size %d", raw.size(), max_body);
+                    }
+                }
+                if (h2_complete) {
+                    if (*hash<auto> trailers = s.getHttp2StreamTrailers(sid)) {
+                        cx.trailers = trailers;
+                    }
+                }
+            }
+            if (!raw.size()) {
+                return;
+            }
+            *string ce = http_get_list_field(cx.hdr, "content-encoding");
+            if (ce.val() && ce.lwr() != "identity") {
+                int max_decoded = rh.getMaxDecodedBodySize(listener);
+                data decoded = AbstractHttpRequestHandler::decodeRequestBody(ce, raw, NOTHING, max_decoded);
+                raw = decoded instanceof binary ? decoded : binary(decoded);
+            }
+            *string ct = http_get_field(cx.hdr, "content-type");
+            if (ct =~ /^application\/connect\+/) {
+                cx."stream-body" = raw;
+                cx."orig-request-body" = raw;
+                return;
+            }
+            data body = (ct == MimeTypeOctetStream || ct =~ /^multipart\//i)
+                ? raw
+                : AbstractHttpRequestHandler::decodeRequestText(cx.hdr, raw, listener.getDefaultTextEncoding());
+            *hash<HttpHandlerResponseInfo> err = rh.processRequestBody(\cx, body);
+            if (err) {
+                return err;
+            }
+            if (cx.body.typeCode() == NT_HASH) {
+                map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
+                rest_invalidate_masked_args_cache();
+            }
+        }
+
         #! this method is called to dispatch streamed requests on the given object
         private hash<HttpServer::HttpHandlerResponseInfo> dispatchStream(HttpListenerInterface listener,
                 RestHandler rh, Socket s, string mn, *hash<auto> ah, hash<auto> cx) {
@@ -1439,6 +1562,15 @@ public namespace RestHandler {
                             # (see RestHandler::wantsBodyStreaming()) is read whole for a method without a stream
                             # handler, and given to it as a body read before dispatching is (qore#7323)
                             *hash<HttpHandlerResponseInfo> err = readBodyWhole(listener, rh, body_reader, \cx, \ah);
+                            if (err) {
+                                return err;
+                            }
+                        } else if (*hash<auto> stream_info = rest_stream_body_info
+                                ? rest_stream_body_info.last() : NOTHING) {
+                            # an HTTP/2 or HTTP/3 body that the server left to a stream request (e.g. DataStream-
+                            # Content-Type) is read whole for a method without a stream handler (qore#9843)
+                            *hash<HttpHandlerResponseInfo> err = readMultiplexedBodyWhole(listener, rh, s,
+                                stream_info, \cx, \ah);
                             if (err) {
                                 return err;
                             }
@@ -1643,6 +1775,20 @@ public namespace RestHandler {
     */
     public class RestHandler inherits HttpServer::AbstractHttpRequestHandler, AbstractRestClass,
             Logger::LoggerWrapper {
+        private:internal {
+            #! Trusted access to the server's unfiltered request context (open_body_queue, body_reader, etc.)
+            #! when RestHandler is subclassed by a sandboxed Program (qore#9843)
+            static *HttpServer::HttpServerValueAccess server_value_access = RestHandler::initServerValueAccess();
+        }
+
+        private:internal static *HttpServer::HttpServerValueAccess initServerValueAccess() {
+            try {
+                return HttpServer::HttpServerValueAccess::claim();
+            } catch () {
+                return NOTHING;
+            }
+        }
+
         public {
             #! a hash for a 501 Unimplemented error message
             const Err501 = new hash<HttpResponseInfo>({
@@ -1905,6 +2051,11 @@ public namespace RestHandler {
             # (qore#9161)
             push rest_query_args, {"handler": self, "names": RestHandler::getQueryNames(ah.params)};
             on_exit pop rest_query_args;
+            # an internal call has no HTTP stream body of its own; mask any enclosing request's readers (qore#9843)
+            push rest_body_readers, NOTHING;
+            on_exit pop rest_body_readers;
+            push rest_stream_body_info, NOTHING;
+            on_exit pop rest_stream_body_info;
 
             # make method name
             string mn;
@@ -2212,9 +2363,29 @@ public namespace RestHandler {
                 push rest_masked_args_cache, {"handler": self, "valid": False};
                 on_exit pop rest_masked_args_cache;
                 hash<auto> rcx = filtersRequestsFor() ? getRestClassContext(cx) : cx;
+                # use the server's raw request context when available so a RestHandler subclass of a sandboxed
+                # Program still has the server's body reader / H2 body queue closures (qore#9843)
+                hash<auto> raw_cx = server_value_access ? server_value_access.getContext(self, cx) : cx;
+                *hash<auto> raw_hi = raw_cx."header-info" ?? cx."header-info";
                 # the server's body reader of an HTTP/1.x request is read by the code of this module only
-                push rest_body_readers, cx."header-info".body_reader;
+                push rest_body_readers, raw_hi.body_reader;
                 on_exit pop rest_body_readers;
+                *hash<auto> stream_body_info;
+                if (!exists b && wantsBodyStreaming(raw_cx, hdr) && raw_hi.body_streaming
+                        && !(raw_hi.headers_end_stream ?? False) && (raw_hi.http2 || raw_hi.http3)) {
+                    stream_body_info = {
+                        "http2": raw_hi.http2 ?? False,
+                        "http3": raw_hi.http3 ?? False,
+                        "stream_id": raw_hi.stream_id,
+                        "session_id": raw_hi.session_id,
+                        "max_request_body_size": raw_hi.max_request_body_size,
+                        "open_body_queue": raw_hi.open_body_queue,
+                        "register_body_queue": raw_hi.register_body_queue,
+                        "resume_body_streaming": raw_hi.resume_body_streaming,
+                    };
+                }
+                push rest_stream_body_info, stream_body_info;
+                on_exit pop rest_stream_body_info;
                 rv = dispatchRequest(listener, s, cl, mn, path, rcx, args);
             } catch (hash<ExceptionInfo> ex) {
                 string desc = !cx.debug
