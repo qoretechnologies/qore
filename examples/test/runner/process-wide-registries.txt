@@ -409,6 +409,7 @@ reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDataProviderForAction
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
+reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::copyInitializationFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyInitsQueued
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyWorkers
@@ -445,6 +446,7 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActionHash
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readsActingCallbacks
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readsFailureDetails
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionIntern
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
@@ -458,6 +460,7 @@ entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActio
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingApp
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingAppAction
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registersNow
+entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportInitializationFailure initialization-failures
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
@@ -468,7 +471,7 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runStaticInitOnWorker
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithRegistrationOwner
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller
+entry never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller; the report has no details for code that a sandbox governs
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionRegex
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionSubstr
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchAppActionRegex

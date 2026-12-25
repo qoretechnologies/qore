@@ -553,6 +553,24 @@ hash<auto> sub readListenerFailures(int id) {
         assertEq((), r.live, what + ": the error holds plain data only");
     }
 
+    #! returns the retained failures of an app as the host reads them, which hold plain data only
+    /** A sandboxed caller gets the same failures with their names only, and none of an app that is not registered (its
+        registration failed): whether it may use such an app is not known
+    */
+    private hash<auto> initFailures(string app, bool registered = True) {
+        list<auto> all = DataProviderActionCatalog::getInitializationFailures((app,));
+        checkPlain(sb.callFunction("report", all), "the failure records");
+        hash<auto> r = sb.callFunction("readInitFailures", app);
+        checkPlain(r, "the failure records of the sandboxed reader");
+        assertEq(registered ? (map ($1.kind, $1.app, $1.action), all) : (),
+            (map ($1.kind, $1.app, $1.action), r.failures), "the sandboxed reader: names");
+        foreach hash<auto> failure in (r.failures) {
+            assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failure.error, "the sandboxed reader: a general error");
+            assertNothing(failure.argument, "the sandboxed reader: no argument");
+        }
+        return {"failures": all};
+    }
+
     optionsSandboxFirstTest() {
         string app = newApp();
         DataProviderActionCatalog::registerAction(action(app, "opts", {
@@ -663,8 +681,7 @@ hash<auto> sub readListenerFailures(int id) {
         foreach string what in (("first reader", "second reader")) {
             checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq(PlainArg, f.failures[0].argument);
     }
@@ -682,8 +699,7 @@ hash<auto> sub readListenerFailures(int id) {
         foreach string what in (("first reader", "second reader")) {
             checkOutputTypeError(sb.callFunction("readActions", app), what, ("a", "b", "c"));
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(3, f.failures.size());
         map assertEq(PlainArg, $1.argument), f.failures;
     }
@@ -719,8 +735,7 @@ hash<auto> sub readListenerFailures(int id) {
             # the reader gets no app: the registration's failure is retained
             assertNothing(r.err, what);
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app, False);
         assertEq(1, f.failures.size());
         assertEq("INIT-ERROR", f.failures[0].error);
         assertEq(PlainArg, f.failures[0].argument);
@@ -733,8 +748,7 @@ hash<auto> sub readListenerFailures(int id) {
         } catch (hash<ExceptionInfo> ex) {
             DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq("REPORTED-ERROR", f.failures[0].error);
         assertEq(PlainArg, f.failures[0].argument);
@@ -793,8 +807,7 @@ hash<auto> sub readListenerFailures(int id) {
 %endif
             checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what + ": output type", ("out",));
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq(PlainArg, f.failures[0].argument);
     }
@@ -814,8 +827,7 @@ hash<auto> sub readListenerFailures(int id) {
             assertNothing(r.err, what);
         }
         assertEq(1, runs, "the registration ran once");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app, False);
         assertEq(1, f.failures.size());
         assertEq("[\"a\", \"b\"]", f.failures[0].error);
         assertEq({"obj": "<object of class Opaque>"}, f.failures[0].argument);
@@ -837,8 +849,7 @@ hash<auto> sub readListenerFailures(int id) {
             assertNothing(r.err, what);
         }
         assertEq(1, runs, "the registration ran once");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq("[\"a\", \"b\"]", f.failures[0].error);
         assertEq({"obj": "<object of class Opaque>"}, f.failures[0].argument);
@@ -875,8 +886,7 @@ hash<auto> sub readListenerFailures(int id) {
                 DataProviderActionCatalog::reportInitializationFailure("action", app, i.name, ex);
             }
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         hash<string, auto> by_name = map {$1.action: $1.argument}, f.failures;
         # the copy of the deep value: depth lists, then the mark
         auto v = by_name.deep;
@@ -2771,8 +2781,7 @@ code sub make_inner_reader(string a) {
 %ifdef QoreDebug
         assertEq(2, runs, "the host reader ran the callback again");
 %endif
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(("DEAD-TYPE-ERROR",), map $1.error, f.failures);
         assertEq((DeadPlain,), map $1.argument, f.failures);
     }
@@ -2790,8 +2799,7 @@ code sub make_inner_reader(string a) {
             assertNothing(r.err, what);
         }
         assertEq(1, runs, "the registration ran once");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app, False);
         assertEq(("DEAD-INIT-ERROR",), map $1.error, f.failures);
         assertEq((DeadPlain,), map $1.argument, f.failures);
     }
@@ -2804,8 +2812,7 @@ code sub make_inner_reader(string a) {
         } catch (hash<ExceptionInfo> ex) {
             DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq("<deleted object>", f.failures[0].error);
         assertEq("<deleted object>", f.failures[0].description);
@@ -2868,8 +2875,7 @@ code sub make_inner_reader(string a) {
         }
         assertEq(1, type_runs, "the output-type callback is not run again for the sandboxed readers");
         assertEq(1, options_runs, "the options callback is not run again for the sandboxed readers");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq((DeadPlain,), map $1.argument, f.failures);
     }
 

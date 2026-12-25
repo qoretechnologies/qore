@@ -1870,6 +1870,9 @@ public class DataProviderActionCatalog {
         */
         const string GenericApiCallBuilderModule = "RestClientDataProvider";
 
+        #! The error code of a failure for code that may not read its details; see readsFailureDetails()
+        const string GeneralFailureError = "DATA-PROVIDER-INITIALIZATION-FAILED";
+
         #! Late-bound scheme lookup hook — set by @c ConnectionProvider at init time
         /** Signature: <tt>*hash&lt;auto&gt; sub (string scheme)</tt>. Returns the
             @c ConnectionSchemeInfo hash (with @c cls) for the given scheme, or @ref NOTHING /
@@ -2864,11 +2867,37 @@ class MyProvider {
 
         @throw INVALID-ARGUMENT-ERROR for an invalid identity
         @throw STACK-LIMIT-EXCEEDED the stack has no room for the calls that record the failure; it is not recorded
+        @throw PERMISSION-DENIED the caller is the code of a sandboxed Program
+
+        @note The failures are shared by every caller of the process, so the code of a sandboxed Program reports none.
+        The code that calls this method decides, not the thread: a module that starts an application on the thread of a
+        sandboxed caller reports its failure as on any other thread. If a module calls this method through a closure or
+        call reference that was created for sandboxed code, the call has no effect, so that it does not replace the
+        exception that is being handled: a module reports failures in its own methods, not in a closure that it
+        creates on the thread of its caller.
 
         @since %DataProvider 3.7
     */
     static reportInitializationFailure(string kind, string app, *string action, hash<ExceptionInfo> ex,
             *string module_context = NOTHING) {
+        if (!DataProviderSandboxState::mayRegisterShared()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if (!caller || caller.restricted) {
+                if (caller.module) {
+                    return;
+                }
+                throw "PERMISSION-DENIED", "the code of a sandboxed Program cannot report the failure of an "
+                    "application or action in the process-wide data provider catalog";
+            }
+        }
+        DataProviderActionCatalog::retainInitializationFailure(kind, app, action, ex, module_context);
+    }
+
+    #! Retains an initialization failure for the catalog's own code, and for a caller that may report one
+    /** See reportInitializationFailure()
+    */
+    private:internal static retainInitializationFailure(string kind, string app, *string action,
+            hash<ExceptionInfo> ex, *string module_context) {
         if ((kind != "app" && kind != "action") || !app.val()
                 || (kind == "action" && !action.val()) || (kind == "app" && exists action)) {
             throw "INVALID-ARGUMENT-ERROR", sprintf("invalid data provider initialization failure identity: "
@@ -2965,10 +2994,74 @@ class MyProvider {
 
         @return a snapshot of structured failures; reading the failures does not clear them
 
+        @note For a caller that a sandbox governs, only the failures of the applications that it may use are returned
+        (see isSandboxAllowed()), with their \c kind, \c app and \c action; the error and its description are general
+        ones, and there is no argument and no module path.  An application that failed before it was registered is not
+        among them
+
         @since %DataProvider 3.7
     */
     static list<hash<DataProviderInitializationFailureInfo>> getInitializationFailures(
             *list<string> apps = NOTHING) {
+        list<hash<DataProviderInitializationFailureInfo>> rv
+            = DataProviderActionCatalog::copyInitializationFailures(apps);
+        if (DataProviderActionCatalog::readsFailureDetails()) {
+            return rv;
+        }
+        list<hash<DataProviderInitializationFailureInfo>> reduced = ();
+        foreach hash<DataProviderInitializationFailureInfo> failure in (rv) {
+            if (DataProviderActionCatalog::isSandboxAllowed(failure.app)) {
+                reduced += <DataProviderInitializationFailureInfo>{
+                    "kind": failure.kind,
+                    "app": failure.app,
+                    "action": failure.action,
+                    "error": GeneralFailureError,
+                    "description": DataProviderActionCatalog::getGeneralFailureText(failure.kind, failure.app,
+                        failure.action),
+                };
+            }
+        }
+        return reduced;
+    }
+
+    #! Returns True if the calling code may read the errors of the applications and actions of others
+    /** The failures are those of every caller of the process: their texts, arguments and module paths are for code
+        that no sandbox governs
+    */
+    private:internal static bool readsFailureDetails() {
+        return !DataProviderActionCatalog::isGoverned() && !DataProviderSandboxState::isSandboxRestricted();
+    }
+
+    #! Returns the description of a failure for code that may not read its details; see readsFailureDetails()
+    private:internal static string getGeneralFailureText(string kind, *string app, *string action) {
+        return action
+            ? sprintf("action %y of application %y could not be initialized", action, app)
+            : (app ? sprintf("application %y could not be initialized", app)
+                : sprintf("a %s could not be initialized", kind));
+    }
+
+    #! Returns a discovery failure as the calling code may read it; see readsFailureDetails()
+    private:internal static hash<DataProviderDiscoveryFailureInfo> readerDiscoveryFailure(
+            hash<DataProviderDiscoveryFailureInfo> failure, bool details) {
+        if (details) {
+            return failure;
+        }
+        return <DataProviderDiscoveryFailureInfo>{
+            "generation": failure.generation,
+            "kind": failure.kind,
+            "phase": failure.phase,
+            "identity": failure.identity,
+            "app": failure.app,
+            "action": failure.action,
+            "error": GeneralFailureError,
+            "description": DataProviderActionCatalog::getGeneralFailureText(failure.kind, failure.app,
+                failure.action),
+        };
+    }
+
+    #! Returns the retained failures of the given applications, or of all
+    private:internal static list<hash<DataProviderInitializationFailureInfo>> copyInitializationFailures(
+            *list<string> apps) {
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         hash<string, bool> filter = apps ? map {$1: True}, apps.iterator() : {};
         list<hash<DataProviderInitializationFailureInfo>> rv = ();
@@ -4148,6 +4241,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderDiscoverySession session, bool record_app_failures = False) {
         # lazy action registrations are part of the registered state that is qualified
         DataProviderActionCatalog::initDiscoveryLazyActions(session);
+        # code that a sandbox governs gets the failures of others without their details
+        bool details = DataProviderActionCatalog::readsFailureDetails();
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         int generation = session.getGeneration();
         string generation_key = generation.toString();
@@ -4163,7 +4258,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         list<hash<DataProviderDiscoveryExpectedIdentityInfo>> expected
             = DataProviderActionCatalog::getExpectedIdentities(state);
         list<hash<DataProviderDiscoveryFailureInfo>> failures
-            = state.failures + state.inventory_failures;
+            = state.failures + (map DataProviderActionCatalog::readerDiscoveryFailure($1, details),
+                state.inventory_failures);
         if (exists state.snapshot_revision
                 && state.snapshot_revision != catalog_revision) {
             failures += <DataProviderDiscoveryFailureInfo>{
@@ -4199,7 +4295,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     initialization_failure_map{app})) {
                 hash<DataProviderInitializationFailureInfo> failure
                     = initialization_failure_map{app}{failure_key};
-                failures += <DataProviderDiscoveryFailureInfo>{
+                failures += DataProviderActionCatalog::readerDiscoveryFailure(<DataProviderDiscoveryFailureInfo>{
                     "generation": generation,
                     "kind": failure.kind,
                     "phase": "registration",
@@ -4212,7 +4308,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     "description": failure.description,
                     "argument": failure.argument,
                     "module_context": failure.module_context,
-                };
+                }, details);
             }
         }
         foreach hash<DataProviderDiscoveryExpectedIdentityInfo> identity in (
@@ -4624,7 +4720,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
                 DataProviderActionCatalog::registrationModuleName(), app.name,
                 AbstractDataProvider::GenericApiCallActionName);
-            DataProviderActionCatalog::reportInitializationFailure("action", app.name,
+            DataProviderActionCatalog::retainInitializationFailure("action", app.name,
                 AbstractDataProvider::GenericApiCallActionName, ex);
             # log but do not fail the surrounding registration
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -4661,7 +4757,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
                 DataProviderActionCatalog::registrationModuleName(), app.name,
                 AbstractDataProvider::GenericApiCallActionName);
-            DataProviderActionCatalog::reportInitializationFailure("action", app.name,
+            DataProviderActionCatalog::retainInitializationFailure("action", app.name,
                 AbstractDataProvider::GenericApiCallActionName, ex);
             if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("DataProviderActionCatalog: REST app %y qualifies for the framework-injected "
