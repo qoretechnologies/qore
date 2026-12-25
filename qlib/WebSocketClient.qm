@@ -462,6 +462,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       so subclasses with custom URL schemes or non-HTTP token authentication can implement
       @ref WebSocketClient::WebSocketConnectionObject::startPollConnect() "startPollConnect()" cleanly
       (<a href="https://github.com/qoretechnologies/qore/issues/10097">issue 10097</a>)
+    - an HTTP/1.1 handshake that gets no valid response, for example because the server closes the connection, raises
+      \c WEBSOCKET-ERROR with the error of the connection; the error reported the status code \c 0 before
 
     @section wsc_v2_15 v2.15
     - the handshake sends the basic authentication login of the URL or of the \c username and \c password options
@@ -6676,6 +6678,22 @@ ws.setEventQueue();
         return rv;
     }
 
+    #! Raises the error of an HTTP/1.1 handshake that got no valid response
+    /** @param rh the event that the stream returned in place of a response; an error in it is given in the description
+
+        @throw WEBSOCKET-ERROR always thrown
+
+        @since WebSocketClient 2.16
+    */
+    private raiseNoHandshakeResponse(hash<auto> rh) {
+        string url = http_mask_url(get_masked_url(http_opts.url));
+        if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
+            raiseError("no valid response to our WebSocket request was received from the HTTP server at URL %y (%s: %s)",
+                url, rh.error.err, rh.error.desc);
+        }
+        raiseError("no valid response to our WebSocket request was received from the HTTP server at URL %y", url);
+    }
+
     #! Raises \c WEBSOCKET-ERROR if the destructor canceled the handshakes, else records the connection manager
     /** Called before each step of a connect that could wait for the network (acquiring a connection, starting a
         request), so a connect started or continued after the destructor began does not go on.
@@ -7647,6 +7665,9 @@ ws.setEventQueue();
         }
 
         int status_code = rh.status_code ?? 0;
+        if (!status_code) {
+            raiseNoHandshakeResponse(rh);
+        }
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'", http_mask_url(get_masked_url(http_opts.url)),
@@ -7878,6 +7899,9 @@ ws.setEventQueue();
         }
 
         int status_code = rh.status_code ?? 0;
+        if (!status_code) {
+            raiseNoHandshakeResponse(rh);
+        }
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'",

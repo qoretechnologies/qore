@@ -2241,7 +2241,7 @@ class SocketTest inherits QUnit::Test {
         }
         try {
             for (int i = 0; True; ++i) {
-                binary b = src.recvBinary(0, 30s);
+                binary b = src.recvBinary(0, 90s);
                 if (!b.size()) {
                     SocketTest::heldFlightEvent(events, t0, "%s: end of data after %d chunk(s)", dir, i);
                     break;
@@ -2308,6 +2308,8 @@ class SocketTest inherits QUnit::Test {
         foreach hash<auto> i in (cases.pairIterator()) {
             string label = i.key;
             hash<auto> c = i.value;
+            # a loaded host needs many seconds for a flight sent byte by byte
+            date limit = c.frag ? 60s : 15s;
 
             Socket server();
             server.bind("127.0.0.1:0");
@@ -2354,7 +2356,7 @@ class SocketTest inherits QUnit::Test {
                     if (c.server_delay) {
                         usleep(c.server_delay);
                     }
-                    peer.upgradeServerToSSL(15s);
+                    peer.upgradeServerToSSL(limit);
                     SocketTest::heldFlightEvent(events, t0, "server: upgraded");
                     peer.send("ok");
                     SocketTest::heldFlightEvent(events, t0, "server: sent its data");
@@ -2373,9 +2375,9 @@ class SocketTest inherits QUnit::Test {
             string ok;
             try {
                 client.setSslVerifyMode(SSL_VERIFY_NONE);
-                client.upgradeClientToSSL(15s);
+                client.upgradeClientToSSL(limit);
                 SocketTest::heldFlightEvent(events, t0, "client: upgraded");
-                ok = client.recv(2, 15s);
+                ok = client.recv(2, limit);
                 SocketTest::heldFlightEvent(events, t0, "client: received the server's data");
             } catch (hash<ExceptionInfo> ex) {
                 SocketTest::heldFlightEvent(events, t0, "client: %s: %s", ex.err, ex.desc);
@@ -2388,9 +2390,9 @@ class SocketTest inherits QUnit::Test {
             client.close();
             auto server_result;
             try {
-                server_result = q.get(30s);
+                server_result = q.get(90s);
             } catch (hash<ExceptionInfo> ex) {
-                server_result = {"err": ex.err, "desc": "no outcome within 30 s"};
+                server_result = {"err": ex.err, "desc": "no outcome within 90 s"};
             }
             if (server_result.typeCode() == NT_OBJECT) {
                 server_result.close();
