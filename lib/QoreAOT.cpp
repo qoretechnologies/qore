@@ -10095,6 +10095,12 @@ static bool qore_aot_string_expression_fast_entry_compatible(
     return true;
 }
 
+//! Finds a function that only returns the size or an element of a parameter, which its callers read without the call
+/** The callers read the element from the argument itself.  A parameter of the plain type hash or list (also list<any>
+    and hash<string, any>) takes a container with a complex type, which its binding copies without it at every level
+    of nesting (q_type_binds_plain_container()): an element of the argument is then not the element of the parameter,
+    so such a function is called (qore#10052)
+*/
 static bool qore_aot_get_collection_op(const QoreIRFunction& func,
         const UserSignature& sig, AOTCollectionOpInfo& result) {
     // the code without the paths of a debugger's flow requests (#6201)
@@ -10209,6 +10215,9 @@ static bool qore_aot_get_collection_op(const QoreIRFunction& func,
                     || !rejects_nothing(base)) {
                 return false;
             }
+            if (q_type_binds_plain_container(base->getTypeInfo())) {
+                return false;
+            }
             result.index_param = get_param(1);
             const LocalVar* index = get_local(result.index_param);
             if (!index || !QoreTypeInfo::isType(index->getTypeInfo(), NT_INT)
@@ -10249,6 +10258,9 @@ static bool qore_aot_get_collection_op(const QoreIRFunction& func,
             if (operation->operands.size() != 1
                     || !QoreTypeInfo::isHashType(base->getTypeInfo())
                     || !rejects_nothing(base)) {
+                return false;
+            }
+            if (q_type_binds_plain_container(base->getTypeInfo())) {
                 return false;
             }
             const auto* access =
