@@ -82,6 +82,21 @@ public hashdecl A inherits G<int> { int i = 1; }",
 public hashdecl A inherits P<int> { int i = 1; }",
         };
 
+        # the members of A in the shapes above that a value is assigned to after the deletion of the Program: its own
+        # ones and those that it inherits, at any level
+        const Assigned = {
+            "own members": ("c", "d"),
+            "more than one level": ("c", "q"),
+            "a member with inherited members": ("m",),
+            "an inherited member with inherited members": ("m",),
+            "the parent is also a member": ("c", "p"),
+            "the parent is a member of a member": ("c", "m"),
+            "the child is an inherited member": ("c", "a", "l"),
+            "two children that are members of the other's parent": ("c", "b"),
+            "a generic child": ("c",),
+            "a generic parent": ("v", "c"),
+        };
+
         # the functions of the sources above, and what is checked of their results
         const Results = {
             "used": int sub (auto v) { return v; },
@@ -99,6 +114,7 @@ public hashdecl A inherits P<int> { int i = 1; }",
     constructor() : QUnit::Test("TypeRetirementInheritedMembersTest", "1.0", \ARGV) {
         addTestCase("the types of inherited members", \members());
         addTestCase("the shapes of the declarations", \shapes());
+        addTestCase("a value is assigned to an inherited member", \assigned());
         addTestCase("the order of the declarations", \order());
         addTestCase("two children of one parent", \twoChildren());
         addTestCase("imported declarations", \imported());
@@ -119,6 +135,25 @@ public hashdecl A inherits P<int> { int i = 1; }",
     shapes() {
         foreach hash<auto> i in (Shapes.pairIterator()) {
             check(Types + i.value + "\n" + Uses, i.key);
+        }
+    }
+
+    #! the types of the members are used after their Program was deleted
+    assigned() {
+        foreach hash<auto> i in (Assigned.pairIterator()) {
+            Program p = program(Types + Shapes{i.key} + "\n" + Uses);
+            auto v = p.callFunction("value");
+            delete p;
+            free();
+            foreach string m in (i.value) {
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { v{m} = 1.5; }, NOTHING, i.key + ": " + m);
+                v{m} = NOTHING;
+                assertNothing(v{m}, i.key + ": " + m);
+            }
+            v.i = 2;
+            assertEq(2, v.i, i.key);
+            v = NOTHING;
+            free();
         }
     }
 
