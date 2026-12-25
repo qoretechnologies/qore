@@ -135,6 +135,6 @@ class RestClientNarrowedCallerHashTest inherits QUnit::Test {
         on_exit rest.close();
         HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/events", NOTHING,
             {"X-Count": 1});
-        assertEq("SseObservable", obs.className());
+        assertEq("RestClientIoSseObservable", obs.className());
     }
 }

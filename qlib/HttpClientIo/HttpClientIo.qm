@@ -24,6 +24,8 @@
 
 %modern
 
+%allow-weak-references
+
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
 %requires Logger >= 1.7
@@ -34,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.23";
+    version = "1.26";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_26 Version 1.26
+    - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another
+      origin; one that restricted code had a part in goes only to the origin of the client; see
+      @ref HttpClientIo::HttpClientRequestScope "HttpClientRequestScope"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @subsection httpclientio_v1_23 Version 1.23
     - a client keeps the datagrams of an HTTP/3 request after its response has ended, until the stream handle releases

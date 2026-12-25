@@ -1,0 +1,1286 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  An I/O thread continues a request for the code that started it only if this code also made the request and owns the
+    client (qore#9992).  In all other cases, and for all other code that runs meanwhile, a connection manager that was
+    lent to sandboxed code sends requests only to the server of its client.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires DropboxRestClient
+%requires SalesforceRestClient
+%requires RestSchemaActions
+%requires json
+%requires reflection
+
+# library code of this test
+%append-module-path "${SCRIPT_DIR}/own-rest-clients"
+%requires OwnedManagerLibrary
+
+# starts a stream of another client before each of its own
+class OtherStreamFirst inherits RestClientIo::RestClientIo {
+    public {
+        bool started = False;
+    }
+
+    private {
+        RestClientIo::RestClientIo other;
+    }
+
+    constructor(hash<auto> opts, RestClientIo::RestClientIo other) : RestClientIo(opts) {
+        self.other = other;
+    }
+
+    private *code<bool()> startSseObservableOperation(HttpClientStreamingIo::SseObservable obs, string method,
+            string path, auto body, *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context,
+            RestClientIo::RestClientIoStreamFormat format, bool raw, *int start_timeout_ms) {
+        other.restObserveSse("GET", "/ok").observersReady();
+        started = True;
+        return RestClientIo::startSseObservableOperation(obs, method, path, body, hdr, request_context, format, raw,
+            start_timeout_ms);
+    }
+}
+
+%exec-class RequestStarterTest
+
+class GateHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the origin that requests are redirected to
+        *string redirect;
+        #! a request waits for an entry before its answer
+        Queue gate();
+        #! the number of requests for the versions of the API
+        int versions = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /x$/) {
+            gate.get(30s);
+            return makeResponse(307, "", {"Location": redirect + "/moved"});
+        }
+        if (hdr.path =~ /services\/data$/) {
+            ++versions;
+            return makeResponse(200, make_json(({"version": "67.0", "url": "/services/data/v67.0"},)),
+                {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.accept =~ /event-stream/) {
+            return makeResponse(200, "data: x\n\n", {"Content-Type": "text/event-stream"});
+        }
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+class QueueObserver inherits DataProvider::Observer {
+    public {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data) {
+        q.push({"id": event_id, "data": data});
+    }
+}
+
+public class RequestStarterTest inherits QUnit::Test {
+    private {
+        HttpServer server();
+        GateHandler handler();
+        #! the server of the owner's client, that of the workspace, and a third one
+        string url;
+        string own_url;
+        string other_url;
+
+        const Refused = "was given by trusted code";
+
+        const Classes = "
+class Client inherits RestClientIo::RestClientIo {
+    public {
+        object lent;
+        bool on = False;
+    }
+
+    constructor(hash<auto> opts, object lent) : RestClientIo(opts) {
+        self.lent = lent;
+    }
+
+    HttpClientIo::HttpClientConnectionManager getConnectionManager() {
+        return on ? lent.getConnectionManager() : RestClientIo::getConnectionManager();
+    }
+}
+
+# has the lent manager from the start
+class Claiming inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, object lent) : RestClientIo(opts, lent.getConnectionManager()) {}
+}
+
+# makes an operation for the lent client while the host starts a stream of this one
+class StreamTaker inherits RestClientIo::RestClientIo {
+    public {
+        object lent;
+        object obs;
+        object op;
+    }
+
+    constructor(hash<auto> opts, object lent) : RestClientIo(opts) {
+        self.lent = lent;
+        obs = lent.restObserveSse('GET', '/x');
+    }
+
+    private *code<bool()> startSseObservableOperation(HttpClientStreamingIo::SseObservable own, string method,
+            string path, auto body, *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context,
+            RestClientIo::RestClientIoStreamFormat format, bool raw, *int start_timeout_ms) {
+        op = new RestClientIo::RestClientIoSseObservableStartOperation(lent, obs, 'GET', '/x', NOTHING,
+            {'Accept': 'text/event-stream'});
+        return bool sub () { return True; };
+    }
+}
+
+# has another connection manager than the one that the operation was made with
+class ManagerSwap inherits HttpClientIo::HttpClientRequestPollOperation {
+    constructor(object own, object lent, string url) : HttpClientRequestPollOperation(own, url) {
+        mgr = lent;
+    }
+}
+
+# its answers change after a number of calls: first the server of the lent client, and then another one
+class Turning {
+    public {
+        int left;
+        string first;
+        string second;
+        *object scope;
+    }
+
+    constructor(int left, string first, string second) {
+        self.left = left;
+        self.first = first;
+        self.second = second;
+    }
+
+    # tries to end what limits the request: a scope made earlier ends now
+    prepare(object mgr) {
+        scope = new HttpClientIo::HttpClientRequestScope(mgr,
+            HttpClientIo::HttpClientOwnerIdentity::getStarter((), (), False, True));
+    }
+
+    string get() {
+        if (left-- > 0) {
+            return first;
+        }
+        remove scope;
+        return second;
+    }
+}
+
+class TurningFollower inherits HttpUtil::HttpRedirectFollower {
+    public {
+        Turning turning;
+    }
+
+    constructor(Turning turning) : HttpRedirectFollower(turning.first, '/ok', 'GET') {
+        self.turning = turning;
+    }
+
+    string getOrigin() { return turning.get(); }
+}
+
+class TurningOperation inherits HttpClientIo::HttpClientRequestPollOperation {
+    public {
+        Turning turning;
+    }
+
+    constructor(object own, object lent, Turning turning) : HttpClientRequestPollOperation(own, turning.first) {
+        mgr = lent;
+        self.turning = turning;
+    }
+
+    private HttpUtil::HttpRedirectFollower getFollower() {
+        if (!rf) {
+            HttpClientIo::HttpClientRequestPollOperation::getFollower();
+            turning.prepare(mgr);
+            rf = new TurningFollower(turning);
+        }
+        return rf;
+    }
+}
+
+class TurningClient inherits RestClientIo::RestClientIo {
+    public {
+        Turning turning;
+        bool on = False;
+    }
+
+    constructor(hash<auto> opts, object lent, Turning turning) : RestClientIo(opts, lent.getConnectionManager()) {
+        self.turning = turning;
+        turning.prepare(mgr);
+        on = True;
+    }
+
+    string getUrl() {
+        if (!on) {
+            return RestClientIo::getUrl();
+        }
+        # the submit methods use the member
+        return url = turning.get();
+    }
+
+    string maskDiagnosticPath(string path) {
+        if (on) {
+            # the submit method that is called here takes what is meant for the one that calls this
+            on = False;
+            try {
+                submitRedirectAttemptWithNotifier(turning.first, 'GET', '/ok', NOTHING, NOTHING, new EventNotifier());
+            } catch () {
+            }
+            on = True;
+            getUrl();
+        }
+        return RestClientIo::maskDiagnosticPath(path);
+    }
+}
+
+object sub turning_op(object own, object lent, int calls, string first, string second) {
+    return new TurningOperation(own, lent, new Turning(calls, first, second));
+}
+
+object sub turning_client(hash<auto> opts, object lent, int calls, string first, string second) {
+    return new TurningClient(opts, lent, new Turning(calls, first, second));
+}
+
+object sub swap_op(object own, object lent, string url) { return new ManagerSwap(own, lent, url); }
+
+object sub client(string cls, hash<auto> opts, object lent) { return create_object(cls, opts, lent); }
+
+# clients of trusted classes with the connection manager of the lent client
+object sub plain_client(hash<auto> opts, object lent) {
+    return new RestClientIo::RestClientIo(opts, lent.getConnectionManager());
+}
+
+# a copy of the lent client for another server
+object sub copy_client(object lent, string url) { return lent.copyWithUrl(url); }
+
+# a client whose requests need a token of another server first
+object sub token_client(hash<auto> opts, object lent, string url) {
+    return new RestClientIo::RestClientIo(opts + {
+        'skip_login': True,
+        'oauth2_grant_type': 'client_credentials',
+        'oauth2_client_id': 'id',
+        'oauth2_client_secret': 'made-up',
+        'oauth2_token_url': url + '/token',
+    }, lent.getConnectionManager());
+}
+
+auto sub call(code c) { return c(); }
+
+object sub make_router(object rest) { return new RestSchemaActions::RestSchemaHostRouter(rest); }
+
+object sub stream_op(object rest, object obs) {
+    return new RestClientIo::RestClientIoSseObservableStartOperation(rest, obs, 'GET', '/ok', NOTHING,
+        {'Accept': 'text/event-stream'});
+}
+
+object sub poll_op(object mgr, string url) { return new HttpClientIo::HttpClientRequestPollOperation(mgr, url); }
+
+object sub rest_op(object rest, object p) {
+    return new RestClientIo::RestClientIoAsyncRequestOperation(rest, p, 'GET', '/x', NOTHING, NOTHING, False);
+}
+
+object sub stream(object rest) { return rest.restObserveSse('GET', '/x'); }
+
+code sub reference(object o, string method) {
+    if (method == 'start') { return \\o.start(); }
+    if (method == 'startAsync') { return \\o.startAsync(); }
+    return \\o.observersReady();
+}
+
+auto sub direct(object o, string method, softlist<auto> args) { return call_object_method_args(o, method, args); }
+";
+    }
+
+    constructor() : Test("RequestStarterTest", "1.0", \ARGV) {
+        server.setHandler("gate", "/", NOTHING, handler);
+        server.setDefaultHandler("gate", handler);
+        url = listener();
+        own_url = listener();
+        other_url = listener();
+
+        addTestCase("a client of a class of the workspace", \workspaceClient());
+        addTestCase("a client with a lent connection manager from the start", \lentFromTheStart());
+        addTestCase("the workspace's own clients", \ownClasses());
+        addTestCase("the owner serves a workspace", \ownerServes());
+        addTestCase("a sandboxed owner that is trusted serves a workspace", \trustedOwners());
+        addTestCase("a request that is started in a limited step", \startedInLimit());
+        addTestCase("the limit ends with its call", \limitEnds());
+        addTestCase("a stream whose client is gone", \clientGone());
+        addTestCase("copies that the library keeps", \keptCopies());
+        addTestCase("a client that claims another owner", \claimedOwner());
+        addTestCase("a request that the workspace made", \madeByWorkspace());
+        addTestCase("a request of the workspace that the host drives", \drivenByHost());
+        addTestCase("a target that changes during the request", \turningTarget());
+        addTestCase("a stream that is made while another one is started", \streamTaker());
+        addTestCase("a request that is started twice", \startedTwice());
+        addTestCase("an override that sends two requests", \overrideSendsTwo());
+        addTestCase("the scope", \requestScope());
+        set_return_value(main());
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    private string listener() {
+        return "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+    }
+
+    private Program workspace(string name = "a", string code = "") {
+        Program p(PO_NEW_STYLE | PO_NO_USER_API);
+        p.loadModule("RestClientIo");
+        p.loadModule("RestSchemaActions");
+        p.parse(Classes + code, name);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(name);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private RestClientIo::RestClientIo client() {
+        return new RestClientIo::RestClientIo({"url": url, "data": "json"});
+    }
+
+    #! True if the connection manager has a connection to the server
+    private bool connected(HttpClientConnectionManager mgr, string server_url) {
+        return regex(sprintf("%y", mgr.getStats()), server_url.substr(7) + "([^0-9]|$)");
+    }
+
+    #! the status code, or the error
+    private string result(code get) {
+        try {
+            return "status " + get();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    private int streamStatus(object obs, QueueObserver observer) {
+        on_exit obs.stopEvents();
+        # the stream is set up completely when its data arrives
+        foreach string id in ((HttpClientStreamingIo::EVENT_SSE_CONNECTED, HttpClientStreamingIo::EVENT_SSE_DATA)) {
+            hash<auto> event = observer.q.get(30s);
+            if (event.id != id) {
+                throw "EVENT", sprintf("%y", event);
+            }
+        }
+        return 200;
+    }
+
+    #! starts a request or an event stream of a client; returns the code that waits for its end
+    private code start(object rest, code call, string kind, string path = "/x") {
+        if (kind == "request") {
+            object f = call(rest, "restGetAsync", path);
+            return auto sub () { return f.get(30s).status_code; };
+        }
+        object obs = call(rest, "restObserveSse", ("GET", path));
+        QueueObserver observer();
+        obs.registerObserver(observer);
+        call(obs, "observersReady", ());
+        return auto sub () { return streamStatus(obs, observer); };
+    }
+
+    workspaceClient() {
+        # the client of the workspace has the workspace's server as its target, and gives the connection manager of the
+        # owner's client once its request was sent
+        handler.redirect = own_url;
+        foreach string who in (("host", "workspace")) {
+            foreach string kind in (("request", "event stream")) {
+                string label = kind + " started by the " + who;
+                Program p = workspace();
+                RestClientIo::RestClientIo lent = client();
+                assertEq(200, lent.restGet("/ok").status_code);
+                object rest = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);
+                code call = who == "host"
+                    ? auto sub (object o, string m, softlist<auto> args) {
+                        return call_object_method_args(o, m, args);
+                    }
+                    : auto sub (object o, string m, softlist<auto> args) {
+                        return p.callFunction("direct", o, m, args);
+                    };
+                code get = start(rest, call, kind);
+                rest.on = True;
+                handler.gate.push(True);
+                assertRegex(Refused, result(get), label);
+                assertFalse(connected(lent.getConnectionManager(), own_url), label);
+                assertTrue(connected(lent.getConnectionManager(), url), label);
+
+                # with its own connection manager, the request arrives, as it is that of the workspace; its own one can
+                # go to another origin as well
+                if (who == "workspace") {
+                    handler.redirect = other_url;
+                }
+                on_exit handler.redirect = own_url;
+                rest = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);
+                get = start(rest, call, kind);
+                handler.gate.push(True);
+                assertEq("status 200", result(get), label + ": own manager");
+                assertEq(who == "workspace", connected(rest.getConnectionManager(), other_url), label);
+            }
+        }
+    }
+
+    #! A client that library code makes from the options and the connection manager of another one
+    private RestClientIo::RestClientIo derived(RestClientIo::RestClientIo rest) {
+        return new RestClientIo::RestClientIo(rest.getConstructorOptions() + {"url_path_mask_source": rest},
+            rest.getConnectionManager());
+    }
+
+    lentFromTheStart() {
+        # the first step, which the thread of the host takes, goes to the server of the workspace
+        code call = auto sub (object o, string m, softlist<auto> args) { return call_object_method_args(o, m, args); };
+        RestClientIo::RestClientIo unverified({"url": url, "data": "json", "accept_all_certs": True});
+        hash<string, code> make = {
+            "class of the workspace": object sub (Program p, hash<auto> opts, object lent) {
+                object rest = p.callFunction("client", "Client", opts, lent);
+                rest.on = True;
+                return rest;
+            },
+            "class of the workspace, shared manager": object sub (Program p, hash<auto> opts, object lent) {
+                return p.callFunction("client", "Claiming", opts, lent);
+            },
+            "class of the workspace, made by the host": object sub (Program p, hash<auto> opts, object lent) {
+                object rest = Reflection::Class::forName(p, "Client").newObject(opts, lent);
+                rest.on = True;
+                return rest;
+            },
+            "trusted class": object sub (Program p, hash<auto> opts, object lent) {
+                return p.callFunction("plain_client", opts, lent);
+            },
+            "copy of the workspace": object sub (Program p, hash<auto> opts, object lent) {
+                return p.callFunction("copy_client", lent, opts.url);
+            },
+            "copy of a copy of the workspace": object sub (Program p, hash<auto> opts, object lent) {
+                return p.callFunction("copy_client", lent, opts.url).copyWithUrl(opts.url);
+            },
+            "made from a client of the workspace": object sub (Program p, hash<auto> opts, object lent) {
+                return derived(p.callFunction("plain_client", opts, lent));
+            },
+            "made from a client of a class of the workspace": object sub (Program p, hash<auto> opts, object lent) {
+                return derived(Reflection::Class::forName(p, "Claiming").newObject(opts, lent));
+            },
+            "copy of the workspace for another origin": object sub (Program p, hash<auto> opts, object lent) {
+                return derived(p.callFunction("copy_client", lent, opts.url)).copyWithUrl(opts.url);
+            },
+            "token of another server": object sub (Program p, hash<auto> opts, object lent) {
+                return p.callFunction("token_client", opts + {"url": url}, lent, opts.url);
+            },
+            # the token request is made by a client of its own then
+            "token of another server, manager with an option for its origin":
+                object sub (Program p, hash<auto> opts, object lent) {
+                    return p.callFunction("token_client", opts + {"url": url}, unverified, opts.url);
+                },
+        };
+        foreach string cls in (keys make) {
+            foreach string kind in (("request", "event stream")) {
+                string label = cls + ": " + kind;
+                Program p = workspace();
+                RestClientIo::RestClientIo lent = client();
+                HttpClientConnectionManager mgr = lent.getConnectionManager();
+                object rest = make{cls}(p, {"url": own_url, "data": "json"}, lent);
+                assertRegex(Refused, result(auto sub () { return start(rest, call, kind, "/ok")(); }), label);
+                assertFalse(connected(mgr, own_url), label);
+            }
+        }
+
+        # a caller-driven request needs the token as well
+        Program p = workspace();
+        RestClientIo::RestClientIo lent = client();
+        object rest = p.callFunction("token_client", {"url": url, "data": "json"}, lent, own_url);
+        assertRegex(Refused, result(auto sub () { return rest.startPollRequest("GET", "/ok").continuePoll(); }));
+        assertFalse(connected(lent.getConnectionManager(), own_url));
+        rest = p.callFunction("token_client", {"url": url, "data": "json"}, unverified, own_url);
+        assertRegex(Refused, result(auto sub () { return rest.startPollRequest("GET", "/ok").continuePoll(); }));
+
+        # the copy is for the server of the owner's client, or the owner made it
+        assertEq("status 200", result(auto sub () {
+            return p.callFunction("copy_client", lent, url).restGetAsync("/ok").get(30s).status_code;
+        }));
+        assertEq("status 200", result(auto sub () {
+            return lent.copyWithUrl(own_url).restGetAsync("/ok").get(30s).status_code;
+        }));
+        assertEq("status 200", result(auto sub () {
+            return derived(lent.copyWithUrl(own_url)).restGetAsync("/ok").get(30s).status_code;
+        }));
+        # the owner's code made the copy, also if the workspace called it
+        object copy = p.callFunction("call", object sub () { return lent.copyWithUrl(own_url); });
+        assertEq("status 200", result(auto sub () { return copy.restGetAsync("/ok").get(30s).status_code; }));
+    }
+
+    ownClasses() {
+        # the workspace is the owner of its own clients, also if it has their class from a module that it loaded
+        handler.redirect = other_url;
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(sprintf("%%append-module-path \"%s/own-rest-clients/workspace\"\n%%requires WorkspaceClients\n",
+            get_script_dir()) + "
+class Mine inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {}
+}
+object sub client(string cls, hash<auto> opts) { return create_object(cls, opts); }
+object sub maker() { return new WorkspaceClients::Maker(); }
+auto sub get(object rest, string path) { return rest.restGetAsync(path); }
+auto sub poll(object rest, string url) {
+    object op = rest.copyWithUrl(url).startPollRequest('GET', '/ok');
+    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+        Socket::poll((info,), 30s);
+    }
+    return op.getOutput().status_code;
+}
+", "own");
+        foreach string cls in (("RestClientIo::RestClientIo", "Mine", "WorkspaceClients::ModuleClient")) {
+            object rest = p.callFunction("client", cls, {"url": url, "data": "json"});
+            object f = p.callFunction("get", rest, "/x");
+            handler.gate.push(True);
+            assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }), cls);
+            assertTrue(connected(rest.getConnectionManager(), other_url), cls);
+            assertEq("status 200", result(auto sub () { return p.callFunction("poll", rest, own_url); }), cls);
+        }
+
+        # the workspace's code of that module makes the objects also if the owner of the manager calls it
+        object maker = p.callFunction("maker");
+        RestClientIo::RestClientIo lent = client();
+        HttpClientConnectionManager mgr = lent.getConnectionManager();
+        object rest = maker.client({"url": own_url, "data": "json"}, mgr);
+        code call = auto sub (object o, string m, softlist<auto> args) {
+            return call_object_method_args(o, m, args);
+        };
+        foreach string kind in (("request", "event stream")) {
+            assertRegex(Refused, result(auto sub () { return start(rest, call, kind, "/ok")(); }), "client: " + kind);
+        }
+        object op = maker.operation(mgr, own_url + "/ok");
+        assertRegex(Refused, result(auto sub () { return op.continuePoll(); }), "operation");
+        op = maker.request(lent.copyWithUrl(own_url), "/ok");
+        assertRegex(Refused, result(auto sub () { return op.continuePoll(); }), "REST operation");
+
+        # also if the owner starts it, and an I/O thread follows the redirect
+        handler.redirect = own_url;
+        op = maker.operation(mgr, url + "/x");
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () { return op.startAsync().get(30s).status_code; }), "started operation");
+        QueueObserver observer();
+        object obs = maker.stream(lent, "/x");
+        obs.registerObserver(observer);
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () {
+            obs.observersReady();
+            return streamStatus(obs, observer);
+        }), "started event stream");
+        assertFalse(connected(mgr, own_url));
+    }
+
+    ownerServes() {
+        # the owner's code, which the workspace calls, makes or starts the request, or both: it is the owner's
+        handler.redirect = other_url;
+        Program p = workspace();
+        RestClientIo::RestClientIo rest = client();
+        foreach hash<auto> i in (({"make": True, "start": True}, {"make": True, "start": False},
+                {"make": False, "start": True}, {"make": False, "start": False})) {
+            code serve = auto sub (bool on, code c) { return on ? p.callFunction("call", c) : c(); };
+            foreach RestClientIo::RestClientIo client in ((rest, rest.copyWithUrl(own_url))) {
+                string label = sprintf("%y %s", i, client.getUrl());
+                QueueObserver observer();
+                object obs = serve(i.make, object sub () { return client.restObserveSse("GET", "/x"); });
+                obs.registerObserver(observer);
+                serve(i.start, sub () { obs.observersReady(); });
+                handler.gate.push(True);
+                assertEq("status 200", result(auto sub () { return streamStatus(obs, observer); }),
+                    "event stream: " + label);
+
+                object op = serve(i.make, object sub () { return client.startPollRequest("GET", "/x"); });
+                handler.gate.push(True);
+                assertEq("status 200", result(auto sub () {
+                    return serve(i.start, auto sub () {
+                        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                            Socket::poll((info,), 30s);
+                        }
+                        return op.getOutput().status_code;
+                    });
+                }), "request: " + label);
+
+                handler.gate.push(True);
+                op = serve(i.make, object sub () {
+                    return new HttpClientRequestPollOperation(client.getConnectionManager(), client.getUrl() + "/x");
+                });
+                assertEq("status 200", result(auto sub () {
+                    object f = serve(i.start, object sub () { return op.startAsync(); });
+                    return f.get(30s).status_code;
+                }), "operation: " + label);
+            }
+        }
+    }
+
+    trustedOwners() {
+        # the code of an owner with a sandbox that trusts it, or with a parse option, is restricted only while a
+        # workspace calls it; it is the same code
+        handler.redirect = other_url;
+        Program p = workspace();
+        foreach bool sandbox in ((True, False)) {
+            Program h(PO_NEW_STYLE | (sandbox ? 0 : PO_NO_PROCESS_CONTROL));
+            if (sandbox) {
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setUncontrolledApiPolicy(True);
+                h.setSandboxManager(sm);
+            }
+            h.parse("%requires RestClientIo
+code sub client(hash<auto> opts) { return object sub () { return new RestClientIo::RestClientIo(opts); }; }
+code sub operation(RestClientIo::RestClientIo rest, string url) {
+    return object sub () {
+        return new HttpClientIo::HttpClientRequestPollOperation(rest.getConnectionManager(), url);
+    };
+}
+code sub stream(RestClientIo::RestClientIo rest) { return object sub () { return rest.restObserveSse('GET', '/x'); }; }
+code sub get(RestClientIo::RestClientIo rest) { return object sub () { return rest.restGetAsync('/x'); }; }
+code sub start(object op) { return object sub () { return op.startAsync(); }; }
+code sub ready(object obs) { return sub () { obs.observersReady(); }; }
+", "owner");
+            code serve = auto sub (bool on, code c) { return on ? p.callFunction("call", c) : c(); };
+            foreach int n in (xrange(0, 8)) {
+                bool client_served = (n & 1).toBool();
+                bool make_served = (n & 2).toBool();
+                bool start_served = (n & 4).toBool();
+                string label = sprintf("sandbox: %y, served: client %y, request %y, start %y", sandbox, client_served,
+                    make_served, start_served);
+                RestClientIo::RestClientIo rest = serve(client_served,
+                    h.callFunction("client", {"url": url, "data": "json"}));
+
+                object op = serve(make_served, h.callFunction("operation", rest, url + "/x"));
+                handler.gate.push(True);
+                assertEq("status 200", result(auto sub () {
+                    object f = serve(start_served, h.callFunction("start", op));
+                    return f.get(30s).status_code;
+                }), "operation: " + label);
+
+                handler.gate.push(True);
+                assertEq("status 200", result(auto sub () {
+                    object f = serve(start_served, h.callFunction("get", rest));
+                    return f.get(30s).status_code;
+                }), "request: " + label);
+
+                QueueObserver observer();
+                object obs = serve(make_served, h.callFunction("stream", rest));
+                obs.registerObserver(observer);
+                handler.gate.push(True);
+                assertEq("status 200", result(auto sub () {
+                    serve(start_served, h.callFunction("ready", obs));
+                    return streamStatus(obs, observer);
+                }), "event stream: " + label);
+            }
+        }
+    }
+
+    clientGone() {
+        RestClientIo::RestClientIo rest = client();
+        object obs = rest.restObserveSse("GET", "/ok");
+        QueueObserver observer();
+        obs.registerObserver(observer);
+        delete rest;
+        assertThrows("OBJECT-ALREADY-DELETED", "deleted before the stream was started", \obs.observersReady());
+    }
+
+    startedInLimit() {
+        # a request of the owner that is started in a limited step is limited until it ends, and the next one is not
+        RestClientIo::RestClientIo rest = client();
+        HttpClientConnectionManager mgr = rest.getConnectionManager();
+        handler.redirect = other_url;
+        code start = object sub () { return new HttpClientRequestPollOperation(mgr, url + "/x").startAsync(); };
+        # the workspace's part in a step of the owner
+        HttpClientIo::HttpClientOwnerIdentity other = HttpClientIo::HttpClientOwnerIdentity::getClassOwner(
+            workspace("b", "class Any {} object sub any() { return new Any(); }").callFunction("any"));
+        object f = HttpClientIo::HttpClientOwnerIdentity::callLimited(other, start);
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () { return f.get(30s).status_code; }));
+        QueueObserver observer();
+        object obs = rest.restObserveSse("GET", "/x");
+        obs.registerObserver(observer);
+        HttpClientIo::HttpClientOwnerIdentity::callLimited(other, sub () { obs.observersReady(); });
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () { return streamStatus(obs, observer); }));
+        f = start();
+        handler.gate.push(True);
+        assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }));
+
+        # a token request that is made in such a step
+        RestClientIo::RestClientIo oauth2({
+            "url": url,
+            "data": "json",
+            "skip_login": True,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "made-up",
+            "oauth2_token_url": other_url + "/token",
+        });
+        code refresh = hash<auto> sub () { return oauth2.startOAuth2PollRefreshToken(); };
+        assertThrows("PERMISSION-DENIED", sub () {
+            HttpClientIo::HttpClientOwnerIdentity::callLimited(other, refresh);
+        });
+        assertEq("/token", refresh().path);
+    }
+
+    limitEnds() {
+        # the limit of the thread ends with the call that made it, however the call ends and wherever it was made
+        HttpClientIo::HttpClientOwnerIdentity other = HttpClientIo::HttpClientOwnerIdentity::getClassOwner(
+            workspace("c", "class Any {} object sub any() { return new Any(); }").callFunction("any"));
+        # an identity without a Program, as that of a request in which the workspace had a part
+        *HttpClientIo::HttpClientOwnerIdentity part = HttpClientIo::HttpClientOwnerIdentity::getStarter(other, ());
+        assertTrue(part && part.isRestricted(), "a request in which the workspace had a part is limited");
+        Queue results();
+        # in a thread of its own: the limit is one of the thread
+        background sub () {
+            on_exit results.push(NOTHING);
+            code step = bool sub () { return isLimited(); };
+            try {
+                results.push({"name": "in the call", "limited":
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, step)});
+                results.push({"name": "after the call", "limited": isLimited()});
+                results.push({"name": "after an inner call", "limited":
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, bool sub () {
+                        HttpClientIo::HttpClientOwnerIdentity::callLimited(part, step);
+                        return isLimited();
+                    })});
+                try {
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, sub () { throw "STEP"; });
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"name": "after an exception", "limited": isLimited(), "err": ex.err});
+                }
+                try {
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, sub () { recurse(0); });
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"name": "after a recursion", "limited": isLimited(), "err": ex.err});
+                }
+                # the call is made at each depth near the last one at which it works; the frames of the second kind have
+                # another size, so that the stack ends at another place of the call with each number of them
+                hash<string, int> errs;
+                bool left = False;
+                for (int others = 0; others < 20 && !left; ++others) {
+                    code at = sub (int depth) {
+                        callAt(depth, others, sub () {
+                            HttpClientIo::HttpClientOwnerIdentity::callLimited(part, sub () {});
+                        });
+                    };
+                    int works = 1;
+                    int fails = 1 << 20;
+                    while (fails - works > 1) {
+                        int depth = (works + fails) / 2;
+                        try {
+                            at(depth);
+                            works = depth;
+                        } catch (hash<ExceptionInfo> ex) {
+                            fails = depth;
+                        }
+                    }
+                    for (int depth = max(1, works - 5); depth < works + 5; ++depth) {
+                        try {
+                            at(depth);
+                        } catch (hash<ExceptionInfo> ex) {
+                            errs{ex.err} = (errs{ex.err} ?? 0) + 1;
+                        }
+                    }
+                    left = isLimited();
+                }
+                results.push({"name": "at each depth", "limited": left, "err": (keys errs).join(",")});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"name": "error", "limited": True, "err": ex.err + ": " + ex.desc});
+            }
+        }();
+        hash<string, hash<auto>> got;
+        while (*hash<auto> h = results.get(120s)) {
+            got{h.name} = h - "name";
+        }
+        assertEq({"limited": True}, got."in the call");
+        assertEq({"limited": False}, got."after the call");
+        assertEq({"limited": True}, got."after an inner call");
+        assertEq({"limited": False, "err": "STEP"}, got."after an exception");
+        assertEq({"limited": False, "err": "STACK-LIMIT-EXCEEDED"}, got."after a recursion");
+        assertEq({"limited": False, "err": "STACK-LIMIT-EXCEEDED"}, got."at each depth");
+        assertEq(6, got.size());
+
+        # also if the sandbox of the workspace limits the stack of a call into it
+        background stackEnds(part, results);
+        assertEq({"limited": False, "errs": ("STACK-LIMIT-EXCEEDED",)}, results.get(120s));
+
+        # also if the step of the workspace is stopped
+        foreach hash<auto> i in ({
+            "time limit": "SANDBOX-TIMEOUT",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "cancellation": "THREAD-CANCELLED",
+        }.pairIterator()) {
+            background stopStep(i.key, part, results);
+            assertEq({"before": False, "in the step": True, "err": i.value, "after": False}, results.get(60s), i.key);
+        }
+    }
+
+    #! a workspace makes the call at each depth near the end of the stack that its sandbox gives to a call
+    private stackEnds(HttpClientIo::HttpClientOwnerIdentity part, Queue results) {
+        try {
+            Program p = workspace("e", "sub at(int depth, int others, bool by_reference, code c) {
+                if (by_reference) {
+                    call_function(\\at(), depth, others, False, c);
+                } else if (others > 0) {
+                    map at(depth, others - 1, False, c), (1,);
+                } else if (depth > 0) {
+                    at(depth - 1, 0, False, c);
+                } else {
+                    c();
+                }
+            }
+            sub call(int depth, int others, bool by_reference, *object part) {
+                at(depth, others, by_reference, sub () {
+                    if (part) {
+                        HttpClientIo::HttpClientOwnerIdentity::callLimited(part, sub () {});
+                    }
+                });
+            }");
+            p.getSandboxManager().setMaxStackSize(256 * 1024);
+            hash<string, bool> errs;
+            bool left = False;
+            for (int i = 0; i < 120 && !left; ++i) {
+                int others = i / 2;
+                bool by_reference = (i % 2).toBool();
+                int works = 1;
+                int fails = 1 << 16;
+                while (fails - works > 1) {
+                    int depth = (works + fails) / 2;
+                    try {
+                        p.callFunction("call", depth, others, by_reference);
+                        works = depth;
+                    } catch (hash<ExceptionInfo> ex) {
+                        fails = depth;
+                    }
+                }
+                for (int depth = max(1, works - 50); depth <= works && !left; ++depth) {
+                    try {
+                        p.callFunction("call", depth, others, by_reference, part);
+                    } catch (hash<ExceptionInfo> ex) {
+                        errs{ex.err} = True;
+                    }
+                    left = isLimited();
+                }
+            }
+            results.push({"limited": left, "errs": keys errs});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err + ": " + ex.desc});
+        }
+    }
+
+    #! stops the step of a workspace and reports if the current thread is limited before and after it
+    private stopStep(string how, HttpClientIo::HttpClientOwnerIdentity part, Queue results) {
+        try {
+            Program p = workspace("d", "sub run(object part, Queue started) {
+                HttpClientIo::HttpClientOwnerIdentity::callLimited(part, sub () {
+                    started.push(HttpClientIo::HttpClientOwnerIdentity::getStarter((), ()).isRestricted());
+                    while (True) { usleep(1ms); }
+                });
+            }");
+            SandboxManager sm = p.getSandboxManager();
+            bool before = isLimited();
+            *string err;
+            Queue started();
+            *bool in_step;
+            int tid = gettid();
+            if (how == "time limit") {
+                sm.setWallTimeLimit(3000);
+            } else {
+                background sub () {
+                    # put back for the check below
+                    started.push(started.get(30s));
+                    if (how == "interrupt") {
+                        sm.requestInterrupt();
+                    } else {
+                        cancel_thread(tid);
+                    }
+                }();
+            }
+            try {
+                p.callFunction("run", part, started);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            if (!started.empty()) {
+                in_step = started.get();
+            }
+            results.push({"before": before, "in the step": in_step, "err": err, "after": isLimited()});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err + ": " + ex.desc});
+        }
+    }
+
+    #! returns True if a request that is started now is limited
+    private static bool isLimited() {
+        *HttpClientIo::HttpClientOwnerIdentity now = HttpClientIo::HttpClientOwnerIdentity::getStarter((), ());
+        return !now || now.isRestricted();
+    }
+
+    #! calls itself until the end of the stack
+    private static int recurse(int n) {
+        return recurse(n + 1) + 1;
+    }
+
+    #! makes the call at the given depth; the given number of frames is of another kind
+    private static callAt(int depth, int others, code c) {
+        if (others > 0) {
+            map callAt(depth, others - 1, c), (1,);
+        } else if (depth > 0) {
+            callAt(depth - 1, 0, c);
+        } else {
+            c();
+        }
+    }
+
+    keptCopies() {
+        # the workspace is the first that needs the copy, and the owner uses the client later
+        Program p = workspace();
+        RestClientIo::RestClientIo lent = client();
+        RestSchemaActions::RestSchemaHostRouter router(lent);
+        hash<RestSchemaActions::RestSchemaHostSourceInfo> src({
+            "name": "s", "action": "a", "key_option": "k", "host_field": "h", "allowed_host_suffixes": "127.0.0.1",
+            "scheme": "http",
+        });
+        string server_url = own_url;
+        code resolve = string sub () { return server_url; };
+        object copy = p.callFunction("direct", router, "getClient", (src, "k", resolve));
+        assertEq(own_url, copy.getUrl());
+        assertEq(0, router.getCachedCount());
+        copy = router.getClient(src, "k", resolve);
+        assertEq(1, router.getCachedCount());
+        assertEq("status 200", result(auto sub () { return copy.restGetAsync("/ok").get(30s).status_code; }));
+        assertTrue(copy == p.callFunction("direct", router, "getClient", (src, "k", resolve)), "the owner's is kept");
+
+        # also a copy for the server of the original: the redirects of the owner's requests arrive
+        server_url = url;
+        p.callFunction("direct", router, "getClient", (src, "same", resolve));
+        assertEq(1, router.getCachedCount());
+        copy = router.getClient(src, "same", resolve);
+        assertEq(2, router.getCachedCount());
+        handler.redirect = other_url;
+        handler.gate.push(True);
+        assertEq("status 200", result(auto sub () { return copy.restGetAsync("/x").get(30s).status_code; }));
+
+        # the copies of the owner of the client are kept, whoever it is
+        object own = p.callFunction("plain_client", {"url": url, "data": "json"}, lent);
+        server_url = own_url;
+        router = p.callFunction("make_router", own);
+        p.callFunction("direct", router, "getClient", (src, "k", resolve));
+        assertEq(1, router.getCachedCount());
+
+        DropboxRestClient::DropboxRestClientIo dropbox({
+            "skip_login": True,
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "made-up",
+            "token": "made-up",
+        });
+        copy = p.callFunction("direct", dropbox, "getContentClient", ());
+        object content = dropbox.getContentClient();
+        assertTrue(copy != content, "not that of the workspace");
+        assertTrue(content == dropbox.getContentClient(), "kept");
+        assertTrue(content == p.callFunction("direct", dropbox, "getContentClient", ()), "kept for all code");
+
+        SalesforceRestClient::SalesforceRestClientIo salesforce({
+            "url": url,
+            "skip_login": True,
+            "client_id": "id",
+            "client_secret": "made-up",
+            "token": "made-up",
+            "api": "auto",
+        });
+        handler.versions = 0;
+        list<object> copies = map p.callFunction("direct", salesforce, "getApiClient", ()), xrange(0, 2);
+        content = salesforce.getApiClient();
+        assertEq(url + "/services/data/v67.0", content.getUrl());
+        assertEq(1, handler.versions, "the versions are requested once");
+        assertFalse(inlist(content, copies), "not that of the workspace");
+        assertTrue(content == salesforce.getApiClient(), "kept");
+        assertTrue(content == p.callFunction("direct", salesforce, "getApiClient", ()), "kept for all code");
+    }
+
+    drivenByHost() {
+        Program p = workspace();
+        RestClientIo::RestClientIo lent = client();
+        HttpClientConnectionManager mgr = lent.getConnectionManager();
+        object op = p.callFunction("poll_op", mgr, other_url + "/ok");
+        assertRegex(Refused, result(auto sub () { return op.continuePoll(); }), "operation");
+
+        # a module that the host loaded makes it for the workspace
+        OwnedManagerLibrary::OperationMaker maker();
+        op = p.callFunction("direct", maker, "make", (mgr, other_url + "/ok"));
+        assertRegex(Refused, result(auto sub () { return op.continuePoll(); }), "operation of a module");
+        # the workspace's own operation, which such a module starts for it, is its own on an I/O thread as well
+        object own_client = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);
+        object own_mgr = own_client.getConnectionManager();
+        op = p.callFunction("direct", maker, "make", (own_mgr, own_url + "/x"));
+        handler.redirect = other_url;
+        handler.gate.push(True);
+        assertEq("status 200", result(auto sub () {
+            return p.callFunction("direct", maker, "start", (op,)).get(30s).status_code;
+        }), "own operation of a module");
+
+        # the operation is made with a connection manager of the workspace
+        object rest = p.callFunction("client", "Client", {"url": own_url, "data": "json"}, lent);
+        foreach string method in (("startAsync", "continuePoll")) {
+            op = p.callFunction("swap_op", rest.getConnectionManager(), mgr, other_url + "/ok");
+            assertRegex(Refused, result(auto sub () {
+                object f = call_object_method(op, method);
+                return f.get(30s).status_code;
+            }), "other manager: " + method);
+        }
+
+        rest.on = True;
+        Promise promise();
+        op = p.callFunction("rest_op", rest, promise);
+        op.holdFuture(promise.getFuture());
+        op.startCallerDriven();
+        assertRegex(Refused, result(auto sub () { return op.continuePoll(); }), "REST operation");
+        object obs = rest.restObserveSse("GET", "/ok");
+        op = p.callFunction("stream_op", rest, obs);
+        QueueObserver observer();
+        obs.registerObserver(observer);
+        op.continuePoll();
+        assertRegex(Refused, sprintf("%y", observer.q.get(30s)), "event stream");
+        assertFalse(connected(mgr, own_url));
+        assertFalse(connected(mgr, other_url));
+
+        # the host's own operation is not limited, also after a step that ended with an exception
+        HttpClientRequestPollOperation own(mgr, other_url + "/ok");
+        assertEq("status 200", result(auto sub () { return own.startAsync().get(30s).status_code; }));
+    }
+
+    turningTarget() {
+        # the code of the workspace answers with the server of the lent client in the first calls and with another one
+        # after that, for every number of calls until the request arrives before the change
+        RestClientIo::RestClientIo own = client();
+        foreach string kind in (("operation", "request", "event stream")) {
+            int refused = 0;
+            *string last;
+            for (int calls = 0; calls < 25 && last != "status 200"; ++calls) {
+                Program p = workspace();
+                RestClientIo::RestClientIo lent = client();
+                HttpClientConnectionManager mgr = lent.getConnectionManager();
+                # the connection is there then, and nothing waits for it
+                assertEq(200, lent.restGet("/ok").status_code);
+                last = result(auto sub () {
+                    if (kind == "operation") {
+                        object op = p.callFunction("turning_op", own.getConnectionManager(), mgr, calls, url,
+                            other_url);
+                        return op.startAsync().get(30s).status_code;
+                    }
+                    object rest = p.callFunction("turning_client", {"url": url, "data": "json"}, lent, calls, url,
+                        other_url);
+                    return start(rest, auto sub (object o, string m, softlist<auto> args) {
+                        return call_object_method_args(o, m, args);
+                    }, kind, "/ok")();
+                });
+                string label = sprintf("%s, changed after %d calls", kind, calls);
+                assertFalse(connected(mgr, other_url), label);
+                if (last =~ /was given by trusted code/) {
+                    ++refused;
+                }
+            }
+            assertEq("status 200", last, kind);
+            assertGt(0, refused, kind);
+        }
+    }
+
+    streamTaker() {
+        handler.redirect = other_url;
+        Program p = workspace();
+        RestClientIo::RestClientIo lent = client();
+        object rest = p.callFunction("client", "StreamTaker", {"url": own_url, "data": "json"}, lent);
+        rest.restObserveSse("GET", "/ok").observersReady();
+        QueueObserver observer();
+        rest.obs.registerObserver(observer);
+        rest.op.start();
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () { return streamStatus(rest.obs, observer); }));
+        assertFalse(connected(lent.getConnectionManager(), other_url));
+
+        # a stream of the workspace has its maker also after its client started another one
+        rest = new OtherStreamFirst({"url": url, "data": "json"}, client());
+        object obs = p.callFunction("stream", rest);
+        observer = new QueueObserver();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertTrue(rest.started);
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () { return streamStatus(obs, observer); }));
+        assertFalse(connected(rest.getConnectionManager(), other_url));
+    }
+
+    claimedOwner() {
+        handler.redirect = own_url;
+        Program p = workspace();
+        RestClientIo::RestClientIo lent = client();
+        object rest = p.callFunction("client", "Claiming", {"url": url, "data": "json"}, lent);
+        # nor can its class say that it is the owner's
+        assertThrows("PARSE-EXCEPTION", "function 'setOwnerProgramId\\(\\)' cannot be found", sub () {
+            workspace("b", "class Claim inherits RestClientIo::RestClientIo {
+                claim(int id) { setOwnerProgramId(id); }
+            }");
+        });
+        code get = start(rest, auto sub (object o, string m, softlist<auto> args) {
+            return call_object_method_args(o, m, args);
+        }, "request");
+        handler.gate.push(True);
+        assertRegex(Refused, result(get));
+        assertFalse(connected(lent.getConnectionManager(), own_url));
+    }
+
+    madeByWorkspace() {
+        # the workspace makes a request with what it was lent, and the owner's code starts it, itself or with a method
+        # reference of the workspace
+        handler.redirect = other_url;
+        foreach bool by_reference in ((False, True)) {
+            string how = by_reference ? ": method reference" : "";
+            Program p = workspace();
+            RestClientIo::RestClientIo lent = client();
+            HttpClientConnectionManager mgr = lent.getConnectionManager();
+            code call = auto sub (object o, string method) {
+                return by_reference
+                    ? call_function(p.callFunction("reference", o, method))
+                    : call_object_method(o, method);
+            };
+
+            object op = p.callFunction("poll_op", mgr, url + "/x");
+            object f = call(op, "startAsync");
+            handler.gate.push(True);
+            assertRegex(Refused, result(auto sub () { return f.get(30s).status_code; }), "operation" + how);
+
+            # the first step also is one of the workspace
+            op = p.callFunction("poll_op", mgr, other_url + "/ok");
+            f = call(op, "startAsync");
+            assertRegex(Refused, result(auto sub () { return f.get(30s).status_code; }), "first step" + how);
+
+            Promise promise();
+            Future done = promise.getFuture();
+            op = p.callFunction("rest_op", lent, promise);
+            call(op, "start");
+            handler.gate.push(True);
+            assertRegex(Refused, result(auto sub () { return done.get(30s).status_code; }), "REST operation" + how);
+
+            object obs = p.callFunction("stream", lent);
+            QueueObserver observer();
+            obs.registerObserver(observer);
+            call(obs, "observersReady");
+            handler.gate.push(True);
+            assertRegex(Refused, result(auto sub () { return streamStatus(obs, observer); }), "event stream" + how);
+
+            assertFalse(connected(mgr, other_url), how);
+
+            # requests of the workspace to the server of the client arrive, whoever starts them
+            op = p.callFunction("poll_op", mgr, url + "/ok");
+            f = call(op, "startAsync");
+            assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }), "own server" + how);
+
+            # the owner's next event stream in the same thread has no part of the workspace
+            HttpClientStreamingIo::SseObservable own = lent.restObserveSse("GET", "/x");
+            QueueObserver own_observer();
+            own.registerObserver(own_observer);
+            RestClientIo::RestClientIoSseObservableStartOperation stream(lent, own, "GET", "/x", NOTHING,
+                {"Accept": "text/event-stream"});
+            stream.start();
+            handler.gate.push(True);
+            assertEq(200, streamStatus(own, own_observer), "the owner's stream" + how);
+        }
+    }
+
+    startedTwice() {
+        handler.redirect = other_url;
+        RestClientIo::RestClientIo rest = client();
+        Promise promise();
+        Future f = promise.getFuture();
+        RestClientIo::RestClientIoAsyncRequestOperation op(rest, promise, "GET", "/x", NOTHING, NOTHING, False);
+        op.start();
+        Program p = workspace();
+        assertThrows("RESTCLIENT-STATE-ERROR", sub () { op.start(); });
+        assertThrows("RESTCLIENT-STATE-ERROR", sub () { op.startCallerDriven(); });
+        assertThrows("RESTCLIENT-STATE-ERROR", sub () { p.callFunction("direct", op, "start", ()); });
+        handler.gate.push(True);
+        assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }));
+
+        HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/x");
+        QueueObserver observer();
+        obs.registerObserver(observer);
+        RestClientIo::RestClientIoSseObservableStartOperation stream(rest, obs, "GET", "/x", NOTHING,
+            {"Accept": "text/event-stream"});
+        stream.start();
+        assertThrows("RESTCLIENT-STATE-ERROR", sub () { stream.start(); });
+        handler.gate.push(True);
+        assertEq(200, streamStatus(obs, observer));
+
+        # an observable can start a stream again
+        foreach int n in (xrange(0, 2)) {
+            assertEq(HttpClientStreamingIo::EVENT_SSE_CLOSED, observer.q.get(30s).id, n.toString());
+            handler.gate.push(True);
+            obs.observersReady();
+            assertEq("status 200", result(auto sub () { return streamStatus(obs, observer); }), n.toString());
+        }
+    }
+
+    overrideSendsTwo() {
+        # the method of the client is called twice in an override of trusted code: the first call only is made for the
+        # code that started the request
+        handler.redirect = other_url;
+        OwnedManagerLibrary::TwiceClient rest({"url": url, "data": "json"});
+        Program p = workspace();
+        object f = p.callFunction("direct", new HostCall(auto sub () { return rest.restGetAsync("/x"); }), "call", ());
+        handler.gate.push(True);
+        assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }));
+        assertRegex(Refused, rest.second.get(30s));
+    }
+
+    requestScope() {
+        # another connection manager of the same owner does not decide with the starter, and a scope that another
+        # thread deletes changes nothing in that thread
+        RestClientIo::RestClientIo named = client();
+        RestClientIo::RestClientIo other = client();
+        OwnedManagerLibrary::ScopeProbe op(named.getConnectionManager(), other.getConnectionManager(), other_url);
+        workspace().callFunction("direct", new HostCall(sub () { op.submit(); }), "call", ());
+        assertEq({
+            "named": "allowed",
+            "other manager": "PERMISSION-DENIED",
+            "without a starter": "PERMISSION-DENIED",
+            "after the inner scope": "allowed",
+            "other thread": "PERMISSION-DENIED",
+            "after the other thread": "allowed",
+            "afterwards": "PERMISSION-DENIED",
+        }, op.results.get(30s));
+    }
+}
+
+#! code of the owner that serves a workspace
+class HostCall {
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    auto call() { return c(); }
+}

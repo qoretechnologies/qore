@@ -368,6 +368,26 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         remove asyncapi_channel;
     }
 
+    #! Returns @ref True if @ref startStream() starts the stream
+    /** @since HttpClientStreamingIo 1.3
+    */
+    private bool startsStream() {
+        return exists startup_callback;
+    }
+
+    #! Starts the stream for a client that checks the response headers before the events are read
+    /** A subclass overrides it together with @ref startsStream().  It is a method and not a closure of the subclass's
+        library: a closure counts as code of whoever a sandbox restricted when it was created, and not as that of the
+        library, for the checks of who calls (qore#9992)
+
+        @return a closure that cancels the start, if it can be canceled
+
+        @since HttpClientStreamingIo 1.3
+    */
+    private *code<bool()> startStream() {
+        return startup_callback(self);
+    }
+
     #! Called when all observers have been added — starts the SSE stream
     /** Acquires a stream, calls startSseStreamingWithNotifier(), and submits
         the notifier poll operation to the AsyncIoController.
@@ -381,14 +401,14 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             closed = False;
         }
 
-        if (startup_callback) {
+        if (startsStream()) {
             {
                 AutoLock al(m);
                 startup_active = True;
                 remove startup_cancel;
             }
             try {
-                *code<bool()> cancel_cb = startup_callback(self);
+                *code<bool()> cancel_cb = startStream();
                 bool cancel_now;
                 bool already_handled;
                 {

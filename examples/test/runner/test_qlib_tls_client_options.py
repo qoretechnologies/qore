@@ -1134,8 +1134,8 @@ class S inherits RestClientIo {
         # instance URL of the login response outside the hooks (qore#9124)
         path = "qlib/SalesforceRestClient.qm"
         for old, new in (
-                ("cast<SalesforceRestClientIo>(copyForOtherOrigin(base + ah.url))",
-                 "cast<SalesforceRestClientIo>(copyWithUrl(base + ah.url))"),
+                ("cast<SalesforceRestClientIo>(copyForOtherOrigin(base + path))",
+                 "cast<SalesforceRestClientIo>(copyWithUrl(base + path))"),
                 ("""                "performed first";
         }
         setServerGivenURL(instance_url);""", """                "performed first";

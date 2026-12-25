@@ -5411,17 +5411,40 @@ printf("%d connection(s) migrated\n", migrated);
         if (!lent_proof) {
             return NOTHING;
         }
-        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+        # restricted code had a part in the request that the caller, or the thread, continues (qore#9992)
+        if (http_client_request_limit || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return lent_proof;
         }
-        # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862)
+        # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862); an I/O thread
+        # has no caller: a request that it continues is one of the code that started it (qore#9992)
         if (SandboxManager::isRestricted()) {
-            *int caller = SandboxManager::getCallerProgramId();
+            *int caller = SandboxManager::getCallerProgramId()
+                ?? (http_client_request_manager === self ? http_client_request_program_id : NOTHING);
             if (!exists caller || caller != owner_pgm_id) {
                 return lent_proof;
             }
         }
         return NOTHING;
+    }
+
+    #! Refuses the target of a request that library code makes with another manager in a limited step (qore#9992)
+    /** Library code calls this before it makes a client of its own for a part of a request of this manager's client,
+        such as the token request before it: the client can have another manager, which the limit does not bind
+
+        @param request_url the URL of the request
+
+        @throw PERMISSION-DENIED the calling thread is in a call of
+        @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()" that limits
+        it, and the URL is on another origin than the client that this manager belongs to
+
+        In a limited step, the errors of an invalid URL are raised as for a request with this manager.
+
+        @since HttpClientIo 1.26
+    */
+    checkLimitedTarget(string request_url) {
+        if (http_client_request_limit) {
+            parseRequestUrl(request_url);
+        }
     }
 
     #! Refuses a request target that a manager bound to its client's target does not allow (qore#7262)

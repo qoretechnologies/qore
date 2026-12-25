@@ -31,7 +31,8 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3
-%requires(reexport) RestClient
+%requires(reexport) RestClient >= 2.32
+%requires RestClientIo >= 1.19
 %requires FileLocationHandler
 %requires Util >= 3.10
 
@@ -41,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -436,6 +437,11 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_3 RestSchemaActions v1.3
+    - a client for a resolved host is used for the current call only and not kept if the client may not keep it (see
+      @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()"); requires RestClient 2.32
+      and RestClientIo 1.19 (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @section restschemaactionsv1_2 RestSchemaActions v1.2
     - the host of a resolved address is checked as it is used: a host source must give a plain host name or an IP
