@@ -28,6 +28,9 @@ public namespace FixedLengthUtil {
 /** Supports generic record search operators and options. A path is opened at construction and reopened for
     each search in the searching thread. A stream can be searched only once. A second search raises
     \c FIXEDLENGTHREADDATAPROVIDER-ERROR.
+
+    A search of a supplied stream from another thread raises \c ITERATOR-THREAD-ERROR and leaves the
+    stream available for the thread that created the provider.
 */
 public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -128,6 +131,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     private {
         *code new_iterator;
         *FixedLengthAbstractIterator stream_iterator;
+        int stream_tid;
         *string object_name;
         *hash<string, AbstractDataField> record_type;
     }
@@ -205,6 +209,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     private setInputInfo(FixedLengthAbstractIterator input) {
         record_type = input.getRecordType();
         if (!new_iterator) {
+            stream_tid = gettid();
             stream_iterator = input;
         }
     }
@@ -213,6 +218,10 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
         if (!stream_iterator) {
             throw "FIXEDLENGTHREADDATAPROVIDER-ERROR", sprintf("%s was made from a stream, which can be searched only once",
                 getName());
+        }
+        # Refuse a foreign thread before handing out the owner's only iterator.
+        if (gettid() != stream_tid) {
+            throw "ITERATOR-THREAD-ERROR", "the stream must be searched in the thread that created the provider";
         }
         FixedLengthAbstractIterator input = stream_iterator;
         remove stream_iterator;

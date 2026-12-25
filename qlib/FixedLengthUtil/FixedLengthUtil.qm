@@ -145,8 +145,8 @@ module FixedLengthUtil {
 
     @section fixedlengthutil_v1_9 Version 1.9
     - A \c FixedLengthReadDataProvider opens its path for each search, including concurrent searches.
-      A provider without input returns no records on each search. A supplied stream supports one search
-      and a second raises \c FIXEDLENGTHREADDATAPROVIDER-ERROR (issue 10049).
+      A provider without input returns no records on each search. A supplied stream supports one search in the creating
+      thread. A second search raises \c FIXEDLENGTHREADDATAPROVIDER-ERROR (issue 10049).
 
     @section fixedlengthutil_v1_8 Version 1.8
     - A write provider opens its output with the first record or with \c finishCreate(), which also makes the file of an

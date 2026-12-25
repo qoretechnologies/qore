@@ -145,6 +145,13 @@ class FixedLengthReadSearchAgainTest inherits QUnit::Test {
         ) {
             string name = p.getName();
             assertEq(("type", "record"), keys p.getRecordType());
+            assertEq("ITERATOR-THREAD-ERROR", inThread(auto sub () {
+                try {
+                    return search(p);
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }));
             assertEq(Expected, search(p));
             assertThrows("FIXEDLENGTHREADDATAPROVIDER-ERROR", "can be searched only once", \search(), (p,));
             assertEq(name, p.getName());
