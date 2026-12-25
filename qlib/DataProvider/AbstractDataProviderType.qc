@@ -1075,10 +1075,13 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns True if this type can be assigned from values of the argument type
     bool isAssignableFrom(Type t) {
-        *Type thistype = getValueType();
-        if (!thistype) {
+        # here and below: a method of an optional type is resolved at run time and then checked with the restrictions of
+        # the calling code as well, so it is called on a variable that always has a type (qore#9939)
+        *Type value_type = getValueType();
+        if (!value_type) {
             return False;
         }
+        Type thistype = value_type;
         return thistype.isAssignableFrom(t);
     }
 
@@ -1141,14 +1144,22 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns True if this type is a list
     bool isList() {
-        *Type thistype = getValueType();
-        return thistype ? AutoListOrNothingType.isOutputCompatible(thistype) : False;
+        *Type value_type = getValueType();
+        if (!value_type) {
+            return False;
+        }
+        Type thistype = value_type;
+        return AutoListOrNothingType.isOutputCompatible(thistype);
     }
 
     #! Returns True if the type must have a value
     bool isMandatory() {
-        *Type thistype = getValueType();
-        return thistype ? !thistype.isOrNothingType() : True;
+        *Type value_type = getValueType();
+        if (!value_type) {
+            return True;
+        }
+        Type thistype = value_type;
+        return !thistype.isOrNothingType();
     }
 
     #! Returns the given field, if present, or @ref nothing if not
@@ -1158,14 +1169,19 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns True if the type is not a wildcard type
     bool hasType() {
-        *Type thistype = getValueType();
-        return !thistype || thistype.hasType();
+        *Type value_type = getValueType();
+        if (!value_type) {
+            return True;
+        }
+        Type thistype = value_type;
+        return thistype.hasType();
     }
 
     #! Returns the base type name for the type; must be a standard Qore base type name
     string getBaseTypeName() {
-        *Type thistype = getValueType();
-        if (thistype) {
+        *Type value_type = getValueType();
+        if (value_type) {
+            Type thistype = value_type;
             string name = thistype.getName();
             name =~ s/\*?(soft)?//;
             # remove any complex type information
@@ -1184,16 +1200,19 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns the base type code for the type
     int getBaseTypeCode() {
-        *Type thistype = getValueType();
-        return thistype
-            ? thistype.getBaseTypeCode()
-            : NT_ALL;
+        *Type value_type = getValueType();
+        if (!value_type) {
+            return NT_ALL;
+        }
+        Type thistype = value_type;
+        return thistype.getBaseTypeCode();
     }
 
     #! Returns a hash of native base type code keys where no translations are performed; keys are type codes, not names
     *hash<string, bool> getDirectTypeHash() {
-        *Type thistype = getValueType();
-        if (thistype) {
+        *Type value_type = getValueType();
+        if (value_type) {
+            Type thistype = value_type;
             return {
                 thistype.getBaseTypeCode(): True,
             };
@@ -1202,10 +1221,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns True if the type also accepts @ref nothing
     bool isOrNothingType() {
-        *Type thistype = getValueType();
-        return thistype
-            ? thistype.isOrNothingType()
-            : False;
+        *Type value_type = getValueType();
+        if (!value_type) {
+            return False;
+        }
+        Type thistype = value_type;
+        return thistype.isOrNothingType();
     }
 
     #! Returns True if the given type accepts no value: there is no type, or it is the @ref nothing type
@@ -2423,7 +2444,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         *Type t = DataTypeMap{info.name};
         # the map has aliases (e.g. "any" for "auto"); the type named by the description is restored under that name
-        if (t && t.getName() != info.name) {
+        # the type is in a variable that always has a type; see Priv::assign_type_value()
+        Type mapped = t ?? AutoType;
+        if (t && mapped.getName() != info.name) {
             try {
                 Type named(info.name);
                 if (named.getName() == info.name) {
@@ -2520,14 +2543,17 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             if (!t) {
                 return;
             }
-            value_types{t.getName()} = True;
+            # a variable that always has a type; see Priv::assign_type_value()
+            Type mapped = t;
+            value_types{mapped.getName()} = True;
         }
         if (value_types.size() != 1) {
             return;
         }
         string value_type = value_types.firstKey();
         # the type converts values if it accepts more than the value type and its aliases (e.g. "char" for "string")
-        hash<string, bool> accepted = DataTypeMap{value_type}.getAcceptTypeHash();
+        Type mapped_type = DataTypeMap{value_type};
+        hash<string, bool> accepted = mapped_type.getAcceptTypeHash();
         bool converts = (select info.types_accepted,
             !accepted{$1} && $1 != "nothing" && $1 != "null").size() > 0;
         if (converts && (*string soft_name = OptimalQoreSoftDataTypeMap{value_type})) {
