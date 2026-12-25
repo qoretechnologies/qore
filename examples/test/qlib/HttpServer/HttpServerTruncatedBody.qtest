@@ -263,12 +263,15 @@ l50Xb2GWQesIt9k5jF5IOw==
         Events events();
         HttpServer server;
         string h2_url;
+        int h2_port;
         *string h3_url;
     }
 
     constructor() : QUnit::Test("HttpServerTruncatedBodyTest", "1.0") {
         addTestCase("H2 streaming handler: client reset", \h2StreamingResetTest());
         addTestCase("H2 streaming handler: connection closed", \h2StreamingConnectionClosedTest());
+        addTestCase("H2 streaming handlers: the client ends the connection",
+            \h2StreamingConnectionEndedTest());
         addTestCase("H2 streaming handler: complete body", \h2StreamingCompleteTest());
         addTestCase("H2 AbstractStreamRequest: client reset", \h2StreamRequestResetTest());
         addTestCase("H2 AbstractStreamRequest: complete body", \h2StreamRequestCompleteTest());
@@ -295,7 +298,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         server.setHandler("buffered", "/buffered", NOTHING, new BufferedHandler(events));
         server.setHandler("recording", "/recording", NOTHING, new RecordingHandler(events));
 
-        int h2_port = server.addListener(<HttpListenerOptionInfo>{
+        h2_port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(CertPem),
@@ -330,6 +333,67 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     h2StreamingConnectionClosedTest() {
         streamingAbortTest("h2", True);
+    }
+
+    #! a client that has read all data ends the connection without a reset: the server reads an end and no error
+    h2StreamingConnectionEndedTest() {
+        # the end comes after the data was read, or together with more data
+        foreach bool together in (False, True) {
+            Socket sock();
+            on_exit sock.close();
+            sock.acceptAllCertificates(True);
+            sock.setAlpnProtocols(("h2",));
+            sock.connectSSL("127.0.0.1:" + h2_port, 10s);
+            assertEq("h2", sock.getAlpnProtocol());
+            sock.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + h2Frame(4, 0, 0, binary()));
+            foreach int stream_id in ((1, 3)) {
+                # HEADERS with END_HEADERS and DATA without END_STREAM
+                sock.send(h2Frame(1, 4, stream_id, h2Headers({
+                    ":method": "POST",
+                    ":scheme": "https",
+                    ":path": "/streaming",
+                    ":authority": "localhost",
+                })) + h2Frame(0, 0, stream_id, makeData(PartSize)));
+                assertEq("data", events.get().event);
+            }
+            if (together) {
+                sock.send(h2Frame(0, 0, 1, makeData(PartSize)) + h2Frame(0, 0, 3, makeData(PartSize)));
+            }
+            sock.shutdownSSL();
+            sock.shutdown();
+            # each handler gets the end of its body
+            hash<string, int> seen;
+            while (seen."end" < 2 || seen."error" < 2) {
+                hash<auto> ev = events.get();
+                ++seen{ev.event};
+                if (ev.event == "end") {
+                    assertEq(together ? 2 * PartSize : PartSize, ev.size);
+                    assertEq("HTTP-BODY-INCOMPLETE", ev.err);
+                }
+            }
+            assertEq({"end": 2, "error": 2}, seen - "data");
+        }
+    }
+
+    #! returns an int as four bytes, the highest first
+    private static binary encodeInt(int i) {
+        return parse_hex_string(sprintf("%08x", i));
+    }
+
+    #! returns an HTTP/2 frame
+    private static binary h2Frame(int type, int flags, int stream_id, binary payload) {
+        return encodeInt(payload.size()).substr(1) + encodeInt(type).substr(3) + encodeInt(flags).substr(3)
+            + encodeInt(stream_id) + payload;
+    }
+
+    #! returns header fields as literals without indexing
+    private static binary h2Headers(hash<string, string> fields) {
+        binary rv = binary();
+        foreach hash<auto> i in (fields.pairIterator()) {
+            rv += <00> + encodeInt(i.key.size()).substr(3) + binary(i.key)
+                + encodeInt(i.value.size()).substr(3) + binary(i.value);
+        }
+        return rv;
     }
 
     h2StreamingCompleteTest() {

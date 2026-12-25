@@ -164,6 +164,7 @@ const Cases = {
     "binary stream": sub () { FileLocationHandler::getBinaryStreamFromLocation("file://$TEST_DIR/x"); },
     "stream reader": sub () { FileLocationHandler::getStreamReaderFromLocation("file://$TEST_DIR/x"); },
     "resource": sub () { FileLocationHandler::getResourceFromLocation("file://$TEST_DIR/x"); },
+    "text resource": sub () { FileLocationHandler::getTextResourceFromLocation("file://$TEST_DIR/x"); },
     "write": sub () { FileLocationHandler::writeFileToLocation("file://$TEST_DIR/x", "data"); },
     "no variable": sub () { FileLocationHandler::getTextFileFromLocation("file:///no-such/plain"); },
     "url file": sub () { get_file_from_url("file://$TEST_DIR/x"); },
@@ -264,6 +265,7 @@ const Cases = {
     "conn binary stream": sub () { FileLocationHandler::getBinaryStreamFromLocation("conn://files/x"); },
     "conn stream reader": sub () { FileLocationHandler::getStreamReaderFromLocation("conn://files/x"); },
     "conn resource": sub () { FileLocationHandler::getResourceFromLocation("conn://files/x"); },
+    "conn text resource": sub () { FileLocationHandler::getTextResourceFromLocation("conn://files/x"); },
     "conn write": sub () { FileLocationHandler::writeFileToLocation("conn://files/x", "data"); },
     "conn output stream": sub () { FileLocationHandler::getOutputStreamForLocation("conn://files/x"); },
     "conn resource poller": sub () {

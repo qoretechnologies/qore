@@ -31,10 +31,10 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.41
 
 # supports using the SqlUtil module
-%requires(reexport) SqlUtil >= 3.18
+%requires(reexport) SqlUtil >= 3.30
 
 # supports using the BulkSqlUtil module
 %requires(reexport) BulkSqlUtil
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,33 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_13 DbDataProvider v2.13
+    - SQL text paths (@ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "checkRawSqlAllowed(string, AbstractDatasource)",
+      @ref DbDataProvider::DbExecSqlDataProvider "DbExecSqlDataProvider", the \c sql search option of
+      @ref DbDataProvider::DbDataProvider "DbDataProvider",
+      @ref DbDataProvider::DbSelectRecordIterator "DbSelectRecordIterator",
+      @ref DbDataProvider::DbSelectBulkRecordInterface "DbSelectBulkRecordInterface", and index expressions) now work
+      on any held connection (created in the sandbox or lent by the host) for sandboxed code itself, including
+      sandboxes without an isolation domain, unless its sandbox refuses SQL text
+      (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)") or it is restricted
+      from database access (\c PO_NO_DATABASE, which keeps the previous rules unchanged); host code acting for
+      restricted sandboxed code keeps the previous refusal, and 1-argument
+      @ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "checkRawSqlAllowed(string)" fails closed without
+      a known connection for tenants and restricting sandboxes; requires SqlUtil 3.30
+      (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - @ref DbDataProvider::DbDataProvider::getRecordTypeFromDescribeHash()
+      "DbDataProvider::getRecordTypeFromDescribeHash()" and
+      @ref DbDataProvider::DbMaterializedViewDataProvider::getRequestType()
+      "DbMaterializedViewDataProvider::getRequestType()" now build their types in a tenant build scope
+      (@ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+      "AbstractDataProviderType::runTenantTypeBuild()"), and \c DbDataProvider is in
+      @ref DataProvider::DataProviderSandboxState::TenantBuildModules
+      "DataProviderSandboxState::TenantBuildModules", so tenants with an isolation domain whose sandbox allows
+      uncontrolled APIs can read record types of \c DbDataProvider, \c DbSelectBulkRecordInterface,
+      \c DbTableDataProvider and \c DbViewDataProvider on own and lent connections without
+      \c SANDBOX-REGISTRATION-ERROR; requires DataProvider 3.41
+      (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @subsection dbdataprovider_v2_12 DbDataProvider v2.12
     - describing the records of the \c sql search option no longer commits: if the thread had no transaction in

@@ -3924,10 +3924,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
     For code that may not read external information, the host's environment is empty, as it is in that code itself:
     - environment variables expand to empty strings: @ref Util::substitute_env_vars() "substitute_env_vars()" (also for
       the connection options, file locations and paths that library code expands with it), the \c $VAR references of
-      a \c file:// URL of @ref Util::get_file_from_url() "get_file_from_url()" and the external references of OpenApi3
-      and Swagger schemas; the \c %%E{VAR} field of the file names of the Logger file appenders is empty for an
-      appender that such code created (it is decided when the appender is created, so an appender of the host keeps
-      its file names whatever code logs through it)
+      a \c file:// URL of @ref Util::get_file_from_url() "get_file_from_url()" (the external references in OpenApi3
+      and Swagger documents are used as written for all code); the \c %%E{VAR} field of the
+      file names of the Logger file appenders is empty for an appender that such code created (it is decided when the
+      appender is created, so an appender of the host keeps its file names whatever code logs through it)
     - the proxy of the environment is not used at all, and neither are the AWS region and the GCP quota project of the
       environment; such code gives them explicitly
     - @ref Util::tmp_location() "tmp_location()" takes no directory from the environment (\c TMPDIR and the others):

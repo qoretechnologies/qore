@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.29
+%requires(reexport) RestClient >= 2.32
 %requires(reexport) RestClientIo >= 1.17
 %requires HttpClientIo >= 1.10
 %requires(reexport) ConnectionProvider >= 3.1

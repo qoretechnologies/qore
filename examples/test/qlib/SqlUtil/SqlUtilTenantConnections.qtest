@@ -12,8 +12,9 @@
 # gives the connection or runs SQL that the caller gives), the mappers of TableMapper, the bulk operations of
 # BulkSqlUtil, the schemas of Schema and the reversed objects of SchemaReverse, whether or not the tenant's sandbox
 # allows uncontrolled APIs.  Code that mixes the code of two tenants (an object of one tenant that calls a closure of
-# another) uses the connections of the code that runs, also for SQL text; restricted code that is not a tenant gives
-# no SQL text through the DbDataProvider classes (DB-SANDBOX-ERROR, qore#6578, qore#9135).  Lending a datasource
+# another) uses the connections of the code that runs, also for SQL text; restricted code without an isolation domain
+# gives SQL text on any connection that it holds as well, unless its sandbox refuses SQL text (qore#9135).  Lending a
+# datasource
 # (sqlutil_lend_datasource()) is for the host, and a lend ends with the Program or the datasource.
 # Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 # Note: this test shares a single Table object across tenants solely to verify lending mechanics; under Option C a
@@ -997,9 +998,9 @@ hash<string, string> sub use_name(string name) {
             }
 
         }
-        # restricted code that is not a tenant uses the connection of a lent object as well, but gives no SQL text
-        # through the DbDataProvider classes (qore#6578)
-        assertEq(allowed(DbUses) + all(DbSqlTextUses, "DB-SANDBOX-ERROR"), restricted(name).callFunction("use_db",
+        # restricted code without an isolation domain uses the connection of a lent object as well, SQL text included
+        # (qore#9135)
+        assertEq(allowed(DbUses), restricted(name).callFunction("use_db",
             AbstractDatabase::getDatabase(ds)), "restricted: the host's");
         ds.rollback();
     }
@@ -1007,13 +1008,12 @@ hash<string, string> sub use_name(string name) {
     notTenantTest(string name) {
         Datasource ds = db(name);
         on_exit ds.rollback();
-        # restricted code that is not a tenant gives no SQL text through the DbDataProvider classes, also on a
-        # datasource of its own (qore#6578), and uses the rest of its own connection
+        # restricted code without an isolation domain gives SQL text on a datasource of its own as well (qore#9135)
         {
             Program p = restricted(name);
             Datasource own = tenantDatasource(p, name);
             on_exit own.rollback();
-            assertEq(all(DsUses, "ok") + all(SqlTextUses, "DB-SANDBOX-ERROR"), p.callFunction("use_ds", own),
+            assertEq(all(DsUses, "ok"), p.callFunction("use_ds", own),
                 "restricted: own datasource");
         }
         # code that mixes the code of two tenants (an object of one calls a closure of the other) uses the connections
@@ -1319,11 +1319,10 @@ hash<string, string> sub use_name(string name) {
         return rv;
     }
 
-    #! the results of hostObjectUses() for a tenant, or for restricted code that is not a tenant, which gives no SQL
-    #! text through the DbDataProvider classes (qore#6578)
-    private static hash<string, hash<string, string>> hostObjectResults(bool restricted_code = False) {
+    #! the results of hostObjectUses() for a tenant or for restricted code without an isolation domain (qore#9135)
+    private static hash<string, hash<string, string>> hostObjectResults() {
         return {
-            "db": allowed(DbUses) + (restricted_code ? all(DbSqlTextUses, "DB-SANDBOX-ERROR") : {}),
+            "db": allowed(DbUses),
             "wrappers": allowed(WrapperUses),
             "mappers": allowed(MapperUses),
             "names": all(TableNameUses, "ok"),
@@ -1379,9 +1378,8 @@ hash<string, string> sub use_name(string name) {
             assertTrue(sqlutil_return_datasource(lent));
             assertEq(hostObjectResults(), hostObjectUses(q, lent), kind + ": returned from all");
         }
-        # restricted code that is not a tenant uses the host's objects too, but gives no SQL text through the
-        # DbDataProvider classes (qore#6578)
-        assertEq(hostObjectResults(True), hostObjectUses(restricted(name), ds), "restricted: the host's datasource");
+        # restricted code without an isolation domain uses the host's objects as well, SQL text included (qore#9135)
+        assertEq(hostObjectResults(), hostObjectUses(restricted(name), ds), "restricted: the host's datasource");
     }
 
     lendCallerTest() {

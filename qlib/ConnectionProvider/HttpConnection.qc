@@ -862,7 +862,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     }
 
     #! Returns @ref True: an @ref Qore::HTTPClient "HTTPClient" refuses the paths to code without file access
-    /** @since %ConnectionProvider 3.25
+    /** @since %ConnectionProvider 3.26
     */
     private bool syncClientNeedsFileAccess() {
         return True;

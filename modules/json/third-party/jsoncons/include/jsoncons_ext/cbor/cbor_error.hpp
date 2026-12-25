@@ -35,7 +35,8 @@ enum class cbor_errc
     bad_extents,
     bignum_limit_exceeded,
     bignum_total_limit_exceeded,
-    number_exponent_limit_exceeded
+    number_exponent_limit_exceeded,
+    mdarray_not_accepted
 };
 
 class cbor_error_category_impl
@@ -84,6 +85,8 @@ public:
                 return "CBOR total converted bignum byte length exceeds limit";
             case cbor_errc::number_exponent_limit_exceeded:
                 return "CBOR arbitrary-precision number exponent exceeds max_number_exponent limit";
+            case cbor_errc::mdarray_not_accepted:
+                return "CBOR tags 40 and 1040: multi-dimensional arrays are not accepted";
             default:
                 return "Unknown CBOR parser error";
         }

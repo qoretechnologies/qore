@@ -21,6 +21,7 @@
 */
 
 #include "QC_JsonSchema.h"
+#include "QoreJson.h"
 
 #include <sstream>
 #include <cassert>
@@ -130,7 +131,9 @@ void JsonSchemaValidator::initFromJsonString(const std::string& json_str, Except
     SchemaRecursionHelper srh(xsink);
     try {
         // Parse the JSON string
-        jsoncons::json json_schema = jsoncons::json::parse(json_str);
+        // the text is a document as any other: the limit of parse_json()
+        jsoncons::json json_schema = jsoncons::json::parse(json_str,
+            jsoncons::json_options().max_nesting_depth(JSON_MAX_NESTING_DEPTH));
 
         // Check for circular $ref before compiling
         if (checkCircularRefs(json_schema, xsink)) {
@@ -143,7 +146,13 @@ void JsonSchemaValidator::initFromJsonString(const std::string& json_str, Except
     } catch (const JsonSchemaAbort&) {
         // the exception has been raised in xsink
     } catch (const jsoncons::ser_error& e) {
-        xsink->raiseException("JSON-SCHEMA-ERROR", "Invalid JSON in schema: %s", e.what());
+        if (e.code() == jsoncons::json_errc::max_nesting_depth_exceeded) {
+            xsink->raiseException("JSON-SCHEMA-ERROR", "the text of the schema is nested more than %d levels deep; "
+                "a schema with more levels can be given as a hash, read with the \"max_depth\" option of parse_json()",
+                JSON_MAX_NESTING_DEPTH);
+        } else {
+            xsink->raiseException("JSON-SCHEMA-ERROR", "Invalid JSON in schema: %s", e.what());
+        }
     } catch (const jsoncons::jsonschema::schema_error& e) {
         xsink->raiseException("JSON-SCHEMA-ERROR", "Invalid JSON Schema: %s", e.what());
     } catch (const std::exception& e) {

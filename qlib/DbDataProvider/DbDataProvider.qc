@@ -180,6 +180,16 @@ public class DbDataProvider inherits DbDataProviderBase {
         @return the record type of the query results
     */
     static *hash<string, AbstractDataField> getRecordTypeFromDescribeHash(hash<auto> describe_hash) {
+        if (!SandboxManager::isSandboxed() || AbstractDataProviderType::inTenantTypeBuild()) {
+            return getRecordTypeFromDescribeHashIntern(describe_hash);
+        }
+        return AbstractDataProviderType::runTenantTypeBuild(*hash<string, AbstractDataField> sub () {
+            return getRecordTypeFromDescribeHashIntern(describe_hash);
+        });
+    }
+
+    private:internal static *hash<string, AbstractDataField> getRecordTypeFromDescribeHashIntern(
+            hash<auto> describe_hash) {
         HashDataType input_data();
         foreach hash<auto> i in (describe_hash.pairIterator()) {
             # Preserve the database driver's result-column name exactly; in particular, quoted and mixed-case aliases
@@ -210,6 +220,34 @@ public class DbDataProvider inherits DbDataProviderBase {
             input_data.addField(new QoreDataField(key, desc, data_type));
         }
         return input_data.getFields();
+    }
+
+    #! Returns the description of the record type, if any
+    /** Overridden so that callers in a sandbox tenant reach getRecordTypeImpl() without an intermediate
+        \c DataProvider frame blocking @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+        "runTenantTypeBuild()" (qore#9135).
+
+        @param search_options to be included and processed by validateSearchOptions()
+
+        @return the record type of the query results
+    */
+    *hash<string, AbstractDataField> getRecordType(*hash<auto> search_options) {
+        return getRecordTypeImpl(validateSearchOptions(search_options));
+    }
+
+    #! Returns the description of the record type in the context of the given options, if any
+    /** Overridden so that callers in a sandbox tenant reach getRecordTypeWithOptionsImpl() without an intermediate
+        \c DataProvider frame blocking @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+        "runTenantTypeBuild()" (qore#9135).
+    */
+    *hash<string, AbstractDataField> getRecordTypeWithOptions(*hash<auto> options, *hash<auto> search_options) {
+        return getRecordTypeWithOptionsImpl(options, validateSearchOptions(search_options));
+    }
+
+    #! Returns the description of the record type in the context of the given options, if any
+    private *hash<string, AbstractDataField> getRecordTypeWithOptionsImpl(*hash<auto> options,
+            *hash<auto> search_options) {
+        return getRecordTypeImpl(search_options);
     }
 
     #! Returns the description of the record type, if any

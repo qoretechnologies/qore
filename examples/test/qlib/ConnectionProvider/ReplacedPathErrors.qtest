@@ -39,6 +39,7 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
             "binary stream": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
             "stream reader": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
             "resource": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
+            "text resource": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
             "write": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
         };
 

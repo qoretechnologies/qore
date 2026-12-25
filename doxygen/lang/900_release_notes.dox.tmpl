@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par References in API Documents Are Taken as Written
+    The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
+    external references of a document; give the directory of relative references with the \c def_path option (see
+    @ref openapi3_1_9 and @ref swagger_2_17).
+
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
     \c allOf or <tt>additionalProperties: true</tt>; invalid values previously sent unchecked are refused with
@@ -139,6 +144,10 @@
     @ref Qore::zzz8valuezzz9 "<value>" method now always calls that method, not code stored under the key;
     <tt>h{"name"}()</tt> calls the stored code, and is an error without it (see @ref hash_code_member_calls;
     <a href="https://github.com/qoretechnologies/qore/issues/9710">issue 9710</a>).
+
+    @par OpenAI Assistants API Removed
+    OpenAiDataProvider removes the retired Assistants API providers and actions. See @ref openaidataprovidermigration
+    for migration to Responses and Conversations (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>).
 
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
@@ -526,6 +535,11 @@
     The options of a factory string (\c "db{a=$<file>}") holding \c %EVAL= or a file or URL placeholder raise
     \c PROVIDER-ERROR, which never gives the options; pass the options as a hash from code to give a value read from
     elsewhere (see @ref DataProvider::DataProvider::getFactoryObjectFromString(); issue 9695).
+
+    @par Options of a File Location Are Literal Values Only
+    Options at the end of a file location with \c %EVAL= or a file or URL placeholder (<tt>{a=$&lt;file&gt;}</tt>) raise
+    \c PARSE-ERROR for all callers; give a value read from elsewhere as an option from code (see
+    @ref filelocationhandler_options).
 
     @par A Data Provider String Holds One Option String
     A factory string, a DPQL provider spec and a qdp provider spec hold one option string, before the first \c "/", and
@@ -1828,6 +1842,12 @@
     @ref Mime::MimeTypeYaml "Mime::MimeTypeYaml" is \c "application/yaml" instead of \c "text/x-yaml"; code that
     sends YAML with it to a %Qore server before 3.0 must send \c "text/x-yaml", and code comparing received media
     types should use @ref Mime::YamlMimeTypes "Mime::YamlMimeTypes"; see @ref mime_1_9.
+
+    @par JSON and TOON Documents Are Limited to 256 Nesting Levels by Default
+    @ref Qore::Json::parse_json() "parse_json()", @ref Qore::Json::parse_toon() "parse_toon()",
+    @ref Qore::Json::JsonSaxParser "JsonSaxParser" and the text of a @ref Qore::Json::JsonSchema "JsonSchema" refuse
+    documents that are nested more deeply; pass the \c max_depth option to the parser to read them, for example
+    <tt>parse_json(text, {"max_depth": 400})</tt>.
 
     @par JSON Numbers Must Have the Form That RFC 8259 Defines
     @ref Qore::Json::parse_json() "parse_json()" raises \c JSON-PARSE-ERROR for a number that is not valid JSON
@@ -3678,9 +3698,32 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
-    - @ref connectionproviderintro "ConnectionProvider" 3.25 gives code that may not receive the values of the host an
+    - @ref connectionproviderintro "ConnectionProvider" 3.26 gives code that may not receive the values of the host an
       error of a file of a connection's option with the path as the option was written, and reads the CA certificates of
-      such options when it creates a client for sandboxed code (see @ref connectionprovider_3_25)
+      such options when it creates a client for sandboxed code (see @ref connectionprovider_3_26)
+    - @ref restclientintro "RestClient" 2.29 normalizes explicit target requests once and dispatches via per-request
+      \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
+      override signatures for subclasses (see @ref restclientv2_29;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref datastreamclientintro "DataStreamClient" 1.11 opts into single-encoded explicit target dispatch via the new
+      per-request \c pre_encoded @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()"
+      overload (see @ref datastreamclient_v1_11;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref awsrestclientintro "AwsRestClient" 1.13 signs once-normalized explicit targets without double-encoding while
+      keeping all signing override signatures unchanged (see @ref awsrestclientv1_13;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref swaggerdataproviderintro "SwaggerDataProvider" 1.10 percent-encodes \c path_vars and query parameters once,
+      rejects dot-segment path traversal, and omits empty \c collectionFormat: \c multi lists (see
+      @ref swaggerdataprovider_v1_10; <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref openapi3dataproviderintro "OpenApi3DataProvider" 1.5 percent-encodes \c simple \c path_vars and query
+      parameters once, documents raw \c label/\c matrix \c path_vars, rejects dot segments, and omits empty exploded
+      lists (see @ref openapi3dataprovider_v1_5;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref restschemadataproviderintro "RestSchemaDataProvider" 2.10 encodes schema query parameters once, rejects
+      dot-segment path traversal, and omits empty \c multi / exploded query lists (see @ref restschemamdataprovider_v2_10;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref swaggerintro "Swagger" 2.17 refuses a parameter that is not an object also with lax parsing
+      (see @ref swagger_2_17)
     - @ref connectintro "Connect" 1.10 gives an error from
       @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" for a response that breaks off
       (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
@@ -3697,8 +3740,8 @@
     - @ref httpserverintro "HttpServer" 1.17 defaults @ref HttpServer::HttpServerOptionInfo::idle_threads
       "idle_threads" to twice the CPUs available to the calling thread instead of twice those of the host
       (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
-    - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
-      file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
+    - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
+      (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
       (see @ref csvutil_bom)
     - @ref astparserintro "astparser" module
@@ -3920,6 +3963,9 @@
         "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
+      - fixed data types and fields in a sandboxed Program that cannot use reflection; enum and code values are still
+        refused by a data type there (see @ref dataprovider_v3_40_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
         @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
@@ -4014,6 +4060,9 @@
         (see @ref filelocationhandler_v3_7; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - a destination that is opened later is read with the URL parse mode of the code that prepared it as a floor
         (see @ref filelocationhandler_v3_9)
+      - the options of a location are literal values only, and
+        @ref FileLocationHandler::get_location_options() "get_location_options()" returns them (see
+        @ref filelocationhandler_options)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
@@ -4342,14 +4391,14 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref openaidataproviderintro "OpenAiDataProvider" module
-      - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
+      - the \c transcribe-audio action and the Conversations API, replacing the retired Assistants API
       - the \c multipart/form-data boundary of a file upload is random
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - the conversation context store of a provider is changed only by its owner, under tenant isolation
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
       - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
         (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
-      - see @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
+      - see @ref openaidataprovider_v1_11, @ref openaidataprovider_v1_10, @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
@@ -4552,8 +4601,8 @@
       - a shared schema object shares the regular expression of its pattern with it (see
         @ref restschemavalidator_2_8; <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
       - external reference resolution in @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" checks
-        file-access permission before environment-variable substitution and base-path resolution so refusals report
-        only the unsubstituted reference (see @ref swagger_2_10 and @ref openapi3_1_5;
+        file-access permission before base-path resolution so refusals report only the reference as written (see
+        @ref swagger_2_10 and @ref openapi3_1_5;
         <a href="https://github.com/qoretechnologies/qore/issues/9580">issue 9580</a>)
       - see @ref restschemavalidator_2_9, @ref restschemavalidator_2_8, @ref restschemavalidator_2_7,
         @ref restschemavalidator_2_6, @ref restschemavalidator_2_5, @ref swagger_2_11, @ref swagger_2_10,
@@ -4711,7 +4760,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9802">issue 9802</a>)
       - the process-wide table cache and the configuration registrations check and mark their values as registered
         (see @ref sqlutilv3_22_0; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref sqlutilv3_28_0, @ref sqlutilv3_27_0, @ref sqlutilv3_26_0, @ref sqlutilv3_25_0, @ref sqlutilv3_24_0, @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
+      - see @ref sqlutilv3_30_0, @ref sqlutilv3_29_0, @ref sqlutilv3_28_0, @ref sqlutilv3_27_0, @ref sqlutilv3_26_0, @ref sqlutilv3_25_0, @ref sqlutilv3_24_0, @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
         @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
         all changes
       - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()" and

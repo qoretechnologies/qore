@@ -1739,17 +1739,42 @@ int ConstantList::parseCommitRuntimeInit() {
     int err = 0;
     // Initialize only constants beyond the high water mark to avoid double evaluation
     // while allowing new constants added in REPL sessions (AOT mode) to be initialized
-    size_t idx = 0;
-    for (auto& i : cnemap) {
-        if (idx >= runtime_init_hwm) {
-            //printd(5, "ConstantList::parseInit() this: %p '%s' (class: %p '%s' ns: %p '%s')\n", this, i.first,
-            //  ptr.getClass(), ptr.getClass() ? ptr.getClass()->name.c_str() : "n/a", ptr.getNs(),
-            //  ptr.getNs() ? ptr.getNs()->name.c_str() : "n/a");
-            if (i.second->parseCommitRuntimeInit() && !err) {
-                err = -1;
+    //
+    // The constants to initialize are listed first, each with a reference, as an initializer can change this list: a
+    // module that it loads adds constants, which the module's commit has initialized; and with PO_ALLOW_REPARSE it can
+    // parse other code or roll back a parse that another initializer started, which removes the constants of that parse
+    struct EntryList {
+        std::vector<std::pair<size_t, ConstantEntry*>> l;
+        ~EntryList() {
+            for (auto& i : l) {
+                i.second->deref(nullptr);
             }
         }
-        ++idx;
+    } entries;
+    for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
+        ConstantEntry* ce = (cnemap.begin() + idx)->second;
+        if (ce->delayed_eval) {
+            entries.l.emplace_back(idx, ce);
+            ce->ref();
+        }
+    }
+    for (auto& [idx, ce] : entries.l) {
+        // an entry that was removed is not initialized; the others can have moved if one was removed
+        if (idx >= cnemap.size() || (cnemap.begin() + idx)->second != ce) {
+            cnemap_t::const_iterator i = cnemap.begin(), e = cnemap.end();
+            while (i != e && i->second != ce) {
+                ++i;
+            }
+            if (i == e) {
+                continue;
+            }
+        }
+        //printd(5, "ConstantList::parseInit() this: %p '%s' (class: %p '%s' ns: %p '%s')\n", this, ce->getName(),
+        //  ptr.getClass(), ptr.getClass() ? ptr.getClass()->name.c_str() : "n/a", ptr.getNs(),
+        //  ptr.getNs() ? ptr.getNs()->name.c_str() : "n/a");
+        if (ce->parseCommitRuntimeInit() && !err) {
+            err = -1;
+        }
     }
     runtime_init_hwm = cnemap.size();
     return err;
@@ -1779,6 +1804,10 @@ void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
         // the key of the value in the map points into the name of the entry, which is freed with the entry: the value
         // is erased before the entry is released, so that the map never holds a key of a freed entry
         ConstantEntry* ce = i->second;
+        // the count of the initialized constants does not include the removed one any more
+        if (static_cast<size_t>(i - cnemap.begin()) < runtime_init_hwm) {
+            --runtime_init_hwm;
+        }
         cnemap.erase(i);
         ce->deref(xsink);
     }

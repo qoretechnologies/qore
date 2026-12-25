@@ -52,6 +52,9 @@ class TlsFileServer inherits AbstractHttpRequestHandler {
         m.lock();
         on_exit m.unlock();
         push requests, sprintf("%s %s", hdr.method, cx.raw_path);
+        if (cx.raw_path =~ /\/moved\//) {
+            return makeResponse(302, "", {"Location": replace(cx.raw_path, "/moved/", "/")});
+        }
         push auths, hdr.authorization ?? "";
         if (hdr.method == "GET") {
             return makeResponse(200, contents, {"Content-Type": "text/plain"});
@@ -420,11 +423,21 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             "return v.typeCode() == NT_STRING ? v : (v.typeCode() == NT_BINARY ? v.toString() : \"ok\"); } "
             "catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
             "string sub read(string loc) { return t(auto sub () { return FileLocationHandler::getTextFileFromLocation(loc); }); }\n"
+            "string sub bin(string loc) { return t(auto sub () { "
+            "return FileLocationHandler::getBinaryFileFromLocation(loc); }); }\n"
+            "string sub bstream(string loc) { return t(auto sub () { "
+            "return FileLocationHandler::getBinaryStreamFromLocation(loc).read(1024); }); }\n"
+            "string sub poller(string loc) { return t(auto sub () { "
+            "FileLocationHandler::getIoPollerForLocation(loc); }); }\n"
+            "string sub rpoller(string loc) { return t(auto sub () { "
+            "FileLocationHandler::getResourcePollerForLocation(loc); }); }\n"
             "string sub write(string loc) { return t(auto sub () { FileLocationHandler::writeFileToLocation(loc, \"w\"); }); }\n"
             "string sub stream(string loc) { return t(auto sub () { "
             "return FileLocationHandler::getStreamReaderFromLocation(loc).readString(); }); }\n"
             "string sub resource(string loc) { return t(auto sub () { "
             "return FileLocationHandler::getResourceFromLocation(loc).data; }); }\n"
+            "string sub text(string loc) { return t(auto sub () { "
+            "return FileLocationHandler::getTextResourceFromLocation(loc).text; }); }\n"
             "string sub output(string loc) { return t(auto sub () { OutputStreamWrapper o = "
             "FileLocationHandler::getOutputStreamForLocation(loc); o.write(binary(\"o\")); o.close(); "
             "o.waitForIo(); }); }\n"
@@ -435,12 +448,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq(FileContents, rp.callFunction("stream", p("restricted.txt")));
         # (the binary stream of a file location is a FileInputStream, whose methods the caller's own restriction refuses)
         assertEq(FileContents, rp.callFunction("resource", p("restricted.txt")));
+        assertEq(FileContents, rp.callFunction("text", p("restricted.txt")));
         assertEq("ok", rp.callFunction("write", p("restricted-w.txt")));
         assertEq("ok", rp.callFunction("output", p("restricted-o.txt")));
         # the file location that the connection resolves to is refused when the caller gives it itself
         assertEq("PERMISSION-DENIED", rp.callFunction("read", "file://" + f));
         assertEq("PERMISSION-DENIED", rp.callFunction("write", "file://" + f + "-w"));
         assertEq("PERMISSION-DENIED", rp.callFunction("stream", f));
+        assertEq("PERMISSION-DENIED", rp.callFunction("text", f));
         # the exemption covers only the call that the connection makes: the next direct call is refused again
         assertEq(FileContents, rp.callFunction("read", p("restricted.txt")));
         assertEq("PERMISSION-DENIED", rp.callFunction("read", f));
@@ -451,6 +466,8 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertNeq("PERMISSION-DENIED", web, "the connection's https location");
         assertEq("PERMISSION-DENIED", rp.callFunction("read", "conn://web/x{ssl_cert_path=" + f + "}"),
             "a certificate file that the caller adds");
+        assertEq("PERMISSION-DENIED", rp.callFunction("text", "conn://web/x{ssl_cert_path=" + f + "}"),
+            "a certificate file that the caller adds, for the text and its way");
         # also when it replaces a certificate file that the connection gives itself (qore#7806)
         web = rp.callFunction("read", "conn://web-cert/x");
         assertNeq("PERMISSION-DENIED", web, "the https location of a connection with a certificate file");
@@ -458,6 +475,36 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             "a certificate file that the caller gives instead of the connection's");
         assertEq("PERMISSION-DENIED", rp.callFunction("read", "conn://web-cert/x{ssl_key_path=" + f + "}"),
             "a key file that the caller gives instead of the connection's");
+
+        # an option that only the connection's own handler knows, and that needs the file system: the handler refuses it
+        # when the caller adds it, as the connection's exemption covers only the options that the connection gives
+        {
+            on_exit TestStore::reset();
+            TestStore::reset();
+            TestStore::files."own.txt" = FileContents;
+            TestNativeFileLocationHandler::reset();
+            string loc = "conn://native-local/own.txt";
+            string add = "{local_copy=/no/such/file}";
+            foreach string entry in ("read", "bin", "stream", "bstream", "resource", "text") {
+                assertEq(FileContents, rp.callFunction(entry, loc), entry + ", the connection's own handler");
+            }
+            assertEq("ok", rp.callFunction("write", loc), "write, the connection's own handler");
+            assertEq("ok", rp.callFunction("output", loc), "output, the connection's own handler");
+            # the test's handler has no pollers: it is reached and says so
+            foreach string entry in ("poller", "rpoller") {
+                assertEq("UNIMPLEMENTED", rp.callFunction(entry, loc), entry + ", the connection's own handler");
+            }
+            int calls = TestNativeFileLocationHandler::calls;
+            foreach string entry in ("read", "bin", "stream", "bstream", "resource", "text", "poller", "rpoller", "write",
+                "output") {
+                assertEq("PERMISSION-DENIED", rp.callFunction(entry, loc + add),
+                    entry + ", an option of the connection's own handler that the caller adds");
+            }
+            assertEq(calls, TestNativeFileLocationHandler::calls, "a refused call reached the handler");
+            # a caller without the restriction can use the option
+            FileLocationHandler::getTextFileFromLocation(loc + add);
+            assertEq("/no/such/file", TestNativeFileLocationHandler::last_opts.local_copy);
+        }
 
         # a lent object that checks the locations that the caller gives refuses the options that name local files,
         # and uses the connection as it decides (qore#7806)
@@ -653,6 +700,11 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         });
         FileLocationHandler::getTextFileFromLocation(p("filtered.txt"));
         assertEq(("files",), seen);
+        assertEq(FileContents, FileLocationHandler::getTextResourceFromLocation(p("filtered.txt")).text);
+        assertEq(("files", "files"), seen);
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return False; });
+        assertThrows("LOCATION-ERROR", "may not be used", \FileLocationHandler::getTextResourceFromLocation(),
+            p("filtered.txt"));
 
         # removing the filter restores access
         FileLocationHandler::setConnectionFilter();
@@ -1096,6 +1148,38 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertNothing(r.info.effective_location);
         assertThrows("UNIMPLEMENTED", \FileLocationHandler::getResourcePollerForLocation(),
             "conn://testapp/docs/report.txt");
+
+        # the text of each kind of connection, which has no redirects
+        makeFile("text.txt");
+        TestStore::files."docs/native.txt" = FileContents;
+        foreach string location in ((p("text.txt"), "conn://native/docs/native.txt", "conn://testapp/docs/report.txt")) {
+            hash<FileTextResult> text = FileLocationHandler::getTextResourceFromLocation(location);
+            assertEq(FileLocationHandler::getTextFileFromLocation(location), text.text, location);
+            assertEq(FileContents, text.text, location);
+            assertEq(location, text.requested_location);
+            assertEq((), text.redirects, location);
+        }
+        {
+            # the client of the connection follows a redirect
+            TlsFileServer files(FileContents);
+            HttpServer server = startTlsServer(files);
+            on_exit {
+                server.stop();
+                unsetenv("FLH_TEST_HTTPS_PORT");
+            }
+            string origin = "https://127.0.0.1:" + getenv("FLH_TEST_HTTPS_PORT");
+            foreach string conn in (("https-noverify", "https-nocreds")) {
+                string location = sprintf("conn://%s/moved/f.txt", conn);
+                hash<FileTextResult> text = FileLocationHandler::getTextResourceFromLocation(location);
+                assertEq(FileContents, text.text, location);
+                assertEq(location, text.requested_location);
+                assertEq((origin + "/base/moved/f.txt",), (map $1.request_url, text.redirects), location);
+                assertEq((origin + "/base/f.txt",), (map $1.target_url, text.redirects), location);
+                assertEq(origin + "/base/f.txt", text.effective_location, location);
+                location = sprintf("conn://%s/f.txt", conn);
+                assertEq((), FileLocationHandler::getTextResourceFromLocation(location).redirects, location);
+            }
+        }
 
         # the credentials of a connection never appear in results or errors
         hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),

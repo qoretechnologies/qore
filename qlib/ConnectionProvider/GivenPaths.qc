@@ -255,7 +255,7 @@ class GivenPaths {
 /** The connection decides when it creates the operation whether its errors do so, as another thread can continue it
     (see @ref ConnectionProvider::AbstractConnection::givePathErrors() "AbstractConnection::givePathErrors()")
 
-    @since %ConnectionProvider 3.25
+    @since %ConnectionProvider 3.26
 */
 public class GivenPathsUser {
     private:internal {

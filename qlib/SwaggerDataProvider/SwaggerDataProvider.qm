@@ -40,7 +40,7 @@
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,15 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_10 SwaggerDataProvider v1.10
+    - percent-encode \c path_vars values, query parameter names, and query parameter values once in
+      @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider" while preserving
+      declared Swagger \c collectionFormat array separators; \c path_vars values are now percent-encoded as single
+      URI path segments (previously inserted unchanged), dot segments (\c "." and \c "..") are rejected with
+      \c INVALID-REQUEST, and an empty list for a \c collectionFormat: \c multi query parameter omits the parameter
+      instead of producing an empty query segment
+      (<a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>)
 
     @subsection swaggerdataprovider_v1_9 SwaggerDataProvider v1.9
     - query and path parameters declared with <tt>format: date</tt> now serialize Qore date values as \c YYYY-MM-DD,

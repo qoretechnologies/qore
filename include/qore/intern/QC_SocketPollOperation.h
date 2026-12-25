@@ -1116,6 +1116,12 @@ public:
     //! Returns nullptr - session is managed by socket
     DLLLOCAL Http2SessionPtr takeSession();
 
+    //! Returns the session of the operation, which it keeps after the client closed the connection
+    DLLLOCAL Http2SessionPtr getSession() const {
+        AutoLocker al(sock->priv->m);
+        return h2_session;
+    }
+
     //! Returns the stream ID of the completed request
     DLLLOCAL int32_t getStreamId() const { return stream_id; }
 

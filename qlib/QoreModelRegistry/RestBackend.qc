@@ -114,6 +114,8 @@ public class RestBackend inherits AbstractModelRegistryBackend {
 
     string registerVersion(string name, binary artifact,
             hash<ModelVersionInfo> metadata) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
         string version_id = metadata.version_id;
 
         # POST metadata + base64-encoded artifact
@@ -127,11 +129,15 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     }
 
     binary loadArtifact(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         return loadNamedArtifact(name, version_id, "model");
     }
 
     nothing registerNamedArtifact(string name, string version_id, string artifact_name,
             binary artifact, hash<ModelArtifactInfo> metadata) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         validateArtifactName(artifact_name);
         metadata.name = artifact_name;
         metadata.size = artifact.size();
@@ -145,6 +151,8 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     }
 
     binary loadNamedArtifact(string name, string version_id, string artifact_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         validateArtifactName(artifact_name);
         # Check local cache first
         string cache_key = makeCacheKey(name, version_id, artifact_name);
@@ -186,6 +194,8 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     }
 
     list<hash<ModelArtifactInfo>> listArtifacts(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         hash<auto> resp = doGet(getTenantPath() + "/" + encode_url_param(name)
             + "/versions/" + encode_url_param(version_id) + "/artifacts");
         auto result = resp.body.artifacts;
@@ -207,6 +217,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     }
 
     list<hash<ModelVersionInfo>> listVersions(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         hash<auto> resp = doGet(getTenantPath() + "/" + encode_url_param(name)
             + "/versions");
         auto result = resp.body.versions;
@@ -238,29 +249,37 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing tag(string name, string version_id, string tag_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         doPut(getTenantPath() + "/" + encode_url_param(name) + "/versions/"
             + encode_url_param(version_id) + "/tags/"
             + encode_url_param(tag_name));
     }
 
     nothing untag(string name, string version_id, string tag_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         doDel(getTenantPath() + "/" + encode_url_param(name) + "/versions/"
             + encode_url_param(version_id) + "/tags/"
             + encode_url_param(tag_name));
     }
 
     int prune(string name, *hash<PruneOptions> options) {
+        AbstractModelRegistryBackend::validateModelName(name);
         hash<auto> resp = doPost(getTenantPath() + "/" + encode_url_param(name)
             + "/prune", options);
         return resp.body.deleted ?? 0;
     }
 
     nothing deleteModel(string name) {
+        AbstractModelRegistryBackend::validateModelName(name);
         doDel(getTenantPath() + "/" + encode_url_param(name));
         evictModelFromCache(name);
     }
 
     hash<ModelVersionInfo> getVersionMetadata(string name, string version_id) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        AbstractModelRegistryBackend::validateVersionId(version_id);
         hash<auto> resp = doGet(getTenantPath() + "/" + encode_url_param(name)
             + "/versions/" + encode_url_param(version_id));
         return AbstractModelRegistryBackend::normalizeVersionInfo(cast<hash>(resp.body));
@@ -273,10 +292,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     }
 
     nothing deleteTenantStorage(string tid) {
-        if (tid !~ /^[a-zA-Z0-9_-]+$/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid tenant_id '%s' for deletion", tid);
-        }
+        AbstractModelRegistryBackend::validateTenantId(tid);
         # deleteTenantStorage is an admin operation — always uses base_path
         doDel(base_path + "/tenants/" + encode_url_param(tid));
     }
@@ -292,6 +308,13 @@ public class RestBackend inherits AbstractModelRegistryBackend {
         artifacts for the selected model version are invalidated
     */
     nothing invalidateCache(string name, *string version_id, *string artifact_name) {
+        AbstractModelRegistryBackend::validateModelName(name);
+        if (exists version_id) {
+            AbstractModelRegistryBackend::validateVersionId(version_id);
+        }
+        if (exists artifact_name) {
+            validateArtifactName(artifact_name);
+        }
         cache_mutex.lock();
         on_exit cache_mutex.unlock();
 

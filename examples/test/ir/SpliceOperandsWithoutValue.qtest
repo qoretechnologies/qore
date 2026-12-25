@@ -1,0 +1,889 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class SpliceOperandsWithoutValueTest
+
+#! qore#9944: splice and extract with a length or a substitution that has no value
+/** A length without a value is 0: no element is removed, while a length that is not given removes all elements up to
+    the end.  A substitution without a value is an element without a value, which list<int> refuses.
+*/
+class SpliceOperandsWithoutValueTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Holder {
+    public { list<int> l = (1, 2, 3, 4); hash<auto> h = {"l": (1, 2, 3, 4)}; }
+}
+
+string sub show(auto v) { return sprintf("%y", v); }
+
+string sub splice_ints_0(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_0_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 1, x; return show(v); }
+string sub splice_ints_1(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_1_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 0, x; return show(v); }
+string sub splice_ints_2(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_2_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, x; return show(v); }
+string sub splice_ints_3(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, x, 9; return show(v) + " gives " + show(r); }
+string sub splice_ints_3_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, x, 9; return show(v); }
+string sub splice_ints_4(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_4_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, x, x; return show(v); }
+string sub splice_ints_5(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, x, x, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_5_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, x, x, x; return show(v); }
+string sub splice_ints_6(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_6_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, x; return show(v); }
+string sub splice_ints_7(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, x, 1; return show(v) + " gives " + show(r); }
+string sub splice_ints_7_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, x, 1; return show(v); }
+string sub splice_ints_8(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_8_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, -1, 1, x; return show(v); }
+string sub splice_ints_9(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_ints_9_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 7, 1, x; return show(v); }
+string sub splice_ints_10(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub splice_ints_10_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 1, (x,); return show(v); }
+string sub splice_ints_11(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_ints_11_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 1, NOTHING; return show(v); }
+string sub splice_ints_12(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_ints_12_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, NOTHING; return show(v); }
+string sub splice_ints_13(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1; return show(v) + " gives " + show(r); }
+string sub splice_ints_13_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1; return show(v); }
+string sub splice_ints_14(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, 1; return show(v) + " gives " + show(r); }
+string sub splice_ints_14_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 1; return show(v); }
+string sub splice_ints_15(*int x) { list<int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, 9; return show(v) + " gives " + show(r); }
+string sub splice_ints_15_statement(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 1, 9; return show(v); }
+string sub extract_ints_0(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_0_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 1, x; return show(v); }
+string sub extract_ints_1(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_1_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 0, x; return show(v); }
+string sub extract_ints_2(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_2_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, x; return show(v); }
+string sub extract_ints_3(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, x, 9; return show(v) + " gives " + show(r); }
+string sub extract_ints_3_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, x, 9; return show(v); }
+string sub extract_ints_4(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_4_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, x, x; return show(v); }
+string sub extract_ints_5(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, x, x, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_5_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, x, x, x; return show(v); }
+string sub extract_ints_6(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_6_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, x; return show(v); }
+string sub extract_ints_7(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, x, 1; return show(v) + " gives " + show(r); }
+string sub extract_ints_7_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, x, 1; return show(v); }
+string sub extract_ints_8(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_8_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, -1, 1, x; return show(v); }
+string sub extract_ints_9(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_ints_9_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 7, 1, x; return show(v); }
+string sub extract_ints_10(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub extract_ints_10_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 1, (x,); return show(v); }
+string sub extract_ints_11(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_ints_11_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 1, NOTHING; return show(v); }
+string sub extract_ints_12(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_ints_12_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, NOTHING; return show(v); }
+string sub extract_ints_13(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1; return show(v) + " gives " + show(r); }
+string sub extract_ints_13_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1; return show(v); }
+string sub extract_ints_14(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, 1; return show(v) + " gives " + show(r); }
+string sub extract_ints_14_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 1; return show(v); }
+string sub extract_ints_15(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, 9; return show(v) + " gives " + show(r); }
+string sub extract_ints_15_statement(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 1, 9; return show(v); }
+string sub splice_optional_ints_0(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_0_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, 1, x; return show(v); }
+string sub splice_optional_ints_1(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_1_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, 0, x; return show(v); }
+string sub splice_optional_ints_2(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_2_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, x; return show(v); }
+string sub splice_optional_ints_3(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, x, 9; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_3_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, x, 9; return show(v); }
+string sub splice_optional_ints_4(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_4_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, x, x; return show(v); }
+string sub splice_optional_ints_5(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, x, x, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_5_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, x, x, x; return show(v); }
+string sub splice_optional_ints_6(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_6_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, x; return show(v); }
+string sub splice_optional_ints_7(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, x, 1; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_7_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, x, 1; return show(v); }
+string sub splice_optional_ints_8(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_8_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, -1, 1, x; return show(v); }
+string sub splice_optional_ints_9(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_9_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 7, 1, x; return show(v); }
+string sub splice_optional_ints_10(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_10_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, 1, (x,); return show(v); }
+string sub splice_optional_ints_11(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_11_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, 1, NOTHING; return show(v); }
+string sub splice_optional_ints_12(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_12_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, NOTHING; return show(v); }
+string sub splice_optional_ints_13(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_13_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1; return show(v); }
+string sub splice_optional_ints_14(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, 1; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_14_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, 1; return show(v); }
+string sub splice_optional_ints_15(*int x) { list<*int> v = (1, 2, 3, 4); auto r = splice v, 1, 1, 9; return show(v) + " gives " + show(r); }
+string sub splice_optional_ints_15_statement(*int x) { list<*int> v = (1, 2, 3, 4); splice v, 1, 1, 9; return show(v); }
+string sub extract_optional_ints_0(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_0_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, 1, x; return show(v); }
+string sub extract_optional_ints_1(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_1_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, 0, x; return show(v); }
+string sub extract_optional_ints_2(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_2_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, x; return show(v); }
+string sub extract_optional_ints_3(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, x, 9; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_3_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, x, 9; return show(v); }
+string sub extract_optional_ints_4(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_4_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, x, x; return show(v); }
+string sub extract_optional_ints_5(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, x, x, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_5_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, x, x, x; return show(v); }
+string sub extract_optional_ints_6(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_6_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, x; return show(v); }
+string sub extract_optional_ints_7(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, x, 1; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_7_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, x, 1; return show(v); }
+string sub extract_optional_ints_8(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_8_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, -1, 1, x; return show(v); }
+string sub extract_optional_ints_9(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_9_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 7, 1, x; return show(v); }
+string sub extract_optional_ints_10(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_10_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, 1, (x,); return show(v); }
+string sub extract_optional_ints_11(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_11_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, 1, NOTHING; return show(v); }
+string sub extract_optional_ints_12(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_12_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, NOTHING; return show(v); }
+string sub extract_optional_ints_13(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_13_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1; return show(v); }
+string sub extract_optional_ints_14(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, 1; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_14_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, 1; return show(v); }
+string sub extract_optional_ints_15(*int x) { list<*int> v = (1, 2, 3, 4); auto r = extract v, 1, 1, 9; return show(v) + " gives " + show(r); }
+string sub extract_optional_ints_15_statement(*int x) { list<*int> v = (1, 2, 3, 4); extract v, 1, 1, 9; return show(v); }
+string sub splice_mixed_0(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_0_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, 1, x; return show(v); }
+string sub splice_mixed_1(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_1_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, 0, x; return show(v); }
+string sub splice_mixed_2(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_2_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, x; return show(v); }
+string sub splice_mixed_3(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, x, 9; return show(v) + " gives " + show(r); }
+string sub splice_mixed_3_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, x, 9; return show(v); }
+string sub splice_mixed_4(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_4_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, x, x; return show(v); }
+string sub splice_mixed_5(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, x, x, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_5_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, x, x, x; return show(v); }
+string sub splice_mixed_6(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_6_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, x; return show(v); }
+string sub splice_mixed_7(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, x, 1; return show(v) + " gives " + show(r); }
+string sub splice_mixed_7_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, x, 1; return show(v); }
+string sub splice_mixed_8(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_8_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, -1, 1, x; return show(v); }
+string sub splice_mixed_9(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_mixed_9_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 7, 1, x; return show(v); }
+string sub splice_mixed_10(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub splice_mixed_10_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, 1, (x,); return show(v); }
+string sub splice_mixed_11(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_mixed_11_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, 1, NOTHING; return show(v); }
+string sub splice_mixed_12(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_mixed_12_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, NOTHING; return show(v); }
+string sub splice_mixed_13(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1; return show(v) + " gives " + show(r); }
+string sub splice_mixed_13_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1; return show(v); }
+string sub splice_mixed_14(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, 1; return show(v) + " gives " + show(r); }
+string sub splice_mixed_14_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, 1; return show(v); }
+string sub splice_mixed_15(*int x) { list<auto> v = (1, "b", 3, 4); auto r = splice v, 1, 1, 9; return show(v) + " gives " + show(r); }
+string sub splice_mixed_15_statement(*int x) { list<auto> v = (1, "b", 3, 4); splice v, 1, 1, 9; return show(v); }
+string sub extract_mixed_0(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_0_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, 1, x; return show(v); }
+string sub extract_mixed_1(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_1_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, 0, x; return show(v); }
+string sub extract_mixed_2(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_2_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, x; return show(v); }
+string sub extract_mixed_3(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, x, 9; return show(v) + " gives " + show(r); }
+string sub extract_mixed_3_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, x, 9; return show(v); }
+string sub extract_mixed_4(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_4_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, x, x; return show(v); }
+string sub extract_mixed_5(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, x, x, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_5_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, x, x, x; return show(v); }
+string sub extract_mixed_6(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_6_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, x; return show(v); }
+string sub extract_mixed_7(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, x, 1; return show(v) + " gives " + show(r); }
+string sub extract_mixed_7_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, x, 1; return show(v); }
+string sub extract_mixed_8(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_8_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, -1, 1, x; return show(v); }
+string sub extract_mixed_9(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_mixed_9_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 7, 1, x; return show(v); }
+string sub extract_mixed_10(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub extract_mixed_10_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, 1, (x,); return show(v); }
+string sub extract_mixed_11(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_mixed_11_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, 1, NOTHING; return show(v); }
+string sub extract_mixed_12(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_mixed_12_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, NOTHING; return show(v); }
+string sub extract_mixed_13(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1; return show(v) + " gives " + show(r); }
+string sub extract_mixed_13_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1; return show(v); }
+string sub extract_mixed_14(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, 1; return show(v) + " gives " + show(r); }
+string sub extract_mixed_14_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, 1; return show(v); }
+string sub extract_mixed_15(*int x) { list<auto> v = (1, "b", 3, 4); auto r = extract v, 1, 1, 9; return show(v) + " gives " + show(r); }
+string sub extract_mixed_15_statement(*int x) { list<auto> v = (1, "b", 3, 4); extract v, 1, 1, 9; return show(v); }
+string sub splice_text_0(*int x) { string v = "abcd"; auto r = splice v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_text_0_statement(*int x) { string v = "abcd"; splice v, 1, 1, x; return show(v); }
+string sub splice_text_1(*int x) { string v = "abcd"; auto r = splice v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub splice_text_1_statement(*int x) { string v = "abcd"; splice v, 1, 0, x; return show(v); }
+string sub splice_text_2(*int x) { string v = "abcd"; auto r = splice v, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_text_2_statement(*int x) { string v = "abcd"; splice v, 1, x; return show(v); }
+string sub splice_text_3(*int x) { string v = "abcd"; auto r = splice v, 1, x, "z"; return show(v) + " gives " + show(r); }
+string sub splice_text_3_statement(*int x) { string v = "abcd"; splice v, 1, x, "z"; return show(v); }
+string sub splice_text_4(*int x) { string v = "abcd"; auto r = splice v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub splice_text_4_statement(*int x) { string v = "abcd"; splice v, 1, x, x; return show(v); }
+string sub splice_text_5(*int x) { string v = "abcd"; auto r = splice v, x, x, x; return show(v) + " gives " + show(r); }
+string sub splice_text_5_statement(*int x) { string v = "abcd"; splice v, x, x, x; return show(v); }
+string sub splice_text_6(*int x) { string v = "abcd"; auto r = splice v, x; return show(v) + " gives " + show(r); }
+string sub splice_text_6_statement(*int x) { string v = "abcd"; splice v, x; return show(v); }
+string sub splice_text_7(*int x) { string v = "abcd"; auto r = splice v, x, 1; return show(v) + " gives " + show(r); }
+string sub splice_text_7_statement(*int x) { string v = "abcd"; splice v, x, 1; return show(v); }
+string sub splice_text_8(*int x) { string v = "abcd"; auto r = splice v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_text_8_statement(*int x) { string v = "abcd"; splice v, -1, 1, x; return show(v); }
+string sub splice_text_9(*int x) { string v = "abcd"; auto r = splice v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_text_9_statement(*int x) { string v = "abcd"; splice v, 7, 1, x; return show(v); }
+string sub splice_text_10(*int x) { string v = "abcd"; auto r = splice v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub splice_text_10_statement(*int x) { string v = "abcd"; splice v, 1, 1, (x,); return show(v); }
+string sub splice_text_11(*int x) { string v = "abcd"; auto r = splice v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_text_11_statement(*int x) { string v = "abcd"; splice v, 1, 1, NOTHING; return show(v); }
+string sub splice_text_12(*int x) { string v = "abcd"; auto r = splice v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_text_12_statement(*int x) { string v = "abcd"; splice v, 1, NOTHING; return show(v); }
+string sub splice_text_13(*int x) { string v = "abcd"; auto r = splice v, 1; return show(v) + " gives " + show(r); }
+string sub splice_text_13_statement(*int x) { string v = "abcd"; splice v, 1; return show(v); }
+string sub splice_text_14(*int x) { string v = "abcd"; auto r = splice v, 1, 1; return show(v) + " gives " + show(r); }
+string sub splice_text_14_statement(*int x) { string v = "abcd"; splice v, 1, 1; return show(v); }
+string sub splice_text_15(*int x) { string v = "abcd"; auto r = splice v, 1, 1, "z"; return show(v) + " gives " + show(r); }
+string sub splice_text_15_statement(*int x) { string v = "abcd"; splice v, 1, 1, "z"; return show(v); }
+string sub extract_text_0(*int x) { string v = "abcd"; auto r = extract v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_text_0_statement(*int x) { string v = "abcd"; extract v, 1, 1, x; return show(v); }
+string sub extract_text_1(*int x) { string v = "abcd"; auto r = extract v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub extract_text_1_statement(*int x) { string v = "abcd"; extract v, 1, 0, x; return show(v); }
+string sub extract_text_2(*int x) { string v = "abcd"; auto r = extract v, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_text_2_statement(*int x) { string v = "abcd"; extract v, 1, x; return show(v); }
+string sub extract_text_3(*int x) { string v = "abcd"; auto r = extract v, 1, x, "z"; return show(v) + " gives " + show(r); }
+string sub extract_text_3_statement(*int x) { string v = "abcd"; extract v, 1, x, "z"; return show(v); }
+string sub extract_text_4(*int x) { string v = "abcd"; auto r = extract v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub extract_text_4_statement(*int x) { string v = "abcd"; extract v, 1, x, x; return show(v); }
+string sub extract_text_5(*int x) { string v = "abcd"; auto r = extract v, x, x, x; return show(v) + " gives " + show(r); }
+string sub extract_text_5_statement(*int x) { string v = "abcd"; extract v, x, x, x; return show(v); }
+string sub extract_text_6(*int x) { string v = "abcd"; auto r = extract v, x; return show(v) + " gives " + show(r); }
+string sub extract_text_6_statement(*int x) { string v = "abcd"; extract v, x; return show(v); }
+string sub extract_text_7(*int x) { string v = "abcd"; auto r = extract v, x, 1; return show(v) + " gives " + show(r); }
+string sub extract_text_7_statement(*int x) { string v = "abcd"; extract v, x, 1; return show(v); }
+string sub extract_text_8(*int x) { string v = "abcd"; auto r = extract v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_text_8_statement(*int x) { string v = "abcd"; extract v, -1, 1, x; return show(v); }
+string sub extract_text_9(*int x) { string v = "abcd"; auto r = extract v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_text_9_statement(*int x) { string v = "abcd"; extract v, 7, 1, x; return show(v); }
+string sub extract_text_10(*int x) { string v = "abcd"; auto r = extract v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub extract_text_10_statement(*int x) { string v = "abcd"; extract v, 1, 1, (x,); return show(v); }
+string sub extract_text_11(*int x) { string v = "abcd"; auto r = extract v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_text_11_statement(*int x) { string v = "abcd"; extract v, 1, 1, NOTHING; return show(v); }
+string sub extract_text_12(*int x) { string v = "abcd"; auto r = extract v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_text_12_statement(*int x) { string v = "abcd"; extract v, 1, NOTHING; return show(v); }
+string sub extract_text_13(*int x) { string v = "abcd"; auto r = extract v, 1; return show(v) + " gives " + show(r); }
+string sub extract_text_13_statement(*int x) { string v = "abcd"; extract v, 1; return show(v); }
+string sub extract_text_14(*int x) { string v = "abcd"; auto r = extract v, 1, 1; return show(v) + " gives " + show(r); }
+string sub extract_text_14_statement(*int x) { string v = "abcd"; extract v, 1, 1; return show(v); }
+string sub extract_text_15(*int x) { string v = "abcd"; auto r = extract v, 1, 1, "z"; return show(v) + " gives " + show(r); }
+string sub extract_text_15_statement(*int x) { string v = "abcd"; extract v, 1, 1, "z"; return show(v); }
+string sub splice_bytes_0(*int x) { binary v = <61626364>; auto r = splice v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_0_statement(*int x) { binary v = <61626364>; splice v, 1, 1, x; return show(v); }
+string sub splice_bytes_1(*int x) { binary v = <61626364>; auto r = splice v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_1_statement(*int x) { binary v = <61626364>; splice v, 1, 0, x; return show(v); }
+string sub splice_bytes_2(*int x) { binary v = <61626364>; auto r = splice v, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_2_statement(*int x) { binary v = <61626364>; splice v, 1, x; return show(v); }
+string sub splice_bytes_3(*int x) { binary v = <61626364>; auto r = splice v, 1, x, <7a>; return show(v) + " gives " + show(r); }
+string sub splice_bytes_3_statement(*int x) { binary v = <61626364>; splice v, 1, x, <7a>; return show(v); }
+string sub splice_bytes_4(*int x) { binary v = <61626364>; auto r = splice v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_4_statement(*int x) { binary v = <61626364>; splice v, 1, x, x; return show(v); }
+string sub splice_bytes_5(*int x) { binary v = <61626364>; auto r = splice v, x, x, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_5_statement(*int x) { binary v = <61626364>; splice v, x, x, x; return show(v); }
+string sub splice_bytes_6(*int x) { binary v = <61626364>; auto r = splice v, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_6_statement(*int x) { binary v = <61626364>; splice v, x; return show(v); }
+string sub splice_bytes_7(*int x) { binary v = <61626364>; auto r = splice v, x, 1; return show(v) + " gives " + show(r); }
+string sub splice_bytes_7_statement(*int x) { binary v = <61626364>; splice v, x, 1; return show(v); }
+string sub splice_bytes_8(*int x) { binary v = <61626364>; auto r = splice v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_8_statement(*int x) { binary v = <61626364>; splice v, -1, 1, x; return show(v); }
+string sub splice_bytes_9(*int x) { binary v = <61626364>; auto r = splice v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub splice_bytes_9_statement(*int x) { binary v = <61626364>; splice v, 7, 1, x; return show(v); }
+string sub splice_bytes_10(*int x) { binary v = <61626364>; auto r = splice v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub splice_bytes_10_statement(*int x) { binary v = <61626364>; splice v, 1, 1, (x,); return show(v); }
+string sub splice_bytes_11(*int x) { binary v = <61626364>; auto r = splice v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_bytes_11_statement(*int x) { binary v = <61626364>; splice v, 1, 1, NOTHING; return show(v); }
+string sub splice_bytes_12(*int x) { binary v = <61626364>; auto r = splice v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub splice_bytes_12_statement(*int x) { binary v = <61626364>; splice v, 1, NOTHING; return show(v); }
+string sub splice_bytes_13(*int x) { binary v = <61626364>; auto r = splice v, 1; return show(v) + " gives " + show(r); }
+string sub splice_bytes_13_statement(*int x) { binary v = <61626364>; splice v, 1; return show(v); }
+string sub splice_bytes_14(*int x) { binary v = <61626364>; auto r = splice v, 1, 1; return show(v) + " gives " + show(r); }
+string sub splice_bytes_14_statement(*int x) { binary v = <61626364>; splice v, 1, 1; return show(v); }
+string sub splice_bytes_15(*int x) { binary v = <61626364>; auto r = splice v, 1, 1, <7a>; return show(v) + " gives " + show(r); }
+string sub splice_bytes_15_statement(*int x) { binary v = <61626364>; splice v, 1, 1, <7a>; return show(v); }
+string sub extract_bytes_0(*int x) { binary v = <61626364>; auto r = extract v, 1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_0_statement(*int x) { binary v = <61626364>; extract v, 1, 1, x; return show(v); }
+string sub extract_bytes_1(*int x) { binary v = <61626364>; auto r = extract v, 1, 0, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_1_statement(*int x) { binary v = <61626364>; extract v, 1, 0, x; return show(v); }
+string sub extract_bytes_2(*int x) { binary v = <61626364>; auto r = extract v, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_2_statement(*int x) { binary v = <61626364>; extract v, 1, x; return show(v); }
+string sub extract_bytes_3(*int x) { binary v = <61626364>; auto r = extract v, 1, x, <7a>; return show(v) + " gives " + show(r); }
+string sub extract_bytes_3_statement(*int x) { binary v = <61626364>; extract v, 1, x, <7a>; return show(v); }
+string sub extract_bytes_4(*int x) { binary v = <61626364>; auto r = extract v, 1, x, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_4_statement(*int x) { binary v = <61626364>; extract v, 1, x, x; return show(v); }
+string sub extract_bytes_5(*int x) { binary v = <61626364>; auto r = extract v, x, x, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_5_statement(*int x) { binary v = <61626364>; extract v, x, x, x; return show(v); }
+string sub extract_bytes_6(*int x) { binary v = <61626364>; auto r = extract v, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_6_statement(*int x) { binary v = <61626364>; extract v, x; return show(v); }
+string sub extract_bytes_7(*int x) { binary v = <61626364>; auto r = extract v, x, 1; return show(v) + " gives " + show(r); }
+string sub extract_bytes_7_statement(*int x) { binary v = <61626364>; extract v, x, 1; return show(v); }
+string sub extract_bytes_8(*int x) { binary v = <61626364>; auto r = extract v, -1, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_8_statement(*int x) { binary v = <61626364>; extract v, -1, 1, x; return show(v); }
+string sub extract_bytes_9(*int x) { binary v = <61626364>; auto r = extract v, 7, 1, x; return show(v) + " gives " + show(r); }
+string sub extract_bytes_9_statement(*int x) { binary v = <61626364>; extract v, 7, 1, x; return show(v); }
+string sub extract_bytes_10(*int x) { binary v = <61626364>; auto r = extract v, 1, 1, (x,); return show(v) + " gives " + show(r); }
+string sub extract_bytes_10_statement(*int x) { binary v = <61626364>; extract v, 1, 1, (x,); return show(v); }
+string sub extract_bytes_11(*int x) { binary v = <61626364>; auto r = extract v, 1, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_bytes_11_statement(*int x) { binary v = <61626364>; extract v, 1, 1, NOTHING; return show(v); }
+string sub extract_bytes_12(*int x) { binary v = <61626364>; auto r = extract v, 1, NOTHING; return show(v) + " gives " + show(r); }
+string sub extract_bytes_12_statement(*int x) { binary v = <61626364>; extract v, 1, NOTHING; return show(v); }
+string sub extract_bytes_13(*int x) { binary v = <61626364>; auto r = extract v, 1; return show(v) + " gives " + show(r); }
+string sub extract_bytes_13_statement(*int x) { binary v = <61626364>; extract v, 1; return show(v); }
+string sub extract_bytes_14(*int x) { binary v = <61626364>; auto r = extract v, 1, 1; return show(v) + " gives " + show(r); }
+string sub extract_bytes_14_statement(*int x) { binary v = <61626364>; extract v, 1, 1; return show(v); }
+string sub extract_bytes_15(*int x) { binary v = <61626364>; auto r = extract v, 1, 1, <7a>; return show(v) + " gives " + show(r); }
+string sub extract_bytes_15_statement(*int x) { binary v = <61626364>; extract v, 1, 1, <7a>; return show(v); }
+string sub splice_member_0_0(*int x) { Holder k(); auto r = splice k.l, 1, 1, x; return show(k.l) + " gives " + show(r); }
+string sub splice_member_0_0_statement(*int x) { Holder k(); splice k.l, 1, 1, x; return show(k.l); }
+string sub splice_member_0_1(*int x) { Holder k(); auto r = splice k.l, 1, x; return show(k.l) + " gives " + show(r); }
+string sub splice_member_0_1_statement(*int x) { Holder k(); splice k.l, 1, x; return show(k.l); }
+string sub extract_member_0_0(*int x) { Holder k(); auto r = extract k.l, 1, 1, x; return show(k.l) + " gives " + show(r); }
+string sub extract_member_0_0_statement(*int x) { Holder k(); extract k.l, 1, 1, x; return show(k.l); }
+string sub extract_member_0_1(*int x) { Holder k(); auto r = extract k.l, 1, x; return show(k.l) + " gives " + show(r); }
+string sub extract_member_0_1_statement(*int x) { Holder k(); extract k.l, 1, x; return show(k.l); }
+string sub splice_member_1_0(*int x) { Holder k(); auto r = splice k.h.l, 1, 1, x; return show(k.h.l) + " gives " + show(r); }
+string sub splice_member_1_0_statement(*int x) { Holder k(); splice k.h.l, 1, 1, x; return show(k.h.l); }
+string sub splice_member_1_1(*int x) { Holder k(); auto r = splice k.h.l, 1, x; return show(k.h.l) + " gives " + show(r); }
+string sub splice_member_1_1_statement(*int x) { Holder k(); splice k.h.l, 1, x; return show(k.h.l); }
+string sub extract_member_1_0(*int x) { Holder k(); auto r = extract k.h.l, 1, 1, x; return show(k.h.l) + " gives " + show(r); }
+string sub extract_member_1_0_statement(*int x) { Holder k(); extract k.h.l, 1, 1, x; return show(k.h.l); }
+string sub extract_member_1_1(*int x) { Holder k(); auto r = extract k.h.l, 1, x; return show(k.h.l) + " gives " + show(r); }
+string sub extract_member_1_1_statement(*int x) { Holder k(); extract k.h.l, 1, x; return show(k.h.l); }
+string sub splice_member_2_0(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; auto r = splice h.a[0], 1, 1, x; return show(h.a[0]) + " gives " + show(r); }
+string sub splice_member_2_0_statement(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; splice h.a[0], 1, 1, x; return show(h.a[0]); }
+string sub splice_member_2_1(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; auto r = splice h.a[0], 1, x; return show(h.a[0]) + " gives " + show(r); }
+string sub splice_member_2_1_statement(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; splice h.a[0], 1, x; return show(h.a[0]); }
+string sub extract_member_2_0(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; auto r = extract h.a[0], 1, 1, x; return show(h.a[0]) + " gives " + show(r); }
+string sub extract_member_2_0_statement(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; extract h.a[0], 1, 1, x; return show(h.a[0]); }
+string sub extract_member_2_1(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; auto r = extract h.a[0], 1, x; return show(h.a[0]) + " gives " + show(r); }
+string sub extract_member_2_1_statement(*int x) { hash<auto> h = {"a": ((1, 2, 3, 4),)}; extract h.a[0], 1, x; return show(h.a[0]); }
+# code in closures and exit handlers has its own form in compiled modules
+string sub closure_splice_0(*int x) { list<*int> v = (1, 2, 3, 4); auto r; code c = auto sub () { r = splice v, 1, x; return v; }; c(); return show(v) + " gives " + show(r); }
+string sub closure_splice_0_statement(*int x) { list<*int> v = (1, 2, 3, 4); code c = auto sub () { splice v, 1, x; return v; }; return show(c()); }
+sub handler_splice_0_run(reference<list<*int>> v, reference<auto> r, *int x) { on_exit { r = splice v, 1, x; } v += 5; }
+string sub handler_splice_0(*int x) { list<*int> v = (1, 2, 3, 4); auto r; handler_splice_0_run(\v, \r, x); return show(v) + " gives " + show(r); }
+string sub handler_splice_0_statement(*int x) { list<*int> v = (1, 2, 3, 4); { on_exit { splice v, 1, x; } v += 5; } return show(v); }
+string sub closure_splice_1(*int x) { list<*int> v = (1, 2, 3, 4); auto r; code c = auto sub () { r = splice v, 1, 1, x; return v; }; c(); return show(v) + " gives " + show(r); }
+string sub closure_splice_1_statement(*int x) { list<*int> v = (1, 2, 3, 4); code c = auto sub () { splice v, 1, 1, x; return v; }; return show(c()); }
+sub handler_splice_1_run(reference<list<*int>> v, reference<auto> r, *int x) { on_exit { r = splice v, 1, 1, x; } v += 5; }
+string sub handler_splice_1(*int x) { list<*int> v = (1, 2, 3, 4); auto r; handler_splice_1_run(\v, \r, x); return show(v) + " gives " + show(r); }
+string sub handler_splice_1_statement(*int x) { list<*int> v = (1, 2, 3, 4); { on_exit { splice v, 1, 1, x; } v += 5; } return show(v); }
+string sub closure_extract_0(*int x) { list<*int> v = (1, 2, 3, 4); auto r; code c = auto sub () { r = extract v, 1, x; return v; }; c(); return show(v) + " gives " + show(r); }
+string sub closure_extract_0_statement(*int x) { list<*int> v = (1, 2, 3, 4); code c = auto sub () { extract v, 1, x; return v; }; return show(c()); }
+sub handler_extract_0_run(reference<list<*int>> v, reference<auto> r, *int x) { on_exit { r = extract v, 1, x; } v += 5; }
+string sub handler_extract_0(*int x) { list<*int> v = (1, 2, 3, 4); auto r; handler_extract_0_run(\v, \r, x); return show(v) + " gives " + show(r); }
+string sub handler_extract_0_statement(*int x) { list<*int> v = (1, 2, 3, 4); { on_exit { extract v, 1, x; } v += 5; } return show(v); }
+string sub closure_extract_1(*int x) { list<*int> v = (1, 2, 3, 4); auto r; code c = auto sub () { r = extract v, 1, 1, x; return v; }; c(); return show(v) + " gives " + show(r); }
+string sub closure_extract_1_statement(*int x) { list<*int> v = (1, 2, 3, 4); code c = auto sub () { extract v, 1, 1, x; return v; }; return show(c()); }
+sub handler_extract_1_run(reference<list<*int>> v, reference<auto> r, *int x) { on_exit { r = extract v, 1, 1, x; } v += 5; }
+string sub handler_extract_1(*int x) { list<*int> v = (1, 2, 3, 4); auto r; handler_extract_1_run(\v, \r, x); return show(v) + " gives " + show(r); }
+string sub handler_extract_1_statement(*int x) { list<*int> v = (1, 2, 3, 4); { on_exit { extract v, 1, 1, x; } v += 5; } return show(v); }
+
+list<list<string>> rows = (
+    ("splice_ints_0", "splice list<int> (1, 2, 3, 4), 1, 1, x"),
+    ("splice_ints_1", "splice list<int> (1, 2, 3, 4), 1, 0, x"),
+    ("splice_ints_2", "splice list<int> (1, 2, 3, 4), 1, x"),
+    ("splice_ints_3", "splice list<int> (1, 2, 3, 4), 1, x, 9"),
+    ("splice_ints_4", "splice list<int> (1, 2, 3, 4), 1, x, x"),
+    ("splice_ints_5", "splice list<int> (1, 2, 3, 4), x, x, x"),
+    ("splice_ints_6", "splice list<int> (1, 2, 3, 4), x"),
+    ("splice_ints_7", "splice list<int> (1, 2, 3, 4), x, 1"),
+    ("splice_ints_8", "splice list<int> (1, 2, 3, 4), -1, 1, x"),
+    ("splice_ints_9", "splice list<int> (1, 2, 3, 4), 7, 1, x"),
+    ("splice_ints_10", "splice list<int> (1, 2, 3, 4), 1, 1, (x,)"),
+    ("splice_ints_11", "splice list<int> (1, 2, 3, 4), 1, 1, NOTHING"),
+    ("splice_ints_12", "splice list<int> (1, 2, 3, 4), 1, NOTHING"),
+    ("splice_ints_13", "splice list<int> (1, 2, 3, 4), 1"),
+    ("splice_ints_14", "splice list<int> (1, 2, 3, 4), 1, 1"),
+    ("splice_ints_15", "splice list<int> (1, 2, 3, 4), 1, 1, 9"),
+    ("extract_ints_0", "extract list<int> (1, 2, 3, 4), 1, 1, x"),
+    ("extract_ints_1", "extract list<int> (1, 2, 3, 4), 1, 0, x"),
+    ("extract_ints_2", "extract list<int> (1, 2, 3, 4), 1, x"),
+    ("extract_ints_3", "extract list<int> (1, 2, 3, 4), 1, x, 9"),
+    ("extract_ints_4", "extract list<int> (1, 2, 3, 4), 1, x, x"),
+    ("extract_ints_5", "extract list<int> (1, 2, 3, 4), x, x, x"),
+    ("extract_ints_6", "extract list<int> (1, 2, 3, 4), x"),
+    ("extract_ints_7", "extract list<int> (1, 2, 3, 4), x, 1"),
+    ("extract_ints_8", "extract list<int> (1, 2, 3, 4), -1, 1, x"),
+    ("extract_ints_9", "extract list<int> (1, 2, 3, 4), 7, 1, x"),
+    ("extract_ints_10", "extract list<int> (1, 2, 3, 4), 1, 1, (x,)"),
+    ("extract_ints_11", "extract list<int> (1, 2, 3, 4), 1, 1, NOTHING"),
+    ("extract_ints_12", "extract list<int> (1, 2, 3, 4), 1, NOTHING"),
+    ("extract_ints_13", "extract list<int> (1, 2, 3, 4), 1"),
+    ("extract_ints_14", "extract list<int> (1, 2, 3, 4), 1, 1"),
+    ("extract_ints_15", "extract list<int> (1, 2, 3, 4), 1, 1, 9"),
+    ("splice_optional_ints_0", "splice list<*int> (1, 2, 3, 4), 1, 1, x"),
+    ("splice_optional_ints_1", "splice list<*int> (1, 2, 3, 4), 1, 0, x"),
+    ("splice_optional_ints_2", "splice list<*int> (1, 2, 3, 4), 1, x"),
+    ("splice_optional_ints_3", "splice list<*int> (1, 2, 3, 4), 1, x, 9"),
+    ("splice_optional_ints_4", "splice list<*int> (1, 2, 3, 4), 1, x, x"),
+    ("splice_optional_ints_5", "splice list<*int> (1, 2, 3, 4), x, x, x"),
+    ("splice_optional_ints_6", "splice list<*int> (1, 2, 3, 4), x"),
+    ("splice_optional_ints_7", "splice list<*int> (1, 2, 3, 4), x, 1"),
+    ("splice_optional_ints_8", "splice list<*int> (1, 2, 3, 4), -1, 1, x"),
+    ("splice_optional_ints_9", "splice list<*int> (1, 2, 3, 4), 7, 1, x"),
+    ("splice_optional_ints_10", "splice list<*int> (1, 2, 3, 4), 1, 1, (x,)"),
+    ("splice_optional_ints_11", "splice list<*int> (1, 2, 3, 4), 1, 1, NOTHING"),
+    ("splice_optional_ints_12", "splice list<*int> (1, 2, 3, 4), 1, NOTHING"),
+    ("splice_optional_ints_13", "splice list<*int> (1, 2, 3, 4), 1"),
+    ("splice_optional_ints_14", "splice list<*int> (1, 2, 3, 4), 1, 1"),
+    ("splice_optional_ints_15", "splice list<*int> (1, 2, 3, 4), 1, 1, 9"),
+    ("extract_optional_ints_0", "extract list<*int> (1, 2, 3, 4), 1, 1, x"),
+    ("extract_optional_ints_1", "extract list<*int> (1, 2, 3, 4), 1, 0, x"),
+    ("extract_optional_ints_2", "extract list<*int> (1, 2, 3, 4), 1, x"),
+    ("extract_optional_ints_3", "extract list<*int> (1, 2, 3, 4), 1, x, 9"),
+    ("extract_optional_ints_4", "extract list<*int> (1, 2, 3, 4), 1, x, x"),
+    ("extract_optional_ints_5", "extract list<*int> (1, 2, 3, 4), x, x, x"),
+    ("extract_optional_ints_6", "extract list<*int> (1, 2, 3, 4), x"),
+    ("extract_optional_ints_7", "extract list<*int> (1, 2, 3, 4), x, 1"),
+    ("extract_optional_ints_8", "extract list<*int> (1, 2, 3, 4), -1, 1, x"),
+    ("extract_optional_ints_9", "extract list<*int> (1, 2, 3, 4), 7, 1, x"),
+    ("extract_optional_ints_10", "extract list<*int> (1, 2, 3, 4), 1, 1, (x,)"),
+    ("extract_optional_ints_11", "extract list<*int> (1, 2, 3, 4), 1, 1, NOTHING"),
+    ("extract_optional_ints_12", "extract list<*int> (1, 2, 3, 4), 1, NOTHING"),
+    ("extract_optional_ints_13", "extract list<*int> (1, 2, 3, 4), 1"),
+    ("extract_optional_ints_14", "extract list<*int> (1, 2, 3, 4), 1, 1"),
+    ("extract_optional_ints_15", "extract list<*int> (1, 2, 3, 4), 1, 1, 9"),
+    ("splice_mixed_0", "splice list<auto> (1, \"b\", 3, 4), 1, 1, x"),
+    ("splice_mixed_1", "splice list<auto> (1, \"b\", 3, 4), 1, 0, x"),
+    ("splice_mixed_2", "splice list<auto> (1, \"b\", 3, 4), 1, x"),
+    ("splice_mixed_3", "splice list<auto> (1, \"b\", 3, 4), 1, x, 9"),
+    ("splice_mixed_4", "splice list<auto> (1, \"b\", 3, 4), 1, x, x"),
+    ("splice_mixed_5", "splice list<auto> (1, \"b\", 3, 4), x, x, x"),
+    ("splice_mixed_6", "splice list<auto> (1, \"b\", 3, 4), x"),
+    ("splice_mixed_7", "splice list<auto> (1, \"b\", 3, 4), x, 1"),
+    ("splice_mixed_8", "splice list<auto> (1, \"b\", 3, 4), -1, 1, x"),
+    ("splice_mixed_9", "splice list<auto> (1, \"b\", 3, 4), 7, 1, x"),
+    ("splice_mixed_10", "splice list<auto> (1, \"b\", 3, 4), 1, 1, (x,)"),
+    ("splice_mixed_11", "splice list<auto> (1, \"b\", 3, 4), 1, 1, NOTHING"),
+    ("splice_mixed_12", "splice list<auto> (1, \"b\", 3, 4), 1, NOTHING"),
+    ("splice_mixed_13", "splice list<auto> (1, \"b\", 3, 4), 1"),
+    ("splice_mixed_14", "splice list<auto> (1, \"b\", 3, 4), 1, 1"),
+    ("splice_mixed_15", "splice list<auto> (1, \"b\", 3, 4), 1, 1, 9"),
+    ("extract_mixed_0", "extract list<auto> (1, \"b\", 3, 4), 1, 1, x"),
+    ("extract_mixed_1", "extract list<auto> (1, \"b\", 3, 4), 1, 0, x"),
+    ("extract_mixed_2", "extract list<auto> (1, \"b\", 3, 4), 1, x"),
+    ("extract_mixed_3", "extract list<auto> (1, \"b\", 3, 4), 1, x, 9"),
+    ("extract_mixed_4", "extract list<auto> (1, \"b\", 3, 4), 1, x, x"),
+    ("extract_mixed_5", "extract list<auto> (1, \"b\", 3, 4), x, x, x"),
+    ("extract_mixed_6", "extract list<auto> (1, \"b\", 3, 4), x"),
+    ("extract_mixed_7", "extract list<auto> (1, \"b\", 3, 4), x, 1"),
+    ("extract_mixed_8", "extract list<auto> (1, \"b\", 3, 4), -1, 1, x"),
+    ("extract_mixed_9", "extract list<auto> (1, \"b\", 3, 4), 7, 1, x"),
+    ("extract_mixed_10", "extract list<auto> (1, \"b\", 3, 4), 1, 1, (x,)"),
+    ("extract_mixed_11", "extract list<auto> (1, \"b\", 3, 4), 1, 1, NOTHING"),
+    ("extract_mixed_12", "extract list<auto> (1, \"b\", 3, 4), 1, NOTHING"),
+    ("extract_mixed_13", "extract list<auto> (1, \"b\", 3, 4), 1"),
+    ("extract_mixed_14", "extract list<auto> (1, \"b\", 3, 4), 1, 1"),
+    ("extract_mixed_15", "extract list<auto> (1, \"b\", 3, 4), 1, 1, 9"),
+    ("splice_text_0", "splice string \"abcd\", 1, 1, x"),
+    ("splice_text_1", "splice string \"abcd\", 1, 0, x"),
+    ("splice_text_2", "splice string \"abcd\", 1, x"),
+    ("splice_text_3", "splice string \"abcd\", 1, x, \"z\""),
+    ("splice_text_4", "splice string \"abcd\", 1, x, x"),
+    ("splice_text_5", "splice string \"abcd\", x, x, x"),
+    ("splice_text_6", "splice string \"abcd\", x"),
+    ("splice_text_7", "splice string \"abcd\", x, 1"),
+    ("splice_text_8", "splice string \"abcd\", -1, 1, x"),
+    ("splice_text_9", "splice string \"abcd\", 7, 1, x"),
+    ("splice_text_10", "splice string \"abcd\", 1, 1, (x,)"),
+    ("splice_text_11", "splice string \"abcd\", 1, 1, NOTHING"),
+    ("splice_text_12", "splice string \"abcd\", 1, NOTHING"),
+    ("splice_text_13", "splice string \"abcd\", 1"),
+    ("splice_text_14", "splice string \"abcd\", 1, 1"),
+    ("splice_text_15", "splice string \"abcd\", 1, 1, \"z\""),
+    ("extract_text_0", "extract string \"abcd\", 1, 1, x"),
+    ("extract_text_1", "extract string \"abcd\", 1, 0, x"),
+    ("extract_text_2", "extract string \"abcd\", 1, x"),
+    ("extract_text_3", "extract string \"abcd\", 1, x, \"z\""),
+    ("extract_text_4", "extract string \"abcd\", 1, x, x"),
+    ("extract_text_5", "extract string \"abcd\", x, x, x"),
+    ("extract_text_6", "extract string \"abcd\", x"),
+    ("extract_text_7", "extract string \"abcd\", x, 1"),
+    ("extract_text_8", "extract string \"abcd\", -1, 1, x"),
+    ("extract_text_9", "extract string \"abcd\", 7, 1, x"),
+    ("extract_text_10", "extract string \"abcd\", 1, 1, (x,)"),
+    ("extract_text_11", "extract string \"abcd\", 1, 1, NOTHING"),
+    ("extract_text_12", "extract string \"abcd\", 1, NOTHING"),
+    ("extract_text_13", "extract string \"abcd\", 1"),
+    ("extract_text_14", "extract string \"abcd\", 1, 1"),
+    ("extract_text_15", "extract string \"abcd\", 1, 1, \"z\""),
+    ("splice_bytes_0", "splice binary <61626364>, 1, 1, x"),
+    ("splice_bytes_1", "splice binary <61626364>, 1, 0, x"),
+    ("splice_bytes_2", "splice binary <61626364>, 1, x"),
+    ("splice_bytes_3", "splice binary <61626364>, 1, x, <7a>"),
+    ("splice_bytes_4", "splice binary <61626364>, 1, x, x"),
+    ("splice_bytes_5", "splice binary <61626364>, x, x, x"),
+    ("splice_bytes_6", "splice binary <61626364>, x"),
+    ("splice_bytes_7", "splice binary <61626364>, x, 1"),
+    ("splice_bytes_8", "splice binary <61626364>, -1, 1, x"),
+    ("splice_bytes_9", "splice binary <61626364>, 7, 1, x"),
+    ("splice_bytes_10", "splice binary <61626364>, 1, 1, (x,)"),
+    ("splice_bytes_11", "splice binary <61626364>, 1, 1, NOTHING"),
+    ("splice_bytes_12", "splice binary <61626364>, 1, NOTHING"),
+    ("splice_bytes_13", "splice binary <61626364>, 1"),
+    ("splice_bytes_14", "splice binary <61626364>, 1, 1"),
+    ("splice_bytes_15", "splice binary <61626364>, 1, 1, <7a>"),
+    ("extract_bytes_0", "extract binary <61626364>, 1, 1, x"),
+    ("extract_bytes_1", "extract binary <61626364>, 1, 0, x"),
+    ("extract_bytes_2", "extract binary <61626364>, 1, x"),
+    ("extract_bytes_3", "extract binary <61626364>, 1, x, <7a>"),
+    ("extract_bytes_4", "extract binary <61626364>, 1, x, x"),
+    ("extract_bytes_5", "extract binary <61626364>, x, x, x"),
+    ("extract_bytes_6", "extract binary <61626364>, x"),
+    ("extract_bytes_7", "extract binary <61626364>, x, 1"),
+    ("extract_bytes_8", "extract binary <61626364>, -1, 1, x"),
+    ("extract_bytes_9", "extract binary <61626364>, 7, 1, x"),
+    ("extract_bytes_10", "extract binary <61626364>, 1, 1, (x,)"),
+    ("extract_bytes_11", "extract binary <61626364>, 1, 1, NOTHING"),
+    ("extract_bytes_12", "extract binary <61626364>, 1, NOTHING"),
+    ("extract_bytes_13", "extract binary <61626364>, 1"),
+    ("extract_bytes_14", "extract binary <61626364>, 1, 1"),
+    ("extract_bytes_15", "extract binary <61626364>, 1, 1, <7a>"),
+    ("splice_member_0_0", "splice k.l, 1, 1, x"),
+    ("splice_member_0_1", "splice k.l, 1, x"),
+    ("extract_member_0_0", "extract k.l, 1, 1, x"),
+    ("extract_member_0_1", "extract k.l, 1, x"),
+    ("splice_member_1_0", "splice k.h.l, 1, 1, x"),
+    ("splice_member_1_1", "splice k.h.l, 1, x"),
+    ("extract_member_1_0", "extract k.h.l, 1, 1, x"),
+    ("extract_member_1_1", "extract k.h.l, 1, x"),
+    ("splice_member_2_0", "splice h.a[0], 1, 1, x"),
+    ("splice_member_2_1", "splice h.a[0], 1, x"),
+    ("extract_member_2_0", "extract h.a[0], 1, 1, x"),
+    ("extract_member_2_1", "extract h.a[0], 1, x"),
+    ("closure_splice_0", "closure: splice list<*int> (1, 2, 3, 4), 1, x"),
+    ("handler_splice_0", "on_exit: splice list<*int> (1, 2, 3, 4, 5), 1, x"),
+    ("closure_splice_1", "closure: splice list<*int> (1, 2, 3, 4), 1, 1, x"),
+    ("handler_splice_1", "on_exit: splice list<*int> (1, 2, 3, 4, 5), 1, 1, x"),
+    ("closure_extract_0", "closure: extract list<*int> (1, 2, 3, 4), 1, x"),
+    ("handler_extract_0", "on_exit: extract list<*int> (1, 2, 3, 4, 5), 1, x"),
+    ("closure_extract_1", "closure: extract list<*int> (1, 2, 3, 4), 1, 1, x"),
+    ("handler_extract_1", "on_exit: extract list<*int> (1, 2, 3, 4, 5), 1, 1, x"),
+);
+string sub run(string f) {
+    string r;
+    # compiled in the second call in the tiered modes
+    for (int i = 0; i < 3; ++i) {
+        try { r = call_function(f, NOTHING); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    }
+    return r;
+}
+foreach list<string> row in (rows) {
+    printf("%s: %s; as a statement: %s\n", row[1], run(row[0]), run(row[0] + "_statement"));
+}
+';
+
+        const Expected = "splice list<int> (1, 2, 3, 4), 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), 1, 0, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), 1, x: [1, 2, 3, 4] gives [1, 2, 3, 4]; as a statement: [1, 2, 3, 4]
+splice list<int> (1, 2, 3, 4), 1, x, 9: [1, 9, 2, 3, 4] gives [1, 9, 2, 3, 4]; as a statement: [1, 9, 2, 3, 4]
+splice list<int> (1, 2, 3, 4), 1, x, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), x, x, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), x: [] gives []; as a statement: []
+splice list<int> (1, 2, 3, 4), x, 1: [2, 3, 4] gives [2, 3, 4]; as a statement: [2, 3, 4]
+splice list<int> (1, 2, 3, 4), -1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), 7, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), 1, 1, (x,): RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice list<int> (1, 2, 3, 4), 1, 1, NOTHING: [1, 3, 4] gives [1, 3, 4]; as a statement: [1, 3, 4]
+splice list<int> (1, 2, 3, 4), 1, NOTHING: [1] gives [1]; as a statement: [1]
+splice list<int> (1, 2, 3, 4), 1: [1] gives [1]; as a statement: [1]
+splice list<int> (1, 2, 3, 4), 1, 1: [1, 3, 4] gives [1, 3, 4]; as a statement: [1, 3, 4]
+splice list<int> (1, 2, 3, 4), 1, 1, 9: [1, 9, 3, 4] gives [1, 9, 3, 4]; as a statement: [1, 9, 3, 4]
+extract list<int> (1, 2, 3, 4), 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), 1, 0, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), 1, x: [1, 2, 3, 4] gives []; as a statement: [1, 2, 3, 4]
+extract list<int> (1, 2, 3, 4), 1, x, 9: [1, 9, 2, 3, 4] gives []; as a statement: [1, 9, 2, 3, 4]
+extract list<int> (1, 2, 3, 4), 1, x, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), x, x, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), x: [] gives [1, 2, 3, 4]; as a statement: []
+extract list<int> (1, 2, 3, 4), x, 1: [2, 3, 4] gives [1]; as a statement: [2, 3, 4]
+extract list<int> (1, 2, 3, 4), -1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), 7, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), 1, 1, (x,): RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract list<int> (1, 2, 3, 4), 1, 1, NOTHING: [1, 3, 4] gives [2]; as a statement: [1, 3, 4]
+extract list<int> (1, 2, 3, 4), 1, NOTHING: [1] gives [2, 3, 4]; as a statement: [1]
+extract list<int> (1, 2, 3, 4), 1: [1] gives [2, 3, 4]; as a statement: [1]
+extract list<int> (1, 2, 3, 4), 1, 1: [1, 3, 4] gives [2]; as a statement: [1, 3, 4]
+extract list<int> (1, 2, 3, 4), 1, 1, 9: [1, 9, 3, 4] gives [2]; as a statement: [1, 9, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, 1, x: [1, null, 3, 4] gives [1, null, 3, 4]; as a statement: [1, null, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, 0, x: [1, null, 2, 3, 4] gives [1, null, 2, 3, 4]; as a statement: [1, null, 2, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, x: [1, 2, 3, 4] gives [1, 2, 3, 4]; as a statement: [1, 2, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, x, 9: [1, 9, 2, 3, 4] gives [1, 9, 2, 3, 4]; as a statement: [1, 9, 2, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, x, x: [1, null, 2, 3, 4] gives [1, null, 2, 3, 4]; as a statement: [1, null, 2, 3, 4]
+splice list<*int> (1, 2, 3, 4), x, x, x: [null, 1, 2, 3, 4] gives [null, 1, 2, 3, 4]; as a statement: [null, 1, 2, 3, 4]
+splice list<*int> (1, 2, 3, 4), x: [] gives []; as a statement: []
+splice list<*int> (1, 2, 3, 4), x, 1: [2, 3, 4] gives [2, 3, 4]; as a statement: [2, 3, 4]
+splice list<*int> (1, 2, 3, 4), -1, 1, x: [1, 2, 3, null] gives [1, 2, 3, null]; as a statement: [1, 2, 3, null]
+splice list<*int> (1, 2, 3, 4), 7, 1, x: [1, 2, 3, 4, null] gives [1, 2, 3, 4, null]; as a statement: [1, 2, 3, 4, null]
+splice list<*int> (1, 2, 3, 4), 1, 1, (x,): [1, null, 3, 4] gives [1, null, 3, 4]; as a statement: [1, null, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, 1, NOTHING: [1, 3, 4] gives [1, 3, 4]; as a statement: [1, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, NOTHING: [1] gives [1]; as a statement: [1]
+splice list<*int> (1, 2, 3, 4), 1: [1] gives [1]; as a statement: [1]
+splice list<*int> (1, 2, 3, 4), 1, 1: [1, 3, 4] gives [1, 3, 4]; as a statement: [1, 3, 4]
+splice list<*int> (1, 2, 3, 4), 1, 1, 9: [1, 9, 3, 4] gives [1, 9, 3, 4]; as a statement: [1, 9, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, 1, x: [1, null, 3, 4] gives [2]; as a statement: [1, null, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, 0, x: [1, null, 2, 3, 4] gives []; as a statement: [1, null, 2, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, x: [1, 2, 3, 4] gives []; as a statement: [1, 2, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, x, 9: [1, 9, 2, 3, 4] gives []; as a statement: [1, 9, 2, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, x, x: [1, null, 2, 3, 4] gives []; as a statement: [1, null, 2, 3, 4]
+extract list<*int> (1, 2, 3, 4), x, x, x: [null, 1, 2, 3, 4] gives []; as a statement: [null, 1, 2, 3, 4]
+extract list<*int> (1, 2, 3, 4), x: [] gives [1, 2, 3, 4]; as a statement: []
+extract list<*int> (1, 2, 3, 4), x, 1: [2, 3, 4] gives [1]; as a statement: [2, 3, 4]
+extract list<*int> (1, 2, 3, 4), -1, 1, x: [1, 2, 3, null] gives [4]; as a statement: [1, 2, 3, null]
+extract list<*int> (1, 2, 3, 4), 7, 1, x: [1, 2, 3, 4, null] gives []; as a statement: [1, 2, 3, 4, null]
+extract list<*int> (1, 2, 3, 4), 1, 1, (x,): [1, null, 3, 4] gives [2]; as a statement: [1, null, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, 1, NOTHING: [1, 3, 4] gives [2]; as a statement: [1, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, NOTHING: [1] gives [2, 3, 4]; as a statement: [1]
+extract list<*int> (1, 2, 3, 4), 1: [1] gives [2, 3, 4]; as a statement: [1]
+extract list<*int> (1, 2, 3, 4), 1, 1: [1, 3, 4] gives [2]; as a statement: [1, 3, 4]
+extract list<*int> (1, 2, 3, 4), 1, 1, 9: [1, 9, 3, 4] gives [2]; as a statement: [1, 9, 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, 1, x: [1, null, 3, 4] gives [1, null, 3, 4]; as a statement: [1, null, 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, 0, x: [1, null, \"b\", 3, 4] gives [1, null, \"b\", 3, 4]; as a statement: [1, null, \"b\", 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, x: [1, \"b\", 3, 4] gives [1, \"b\", 3, 4]; as a statement: [1, \"b\", 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, x, 9: [1, 9, \"b\", 3, 4] gives [1, 9, \"b\", 3, 4]; as a statement: [1, 9, \"b\", 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, x, x: [1, null, \"b\", 3, 4] gives [1, null, \"b\", 3, 4]; as a statement: [1, null, \"b\", 3, 4]
+splice list<auto> (1, \"b\", 3, 4), x, x, x: [null, 1, \"b\", 3, 4] gives [null, 1, \"b\", 3, 4]; as a statement: [null, 1, \"b\", 3, 4]
+splice list<auto> (1, \"b\", 3, 4), x: [] gives []; as a statement: []
+splice list<auto> (1, \"b\", 3, 4), x, 1: [\"b\", 3, 4] gives [\"b\", 3, 4]; as a statement: [\"b\", 3, 4]
+splice list<auto> (1, \"b\", 3, 4), -1, 1, x: [1, \"b\", 3, null] gives [1, \"b\", 3, null]; as a statement: [1, \"b\", 3, null]
+splice list<auto> (1, \"b\", 3, 4), 7, 1, x: [1, \"b\", 3, 4, null] gives [1, \"b\", 3, 4, null]; as a statement: [1, \"b\", 3, 4, null]
+splice list<auto> (1, \"b\", 3, 4), 1, 1, (x,): [1, null, 3, 4] gives [1, null, 3, 4]; as a statement: [1, null, 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, 1, NOTHING: [1, 3, 4] gives [1, 3, 4]; as a statement: [1, 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, NOTHING: [1] gives [1]; as a statement: [1]
+splice list<auto> (1, \"b\", 3, 4), 1: [1] gives [1]; as a statement: [1]
+splice list<auto> (1, \"b\", 3, 4), 1, 1: [1, 3, 4] gives [1, 3, 4]; as a statement: [1, 3, 4]
+splice list<auto> (1, \"b\", 3, 4), 1, 1, 9: [1, 9, 3, 4] gives [1, 9, 3, 4]; as a statement: [1, 9, 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, 1, x: [1, null, 3, 4] gives [\"b\"]; as a statement: [1, null, 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, 0, x: [1, null, \"b\", 3, 4] gives []; as a statement: [1, null, \"b\", 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, x: [1, \"b\", 3, 4] gives []; as a statement: [1, \"b\", 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, x, 9: [1, 9, \"b\", 3, 4] gives []; as a statement: [1, 9, \"b\", 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, x, x: [1, null, \"b\", 3, 4] gives []; as a statement: [1, null, \"b\", 3, 4]
+extract list<auto> (1, \"b\", 3, 4), x, x, x: [null, 1, \"b\", 3, 4] gives []; as a statement: [null, 1, \"b\", 3, 4]
+extract list<auto> (1, \"b\", 3, 4), x: [] gives [1, \"b\", 3, 4]; as a statement: []
+extract list<auto> (1, \"b\", 3, 4), x, 1: [\"b\", 3, 4] gives [1]; as a statement: [\"b\", 3, 4]
+extract list<auto> (1, \"b\", 3, 4), -1, 1, x: [1, \"b\", 3, null] gives [4]; as a statement: [1, \"b\", 3, null]
+extract list<auto> (1, \"b\", 3, 4), 7, 1, x: [1, \"b\", 3, 4, null] gives []; as a statement: [1, \"b\", 3, 4, null]
+extract list<auto> (1, \"b\", 3, 4), 1, 1, (x,): [1, null, 3, 4] gives [\"b\"]; as a statement: [1, null, 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, 1, NOTHING: [1, 3, 4] gives [\"b\"]; as a statement: [1, 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, NOTHING: [1] gives [\"b\", 3, 4]; as a statement: [1]
+extract list<auto> (1, \"b\", 3, 4), 1: [1] gives [\"b\", 3, 4]; as a statement: [1]
+extract list<auto> (1, \"b\", 3, 4), 1, 1: [1, 3, 4] gives [\"b\"]; as a statement: [1, 3, 4]
+extract list<auto> (1, \"b\", 3, 4), 1, 1, 9: [1, 9, 3, 4] gives [\"b\"]; as a statement: [1, 9, 3, 4]
+splice string \"abcd\", 1, 1, x: \"acd\" gives \"acd\"; as a statement: \"acd\"
+splice string \"abcd\", 1, 0, x: \"abcd\" gives \"abcd\"; as a statement: \"abcd\"
+splice string \"abcd\", 1, x: \"abcd\" gives \"abcd\"; as a statement: \"abcd\"
+splice string \"abcd\", 1, x, \"z\": \"azbcd\" gives \"azbcd\"; as a statement: \"azbcd\"
+splice string \"abcd\", 1, x, x: \"abcd\" gives \"abcd\"; as a statement: \"abcd\"
+splice string \"abcd\", x, x, x: \"abcd\" gives \"abcd\"; as a statement: \"abcd\"
+splice string \"abcd\", x: \"\" gives \"\"; as a statement: \"\"
+splice string \"abcd\", x, 1: \"bcd\" gives \"bcd\"; as a statement: \"bcd\"
+splice string \"abcd\", -1, 1, x: \"abc\" gives \"abc\"; as a statement: \"abc\"
+splice string \"abcd\", 7, 1, x: \"abcd\" gives \"abcd\"; as a statement: \"abcd\"
+splice string \"abcd\", 1, 1, (x,): \"acd\" gives \"acd\"; as a statement: \"acd\"
+splice string \"abcd\", 1, 1, NOTHING: \"acd\" gives \"acd\"; as a statement: \"acd\"
+splice string \"abcd\", 1, NOTHING: \"a\" gives \"a\"; as a statement: \"a\"
+splice string \"abcd\", 1: \"a\" gives \"a\"; as a statement: \"a\"
+splice string \"abcd\", 1, 1: \"acd\" gives \"acd\"; as a statement: \"acd\"
+splice string \"abcd\", 1, 1, \"z\": \"azcd\" gives \"azcd\"; as a statement: \"azcd\"
+extract string \"abcd\", 1, 1, x: \"acd\" gives \"b\"; as a statement: \"acd\"
+extract string \"abcd\", 1, 0, x: \"abcd\" gives \"\"; as a statement: \"abcd\"
+extract string \"abcd\", 1, x: \"abcd\" gives \"\"; as a statement: \"abcd\"
+extract string \"abcd\", 1, x, \"z\": \"azbcd\" gives \"\"; as a statement: \"azbcd\"
+extract string \"abcd\", 1, x, x: \"abcd\" gives \"\"; as a statement: \"abcd\"
+extract string \"abcd\", x, x, x: \"abcd\" gives \"\"; as a statement: \"abcd\"
+extract string \"abcd\", x: \"\" gives \"abcd\"; as a statement: \"\"
+extract string \"abcd\", x, 1: \"bcd\" gives \"a\"; as a statement: \"bcd\"
+extract string \"abcd\", -1, 1, x: \"abc\" gives \"d\"; as a statement: \"abc\"
+extract string \"abcd\", 7, 1, x: \"abcd\" gives \"\"; as a statement: \"abcd\"
+extract string \"abcd\", 1, 1, (x,): \"acd\" gives \"b\"; as a statement: \"acd\"
+extract string \"abcd\", 1, 1, NOTHING: \"acd\" gives \"b\"; as a statement: \"acd\"
+extract string \"abcd\", 1, NOTHING: \"a\" gives \"bcd\"; as a statement: \"a\"
+extract string \"abcd\", 1: \"a\" gives \"bcd\"; as a statement: \"a\"
+extract string \"abcd\", 1, 1: \"acd\" gives \"b\"; as a statement: \"acd\"
+extract string \"abcd\", 1, 1, \"z\": \"azcd\" gives \"b\"; as a statement: \"azcd\"
+splice binary <61626364>, 1, 1, x: !!binary YWNk gives !!binary YWNk; as a statement: !!binary YWNk
+splice binary <61626364>, 1, 0, x: !!binary YWJjZA== gives !!binary YWJjZA==; as a statement: !!binary YWJjZA==
+splice binary <61626364>, 1, x: !!binary YWJjZA== gives !!binary YWJjZA==; as a statement: !!binary YWJjZA==
+splice binary <61626364>, 1, x, <7a>: !!binary YXpiY2Q= gives !!binary YXpiY2Q=; as a statement: !!binary YXpiY2Q=
+splice binary <61626364>, 1, x, x: !!binary YWJjZA== gives !!binary YWJjZA==; as a statement: !!binary YWJjZA==
+splice binary <61626364>, x, x, x: !!binary YWJjZA== gives !!binary YWJjZA==; as a statement: !!binary YWJjZA==
+splice binary <61626364>, x: !!binary  gives !!binary ; as a statement: !!binary 
+splice binary <61626364>, x, 1: !!binary YmNk gives !!binary YmNk; as a statement: !!binary YmNk
+splice binary <61626364>, -1, 1, x: !!binary YWJj gives !!binary YWJj; as a statement: !!binary YWJj
+splice binary <61626364>, 7, 1, x: !!binary YWJjZA== gives !!binary YWJjZA==; as a statement: !!binary YWJjZA==
+splice binary <61626364>, 1, 1, (x,): !!binary YWNk gives !!binary YWNk; as a statement: !!binary YWNk
+splice binary <61626364>, 1, 1, NOTHING: !!binary YWNk gives !!binary YWNk; as a statement: !!binary YWNk
+splice binary <61626364>, 1, NOTHING: !!binary YQ== gives !!binary YQ==; as a statement: !!binary YQ==
+splice binary <61626364>, 1: !!binary YQ== gives !!binary YQ==; as a statement: !!binary YQ==
+splice binary <61626364>, 1, 1: !!binary YWNk gives !!binary YWNk; as a statement: !!binary YWNk
+splice binary <61626364>, 1, 1, <7a>: !!binary YXpjZA== gives !!binary YXpjZA==; as a statement: !!binary YXpjZA==
+extract binary <61626364>, 1, 1, x: !!binary YWNk gives !!binary Yg==; as a statement: !!binary YWNk
+extract binary <61626364>, 1, 0, x: !!binary YWJjZA== gives !!binary ; as a statement: !!binary YWJjZA==
+extract binary <61626364>, 1, x: !!binary YWJjZA== gives !!binary ; as a statement: !!binary YWJjZA==
+extract binary <61626364>, 1, x, <7a>: !!binary YXpiY2Q= gives !!binary ; as a statement: !!binary YXpiY2Q=
+extract binary <61626364>, 1, x, x: !!binary YWJjZA== gives !!binary ; as a statement: !!binary YWJjZA==
+extract binary <61626364>, x, x, x: !!binary YWJjZA== gives !!binary ; as a statement: !!binary YWJjZA==
+extract binary <61626364>, x: !!binary  gives !!binary YWJjZA==; as a statement: !!binary 
+extract binary <61626364>, x, 1: !!binary YmNk gives !!binary YQ==; as a statement: !!binary YmNk
+extract binary <61626364>, -1, 1, x: !!binary YWJj gives !!binary ZA==; as a statement: !!binary YWJj
+extract binary <61626364>, 7, 1, x: !!binary YWJjZA== gives !!binary ; as a statement: !!binary YWJjZA==
+extract binary <61626364>, 1, 1, (x,): !!binary YWNk gives !!binary Yg==; as a statement: !!binary YWNk
+extract binary <61626364>, 1, 1, NOTHING: !!binary YWNk gives !!binary Yg==; as a statement: !!binary YWNk
+extract binary <61626364>, 1, NOTHING: !!binary YQ== gives !!binary YmNk; as a statement: !!binary YQ==
+extract binary <61626364>, 1: !!binary YQ== gives !!binary YmNk; as a statement: !!binary YQ==
+extract binary <61626364>, 1, 1: !!binary YWNk gives !!binary Yg==; as a statement: !!binary YWNk
+extract binary <61626364>, 1, 1, <7a>: !!binary YXpjZA== gives !!binary Yg==; as a statement: !!binary YXpjZA==
+splice k.l, 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice k.l, 1, x: [1, 2, 3, 4] gives [1, 2, 3, 4]; as a statement: [1, 2, 3, 4]
+extract k.l, 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract k.l, 1, x: [1, 2, 3, 4] gives []; as a statement: [1, 2, 3, 4]
+splice k.h.l, 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice k.h.l, 1, x: [1, 2, 3, 4] gives [1, 2, 3, 4]; as a statement: [1, 2, 3, 4]
+extract k.h.l, 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract k.h.l, 1, x: [1, 2, 3, 4] gives []; as a statement: [1, 2, 3, 4]
+splice h.a[0], 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+splice h.a[0], 1, x: [1, 2, 3, 4] gives [1, 2, 3, 4]; as a statement: [1, 2, 3, 4]
+extract h.a[0], 1, 1, x: RUNTIME-TYPE-ERROR; as a statement: RUNTIME-TYPE-ERROR
+extract h.a[0], 1, x: [1, 2, 3, 4] gives []; as a statement: [1, 2, 3, 4]
+closure: splice list<*int> (1, 2, 3, 4), 1, x: [1, 2, 3, 4] gives [1, 2, 3, 4]; as a statement: [1, 2, 3, 4]
+on_exit: splice list<*int> (1, 2, 3, 4, 5), 1, x: [1, 2, 3, 4, 5] gives [1, 2, 3, 4, 5]; as a statement: [1, 2, 3, 4, 5]
+closure: splice list<*int> (1, 2, 3, 4), 1, 1, x: [1, null, 3, 4] gives [1, null, 3, 4]; as a statement: [1, null, 3, 4]
+on_exit: splice list<*int> (1, 2, 3, 4, 5), 1, 1, x: [1, null, 3, 4, 5] gives [1, null, 3, 4, 5]; as a statement: [1, null, 3, 4, 5]
+closure: extract list<*int> (1, 2, 3, 4), 1, x: [1, 2, 3, 4] gives []; as a statement: [1, 2, 3, 4]
+on_exit: extract list<*int> (1, 2, 3, 4, 5), 1, x: [1, 2, 3, 4, 5] gives []; as a statement: [1, 2, 3, 4, 5]
+closure: extract list<*int> (1, 2, 3, 4), 1, 1, x: [1, null, 3, 4] gives [2]; as a statement: [1, null, 3, 4]
+on_exit: extract list<*int> (1, 2, 3, 4, 5), 1, 1, x: [1, null, 3, 4, 5] gives [2]; as a statement: [1, null, 3, 4, 5]
+";
+
+        #! runs in a debugger: a program built with qcc -g then interprets the IR that is stored in it
+        const DebuggedScript = '%modern
+%allow-debugger
+
+string sub splice_length(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, x; return sprintf("%y", v); }
+string sub splice_substitution(*int x) { list<int> v = (1, 2, 3, 4); splice v, 1, 1, x; return sprintf("%y", v); }
+string sub extract_length(*int x) { list<int> v = (1, 2, 3, 4); auto r = extract v, 1, x; return sprintf("%y %y", v, r); }
+string sub extract_substitution(*int x) { list<int> v = (1, 2, 3, 4); extract v, 1, 1, x; return sprintf("%y", v); }
+
+class Stepper inherits DebugProgram {
+    public { int steps = 0; }
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugStep; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int block, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        ++steps;
+        rs = DebugStep;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugStep; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+
+Stepper stepper();
+stepper.addProgram(ProgramControl::getProgram());
+list<string> rows;
+foreach code c in ((\splice_length(), \splice_substitution(), \extract_length(), \extract_substitution())) {
+    try {
+        push rows, c();
+    } catch (hash<ExceptionInfo> ex) {
+        push rows, ex.err;
+    }
+}
+stepper.removeProgram(ProgramControl::getProgram());
+map printf("%s\n", $1), rows;
+printf("%s\n", stepper.steps ? "stepped" : "not stepped");
+';
+
+        const DebuggedExpected = "[1, 2, 3, 4]\nRUNTIME-TYPE-ERROR\n[1, 2, 3, 4] []\nRUNTIME-TYPE-ERROR\nstepped\n";
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("splice-operands-without-value-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("SpliceOperandsWithoutValueTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/splice-operands-without-value.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        addTestCase("in a debugger", \debuggerTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/splice-operands-without-value-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    #! with a debugger, an executable runs the IR that qcc -g stores in it instead of its native code
+    debuggerTest() {
+        string src = dir.path + "/debugged.q";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(DebuggedScript);
+        f.close();
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(DebuggedExpected, ExecModeHarness::run_command(sprintf("%s %s -b --exec-mode=%s %s", env, qore_bin,
+                mode, src), NOTHING, DefaultEnv).out, mode);
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach string opt in (("-g", "-g --strip-source")) {
+            string exe = sprintf("%s/debugged%d", dir.path, $#);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -o %s %s", env,
+                qcc_bin, opt, exe, src));
+            assertTrue(is_file(exe), sprintf("qcc %s compiles the script: %s", opt, r.out));
+            assertEq(DebuggedExpected, ExecModeHarness::run_command(sprintf("%s %s -b", env, exe), NOTHING,
+                DefaultEnv).out, "qcc " + opt);
+        }
+    }
+}

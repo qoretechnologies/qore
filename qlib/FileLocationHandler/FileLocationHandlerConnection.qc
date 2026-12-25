@@ -192,6 +192,33 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         return rv;
     }
 
+    #! Retrieves a text file and the way that it came from the given location
+    /** The resolved target provides the text and the way; the requested location is the connection location
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return the text and the way that it came
+
+        @since FileLocationHandler 3.11
+    */
+    private hash<FileTextResult> getTextResourceImpl(string scheme, string location, *hash<auto> opts) {
+        hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
+        # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
+        FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
+        hash<FileTextResult> rv;
+        try {
+            rv = r.handler.getTextResource(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
+        # the resolved target location can carry credentials; the connection location is reported instead
+        rv.requested_location = scheme + "://" + location;
+        return rv;
+    }
+
     #! Retrieves an I/O poller to retrieve a resource and its metadata from the given location
     /** @param scheme the scheme being used
         @param location the location string without the scheme

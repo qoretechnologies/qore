@@ -160,6 +160,16 @@ class TunnelHandler inherits WebSocketHandler {
     }
 }
 
+#! The listener of a stream; its destructor raises an exception
+class ThrowingListener {
+    destructor() {
+        throw "DESTRUCTOR-ERROR", "raised by the destructor of a listener";
+    }
+
+    notifyIo() {
+    }
+}
+
 #! Hands the test each SSE response stream that the server sets up over HTTP/3
 class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     public {
@@ -203,6 +213,8 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
             addTestCase("h3 body_streaming: a reset (" + mode + ") after the FIN leaves the response complete",
                 \bodyStreamingResetAfterFinTest(), mode);
         }
+        addTestCase("h3 CONNECT (read): the records of a stream are released if the destructor of its listener raises "
+            "an exception", \tunnelListenerReleaseTest());
         addTestCase("h3 body_streaming: a request ended with trailers and a complete response end cleanly",
             \bodyStreamingTrailersTest());
         addTestCase("h3 body_streaming: the server's response goes on after the client answered its STOP_SENDING",
@@ -411,6 +423,25 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         hash<auto> r = readToEnd(stream);
         checkResetError(r.err, mode);
         checkClosedAfterReset(stream, s, mode);
+    }
+
+    #! The session's reset record is released with the stream handle, whatever the release of the listener does
+    tunnelListenerReleaseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the stream records require a library-debug build");
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = startTunnel(mgr);
+        hash<auto> s = getSession(stream);
+        stream.sendData(ws_encode_message("reset:control", WSOP_Text, True));
+        hash<auto> r = readToEnd(stream);
+        checkResetError(r.err, "control");
+        cast<Http3ClientConnection>(stream.getConnection()).registerStreamNotifyAndListener(stream.getStreamId(),
+            new ThrowingListener());
+        checkReleased(s, "after the reset", 1);
+        delete stream;
+        checkReleased(s, "after the stream handle is deleted");
     }
 
     tunnelWebSocketTest(string mode) {

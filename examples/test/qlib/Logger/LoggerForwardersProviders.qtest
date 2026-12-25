@@ -179,11 +179,13 @@ public class LoggerForwardersProvidersTest inherits QUnit::Test {
             i.value.validator.got = NOTHING;
             GenericApiCallProvider prov(rest);
             assertTrue(rest.copy instanceof RestClient, kind + ": the client was copied");
-            # the provider copies the logger that the client's getLogger() gives it (library code: the logger
-            # itself), which getLoggerForObject() gives a client of a governed kind only in a RestrictedLogger; code
-            # restricted only by parse options, such as PO_NO_FILESYSTEM, and the kinds that a sandbox does not govern
-            # get the logger itself (LoggerWrapper::callerMayReceiveLogger())
-            checkGot(kind, "GenericApiCallProvider, the copy of the client", rest.copy.got);
+            # the host owns the client, so the provider gives the copy the logger of the client with the setLogger() of
+            # the class of the copy (LoggerWrapper::setLoggerOf()); the logger is the one that getLoggerForObject()
+            # gives: a client of a governed kind gets a RestrictedLogger; code restricted only by parse options, such
+            # as PO_NO_FILESYSTEM, and the kinds that a sandbox does not govern get the logger itself
+            # (LoggerWrapper::callerMayReceiveLogger())
+            checkGot(kind, "GenericApiCallProvider, the setter of the copy of the client", rest.copy.got);
+            checkGot(kind, "GenericApiCallProvider, the copy of the client", rest.copy.getLogger());
             # the copy gives the validator its logger in its view of it (qore#6947)
             rest.copy.runInValidatorView(sub () {});
             checkGot(kind, "GenericApiCallProvider, the validator of the copy", i.value.validator.got);

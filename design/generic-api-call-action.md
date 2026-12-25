@@ -274,8 +274,15 @@ components. A literal percent sign in a path variable is encoded to `%25`.
 
 `RestClientIo` already preserves percent escapes. The synchronous `HTTPClient`
 transport normally encodes `%` again. At construction, the provider creates a
-private same-class client with `copyWithUrl()` and enables
-`pre_encoded_urls` on that copy. It carries over current serialization,
+private same-class client and enables `pre_encoded_urls` on that copy. Code that
+owns the client (`SandboxManager::isObjectOwnedByCaller()`, always so for code
+without a sandbox) gets the copy from `RestClient::copyWithSettings(False)`, that
+is from `copyWithUrl()` with a check that a class that a sandboxed Program declares
+returned a new copy and not another client, and the provider sets its
+validator and logger with `setValidatorOf()` and `LoggerWrapper::setLoggerOf()`,
+which a subclass can override. A sandboxed caller that was lent the client may not
+call these setters, so the copy comes from `RestClient::copyWithSettings()`, in
+which the client gives them to it. It carries over current serialization,
 compression, validator, connection path, default headers, response decoding
 policy, logger, and OAuth token state. Configure the supplied client before
 constructing the provider. The private copy retains its HTTP connection and

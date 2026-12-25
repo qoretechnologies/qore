@@ -104,8 +104,12 @@ hashdecl Qore::Avro::AvroFieldInfo {
 /** @param schema_json the schema as JSON text; any Avro schema is accepted, including a bare
     primitive type name such as \c "\"string\"" and a top-level union
 
-    @throw JSON-PARSE-ERROR the argument is not valid JSON
+    @throw JSON-PARSE-ERROR the argument is not valid JSON or has more than 256 nesting levels
     @throw AVRO-SCHEMA-ERROR the JSON document is not a valid Avro schema
+
+    @note each record in a record takes three nesting levels of the JSON text; a schema whose text has more than 256
+    levels can be parsed with parse_json() and its \c max_depth option and given to
+    AvroSchema::constructor(hash<auto>)
 
     @par Example:
     @code{.py}

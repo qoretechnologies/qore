@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class SpliceOperandsFeatureTest
+
+#! qore#9944: the AOT feature of a splice or extract length or substitution that can have no value
+/** An object requires the feature (QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN) only if its code has such an operand, so that
+    other objects stay readable by a runtime that does not know it; see AOTFeatureWords.qtest for the refusal and
+    SpliceOperandsWithoutValue.qtest for the results.
+*/
+class SpliceOperandsFeatureTest inherits QUnit::Test {
+    constructor() : Test("SpliceOperandsFeature", "1.0", \ARGV) {
+        addTestCase("the feature of given splice and extract operands", \givenOperandsTest());
+        set_return_value(main());
+    }
+
+    #! only code whose length or substitution can have no value requires the feature (qore#9944)
+    private givenOperandsTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+            return;
+        }
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", shellQuote(libqore_dir),
+            shellQuote(libqore_dir), shellQuote(libqore_dir));
+        TmpDir tmp("aot-feature-words-");
+        hash<string, bool> code = {
+            "splice l, 1": False,
+            "splice l, 1, 1, 9": False,
+            "extract l, 1, NOTHING": False,
+            "splice l, 1, x": True,
+            "extract l, 1, x": True,
+            "splice l, 1, 1, x": True,
+            "extract l, 1, x, x": True,
+            "code c = auto sub () { splice l, 1, 2; return l; }; c()": False,
+            "code c = auto sub () { splice l, 1, x; return l; }; c()": True,
+            "on_exit { splice l, 1, 2; } l += 5": False,
+            "on_exit { splice l, 1, x; } l += 5": True,
+        };
+        foreach hash<auto> i in (code.pairIterator()) {
+            string src = tmp.path + "/src.q";
+            string obj = tmp.path + "/src.qo";
+            File f();
+            f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(sprintf("%%modern\nauto sub f(list<auto> l, *int x) { %s; return l; }\n", i.key));
+            f.close();
+            int rc;
+            string out = backquote(sprintf("%s %s -c -o %s %s 2>&1", env, shellQuote(qcc_bin), shellQuote(obj),
+                shellQuote(src)), \rc);
+            assertEq(0, rc, i.key + ": " + out);
+            out = backquote(sprintf("%s %s --dump-info --dump-symbols %s 2>&1", env, shellQuote(qcc_bin),
+                shellQuote(obj)), \rc);
+            assertEq(0, rc, i.key);
+            assertRegex("feature_flags", out, i.key);
+            assertEq(i.value, out =~ /feature_flags2/, i.key);
+            unlink(obj);
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

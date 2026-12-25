@@ -52,7 +52,8 @@ Inputs of a file read and how serialized data handles each one:
 - the reference string: sealed (own references) or refused (any other reference of a restored schema);
 - the directory of relative references (`def_path`): sealed, compared with the schema's member and read only from
   the sealed copy;
-- environment variables in a reference: from the process, for a caller that may read them (qore#6844), not data;
+- environment variables in a reference: none is replaced, the location is taken as it is written, whoever loads the
+  document;
 - the import callback (`try_import`): code, which serialized data cannot hold;
 - the document identity (`hash_str`): sealed, but not bound to the rest of the data (see Limits).
 

@@ -46,7 +46,10 @@ class JsonStreamReader;
 
 class JsonSaxParser : public AbstractPrivateData {
 public:
-    DLLLOCAL JsonSaxParser(ExceptionSink* xsink);
+    //! Creates the parser
+    /** @param max_depth how many levels deep objects and arrays may be nested; see @ref json_get_nesting_limit()
+    */
+    DLLLOCAL explicit JsonSaxParser(int max_depth = JSON_MAX_NESTING_DEPTH);
     DLLLOCAL virtual ~JsonSaxParser();
 
     //! Parse a JSON string with SAX callbacks
@@ -68,6 +71,9 @@ public:
         const QoreEncoding* encoding, ExceptionSink* xsink);
 
 private:
+    //! how many levels deep objects and arrays may be nested; it does not change
+    const int max_depth;
+
     //! Internal parsing state
     struct ParseState {
         int line_number;
@@ -91,8 +97,8 @@ private:
     */
     DLLLOCAL static void raiseParseError(ParseState& state, const char* fmt, ...) QORE_PRINTF_FORMAT(2, 3);
 
-    //! Check sandbox depth limit - no-op if no sandbox
-    DLLLOCAL bool checkSandboxLimits(ParseState& state);
+    //! Checks the nesting depth
+    DLLLOCAL bool checkDepth(ParseState& state);
 
     //! Check for sandbox interrupt (periodic) - no-op if no sandbox
     DLLLOCAL bool checkInterrupt(ParseState& state);

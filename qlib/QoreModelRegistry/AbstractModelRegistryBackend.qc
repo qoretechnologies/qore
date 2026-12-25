@@ -300,13 +300,9 @@ public class AbstractModelRegistryBackend {
         are scoped to this tenant
     */
     constructor(*string tenant_id) {
-        if (tenant_id.val()) {
+        if (exists tenant_id) {
             # Validate tenant_id: only allow safe characters
-            if (tenant_id !~ /^[a-zA-Z0-9_-]+$/) {
-                throw "ML-REGISTRY-ERROR",
-                    sprintf("invalid tenant_id '%s': must contain only alphanumeric "
-                        "characters, hyphens, and underscores", tenant_id);
-            }
+            AbstractModelRegistryBackend::validateTenantId(tenant_id);
             self.tenant_id = tenant_id;
         }
     }
@@ -606,9 +602,10 @@ public class AbstractModelRegistryBackend {
     abstract nothing deleteTenantStorage(string tid);
 
     #! Validates a model name for safety
-    /** Model names must contain only alphanumeric characters, hyphens,
-        underscores, and dots. Path separators and traversal patterns are
-        rejected to prevent path traversal attacks.
+    /** Model names must begin with an alphanumeric character, contain only
+        alphanumeric characters, hyphens, underscores, and dots, and must not
+        contain \c "..". Path separators, leading dots, and traversal patterns
+        are rejected to prevent path traversal attacks.
 
         @param name the model name to validate
 
@@ -618,14 +615,48 @@ public class AbstractModelRegistryBackend {
         if (!name.val()) {
             throw "ML-REGISTRY-ERROR", "model name must not be empty";
         }
-        if (name !~ /^[a-zA-Z0-9_.\-]+$/) {
+        if (name !~ /\A[a-zA-Z0-9][a-zA-Z0-9_.\-]*\z/ || name.find("..") >= 0) {
             throw "ML-REGISTRY-ERROR",
-                sprintf("invalid model name '%s': must contain only alphanumeric "
-                    "characters, hyphens, underscores, and dots", name);
+                sprintf("invalid model name '%s': must start with an alphanumeric character, "
+                    "contain only alphanumeric characters, hyphens, underscores, and dots, "
+                    "and must not contain '..'", name);
         }
-        if (name == "." || name == "..") {
+    }
+
+    #! Validates a version ID for safety
+    /** Version IDs must begin with an alphanumeric character, contain only
+        alphanumeric characters, hyphens, underscores, and dots, and must not
+        contain \c "..". Path separators, leading dots, and traversal patterns
+        are rejected to prevent path traversal attacks.
+
+        @param version_id the version ID to validate
+
+        @throw ML-REGISTRY-ERROR if the version ID is invalid
+    */
+    static nothing validateVersionId(string version_id) {
+        if (!version_id.val()) {
+            throw "ML-REGISTRY-ERROR", "version_id must not be empty";
+        }
+        if (version_id !~ /\A[a-zA-Z0-9][a-zA-Z0-9_.\-]*\z/ || version_id.find("..") >= 0) {
             throw "ML-REGISTRY-ERROR",
-                sprintf("invalid model name '%s': '.' and '..' are not allowed", name);
+                sprintf("invalid version_id '%s': must start with an alphanumeric character, "
+                    "contain only alphanumeric characters, hyphens, underscores, and dots, "
+                    "and must not contain '..'", version_id);
+        }
+    }
+
+    #! Validates a tenant ID for safety
+    /** Tenant IDs must contain only alphanumeric characters, hyphens, and underscores.
+
+        @param tid the tenant ID to validate
+
+        @throw ML-REGISTRY-ERROR if the tenant ID is invalid
+    */
+    static nothing validateTenantId(string tid) {
+        if (!tid.val() || tid !~ /\A[a-zA-Z0-9_-]+\z/) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("invalid tenant_id '%s': must contain only alphanumeric "
+                    "characters, hyphens, and underscores", tid);
         }
     }
 }

@@ -1154,7 +1154,7 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     /** This is so for every client based on @ref Qore::HTTPClient "HTTPClient".  A connection class whose synchronous
         client is an asynchronous one, which reads them when it connects, returns @ref False
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     private bool syncClientNeedsFileAccess() {
         return True;

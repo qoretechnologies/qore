@@ -45,6 +45,9 @@ namespace {
 
 static constexpr int64 I18N_DEFAULT_MAX_CATALOG_FILE_LEN = 16 * 1024 * 1024;
 static constexpr int64 I18N_MAX_CATALOG_FILE_LEN = 256 * 1024 * 1024;
+// how many levels deep objects and arrays may be nested, in every Program (parse_json() has the same limit in a
+// sandbox); the shape of a catalog has a few levels only
+static constexpr int I18N_MAX_CATALOG_NESTING_DEPTH = 256;
 
 static bool i18n_json_is_ws(char c) {
     return c == ' ' || c == '\n' || c == '\r' || c == '\t';
@@ -174,7 +177,39 @@ private:
     const char* data = nullptr;
     size_t len = 0;
     size_t pos = 0;
+    //! how many objects and arrays are open
+    int depth = 0;
     ExceptionSink* xsink = nullptr;
+
+    //! Counts a level of nesting while an object or array is parsed
+    class DepthHelper {
+    public:
+        explicit DepthHelper(I18nJsonParser& parser) : parser(parser) {
+            ++parser.depth;
+        }
+
+        DepthHelper(const DepthHelper&) = delete;
+        DepthHelper& operator=(const DepthHelper&) = delete;
+
+        ~DepthHelper() {
+            --parser.depth;
+        }
+
+        //! Returns true if the object or array can be parsed, false if an exception was raised
+        bool check() {
+            if (parser.depth > I18N_MAX_CATALOG_NESTING_DEPTH) {
+                parser.xsink->raiseException("I18N-CATALOG-JSON-ERROR",
+                    "maximum nesting depth (%d) exceeded at byte offset %zu", I18N_MAX_CATALOG_NESTING_DEPTH,
+                    parser.pos);
+                return false;
+            }
+            // each nested object or array uses stack space
+            return !q_check_stack(parser.xsink);
+        }
+
+    private:
+        I18nJsonParser& parser;
+    };
 
     void raise(const char* msg) {
         xsink->raiseException("I18N-CATALOG-JSON-ERROR", "%s at byte offset %zu", msg, pos);
@@ -326,6 +361,10 @@ private:
     }
 
     QoreValue parseObject() {
+        DepthHelper level(*this);
+        if (!level.check()) {
+            return QoreValue();
+        }
         if (!expect('{', "expected JSON object")) {
             return QoreValue();
         }
@@ -388,6 +427,10 @@ private:
     }
 
     QoreValue parseArray() {
+        DepthHelper level(*this);
+        if (!level.check()) {
+            return QoreValue();
+        }
         if (!expect('[', "expected JSON array")) {
             return QoreValue();
         }

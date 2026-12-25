@@ -1,0 +1,1241 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The converter lists and descriptions that ConvertApiDataProviderBase caches for the process: clients share them only
+# with the same URL, TLS options and proxy.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires FsUtil
+%requires json
+%requires Mime
+%requires HttpClientIo
+%requires ConvertApiRestClient
+%requires ConvertApiDataProvider
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class ConvertApiConverterCacheServerTest
+
+#! A client whose connection path is another one each time that it is read
+class ChangingPathClient inherits ConvertApiRestClient::ConvertApiRestClientIo {
+    private {
+        int reads = 0;
+    }
+
+    constructor(hash<auto> opts) : ConvertApiRestClient::ConvertApiRestClientIo(opts) {
+    }
+
+    *string getConnectionPath() {
+        return "path" + ++reads;
+    }
+}
+
+#! A client that counts its own token requests
+class OwnerClient inherits ConvertApiRestClient::ConvertApiRestClientIo {
+    private {
+        int token_requests = 0;
+    }
+
+    constructor(hash<auto> opts) : ConvertApiRestClient::ConvertApiRestClientIo(opts) {
+    }
+
+    int getTokenRequests() {
+        return token_requests;
+    }
+
+    *string getRefreshToken() {
+        return refresh_token;
+    }
+
+    #! Gets a new token with the refresh token that the client has
+    renew() {
+        getNewTokenIntern();
+    }
+
+    private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+        ++token_requests;
+        return ConvertApiRestClient::ConvertApiRestClientIo::doOAuth2TokenRequest(login);
+    }
+
+    private hash<auto> customGetTokenIntern() {
+        ++token_requests;
+        return ConvertApiRestClient::ConvertApiRestClientIo::customGetTokenIntern();
+    }
+}
+
+class CacheLogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages = ();
+        Mutex mtx();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != LoggerAppender::EVENT_LOG) {
+            return;
+        }
+        AutoLock al(mtx);
+        push messages, params.toString();
+    }
+
+    #! Returns the messages with the given text
+    list<string> get(string text) {
+        AutoLock al(mtx);
+        return (map $1, messages, $1.find(text) != -1) ?? ();
+    }
+
+    #! Returns the number of messages with the given text
+    int count(string text) {
+        AutoLock al(mtx);
+        return (map 1, messages, $1.find(text) != -1).size();
+    }
+}
+
+public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("convertapi-cache-server");
+        *ServiceTlsPki pki;
+        #! The servers of the current test
+        list<TlsTestEndpoint> servers = ();
+        #! The URLs of all servers: no server has the URL of an earlier one, for which answers can be cached
+        hash<string, bool> urls;
+        #! The number of threads before the first test
+        int first_threads;
+        TlsVerifyMode old_mode = get_global_tls_verify_mode();
+
+        const list<hash<auto>> Converters = ({
+            "Name": "docx to pdf",
+            "Title": "DOCX to PDF API",
+            "SourceFileFormats": ("docx",),
+            "DestinationFileFormats": ("pdf",),
+        },);
+    }
+
+    constructor() : Test("ConvertApiConverterCacheServer", "1.0", \ARGV) {
+        addTestCase("clients with the same options share one request", \sharedTest());
+        addTestCase("an unverified answer is not given to a client that verifies", \unverifiedFirstTest());
+        addTestCase("a verified answer is not replaced by an unverified one", \verifiedFirstTest());
+        addTestCase("the process-wide TLS verification mode", \modeTest());
+        addTestCase("a connection that was opened in the other mode", \openConnectionTest());
+        addTestCase("the mode changes during a request", \modeChangeTest());
+        addTestCase("a provider that is lent to sandboxed code", \lentProviderTest());
+        addTestCase("the settings that the client has when the server is asked", \settingsTest());
+        addTestCase("a client that logged in", \loggedInTest());
+        addTestCase("a client whose token has expired", \expiredTokenTest());
+        addTestCase("the answer to the request that renews a token", \renewalAnswerTest());
+        addTestCase("a request that is refused for good", \refusedTest());
+        addTestCase("a token that is renewed during a request", \renewedTokenTest());
+        addTestCase("a token that the client does not renew yet", \youngTokenTest());
+        addTestCase("a token that is refused late", \lateRefusalTest());
+        addTestCase("a lifetime hint that has passed", \lifetimeHintTest());
+        addTestCase("a client that has not logged in yet", \firstLoginTest());
+        addTestCase("the debug log of a renewal that fails", \renewalLogTest());
+        addTestCase("the credentials and a redirect", \redirectTest());
+        addTestCase("the credentials and a redirect with a shared connection manager", \sharedRedirectTest());
+        addTestCase("an answer that comes over HTTP", \httpHopTest());
+        addTestCase("options that the reader does not have", \otherOptionTest());
+        addTestCase("the clients of a connection", \connectionTest());
+        addTestCase("two readers with an expired token", \twoReadersTest());
+        addTestCase("a connection path that is set during a request", \changedPathTest());
+        addTestCase("the connection path of a request and of its key", \pathOfKeyTest());
+        addTestCase("the logger of the provider", \loggerTest());
+        addTestCase("the CA certificates, the pinned certificate and the client certificate", \optionTest());
+        addTestCase("the proxy", \proxyTest());
+        addTestCase("a shared connection manager", \sharedManagerTest());
+        addTestCase("a client that accepts all certificates", \acceptAllTest());
+        addTestCase("the threads of the servers have ended", \threadTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        first_threads = thread_list().size();
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+        pki = new ServiceTlsPki(tmp.path);
+        # a request to a server that cannot be verified is sent again
+        DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
+    }
+
+    globalTearDown() {
+        remove servers;
+    }
+
+    tearDown() {
+        set_global_tls_verify_mode(old_mode);
+        # a server has a thread pool of its own
+        remove servers;
+    }
+
+    #! Each test has servers of its own, with new URLs, so that nothing is cached for them
+    private TlsTestEndpoint getServer(string kind = "trusted",
+            *code<hash<auto>(string, hash<auto>, *data)> responder) {
+        code answer = responder ?? hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {"body": make_json(Converters)};
+        };
+        TlsTestEndpoint rv(kind, pki, answer);
+        # a server with a URL that an earlier one had keeps its port until there is another one
+        list<TlsTestEndpoint> refused = ();
+        while (urls{rv.url}) {
+            refused += rv;
+            rv = new TlsTestEndpoint(kind, pki, answer);
+        }
+        urls{rv.url} = True;
+        servers += rv;
+        return rv;
+    }
+
+    private ConvertApiDataProvider::ConvertApiDataProvider getProvider(string url, *hash<auto> opts,
+            *HttpClientIo::HttpClientConnectionManager mgr) {
+        return new ConvertApiDataProvider::ConvertApiDataProvider(new ConvertApiRestClient::ConvertApiRestClientIo({
+            "url": url,
+            "apikey": "test",
+        } + opts, mgr));
+    }
+
+    #! Reads the list and a description, which are cached separately; returns the number of requests that it took
+    private int read(TlsTestEndpoint srv, *hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr,
+            *string url) {
+        int hits = srv.getHits();
+        ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(url ?? srv.url, opts, mgr);
+        assertEq("docx to pdf", prov.getConverters()[0].Name);
+        assertEq("docx to pdf", prov.getCachedConverterInfo("docx", "pdf").Name);
+        return srv.getHits() - hits;
+    }
+
+    #! Both reads are refused, as the server cannot be verified
+    private checkRefused(TlsTestEndpoint srv, *hash<auto> opts) {
+        int hits = srv.getHits();
+        ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url, opts);
+        assertThrows("SOCKET-SSL-ERROR", sub () { prov.getConverters(); });
+        assertThrows("SOCKET-SSL-ERROR", sub () { prov.getCachedConverterInfo("docx", "pdf"); });
+        assertNothing(prov.getConverterInfoFromCache("docx", "pdf"));
+        assertEq(hits, srv.getHits(), "no request reached the server");
+    }
+
+    private sharedTest() {
+        TlsTestEndpoint srv = getServer();
+        assertEq(2, read(srv, {"ssl_ca_file": pki.ca_file}));
+        assertEq(0, read(srv, {"ssl_ca_file": pki.ca_file}), "another client with the same options");
+
+        # the identity of a trust store is that of its certificates
+        assertEq(2, read(srv, {"ssl_trust_store": pki.trustStore()}));
+        assertEq(0, read(srv, {"ssl_trust_store": pki.trustStore()}), "another trust store with the same certificates");
+
+        # a client without TLS options
+        TlsTestEndpoint plain = getServer("plain");
+        assertEq(2, read(plain));
+        assertEq(0, read(plain), "without options");
+    }
+
+    private unverifiedFirstTest() {
+        TlsTestEndpoint srv = getServer("unknown");
+        assertEq(2, read(srv, {"ssl_verify_cert": False}));
+        assertEq(0, read(srv, {"ssl_verify_cert": False}));
+        checkRefused(srv);
+        checkRefused(srv, {"ssl_verify_cert": True});
+        checkRefused(srv, {"ssl_ca_file": pki.ca_file});
+    }
+
+    private verifiedFirstTest() {
+        TlsTestEndpoint srv = getServer();
+        assertEq(2, read(srv, {"ssl_ca_file": pki.ca_file}));
+        assertEq(2, read(srv, {"ssl_verify_cert": False}), "the client that does not verify has its own answer");
+        assertEq(0, read(srv, {"ssl_ca_file": pki.ca_file}), "the verified answer is still cached");
+    }
+
+    private modeTest() {
+        TlsTestEndpoint srv = getServer("unknown");
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertEq(2, read(srv));
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        checkRefused(srv);
+
+        # a provider that is kept while the mode changes does not get the answers of the other mode
+        TlsTestEndpoint plain = getServer("plain");
+        ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(plain.url);
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Tolerant, TlsVerifyMode::Strict)) {
+            set_global_tls_verify_mode(mode);
+            int hits = plain.getHits();
+            prov.getConverters();
+            prov.getCachedConverterInfo("docx", "pdf");
+            assertEq(hits + 2, plain.getHits(), "the first reads in the mode");
+            prov.getConverters();
+            prov.getCachedConverterInfo("docx", "pdf");
+            assertEq(hits + 2, plain.getHits(), "the answers are cached for the mode");
+        }
+    }
+
+    #! Reads the list or a description; these are cached separately
+    private readOne(ConvertApiDataProvider::ConvertApiDataProvider prov, bool list) {
+        assertEq("docx to pdf", list
+            ? prov.getConverters()[0].Name
+            : prov.getCachedConverterInfo("docx", "pdf").Name);
+    }
+
+    private openConnectionTest() {
+        foreach bool list in ((True, False)) {
+            string msg = list ? "list" : "description";
+            # the provider's connection to a server that cannot be verified is still open when the mode becomes strict
+            TlsTestEndpoint srv = getServer("unknown");
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url);
+            assertEq("docx to pdf", prov.getConverterInfo("docx", "pdf").Name, "which is not cached");
+            readOne(prov, list);
+            assertEq(2, srv.getHits(), msg);
+            set_global_tls_verify_mode(TlsVerifyMode::Strict);
+            assertThrows("SOCKET-SSL-ERROR", sub () { readOne(prov, list); });
+            checkRefused(srv);
+
+            # a connection that was opened in the strict mode
+            SslCertFileScope store(pki.ca_file);
+            srv = getServer();
+            prov = getProvider(srv.url);
+            assertEq("docx to pdf", prov.getConverterInfo("docx", "pdf").Name);
+            readOne(prov, list);
+            assertEq(2, srv.getHits(), msg);
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            readOne(prov, list);
+            assertEq(3, srv.getHits(), msg + ": the first read in the tolerant mode");
+            readOne(getProvider(srv.url), list);
+            assertEq(3, srv.getHits(), msg + ": which is cached for it");
+            set_global_tls_verify_mode(TlsVerifyMode::Strict);
+            readOne(getProvider(srv.url), list);
+            assertEq(3, srv.getHits(), msg + ": the verified answer is still cached");
+        }
+    }
+
+    private modeChangeTest() {
+        foreach bool list in ((True, False)) {
+            # the mode becomes strict while a server that cannot be verified answers
+            TlsTestEndpoint srv = getServer("unknown", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                set_global_tls_verify_mode(TlsVerifyMode::Strict);
+                return {"body": make_json(Converters)};
+            });
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            readOne(getProvider(srv.url), list);
+            assertEq(TlsVerifyMode::Strict, get_global_tls_verify_mode());
+            checkRefused(srv);
+
+            # the mode becomes tolerant while a verified server redirects to one that cannot be verified
+            SslCertFileScope store(pki.ca_file);
+            TlsTestEndpoint redirect = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+                return {"code": 302, "hdr": {"Location": srv.url + "/" + path}};
+            });
+            int hits = srv.getHits();
+            assertThrows("SOCKET-SSL-ERROR", sub () { readOne(getProvider(redirect.url), list); });
+            assertGt(0, redirect.getHits(), "the verified server was asked");
+            assertEq(hits, srv.getHits(), "no request reached the server");
+        }
+    }
+
+    private lentProviderTest() {
+        SslCertFileScope store(pki.ca_file);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        TlsTestEndpoint srv = getServer();
+        ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url);
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("list<auto> sub read(object prov) {
+    return (prov.getConverters()[0].Name, prov.getCachedConverterInfo('docx', 'pdf').Name,
+        prov.getConverterInfoFromCache('docx', 'pdf').Name);
+}", "borrower");
+        list<auto> expected = ("docx to pdf", "docx to pdf", "docx to pdf");
+        assertEq(expected, p.callFunction("read", prov));
+        assertEq(2, srv.getHits());
+        assertEq(expected, p.callFunction("read", prov));
+        assertEq(2, srv.getHits(), "the provider keeps the answers");
+        assertEq(2, read(srv), "but not for other providers");
+        assertEq(0, read(srv), "which share theirs");
+    }
+
+    private settingsTest() {
+        hash<string, code<nothing(ConvertApiRestClient::ConvertApiRestClientIo)>> changes = {
+            "none": nothing sub (ConvertApiRestClient::ConvertApiRestClientIo c) {},
+            "token": nothing sub (ConvertApiRestClient::ConvertApiRestClientIo c) { c.setToken("Bearer", "new"); },
+            "login": nothing sub (ConvertApiRestClient::ConvertApiRestClientIo c) { c.setUserPassword("u", "p"); },
+            "headers": nothing sub (ConvertApiRestClient::ConvertApiRestClientIo c) {
+                c.addDefaultHeaders({"X-Later": "1"});
+            },
+            "path": nothing sub (ConvertApiRestClient::ConvertApiRestClientIo c) { c.setConnectionPath("/v9"); },
+        };
+        hash<string, hash<auto>> expected = {
+            "none": {"auth": "Bearer test", "later": NOTHING, "path": "info"},
+            "token": {"auth": "Bearer new", "later": NOTHING, "path": "info"},
+            "login": {"auth": "Basic " + make_base64_string("u:p"), "later": NOTHING, "path": "info"},
+            "headers": {"auth": "Bearer test", "later": "1", "path": "info"},
+            "path": {"auth": "Bearer test", "later": NOTHING, "path": "v9/info"},
+        };
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            foreach string change in (keys changes) {
+                list<auto> seen = ();
+                TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                    push seen, {"auth": hdr.authorization, "later": hdr."x-later", "path": path};
+                    return {"body": make_json(Converters)};
+                });
+                ConvertApiRestClient::ConvertApiRestClientIo client({"url": srv.url, "apikey": "test"});
+                ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+                # the client is changed after the provider was created with it
+                changes{change}(client);
+                readOne(prov, True);
+                readOne(prov, False);
+                hash<auto> e = expected{change};
+                assertEq((e, e + {"path": e.path + "/docx/to/pdf"}), seen, sprintf("%y: %s", mode, change));
+
+                # answers of another path are not those of the server's own
+                assertEq(change == "path" ? 2 : 0, read(srv), sprintf("%y: %s: another client", mode, change));
+            }
+
+            # a request timeout that was set later
+            Queue answer();
+            TlsTestEndpoint slow = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                answer.get(30s);
+                return {"body": make_json(Converters)};
+            });
+            # ends the requests that wait
+            on_exit answer.setError("TEST-END", "the test is over");
+            ConvertApiRestClient::ConvertApiRestClientIo client({"url": slow.url, "apikey": "test"});
+            client.setTimeout(50ms);
+            ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+            date start = now_us();
+            *string err;
+            try {
+                prov.getConverters();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertRegex("TIMEOUT", err, sprintf("%y", mode));
+            assertLt(25000, (now_us() - start).durationMilliseconds(), sprintf("%y", mode));
+        }
+    }
+
+    private loggedInTest() {
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            int logins = 0;
+            list<auto> seen = ();
+            TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                if (path =~ /token/) {
+                    return {"body": make_json({
+                        "access_token": "t" + ++logins,
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    }), "hdr": {"Content-Type": MimeTypeJson}};
+                }
+                push seen, hdr.authorization;
+                return {"body": make_json(Converters)};
+            });
+            ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url, {
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret",
+                "oauth2_token_url": srv.url + "/token",
+            });
+            readOne(prov, True);
+            readOne(prov, False);
+            assertEq(("Bearer t1", "Bearer t1"), seen, sprintf("%y", mode));
+            assertEq(1, logins, sprintf("%y: no other login", mode));
+        }
+    }
+
+    #! The provider's own client renews its token, and what is cached for the strict mode is still read by the reader
+    private expiredTokenTest() {
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            # if the client knows that its token has expired; otherwise only the server knows
+            foreach bool known in ((True, False)) {
+                foreach bool list in ((True, False)) {
+                    set_global_tls_verify_mode(mode);
+                    string label = sprintf("%y, known: %y, list: %y", mode, known, list);
+                    Queue seen();
+                    Queue logins();
+                    TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                        return {"body": make_json(Converters)};
+                    }, seen, logins);
+                    ConvertApiRestClient::ConvertApiRestClientIo client = getLoginClient(srv, {
+                        "oauth2_token_expiry": known ? now_us() - 1s : now_us() + 1h,
+                    });
+                    ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+                    readOne(prov, list);
+                    assertEq(("R",), ConvertApiConverterCacheServerTest::getAll(logins), label + ": one login");
+                    assertEq("t1", client.getToken(), label + ": the provider's client has the new token");
+                    assertEq("Bearer t1", ConvertApiConverterCacheServerTest::getAll(seen).last(), label);
+                    readOne(prov, list);
+                    assertEq((), ConvertApiConverterCacheServerTest::getAll(seen), label + ": the answer is kept");
+                }
+            }
+        }
+    }
+
+    #! A service that replaces the refresh token with each refresh, and accepts only the last access token
+    /** @param answer returns the answer to an accepted request; it is called with its number
+        @param seen gets the credential of each request
+        @param logins gets the refresh token of each login
+        @param valid the access token that is accepted before the first login
+        @param refused called before the first request is refused
+        @param kind the kind of the server
+    */
+    private TlsTestEndpoint getLoginServer(code<hash<auto>(int)> answer, Queue seen, Queue logins,
+            string valid = "none", *code<nothing()> refused, string kind = "plain") {
+        Mutex m();
+        string refresh = "R";
+        int count = 0;
+        int accepted = 0;
+        return getServer(kind, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            AutoLock al(m);
+            hash<auto> json = {"Content-Type": MimeTypeJson};
+            if (path =~ /token/) {
+                string given = mime_parse_form_urlencoded_string(body).refresh_token;
+                logins.push(given);
+                if (given != refresh) {
+                    return {"code": 400, "body": make_json({"error": "invalid_grant"}), "hdr": json};
+                }
+                refresh = "R" + ++count;
+                valid = "t" + count;
+                return {"body": make_json({"access_token": valid, "token_type": "Bearer", "expires_in": 3600,
+                    "refresh_token": refresh}), "hdr": json};
+            }
+            seen.push(hdr.authorization);
+            if (hdr.authorization != "Bearer " + valid) {
+                if (*code<nothing()> wait = remove refused) {
+                    wait();
+                }
+                return {"code": 401, "body": make_json({"Code": 4010, "Message": "expired"}), "hdr": json};
+            }
+            return answer(++accepted);
+        });
+    }
+
+    private ConvertApiRestClient::ConvertApiRestClientIo getLoginClient(TlsTestEndpoint srv, *hash<auto> opts,
+            *HttpClientIo::HttpClientConnectionManager mgr) {
+        return new ConvertApiRestClient::ConvertApiRestClientIo({
+            "url": srv.url,
+            "apikey": "test",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": srv.url + "/token",
+            "oauth2_auth_url": srv.url + "/authorize",
+            "oauth2_redirect_url": "https://callback.example.test/oauth",
+            "token": "old",
+            "oauth2_refresh_token": "R",
+            "oauth2_token_expiry": now_us() + 1h,
+        } + opts, mgr);
+    }
+
+    private static list<auto> getAll(Queue q) {
+        list<auto> rv = ();
+        while (!q.empty()) {
+            push rv, q.get(1m);
+        }
+        return rv;
+    }
+
+    #! The provider's own client may not verify the server, so nothing that it gets for the renewal is used
+    private renewalAnswerTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool list in ((True, False)) {
+            # an answer with another document, an error, and an answer that says that there is no such converter
+            foreach hash<auto> other in ((
+                {"body": make_json((Converters[0] + {"Name": "other"},))},
+                {"code": 400, "body": make_json({"Code": 4000, "Message": "other"})},
+                {"code": 404, "body": make_json({"Code": 4040, "Message": "other"})},
+            )) {
+                string label = sprintf("list: %y, code: %y", list, other.code ?? 200);
+                Queue seen();
+                Queue logins();
+                TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                    return num == 1 ? other : {"body": make_json(Converters)};
+                }, seen, logins);
+                ConvertApiRestClient::ConvertApiRestClientIo client = getLoginClient(srv);
+                ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+                # the reader, the provider's client twice (before and after the renewal), and the reader
+                readOne(prov, list);
+                assertEq(("Bearer old", "Bearer old", "Bearer t1", "Bearer t1"),
+                    ConvertApiConverterCacheServerTest::getAll(seen), label);
+                assertEq(("R",), ConvertApiConverterCacheServerTest::getAll(logins), label);
+                assertEq("t1", client.getToken(), label);
+                # what is kept, for this provider and for others
+                readOne(prov, list);
+                readOne(new ConvertApiDataProvider::ConvertApiDataProvider(getLoginClient(srv)), list);
+                assertEq((), ConvertApiConverterCacheServerTest::getAll(seen), label + ": kept");
+            }
+        }
+    }
+
+    private refusedTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool list in ((True, False)) {
+            string label = sprintf("list: %y", list);
+            int requests = 0;
+            int logins = 0;
+            int code = 401;
+            TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                if (path =~ /token/) {
+                    ++logins;
+                    return {"body": make_json({"access_token": "t" + logins, "token_type": "Bearer",
+                        "expires_in": 3600}), "hdr": {"Content-Type": MimeTypeJson}};
+                }
+                ++requests;
+                return {"code": code, "body": make_json({"Code": 4010, "Message": "refused"})};
+            });
+            # an API key is not renewed
+            ConvertApiDataProvider::ConvertApiDataProvider key = getProvider(srv.url);
+            assertThrows("CONVERTAPI-API-ERROR", "401", \readOne(), (key, list));
+            assertEq((1, 0), (requests, logins), label + ": API key");
+
+            # a login whose new token is refused too: the reader, the provider's client twice, and the reader
+            requests = 0;
+            ConvertApiDataProvider::ConvertApiDataProvider prov(getLoginClient(srv));
+            assertThrows("CONVERTAPI-API-ERROR", "401", \readOne(), (prov, list));
+            assertEq((4, 1), (requests, logins), label + ": login");
+
+            # another error than 401 has nothing to do with the token
+            foreach int other in ((400, 403, 500)) {
+                code = other;
+                requests = logins = 0;
+                assertThrows("CONVERTAPI-API-ERROR", string(other), \readOne(),
+                    (new ConvertApiDataProvider::ConvertApiDataProvider(getLoginClient(srv)), list));
+                assertEq((1, 0), (requests, logins), sprintf("%s: %d", label, other));
+            }
+        }
+    }
+
+    #! The client has a new token when the reader's request is refused: the reader asks again without another request
+    private renewedTokenTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool list in ((True, False)) {
+            string label = sprintf("list: %y", list);
+            list<string> seen = ();
+            int logins = 0;
+            *ConvertApiRestClient::ConvertApiRestClientIo client;
+            TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                if (path =~ /token/) {
+                    ++logins;
+                    return {"code": 400, "body": "{}"};
+                }
+                push seen, hdr.authorization;
+                if (hdr.authorization == "Bearer new") {
+                    return {"body": make_json(Converters)};
+                }
+                client.setToken("Bearer", "new", NOTHING, now_us() + 1h);
+                return {"code": 401, "body": make_json({"Code": 4010, "Message": "expired"})};
+            });
+            client = getLoginClient(srv);
+            readOne(new ConvertApiDataProvider::ConvertApiDataProvider(client), list);
+            assertEq(("Bearer old", "Bearer new"), seen, label);
+            assertEq(0, logins, label);
+        }
+    }
+
+    #! The client does not renew a token that it got less than a minute ago if only the server refuses it
+    private youngTokenTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool list in ((True, False)) {
+            string label = sprintf("list: %y", list);
+            Queue seen();
+            Queue logins();
+            TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                return {"body": make_json(Converters)};
+            }, seen, logins);
+            ConvertApiRestClient::ConvertApiRestClientIo client = getLoginClient(srv);
+            client.setToken("Bearer", "young", NOTHING, now_us() + 1h);
+            ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+            # nothing is cached by the first read, so the second one asks the server too
+            foreach int i in (xrange(1, 2)) {
+                assertThrows("CONVERTAPI-API-ERROR", "401", \readOne(), (prov, list));
+                assertEq(("Bearer young", "Bearer young"), ConvertApiConverterCacheServerTest::getAll(seen),
+                    sprintf("%s: read %d", label, i));
+            }
+            assertEq((), ConvertApiConverterCacheServerTest::getAll(logins), label);
+        }
+    }
+
+    #! Checks that only the client of the owner has logged in, and that it still has the last login
+    private checkOwner(OwnerClient client, Queue logins, list<string> used, *string refresh, string label) {
+        assertEq(used, ConvertApiConverterCacheServerTest::getAll(logins), label + ": the refresh tokens used");
+        assertEq(used.size(), client.getTokenRequests(), label + ": the owner's token requests");
+        assertEq(refresh, client.getRefreshToken(), label + ": the owner's refresh token");
+        # the login of the owner still works, for a request and for the next renewal
+        assertEq(200, client.restGet("user").status_code, label + ": the owner's next request");
+        client.renew();
+        assertEq((refresh,), ConvertApiConverterCacheServerTest::getAll(logins), label + ": the next renewal");
+        assertEq(200, client.restGet("user").status_code, label + ": the owner's request after it");
+    }
+
+    private hash<auto> getLoginOptions(TlsTestEndpoint srv) {
+        return {
+            "url": srv.url,
+            "apikey": "test",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": srv.url + "/token",
+            "oauth2_auth_url": srv.url + "/authorize",
+            "oauth2_redirect_url": "https://callback.example.test/oauth",
+            "token": "old",
+            "oauth2_refresh_token": "R",
+            "oauth2_token_expiry": now_us() + 1h,
+        };
+    }
+
+    #! The service refuses the token when it is old enough to be renewed: a client does so after a minute
+    private lateRefusalTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        # nothing is put into the queue: a refusal waits for the time given
+        Queue never();
+        on_exit never.setError("TEST-END", "the test is over");
+        Queue results();
+        list<hash<auto>> all = ();
+        foreach bool list in ((True, False)) {
+            Queue seen();
+            Queue logins();
+            TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                return {"body": make_json(Converters)};
+            }, seen, logins, "none", nothing sub () {
+                try {
+                    never.get(RestClient::RestClient::MinimumTokenRefresh + 2s);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+            all += {
+                "client": new OwnerClient(getLoginOptions(srv) + {"timeout": 5m}),
+                "seen": seen,
+                "logins": logins,
+                "list": list,
+            };
+        }
+        # both wait at the same time
+        foreach hash<auto> i in (all) {
+            background sub (OwnerClient client, bool list) {
+                try {
+                    readOne(new ConvertApiDataProvider::ConvertApiDataProvider(client), list);
+                    results.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ": " + ex.desc);
+                }
+            }(i.client, i.list);
+        }
+        assertEq(("ok", "ok"), (results.get(4m), results.get(4m)));
+        foreach hash<auto> i in (all) {
+            string label = sprintf("list: %y", i.list);
+            # the reader, the provider's client twice, and the reader
+            assertEq(("Bearer old", "Bearer old", "Bearer t1", "Bearer t1"),
+                ConvertApiConverterCacheServerTest::getAll(i.seen), label);
+            checkOwner(i.client, i.logins, ("R",), "R1", label);
+        }
+    }
+
+    #! The hint says that a token without a known expiry has expired; the owner knows the expiry of its token
+    private lifetimeHintTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool list in ((True, False)) {
+            string label = sprintf("list: %y", list);
+            Queue seen();
+            Queue logins();
+            TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                return {"body": make_json(Converters)};
+            }, seen, logins, "old");
+            OwnerClient client(getLoginOptions(srv) + {"oauth2_token_expiry_hint": -1});
+            readOne(new ConvertApiDataProvider::ConvertApiDataProvider(client), list);
+            assertEq(("Bearer old",), ConvertApiConverterCacheServerTest::getAll(seen), label);
+            checkOwner(client, logins, (), "R", label);
+        }
+    }
+
+    #! The client gets its first token when it is needed
+    private firstLoginTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        hash<string, hash<auto>> kinds = {
+            "client_credentials": {
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret",
+            },
+            "custom": {
+                "custom_token_auth": "body-user-pass",
+                "custom_token_location": "body-direct",
+                "custom_token_method": "POST",
+                "custom_token_path": "/token",
+                "username": "u",
+                "password": "p",
+            },
+        };
+        foreach string kind in (keys kinds) {
+            foreach bool list in ((True, False)) {
+                string label = sprintf("%s, list: %y", kind, list);
+                int logins = 0;
+                list<string> seen = ();
+                TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                    hash<auto> json = {"Content-Type": MimeTypeJson};
+                    if (path =~ /token/) {
+                        string token = "t" + ++logins;
+                        return {"body": make_json(kind == "custom"
+                            ? token
+                            : {"access_token": token, "token_type": "Bearer", "expires_in": 3600}), "hdr": json};
+                    }
+                    push seen, hdr.authorization;
+                    return hdr.authorization == "Bearer t1"
+                        ? {"body": make_json(Converters)}
+                        : {"code": 401, "body": make_json({"Code": 4010, "Message": "refused"}), "hdr": json};
+                });
+                OwnerClient client({"url": srv.url, "apikey": "test", "skip_login": True} + kinds{kind}
+                    + (kind == "custom" ? {} : {"oauth2_token_url": srv.url + "/token"}));
+                assertNothing(client.getToken(), label);
+                readOne(new ConvertApiDataProvider::ConvertApiDataProvider(client), list);
+                assertEq((1, 1), (logins, client.getTokenRequests()), label + ": the owner has logged in");
+                assertEq("t1", client.getToken(), label);
+                # the reader, the provider's client, which logs in first, and the reader
+                assertEq((3, "Bearer t1", "Bearer t1"), (seen.size(), seen[1], seen[2]), label);
+                assertEq(200, client.restGet("user").status_code, label + ": the owner's next request");
+                assertEq(1, logins, label);
+            }
+        }
+    }
+
+    #! No text of the server gets into the log of the provider, as the server may not be verified
+    private renewalLogTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        hash<auto> own = {"err": "FROM-SERVER\nsecond line", "desc": "FROM-SERVER"};
+        foreach hash<auto> i in ((
+            # the client raises such an answer with the code of the service and without the status
+            {"answer": own, "text": "failed", "list": True},
+            {"answer": own, "text": "failed", "list": False},
+            {"answer": own + {"arg": {"status_code": "400\nsecond line"}}, "text": "failed; HTTP status: 400",
+                "list": True},
+            {"answer": {"Message": "FROM-SERVER"}, "text": "failed; HTTP status: 400", "list": True},
+        )) {
+            hash<auto> answer = i.answer;
+            bool list = i.list;
+            string label = sprintf("%y", i);
+            Queue seen();
+            Queue logins();
+            TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                return num == 1
+                    ? {"code": 400, "body": make_json(answer), "hdr": {"Content-Type": MimeTypeJson}}
+                    : {"body": make_json(Converters)};
+            }, seen, logins);
+            ConvertApiDataProvider::ConvertApiDataProvider prov(getLoginClient(srv));
+            Logger logger("cache-server", LoggerLevel::getLevelAll());
+            CacheLogCapture log();
+            logger.addAppender(log);
+            prov.setLogger(logger);
+            readOne(prov, list);
+            assertEq(("ConvertAPI: the request that renews the token " + i.text,),
+                (map trim($1), log.get("ConvertAPI:")), label);
+            assertEq((), log.get("FROM-SERVER") + log.get("second line"), label);
+        }
+    }
+
+    #! A redirect to another origin gets what it gets from the provider's own client: no credentials
+    private redirectTest() {
+        redirectWith();
+    }
+
+    #! A shared connection manager does not know the headers that the client declares sensitive
+    private sharedRedirectTest() {
+        redirectWith(new HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{}));
+    }
+
+    private redirectWith(*HttpClientIo::HttpClientConnectionManager mgr) {
+        SslCertFileScope store(pki.ca_file);
+        foreach string kind in (("same origin", "another port", "http")) {
+            foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+                foreach bool list in ((True, False)) {
+                    set_global_tls_verify_mode(mode);
+                    string label = sprintf("%s, %y, list: %y", kind, mode, list);
+                    list<hash<auto>> seen = ();
+                    code<hash<auto>(string, hash<auto>, *data)> answer = hash<auto> sub (string path, hash<auto> hdr,
+                            *data body) {
+                        push seen, hdr{"authorization", "x-key", "x-declared", "x-later", "x-plain"};
+                        return {"body": make_json(Converters)};
+                    };
+                    *TlsTestEndpoint target = kind == "same origin"
+                        ? NOTHING
+                        : getServer(kind == "http" ? "plain" : "trusted", answer);
+                    TlsTestEndpoint srv = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr,
+                            *data body) {
+                        if (path =~ /moved/) {
+                            return answer(path, hdr, body);
+                        }
+                        return {"code": 302, "hdr": {"Location": (target ? target.url : "") + "/moved"}};
+                    });
+                    ConvertApiRestClient::ConvertApiRestClientIo client({
+                        "url": srv.url,
+                        "apikey": "test",
+                        "token": "key",
+                        "token_api_key_header": "X-Key",
+                        "sensitive_headers": "X-Declared",
+                        "headers": {"X-Declared": "1", "X-Later": "2", "X-Plain": "3"},
+                    }, mgr);
+                    client.addSensitiveHeaders("X-Later");
+                    readOne(new ConvertApiDataProvider::ConvertApiDataProvider(client), list);
+                    assertEq(1, seen.size(), label);
+                    assertEq("3", seen[0]."x-plain", label);
+                    hash<auto> expected = target
+                        ? {}
+                        : {"x-key": "key", "x-declared": "1", "x-later": "2"};
+                    foreach string h in (("x-key", "x-declared", "x-later")) {
+                        assertEq(expected{h}, seen[0]{h}, label + ": " + h);
+                    }
+                    assertEq(!target, exists seen[0].authorization, label + ": authorization");
+                }
+            }
+        }
+    }
+
+    #! An answer that came through a redirect to an http URL is for the provider only
+    private httpHopTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        SslCertFileScope store(pki.ca_file);
+        # with an explicit setting, the provider's own client reads
+        foreach *hash<auto> opts in ((NOTHING, {"ssl_verify_cert": True})) {
+            foreach hash<auto> i in ((
+                {"hops": ("https",), "shared": True},
+                {"hops": ("http",), "shared": False},
+                {"hops": ("http", "https"), "shared": False},
+            )) {
+                string label = sprintf("%y, %y", opts, i);
+                TlsTestEndpoint last = getServer(i.hops.last() == "http" ? "plain" : "trusted");
+                TlsTestEndpoint next = last;
+                if (i.hops.size() == 2) {
+                    next = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                        return {"code": 302, "hdr": {"Location": last.url + "/last"}};
+                    });
+                }
+                TlsTestEndpoint srv = getServer("trusted", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                    return {"code": 302, "hdr": {"Location": next.url + "/next"}};
+                });
+                assertEq(2, read(srv, opts), label);
+                assertEq(i.shared ? 0 : 2, read(srv, opts), label + ": another provider");
+                ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url, opts);
+                foreach bool list in ((True, False)) {
+                    readOne(prov, list);
+                    int hits = srv.getHits();
+                    readOne(prov, list);
+                    assertEq(hits, srv.getHits(), label + ": the same provider");
+                }
+            }
+        }
+
+        # a server that has an http URL itself
+        foreach string kind in (("plain", "trusted")) {
+            TlsTestEndpoint target = getServer(kind);
+            TlsTestEndpoint plain = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                return {"code": 302, "hdr": {"Location": target.url + "/next"}};
+            });
+            assertEq(2, read(plain), kind);
+            assertEq(0, read(plain), kind + ": the answers of an http URL are shared");
+        }
+    }
+
+    #! An option that the reader's client cannot have is not ignored: the provider's own client reads
+    private otherOptionTest() {
+        SslCertFileScope store(pki.ca_file);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach hash<auto> opts in ((
+            {"ssl_not_known": "value"},
+            {"rest_body_auth_error_check": {"error": "x"}},
+            {"validator_base_path": "/x"},
+            {"username": "u", "password": "p"},
+        )) {
+            string label = (keys opts)[0];
+            TlsTestEndpoint srv = getServer();
+            assertEq(2, read(srv, opts), label);
+            assertEq(2, read(srv, opts), label + ": the answers are for the provider only");
+            ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url, opts);
+            readOne(prov, True);
+            int hits = srv.getHits();
+            readOne(prov, True);
+            assertEq(hits, srv.getHits(), label + ": which keeps them");
+        }
+        # an option without a value is not set
+        TlsTestEndpoint srv = getServer();
+        assertEq(2, read(srv, {"ssl_not_known": NOTHING}));
+        assertEq(0, read(srv, {"ssl_not_known": NOTHING}));
+
+        # an error is an error for what is cached, also if the client returns errors as answers
+        TlsTestEndpoint failing = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {"code": 500, "body": make_json({"Code": 5000, "Message": "failed"})};
+        });
+        foreach bool list in ((True, False)) {
+            assertThrows("CONVERTAPI-API-ERROR", "500", \readOne(),
+                (getProvider(failing.url, {"error_passthru": True}), list));
+        }
+
+        # Kerberos is refused by the client itself, as it always has an Authorization header
+        assertThrows("NEGOTIATE-AUTH-ERROR", \getProvider(), (srv.url, {"negotiate_auth": True}));
+
+        # the service asks for another form of the user name and password, which only the provider's client can give
+        foreach bool in_url in ((True, False)) {
+            TlsTestEndpoint digest = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                if (hdr.authorization !~ /^Digest /) {
+                    return {"code": 401, "hdr": {
+                        "WWW-Authenticate": 'Digest realm="r", nonce="n", qop="auth", algorithm=MD5'}};
+                }
+                return {"body": make_json(Converters)};
+            });
+            ConvertApiDataProvider::ConvertApiDataProvider prov = in_url
+                ? getProvider(replace(digest.url, "://", "://u:p@"))
+                : getProvider(digest.url, {"username": "u", "password": "p"});
+            readOne(prov, True);
+            readOne(prov, False);
+        }
+    }
+
+    #! The options that a connection gives its clients do not prevent that the clients share the answers
+    private connectionTest() {
+        SslCertFileScope store(pki.ca_file);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        TlsTestEndpoint srv = getServer();
+        code<int(*hash<auto>)> read_with = int sub (*hash<auto> opts) {
+            ConvertApiRestClient::ConvertApiRestConnection conn({
+                "name": "convertapi-cache-test",
+                "desc": "test",
+                "url": replace(srv.url, "https://", "convertapi://"),
+                "opts": {"apikey": "test"} + opts,
+            });
+            ConvertApiDataProvider::ConvertApiDataProvider prov(conn);
+            int hits = srv.getHits();
+            readOne(prov, True);
+            readOne(prov, False);
+            return srv.getHits() - hits;
+        };
+        assertEq(2, read_with());
+        assertEq(0, read_with(), "another connection with the same options");
+
+        hash<auto> cert = {"ssl_cert_data": pki.other_cert, "ssl_key_data": pki.other_key};
+        assertEq(2, read_with(cert), "a client certificate");
+        assertEq(0, read_with(cert), "another connection with the same client certificate");
+
+        # CA certificates that the connection has as data
+        hash<auto> ca = {"ssl_ca_cert_data": ReadOnlyFile::readTextFile(pki.ca_file)};
+        assertEq(2, read_with(ca), "CA certificates");
+        assertEq(0, read_with(ca), "another connection with the same CA certificates");
+    }
+
+    private twoReadersTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        Queue seen();
+        Queue logins();
+        TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+            return {"body": make_json(Converters)};
+        }, seen, logins);
+        hash<auto> kept;
+        ConvertApiRestClient::ConvertApiRestClientIo client = getLoginClient(srv, {
+            "update_options": sub (hash<auto> opts) {
+                kept += opts;
+            },
+        });
+        ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+        Counter start(1);
+        Queue results();
+        foreach bool list in ((True, False)) {
+            background sub (bool read_list) {
+                start.waitForZero(1m);
+                try {
+                    results.push(read_list
+                        ? prov.getConverters()[0].Name
+                        : prov.getCachedConverterInfo("docx", "pdf").Name);
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            }(list);
+        }
+        start.dec();
+        assertEq(("docx to pdf", "docx to pdf"), (results.get(1m), results.get(1m)));
+        # each refresh token was used once, and the last one is that of the client's owner
+        list<auto> used = ConvertApiConverterCacheServerTest::getAll(logins);
+        assertEq(("R",), used);
+        assertEq(("t1", "R1"), (kept.token, kept.oauth2_refresh_token));
+        assertEq("t1", client.getToken());
+    }
+
+    #! An answer for another connection path than that of the key is not kept
+    private changedPathTest() {
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            foreach bool list in ((True, False)) {
+                set_global_tls_verify_mode(mode);
+                *code change;
+                list<string> paths = ();
+                TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                    push paths, path;
+                    if (change) {
+                        change();
+                    }
+                    return {"body": make_json(Converters)};
+                });
+                ConvertApiRestClient::ConvertApiRestClientIo client({"url": srv.url, "apikey": "test"});
+                ConvertApiDataProvider::ConvertApiDataProvider prov(client);
+                client.setConnectionPath("one");
+                change = sub () { client.setConnectionPath("two"); };
+                readOne(prov, list);
+                remove change;
+                string label = sprintf("%y, list: %y", mode, list);
+                assertEq(1, paths.size(), label);
+                assertRegex("^/?one/", paths[0], label);
+                # an answer of the provider's own client is not kept then, as its request could have had the new path
+                client.setConnectionPath("one");
+                readOne(prov, list);
+                assertEq(mode == TlsVerifyMode::Strict ? 1 : 2, paths.size(), label);
+                client.setConnectionPath("two");
+                readOne(prov, list);
+                assertRegex("^/?two/", paths.last(), label);
+            }
+        }
+    }
+
+    #! The request has the connection path that its key is made with
+    private pathOfKeyTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool list in ((True, False)) {
+            list<string> paths = ();
+            TlsTestEndpoint srv = getServer("plain", hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                push paths, path;
+                return {"body": make_json(Converters)};
+            });
+            readOne(new ConvertApiDataProvider::ConvertApiDataProvider(
+                new ChangingPathClient({"url": srv.url, "apikey": "test"})), list);
+            assertEq(1, paths.size(), sprintf("list: %y", list));
+            assertRegex("^/?path1/", paths[0], sprintf("list: %y", list));
+        }
+    }
+
+    private loggerTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        TlsTestEndpoint srv = getServer("plain");
+        ConvertApiDataProvider::ConvertApiDataProvider prov = getProvider(srv.url);
+        Logger logger("cache-server", LoggerLevel::getLevelAll());
+        CacheLogCapture log();
+        logger.addAppender(log);
+        prov.setLogger(logger);
+        prov.getConverters();
+        assertGt(0, log.count(srv.url), "the request is logged");
+    }
+
+    private optionTest() {
+        TlsTestEndpoint srv = getServer();
+        assertEq(2, read(srv, {"ssl_ca_file": pki.ca_file}));
+        assertEq(2, read(srv, {"ssl_ca_path": pki.ca_path}), "a CA directory");
+        assertEq(2, read(srv, {"ssl_pinned_cert": pki.localhost_cert}), "a pinned certificate");
+        assertEq(0, read(srv, {"ssl_pinned_cert": pki.localhost_cert}), "the same pinned certificate");
+        checkRefused(srv, {"ssl_pinned_cert": pki.other_cert});
+        hash<auto> client = {
+            "ssl_ca_file": pki.ca_file,
+            "ssl_cert_data": pki.other_cert,
+            "ssl_key_data": pki.other_key,
+        };
+        assertEq(2, read(srv, client), "a client certificate");
+        assertEq(0, read(srv, client), "the same client certificate");
+    }
+
+    private proxyTest() {
+        TlsTestEndpoint srv = getServer("plain");
+        TlsTestEndpoint proxy = getServer("plain");
+        # an http request to a proxy has the URL of the server as its target
+        assertEq(2, read(proxy, {"proxy": proxy.url}, NOTHING, srv.url), "through the proxy");
+        assertEq(0, srv.getHits());
+        assertEq(2, read(srv), "the server's own answer without the proxy");
+        assertEq(0, read(proxy, {"proxy": proxy.url}, NOTHING, srv.url), "the answer through the proxy is cached");
+    }
+
+    #! The provider's own client reads, as with a verification mode, and its answer is not for clients that verify
+    private acceptAllTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach bool in_manager in ((True, False)) {
+            *HttpClientIo::HttpClientConnectionManager mgr;
+            *hash<auto> opts;
+            if (in_manager) {
+                mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                    "accept_all_certs": True,
+                });
+            } else {
+                opts = {"accept_all_certs": True};
+            }
+            foreach bool list in ((True, False)) {
+                string label = sprintf("in the manager: %y, list: %y", in_manager, list);
+                Queue seen();
+                Queue logins();
+                TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
+                    return {"body": make_json(Converters)};
+                }, seen, logins, "none", NOTHING, "unknown");
+                readOne(new ConvertApiDataProvider::ConvertApiDataProvider(getLoginClient(srv, opts, mgr)), list);
+                # the provider's client renews its token itself; a client of the reader would ask first and last
+                assertEq(("Bearer old", "Bearer t1"), ConvertApiConverterCacheServerTest::getAll(seen), label);
+                assertEq(("R",), ConvertApiConverterCacheServerTest::getAll(logins), label);
+                readOne(new ConvertApiDataProvider::ConvertApiDataProvider(getLoginClient(srv, opts, mgr)), list);
+                assertEq((), ConvertApiConverterCacheServerTest::getAll(seen), label + ": kept for the same options");
+                checkRefused(srv);
+            }
+        }
+    }
+
+    private sharedManagerTest() {
+        # the options of the client do not give the settings of a shared connection manager
+        TlsTestEndpoint srv = getServer("unknown");
+        HttpClientIo::HttpClientConnectionManager unverified(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        assertEq(2, read(srv, NOTHING, unverified));
+        checkRefused(srv);
+
+        srv = getServer("unknown");
+        HttpClientIo::HttpClientConnectionManager accepting(<HttpClientConnectionManagerOptions>{
+            "accept_all_certs": True,
+        });
+        assertEq(2, read(srv, NOTHING, accepting));
+        checkRefused(srv);
+
+        TlsTestEndpoint target = getServer("plain");
+        TlsTestEndpoint proxy = getServer("plain");
+        HttpClientIo::HttpClientConnectionManager proxied(<HttpClientConnectionManagerOptions>{
+            "proxy_url": proxy.url,
+        });
+        assertEq(2, read(proxy, NOTHING, proxied, target.url));
+        assertEq(2, read(target), "the server's own answer without the proxy");
+
+        # a client certificate of the manager, which can be bound to the server
+        SslCertFileScope store(pki.ca_file);
+        foreach TlsVerifyMode mode in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            set_global_tls_verify_mode(mode);
+            foreach bool bound in ((True, False)) {
+                string label = sprintf("%y, bound: %y", mode, bound);
+                srv = getServer();
+                SSLCertificate cert(pki.other_cert);
+                SSLPrivateKey key(pki.other_key);
+                HttpClientIo::HttpClientConnectionManager certified(bound
+                    ? <HttpClientConnectionManagerOptions>{
+                        "origin_tls_credentials": <HttpClientOriginTlsCredentials>{"url": srv.url, "cert": cert,
+                            "key": key},
+                    }
+                    : <HttpClientConnectionManagerOptions>{"client_cert": cert, "client_pk": key});
+                assertEq(2, read(srv), label + ": without a certificate");
+                assertEq(2, read(srv, NOTHING, certified), label);
+                # the reader's client cannot have a certificate that is bound to the server
+                assertEq(bound && mode == TlsVerifyMode::Strict ? 2 : 0, read(srv, NOTHING, certified),
+                    label + ": another client with the same manager");
+                assertEq(0, read(srv), label + ": without a certificate again");
+            }
+        }
+    }
+
+    private threadTest() {
+        # each server had several threads; those that stay are of the clients and of the process-wide I/O controller
+        assertGt(20, urls.size(), "the number of servers");
+        int threads = thread_list().size() - first_threads;
+        assertLt(urls.size(), threads, "the threads that are left are fewer than the servers");
+    }
+}

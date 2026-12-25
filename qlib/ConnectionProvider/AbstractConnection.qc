@@ -3092,7 +3092,7 @@ conn.checkSandboxAccess(True);
         @param given the path as it was written
         @param used the path with the values of the environment variables
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     final private setGivenPath(string given, string used) {
         given_path = given;
@@ -3107,7 +3107,7 @@ conn.checkSandboxAccess(True);
 
         @param ex the error
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     final private throwPathError(hash<ExceptionInfo> ex) {
         if (*hash<ExceptionInfo> e = getPathError(ex)) {
@@ -3122,7 +3122,7 @@ conn.checkSandboxAccess(True);
         @return code that is called with an error, and returns if the error can be given as it is, or @ref nothing if
         the calling code may receive the values of the host, or no environment variables were replaced
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     final private *code<nothing(hash<ExceptionInfo>)> getPathErrorCode() {
         if ((!given_opts && !exists given_path) || SandboxManager::callerMayReceiveHostSecrets()) {
@@ -3137,7 +3137,7 @@ conn.checkSandboxAccess(True);
 
         @param client a client that the connection returns
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     final private bool mayGivePathErrorsTo(object client) {
         return creator_may_receive
@@ -3167,7 +3167,7 @@ conn.checkSandboxAccess(True);
 
         @throw CONNECTION-VERSION-ERROR the operation cannot give its errors like this, as its module is too old
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     final private AbstractPollOperation givePathErrors(AbstractPollOperation op) {
         if (given_opts && !SandboxManager::callerMayReceiveHostSecrets()) {
@@ -3577,7 +3577,7 @@ conn.checkSandboxAccess(True);
         with their paths, also if the connection's creator gave them; this implementation returns @ref False, and that
         of @ref HttpBasedConnection returns @ref True
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     private bool syncClientNeedsFileAccess() {
         return False;
@@ -3933,7 +3933,7 @@ conn.checkSandboxAccess(True);
 
         @throw PERMISSION-DENIED as getLentTargetSource()
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     final private AbstractConnection getLentSyncTargetSource(*hash<auto> rtopts) {
         return getLentTargetSourceIntern(rtopts).getReadCaSource(True, rtopts);
@@ -4098,7 +4098,7 @@ conn.checkSandboxAccess(True);
         @param replace returns the options that are given to it with the same replacement; options with other paths are
         returned unchanged
 
-        @since %ConnectionProvider 3.25
+        @since %ConnectionProvider 3.26
     */
     private replaceCaPathsImpl(code<hash<auto>(hash<auto>)> replace) {
     }

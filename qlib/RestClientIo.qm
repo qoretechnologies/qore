@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.8
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.29
+%requires(reexport) RestClient >= 2.32
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.20
 %requires(reexport) HttpClientStreamingIo

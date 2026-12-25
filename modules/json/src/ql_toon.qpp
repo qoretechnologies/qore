@@ -1125,9 +1125,10 @@ struct ToonHeader {
 
 class ToonParser {
 public:
-    DLLLOCAL ToonParser(const QoreString& src, bool strict, int indent_size, QoreSandboxManager* sm,
+    DLLLOCAL ToonParser(const QoreString& src, bool strict, int indent_size, int max_depth, QoreSandboxManager* sm,
             ExceptionSink* xsink)
-        : strict(strict), indent_size(indent_size), sm(sm), xsink(xsink), pos(0), iteration(0) {
+        : strict(strict), indent_size(indent_size), max_depth(json_get_nesting_limit(max_depth, sm)), sm(sm),
+            xsink(xsink), pos(0), iteration(0) {
         buildLines(src);
     }
 
@@ -1210,11 +1211,19 @@ public:
 private:
     bool strict;
     int indent_size;
+    int max_depth;
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
     std::vector<ToonLine> lines;
     size_t pos;
     unsigned iteration;
+
+    // raises the exception for a document that is nested too deeply
+    DLLLOCAL void depthErr(int line_no) {
+        QoreStringMaker desc("maximum nesting depth (%d) exceeded; %s", max_depth,
+            json_get_nesting_hint(max_depth, sm));
+        err(line_no, desc.c_str());
+    }
 
     DLLLOCAL void err(int line_no, const char* msg) {
         if (!*xsink) {
@@ -1695,8 +1704,8 @@ private:
     // header_depth is the depth of the header line; body at header_depth+1.
     DLLLOCAL QoreValue parseArrayValue(const ToonHeader& hdr, const ToonLine& hline, size_t after_colon,
             int header_depth) {
-        if (sm && header_depth >= TOON_MAX_NESTING_DEPTH) {
-            err(hline.line_no, "maximum nesting depth exceeded");
+        if (header_depth >= max_depth) {
+            depthErr(hline.line_no);
             return QoreValue();
         }
         // each nested array or object uses stack space
@@ -1848,8 +1857,8 @@ private:
 
     // parse a list item line at item_depth (pos is on the "- ..." line)
     DLLLOCAL QoreValue parseListItem(int item_depth) {
-        if (sm && item_depth >= TOON_MAX_NESTING_DEPTH) {
-            err(lines[pos].line_no, "maximum nesting depth exceeded");
+        if (item_depth >= max_depth) {
+            depthErr(lines[pos].line_no);
             return QoreValue();
         }
         // each nested array or object uses stack space
@@ -1985,8 +1994,8 @@ private:
 
     // parse object fields at the given depth into an existing hash
     DLLLOCAL void parseObjectInto(QoreHashNode* h, int depth) {
-        if (sm && depth >= TOON_MAX_NESTING_DEPTH) {
-            err(pos < lines.size() ? lines[pos].line_no : 0, "maximum nesting depth exceeded");
+        if (depth >= max_depth) {
+            depthErr(pos < lines.size() ? lines[pos].line_no : 0);
             return;
         }
         // each nested array or object uses stack space
@@ -2256,6 +2265,10 @@ DataFrame::DataFrame df(rows);
       inside arrays/tabular blocks
     - \c indent: (int, default \c 2) number of spaces per indentation level
       used to compute nesting depth
+    - \c max_depth: (int, default 256) how many levels deep objects and arrays
+      may be nested, counted by the indentation: an array directly in an array
+      is two levels deeper; in a sandbox, at most 256 levels are allowed, and a
+      greater value has the same effect as 256 (since json 3.0)
 
     @return the %Qore data structure corresponding to the input string; TOON
     \c null is returned as %Qore \c NOTHING (consistent with parse_json() and
@@ -2294,7 +2307,11 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
     }
     bool strict = true;
     int indent = 2;
+    int max_depth = TOON_MAX_NESTING_DEPTH;
     if (options) {
+        if (json_get_max_depth_option(options, "TOON-PARSE-ERROR", max_depth, xsink)) {
+            return QoreValue();
+        }
         QoreValue v = options->getKeyValue("strict");
         if (!v.isNothing()) {
             if (v.getType() != NT_BOOLEAN) {
@@ -2329,7 +2346,7 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
 
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    ToonParser parser(**utf8, strict, indent, smh.get(), xsink);
+    ToonParser parser(**utf8, strict, indent, max_depth, smh.get(), xsink);
     QoreValue rv = parser.parse();
     if (*xsink) {
         return QoreValue();

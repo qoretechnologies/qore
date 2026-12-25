@@ -34,7 +34,7 @@
 
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.25
+%requires(reexport) ConnectionProvider >= 3.26
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) Logger >= 1.7
 %requires AsyncSocketIo

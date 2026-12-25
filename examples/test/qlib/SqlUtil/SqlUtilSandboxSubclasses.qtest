@@ -495,29 +495,30 @@ string sub call(code c) { return (new Caller()).call(c); }";
             "N2: InboundTableMapper table replaced while its insert() gives SQL": "table",
             "N3: DbTableDataProvider execDdlSql()": "execDdlSql()",
             "N3: DbTableDataProvider table replaced while alignTable() runs": "table",
-            # SQL text on the connection of a lent database object: restricted code that is not a tenant gives none
-            # (DB-SANDBOX-ERROR, qore#6578), a tenant and the host's code run it on every database object that they hold
+            # SQL text on the connection of a lent database object: lending an object authorizes the borrower (restricted
+            # code with or without an isolation domain, and the host's code) to SQL text on its connection unless its
+            # sandbox refuses SQL text with setRawSqlAllowed(False) (qore#9135)
             "N4: DbExecSqlDataProvider request": {
-                "restricted": "DB-SANDBOX-ERROR",
-                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "restricted": "LEAK [1, 2]",
+                "restricted, raw policy off": "LEAK [1, 2]",
                 "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider sql search option": {
-                "restricted": "DB-SANDBOX-ERROR",
-                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "restricted": "LEAK [1, 2]",
+                "restricted, raw policy off": "LEAK [1, 2]",
                 "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider bulk sql search option": {
-                "restricted": "DB-SANDBOX-ERROR",
-                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "restricted": "LEAK [1, 2]",
+                "restricted, raw policy off": "LEAK [1, 2]",
                 "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider index expression": {
-                "restricted": "DB-SANDBOX-ERROR",
-                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "restricted": "LEAK [1, 2]",
+                "restricted, raw policy off": "LEAK [1, 2]",
                 "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
@@ -895,11 +896,21 @@ string sub call(code c) { return (new Caller()).call(c); }";
             assertEq("LEAK [1, 2]", b.callFunction("call", c), "tenant: SQL text in its own closure");
             ds.rollback();
         }
-        # restricted code that is not a tenant gives none on the same database object (qore#6578)
+        # restricted code without an isolation domain runs SQL text on the lent database object unless its sandbox
+        # refuses SQL text (setRawSqlAllowed(False), qore#9135)
         {
             Program r = restricted(name, True, MixedTenantSource);
             code c = r.callFunction("runner", AbstractDatabase::getDatabase(ds));
-            assertEq("DB-SANDBOX-ERROR", r.callFunction("call", c), "restricted: SQL text");
+            assertEq("LEAK [1, 2]", r.callFunction("call", c), "restricted: SQL text (raw_sql allowed)");
+            ds.rollback();
+
+            SandboxManager sm_no_sql();
+            sm_no_sql.setRawDatasourcePolicy(True);
+            sm_no_sql.setFilesystemSandboxRoot(dir);
+            sm_no_sql.setRawSqlAllowed(False);
+            Program r_no_sql = program(name, sm_no_sql, MixedTenantSource);
+            code c2 = r_no_sql.callFunction("runner", AbstractDatabase::getDatabase(ds));
+            assertEq("DB-SANDBOX-ERROR", r_no_sql.callFunction("call", c2), "restricted: SQL text (raw_sql refused)");
             ds.rollback();
         }
     }
