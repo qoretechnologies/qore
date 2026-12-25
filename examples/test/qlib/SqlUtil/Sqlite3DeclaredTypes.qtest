@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite in-memory databases of the sqlite3 driver read declared column types and defaults
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DataProvider
+%requires DbDataProvider
+%requires QUnit
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class Sqlite3DeclaredTypesTest
+
+#! A column that a SQLite table declares as a date or a boolean is described, and typed by the data provider, as one
+/** SQLite keeps only the declared name of a column; the declared names of dates and booleans must give the column its
+    logical type, so that DPQL comparisons of such a column with date and boolean values are not reported as type
+    mismatches
+*/
+class Sqlite3DeclaredTypesTest inherits QUnit::Test {
+    constructor() : Test("Sqlite3DeclaredTypesTest", "1.0", \ARGV) {
+        addTestCase("declared date and boolean names give a date or bool column", \describedTypes());
+        addTestCase("the data provider types of date and boolean columns accept date and bool values",
+            \providerTypes());
+        addTestCase("DPQL comparisons of date and boolean columns raise no type warning", \dpqlWarnings());
+        addTestCase("defaults of date and boolean columns are described as text", \defaults());
+        addTestCase("the description of a read table sets up a template that aligns with the table", \roundTrip());
+        addTestCase("a native or logical type that is not valid in its encoding is refused with the column error",
+            \invalidEncoding());
+        addTestCase("native boolean and date columns are created and aligned as before", \nativeCreate());
+        addTestCase("rows of date and boolean columns are read as stored, and searched by a typed value",
+            \rowsAndSearch());
+        addTestCase("names that are not dates or booleans stay without a type", \otherNames());
+        addTestCase("a table created by SqlUtil is described and aligned as before", \createdTable());
+        set_return_value(main());
+    }
+
+    #! Returns an in-memory SQLite database; the test case is skipped when the sqlite3 module is not available
+    private AbstractDatasource newDatasource() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        return new Datasource("sqlite3:@:memory:");
+    }
+
+    private AbstractDatasource datasource() {
+        AbstractDatasource ds = newDatasource();
+        ds.exec("create table customers (id integer primary key, active boolean, flag BOOL not null, "
+            "created date, seen timestamp, updated DateTime not null, since Date, other blob, label text)");
+        ds.commit();
+        return ds;
+    }
+
+    private describedTypes() {
+        AbstractDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<string, string> types = columnTypes(ds, "customers");
+        assertEq({
+            "id": "integer",
+            "active": "bool",
+            "flag": "bool",
+            "created": "date",
+            "seen": "date",
+            "updated": "date",
+            "since": "date",
+            "other": "binary",
+            "label": "string",
+        }, types);
+        # the declared name is kept as the native type
+        assertEq("boolean", (new Sqlite3Table(ds, "customers")).getDescriptionHash().columns.active.native_type);
+        assertEq("datetime", (new Sqlite3Table(ds, "customers")).getDescriptionHash().columns.updated.native_type);
+    }
+
+    #! Returns the Qore type name that the table description reports for each column ("none" when it has none)
+    private hash<string, string> columnTypes(AbstractDatasource ds, string name) {
+        hash<auto> cols = new Sqlite3Table(ds, name).getDescriptionHash().columns;
+        hash<string, string> rv = {};
+        map rv{$1.key} = $1.value.qore_type ?? "none", cols.pairIterator();
+        return rv;
+    }
+
+    private hash<string, AbstractDataField> fields(AbstractDatasource ds) {
+        AbstractDataProvider prov = new DbDataProvider(ds).getChildProviderEx("customers");
+        return prov.getRecordType();
+    }
+
+    private providerTypes() {
+        AbstractDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<string, AbstractDataField> f = fields(ds);
+        foreach string name in ("active", "flag") {
+            AbstractDataProviderType t = f{name}.getType();
+            assertTrue(t.isAssignableFrom(AbstractDataProviderTypeMap."bool"), name);
+            assertEq("bool", t.getBaseTypeName(), name);
+        }
+        foreach string name in ("created", "seen", "updated", "since") {
+            AbstractDataProviderType t = f{name}.getType();
+            assertTrue(t.isAssignableFrom(AbstractDataProviderTypeMap."date"), name);
+            assertEq("date", t.getBaseTypeName(), name);
+        }
+        # nullability follows the declaration
+        assertTrue(f."active".getType().isAssignableFrom(AbstractDataProviderTypeMap."nothing"));
+        assertFalse(f."flag".getType().isAssignableFrom(AbstractDataProviderTypeMap."nothing"));
+    }
+
+    private dpqlWarnings() {
+        AbstractDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<string, AbstractDataField> f = fields(ds);
+        foreach string text in ('@active == true', '@flag != false', '@created >= 2026-01-01', '@seen < 2026-12-01',
+                '@updated == 2026-01-01T10:00:00') {
+            list<hash<DpqlDiagnostic>> diags = DataProvider::validateDpqlExpression(text, f);
+            assertEq((), (map $1.code, diags), text);
+        }
+        # a comparison of a bool column with a date is still a mismatch
+        list<hash<DpqlDiagnostic>> diags = DataProvider::validateDpqlExpression('@active == 2026-01-01', f);
+        assertEq(("DPQL-W005",), (map $1.code, diags));
+    }
+
+    private rowsAndSearch() {
+        AbstractDatasource ds = datasource();
+        on_exit ds.rollback();
+        ds.exec("insert into customers (id, active, flag, created, seen, updated, since) values "
+            "(1, %v, %v, %v, %v, %v, %v)", True, False, 2026-01-15, 2026-02-01T08:00:00, 2026-03-01, NOTHING);
+        ds.exec("insert into customers (id, active, flag, created, seen, updated, since) values "
+            "(2, %v, %v, %v, %v, %v, %v)", False, True, 2025-06-01, NOTHING, 2025-06-02, NOTHING);
+        ds.commit();
+        AbstractDataProvider prov = new DbDataProvider(ds).getChildProviderEx("customers");
+        # the rows are read as stored: no conversion error for a date column's text or a boolean's integer
+        list<hash<auto>> rows = map $1, prov.searchRecords({}, {"orderby": "id"});
+        assertEq(2, rows.size());
+        assertEq((1, 2), (map $1.id, rows));
+        assertEq((1, 0), (map $1.active.toInt(), rows));
+        # a pushed-down comparison with a typed value finds the right rows
+        assertEq((1,), (map $1.id, prov.searchRecords({"active": True})));
+        assertEq((2,), (map $1.id, prov.searchRecords({"active": False})));
+        assertEq((1,), (map $1.id, prov.searchRecords({"created": <SearchOperatorInfo>{"op": DP_SEARCH_OP_GT, "arg": 2026-01-01}})));
+    }
+
+    private otherNames() {
+        AbstractDatasource ds = newDatasource();
+        on_exit ds.rollback();
+        ds.exec("create table o (a datetimeoffset, b dates, c booleans, d isdate, e text)");
+        ds.commit();
+        hash<string, string> types = columnTypes(ds, "o");
+        assertEq({"a": "none", "b": "none", "c": "none", "d": "none", "e": "string"}, types);
+    }
+
+    private defaults() {
+        AbstractDatasource ds = newDatasource();
+        on_exit ds.rollback();
+        ds.exec("create table d (a date default '2026-01-01', b datetime default CURRENT_TIMESTAMP, "
+            "c date default 20260101, d boolean default 1, e bool default 'x', f text default 'y', "
+            "g boolean default true, h bool default false, i bool default 0)");
+        ds.commit();
+        hash<auto> cols = (new Sqlite3Table(ds, "d")).getDescriptionHash().columns;
+        # the default of a date column is text, as in SQLite: a number is not read as a date; the default of a
+        # boolean column is described as before
+        assertEq({
+            "a": "'2026-01-01'",
+            "b": "'CURRENT_TIMESTAMP'",
+            "c": "'20260101'",
+            "d": "'1'",
+            "e": "'''x'''",
+            "f": "'y'",
+            "g": "'true'",
+            "h": "'false'",
+            "i": "'0'",
+        }, map {$1.key: $1.value.default_value}, cols.pairIterator());
+    }
+
+    private roundTrip() {
+        AbstractDatasource ds = newDatasource();
+        on_exit ds.rollback();
+        Database db(ds);
+        ds.exec("create table n (x boolean, y bool, d date, e datetime, f timestamp, g DateTime not null, "
+            "h text, i integer default 3)");
+        # a numeric default of another column round-trips as before; the defaults of declared date and boolean columns
+        # do not round-trip (the described default is SQL text), on the base either: the same COLUMN-ERROR, which is
+        # checked below so that the limit is pinned and cannot widen
+        ds.exec("create table dd (a boolean, d date not null, e text, f integer default 3)");
+        ds.commit();
+        foreach string name in ("n", "dd") {
+            AbstractTable live = db.getTable(name);
+            hash<auto> desc = live.getDescriptionHash();
+            # the described columns keep their logical types for the provider
+            if (name == "n") {
+                assertEq("bool", desc.columns.x.qore_type);
+                assertEq("date", desc.columns.f.qore_type);
+            }
+            AbstractTable template = db.makeTable(name, desc);
+            assertEq((), live.getAlignSql(template), name);
+            assertEq(live.getCreateSql(), template.getCreateSql(), name);
+        }
+        ds.exec("create table dflt (a boolean default 1, d date default '2026-01-01')");
+        ds.commit();
+        AbstractTable dt = db.getTable("dflt");
+        assertThrows("COLUMN-ERROR", sub () { db.makeTable("dflt", dt.getDescriptionHash()); });
+        # a logical type that does not match the declared name is still refused
+        foreach hash<auto> c in (({"native_type": "boolean", "qore_type": "string"}, {"native_type": "date", "qore_type": "bool"},
+                {"native_type": "datetime", "qore_type": "integer"})) {
+            assertThrows("COLUMN-ERROR", sub () { db.makeTable("m", {"columns": {"x": c}}); });
+        }
+        # a declared pair with a supplied default is validated as on the base: refused, also for 0, False and a native
+        # default; a default-free pair (default_value NOTHING, as the description of a live column has it) is set up
+        foreach hash<auto> c in (({"native_type": "date", "qore_type": "date", "default_value": "CURRENT_DATE",
+                    "default_value_native": True},
+                {"native_type": "boolean", "qore_type": "bool", "default_value": "1", "default_value_native": True},
+                {"native_type": "boolean", "qore_type": "bool", "default_value": 0},
+                {"native_type": "boolean", "qore_type": "bool", "default_value": False},
+                {"native_type": "boolean", "qore_type": "bool", "default_value": ""},
+                {"native_type": "date", "qore_type": "date", "default_value": ""},
+                {"native_type": "date", "qore_type": "date", "default_value": 2026-01-01})) {
+            assertThrows("COLUMN-ERROR", sub () { db.makeTable("m", {"columns": {"x": c}}); });
+        }
+        assertEq("boolean", db.makeTable("m", {"columns": {"x": {"native_type": "boolean", "qore_type": "bool",
+            "default_value": NOTHING}}}).getDescriptionHash().columns.x.native_type);
+        # native-only columns keep the behaviour of the base: native SQL defaults are created, typed ones refused
+        assertEq("create table m (\n  x date default CURRENT_DATE\n)",
+            db.makeTable("m", {"columns": {"x": {"native_type": "date", "default_value": "CURRENT_DATE",
+                "default_value_native": True}}}).getCreateSql()[0]);
+        assertEq("create table m (\n  x boolean default 1\n)",
+            db.makeTable("m", {"columns": {"x": {"native_type": "boolean", "default_value": "1",
+                "default_value_native": True}}}).getCreateSql()[0]);
+        assertThrows("COLUMN-ERROR", sub () {
+            db.makeTable("m", {"columns": {"x": {"native_type": "boolean", "default_value": 1}}});
+        });
+        # an unknown native type alone falls back; with a logical type it is refused
+        assertEq("create table m (\n  x zzz\n)", db.makeTable("m", {"columns": {"x": {"native_type": "zzz"}}}).getCreateSql()[0]);
+        foreach string qt in ("string", "date") {
+            assertThrows("COLUMN-ERROR", sub () {
+                db.makeTable("m", {"columns": {"x": {"native_type": "zzz", "qore_type": qt}}});
+            });
+        }
+        # and a native boolean column with a default is still refused with its logical type
+        assertThrows("COLUMN-ERROR", sub () {
+            db.makeTable("m", {"columns": {"x": {"native_type": "boolean", "qore_type": "bool", "default_value": 1}}});
+        });
+    }
+
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    private invalidEncoding() {
+        AbstractDatasource ds = newDatasource();
+        on_exit ds.rollback();
+        Database db(ds);
+        # setting up a table must reach the validation of the column, as on the base (qore#9006), also when the
+        # logical type is given or when only the logical type or both are invalid
+        foreach string str in (invalidStrings()) {
+            foreach hash<auto> c in (({"native_type": str, "qore_type": "string"}, {"native_type": str},
+                    {"native_type": "boolean", "qore_type": str}, {"native_type": str, "qore_type": str},
+                    {"native_type": "date", "qore_type": 5})) {
+                assertThrows("COLUMN-ERROR", sub () { db.makeTable("m", {"columns": {"x": c}}); });
+            }
+        }
+    }
+
+    private nativeCreate() {
+        AbstractDatasource ds = newDatasource();
+        on_exit ds.rollback();
+        Database db(ds);
+        # the declared names are read as types of a table, they are not native types of the DDL that SqlUtil creates:
+        # a native boolean or bool column gets no typed default, as before, and a native column without a default is
+        # created as declared
+        foreach hash<auto> c in (({"native_type": "boolean", "default_value": 1}, {"native_type": "bool", "default_value": 0},
+                {"native_type": "date", "default_value": "2026-01-01"})) {
+            assertThrows("COLUMN-ERROR", sub () { db.makeTable("n", {"columns": {"x": c}}); });
+        }
+        assertEq(("create table n (\n  x boolean\n)",),
+            db.makeTable("n", {"columns": {"x": {"native_type": "boolean"}}}).getCreateSql());
+        # portable bool and date columns with defaults: create, commit, introspect afresh and align with the template
+        hash<auto> desc = {"columns": {
+            "id": {"qore_type": "integer", "notnull": True},
+            "b": {"qore_type": "bool", "default_value": True},
+            "c": {"qore_type": "bool", "default_value": False},
+            "d": {"qore_type": "date", "default_value": 2026-01-01},
+            "s": {"qore_type": "string", "default_value": "it's"},
+        }};
+        db.makeTable("p", desc).create();
+        ds.commit();
+        AbstractTable table = new Database(ds).getTable("p");
+        assertEq({"id": NOTHING, "b": "1", "c": "0", "d": "'20260101000000'", "s": "'it''s'"},
+            map {$1.key: $1.value.default_value}, table.getDescriptionHash().columns.pairIterator());
+        assertEq((), table.getAlignSql(db.makeTable("p", desc)));
+    }
+
+    private createdTable() {
+        AbstractDatasource ds = newDatasource();
+        on_exit ds.rollback();
+        Database db(ds);
+        hash<auto> desc = {"columns": {
+            "id": {"qore_type": "integer", "notnull": True},
+            "d": {"qore_type": "date"},
+            "b": {"qore_type": "bool"},
+        }};
+        AbstractTable table = db.makeTable("made", desc);
+        assertEq(("create table made (\n  id int not null,\n  d text,\n  b int\n)",), table.getCreateSql());
+        table.create();
+        ds.commit();
+        assertEq({"id": "int", "d": "text", "b": "int"},
+            map {$1.name: $1.getNativeTypeString()}, db.getTable("made").describe().iterator());
+        assertEq((), db.getTable("made").getAlignSql(db.makeTable("made", desc)));
+    }
+}

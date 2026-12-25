@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -103,6 +103,14 @@ module Sqlite3SqlUtil {
     <tt>{"qore_type": "string", "size": 96}</tt>, is accepted and is not part of the column: the column is created as
     \c text (or \c varchar), and is described from the database without a size, so a description with a size is
     aligned with no change.
+
+    A column that a table declares as \c date, \c datetime or \c timestamp is described as a %Qore \c date column,
+    and one declared as \c boolean or \c bool as a \c bool column, whatever the case of the declared name, so that
+    the data provider types of the table and DPQL comparisons with date and boolean values follow the declared type;
+    SQLite keeps the declared name only, and the sqlite3 driver returns the values of such a column as stored (text
+    for a date, an integer for a boolean).  This applies only when an existing table is read: these names are not
+    native column types of the DDL that SqlUtil creates, so a column description that gives \c boolean or \c date as a native type
+    is handled as before, and the default value of a date column is described as text, like that of a string column.
 
     @subsection sqlite3_column_changes Changing Columns
 
@@ -254,6 +262,22 @@ hash<auto> desc = {
 /** @page sqlite3_relnotes Release Notes
 
 
+    @section sqlite3sqlutilv16 Sqlite3SqlUtil_1_6 Sqlite3SqlUtil Module v1.6
+    - columns declared as \c date, \c datetime or \c timestamp are described with the %Qore type \c date and columns
+      declared as \c boolean or \c bool with the type \c bool (see @ref sqlite3_type_mapping); the default value of
+      a \c date column is described like that of a string column, with the quotes of a literal removed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10076">issue 10076</a>)
+    - searches with \c get_year(), \c get_month(), \c get_day(), \c get_hour(), \c get_minute() and \c get_second()
+      use SQLite's \c strftime() instead of failing with a syntax error; they give the parts of the date as stored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10077">issue 10077</a>)
+    - \c years(), \c months(), \c weeks(), \c days(), \c hours(), \c minutes(), \c seconds(), \c milliseconds() and
+      \c microseconds() are no longer sent to the database, as SQLite has no interval type: generating SQL raises
+      \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE, and data providers evaluate them if client-side filters are allowed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10078">issue 10078</a>)
+    - @ref SqlUtil::cop_substr() "cop_substr()" and @ref SqlUtil::uop_substr() "uop_substr()" use SQLite's \c substr()
+      with the same 1-based start instead of failing with a syntax error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10079">issue 10079</a>)
+
     @section sqlite3sqlutilv15 Sqlite3SqlUtil_1_5 Sqlite3SqlUtil Module v1.5
     - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
       @ref where_clauses_lists
@@ -271,16 +295,7 @@ hash<auto> desc = {
     - \c getSqlName() of @ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table" is final, so that a subclass does not
       change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-    - duration functions (\c years(), \c months(), \c weeks(), \c days(), \c hours(), \c minutes(), \c seconds(),
-      \c milliseconds(), and \c microseconds()) are now metadata-only in \c Sqlite3ExpressionMap because SQLite has
-      no interval type; direct SQL generation raises \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE instead of emitting ANSI
-      \c interval literals, and @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" routes predicates
-      containing them to client-side evaluation when \c allow_client_side_filter is enabled
 
-    - fixed @ref SqlUtil::cop_substr() "cop_substr()" and @ref SqlUtil::uop_substr() "uop_substr()", which generated
-      the ANSI <tt>substring(... from ... for ...)</tt> syntax that SQLite does not have, so the query failed with
-      a SQLite syntax error; SQLite's \c substr() function is now used with the same 1-based
-      start
 
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
@@ -1452,6 +1467,27 @@ string sql = pk.getTableConstraintSql();
                 },
             };
 
+            #! the types that the table description gives to the columns declared with a portable name for a date or a
+            #! boolean when it reads an existing table (see @ref sqlite3_type_mapping); it is not part of
+            #! \c Sqlite3TypeMap, which is the native column type map of the DDL that SqlUtil creates and aligns
+            const Sqlite3DeclaredTypeMap = {
+                "date": {
+                    "qore": Type::Date,
+                },
+                "datetime": {
+                    "qore": Type::Date,
+                },
+                "timestamp": {
+                    "qore": Type::Date,
+                },
+                "boolean": {
+                    "qore": Type::Boolean,
+                },
+                "bool": {
+                    "qore": Type::Boolean,
+                },
+            };
+
             #! maps qore type names to Sqlite3 type names
             const QoreTypeMap = (
                 "integer": "int",
@@ -1962,23 +1998,16 @@ string sql = pk.getTableConstraintSql();
                         && row.dflt_value !~ /^\(*\s*null\s*\)*$/i
                     ? row.dflt_value
                     : NOTHING;
-                *hash<auto> th = Sqlite3TypeMap{row.type};
+                *hash<auto> th = Sqlite3TypeMap{row.type} ?? Sqlite3DeclaredTypeMap{row.type};
                 if (exists defval) {
                     # process default value according to column type
                     switch (th.qore) {
                         case Type::Int: defval = defval.toInt(); break;
                         case Type::Float: defval = defval.toFloat(); break;
                         case Type::Number: defval = defval.toNumber(); break;
-                        case Type::Date: {
-                            try {
-                                defval = date(defval);
-                            } catch (hash<ExceptionInfo> ex) {
-                                # ignore INVALID-DATE; keep text (ex: "CURRENT_TIMESTAMP")
-                                if (ex.err != "INVALID-DATE") {
-                                    rethrow;
-                                }
-                            }
-                        }
+                        # SQLite keeps the default of a date column as text (a quoted literal, a number or
+                        # CURRENT_TIMESTAMP), so it is unquoted like the default of a string column
+                        case Type::Date:
                         case Type::String: {
                             if (defval =~ /^'.*'$/) {
                                 defval = substr(defval, 1, defval.length() - 2);
@@ -2440,6 +2469,15 @@ string sql = pk.getTableConstraintSql();
             return Sqlite3TypeMap;
         }
 
+        #! returns the logical type name that a column read as the given declared type is described with, if any
+        static private *string declaredQoreType(string native_type) {
+            *hash<auto> th = Sqlite3DeclaredTypeMap{native_type.lwr()};
+            switch (th.qore) {
+                case Type::Date: return "date";
+                case Type::Boolean: return "bool";
+            }
+        }
+
         #! returns a string for use in SQL queries representing the DB-specific value of the argument; returns NOTHING if the type cannot be converted to an SQL string
         private *string getSqlValueImpl(auto v) {
             return Sqlite3Table::getSqlValueIntern(v);
@@ -2586,6 +2624,25 @@ string str = table.getSqlValue(date);
         }
 
         private preSetupTableImpl(reference<hash> desc, *hash<auto> opt) {
+            # the description of a table that was read gives a column declared as date, datetime, timestamp, boolean
+            # or bool both its native type and its logical type (Sqlite3DeclaredTypeMap); these names are not native
+            # types of the DDL that SqlUtil creates, so the logical type that only repeats the declared name is
+            # dropped and the column is set up from its native type, as when no logical type is given
+            foreach string col in (desc.columns.keyIterator()) {
+                # only two strings that are valid in their encodings are compared: any other value is left to the
+                # validation of the column, which refuses it (qore#9006); a column with a supplied default (also 0,
+                # False or "") is validated as given, as the description of a default-free column has the key
+                # default_value with the value NOTHING
+                auto nt = desc.columns{col}.native_type;
+                auto qt = desc.columns{col}.qore_type;
+                if (nt.typeCode() == NT_STRING && qt.typeCode() == NT_STRING
+                    && !DataProvider::AbstractDataProvider::isEncodingInvalid(nt)
+                    && !DataProvider::AbstractDataProvider::isEncodingInvalid(qt)
+                    && !exists desc.columns{col}.default_value
+                    && Sqlite3Table::declaredQoreType(nt) == qt) {
+                    delete desc.columns{col}.qore_type;
+                }
+            }
             foreach string col in (desc.columns.keyIterator()) {
                 if (desc.columns{col}.identity && !desc.primary_key) {
                     desc.primary_key = {"name": "PRIMARY", "columns": (col,)};
