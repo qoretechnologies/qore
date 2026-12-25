@@ -158,10 +158,10 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     <tt>{name}</tt>.
 
     The options are literal values: numbers, boolean values, dates, text with or without quotes, lists, hashes, the
-    text after \c %STR=, and binary data given in the text (<tt>$hexdata&lt;...&gt;</tt>,
-    <tt>$base64data&lt;...&gt;</tt> and <tt>$base64urldata&lt;...&gt;</tt>).  They are read with
-    @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"; a value that is not a literal is refused
-    with a \c PARSE-ERROR exception, whoever gives the location.
+    text after \c %STR= in parentheses (<tt>{name=(%STR=some text)}</tt>), and binary data given in the text
+    (<tt>$hexdata&lt;...&gt;</tt>, <tt>$base64data&lt;...&gt;</tt> and <tt>$base64urldata&lt;...&gt;</tt>).  They are
+    read with @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"; a value that is not a literal
+    is refused with a \c PARSE-ERROR exception, whoever gives the location.
 
     Code that checks the options of a location before it uses the location gets them with
     @ref FileLocationHandler::get_location_options() "get_location_options()".

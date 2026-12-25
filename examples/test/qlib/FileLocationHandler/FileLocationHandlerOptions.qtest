@@ -87,7 +87,7 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
             "$yaml<xyz>", "$bin<xyz>", "$base64<xyz>", "$xyz<a>", "(1,{b=($<xyz>)})");
 
         #! text that cannot be read; the error has no reason, as that could have the text
-        const Unreadable = ("\"xyz", "$hexdata<xyz>", "$base64data<xyz!>", "\"xyz\"xyz");
+        const Unreadable = ("%STR=xyz", "\"xyz", "$hexdata<xyz>", "$base64data<xyz!>", "\"xyz\"xyz");
 
         #! each way to read a location; the result is the text or the error code
         const Code = "%requires FileLocationHandler\n"
