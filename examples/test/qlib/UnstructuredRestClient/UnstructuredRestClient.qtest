@@ -609,7 +609,7 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR",
             \UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformOptions(),
             ({"url": "http://127.0.0.1:8000", "platform_url": NOTHING, "apikey": "k"},));
-        assertThrows("RESTCLIENTIO-ERROR", sub () {
+        assertThrows("CONNECTION-URL-ERROR", "platform_url", sub () {
             new UnstructuredRestClient::UnstructuredPlatformRestClientIo({
                 "url": "http://127.0.0.1:8000",
                 "platform_url": "",
@@ -1165,7 +1165,7 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         assertEq("https://platform.unstructuredapp.io", hosted_copy.getSafeUrl());
 
         # Empty URL must fail rather than silently falling back to DefaultPlatformUrl with the key
-        assertThrows("RESTCLIENTIO-ERROR", sub () { pclient.copyWithUrl(""); });
+        assertThrows("CONNECTION-URL-ERROR", "platform_url", sub () { pclient.copyWithUrl(""); });
     }
 
     #! A server error is a failure of this ping, not evidence that the deployment is wrong

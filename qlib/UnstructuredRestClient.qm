@@ -200,8 +200,9 @@ printf("%y\n", result.extracted_data[0].data);
 
     @subsection UnstructuredRestClientv1_7 UnstructuredRestClient v1.7
     - validate \c platform_url via @ref RestClient::RestConnection::selectEndpointUrl()
-      "RestConnection::selectEndpointUrl()" so addresses without \c http:// or \c https:// raise a clear
-      \c CONNECTION-URL-ERROR naming \c platform_url
+      "RestConnection::selectEndpointUrl()" so an empty address or one without \c http:// or \c https:// raises a clear
+      \c CONNECTION-URL-ERROR naming \c platform_url; the schemes \c unstructured:// and \c unstructuredhttp:// of a
+      connection still stand for them
       (<a href="https://github.com/qoretechnologies/qore/issues/10098">issue 10098</a>)
 
     @subsection UnstructuredRestClientv1_6 UnstructuredRestClient v1.6
@@ -1779,7 +1780,9 @@ public class UnstructuredPlatformRestClientIo inherits RestClientIo::RestClientI
         hash<auto!> rv = opts;
         *string explicit_platform_url = remove rv.platform_url;
         if (exists explicit_platform_url) {
-            rv.url = RestConnection::selectEndpointUrl(NOTHING, explicit_platform_url, NOTHING, NOTHING,
+            # a connection can hold its own scheme here
+            rv.url = RestConnection::selectEndpointUrl(NOTHING,
+                UnstructuredRestClientBase::normalizeTransportUrl(explicit_platform_url), NOTHING, NOTHING,
                 "platform_url");
         } else if (!opts.url.val()) {
             rv.url = DefaultPlatformUrl;

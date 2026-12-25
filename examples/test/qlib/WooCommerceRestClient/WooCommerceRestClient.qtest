@@ -295,6 +295,14 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
         assertThrows("CONNECTION-URL-ERROR", "platform_url.*http://.*https://", sub () {
             UnstructuredPlatformRestClientIo::getPlatformOptions({"platform_url": "platform.example.com"});
         }, NOTHING, "UnstructuredRestClient rejects schemeless platform_url");
+        # the schemes of an Unstructured connection stand for the transport's
+        map assertEq($1.value, UnstructuredPlatformRestClientIo::getPlatformOptions({"platform_url": $1.key}).url,
+            $1.key), {
+                "unstructured://platform.example.com": "https://platform.example.com",
+                "https://platform.example.com": "https://platform.example.com",
+                "unstructuredhttp://127.0.0.1:8000": "http://127.0.0.1:8000",
+                "http://127.0.0.1:8000": "http://127.0.0.1:8000",
+            }.pairIterator();
 
         assertThrows("CONNECTION-URL-ERROR", "instance_url.*http://.*https://", sub () {
             new SalesforceRestClient({
@@ -316,6 +324,15 @@ public class WooCommerceRestClientTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("CONFLUENCE-SITE-ERROR", ex.err);
             assertFalse(ex.desc.find("s3cr3tpass") >= 0, "Confluence site error does not repeat raw site value");
+        }
+
+        try {
+            ConfluenceRestClientBase::getUrlForSite("cloud-1", "https://user:s3cr3tpass@example.atlassian.net");
+            fail("expected CONFLUENCE-SITE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONFLUENCE-SITE-ERROR", ex.err);
+            assertRegex("both.*cloud-1.*site", ex.desc);
+            assertFalse(ex.desc.find("s3cr3tpass") >= 0, "Confluence error for two sites does not repeat the site");
         }
 
         # Valid http:// and https:// endpoints still work
