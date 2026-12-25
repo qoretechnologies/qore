@@ -2076,6 +2076,12 @@
     documents that are nested more deeply; pass the \c max_depth option to the parser to read them, for example
     <tt>parse_json(text, {"max_depth": 400})</tt>.
 
+    @par JSON and TOON Data Are Written up to 256 Nesting Levels by Default
+    @ref Qore::Json::make_json() "make_json()", @ref Qore::Json::make_toon() "make_toon()",
+    @ref Qore::Json::JsonStreamWriter "JsonStreamWriter" and the JSON-RPC functions refuse data that are nested more
+    deeply, so that the text they write can be read with the default limit; the first three have the same option, for
+    example <tt>make_json(data, {"max_depth": 400})</tt>.
+
     @anchor porting_3_0_json_numbers
     @par JSON Numbers Must Have the Form That RFC 8259 Defines
     @ref Qore::Json::parse_json() "parse_json()" raises \c JSON-PARSE-ERROR for a number that is not valid JSON

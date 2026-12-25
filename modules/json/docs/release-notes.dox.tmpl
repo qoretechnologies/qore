@@ -26,6 +26,10 @@
       @ref Qore::Json::parse_json() "parse_json()" for a document received from a peer: at most
       @ref Qore::Json::PeerMaxDepth "PeerMaxDepth" = 224 levels
     - @ref Qore::Json::JsonRpcClient "JsonRpcClient" reads a response with the same limit of 224 levels
+    - @ref Qore::Json::make_json() "make_json()", @ref Qore::Json::make_toon() "make_toon()",
+      @ref Qore::Json::JsonStreamWriter "JsonStreamWriter" and the JSON-RPC functions have the same limit, so that what
+      they write can be read; a message of a JSON-RPC function has at most 255 levels, so that it can also stand in a
+      batch.  The first three have a \c max_depth option
     - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
       length; it took time quadratic in their number, so a large string of them could exhaust the CPU
       (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)

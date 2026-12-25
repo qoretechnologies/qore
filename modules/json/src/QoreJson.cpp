@@ -237,16 +237,51 @@ int json_get_parse_options(const QoreHashNode* options, const char* err, int& ma
     return json_get_max_depth_option(options, err, max_depth, xsink);
 }
 
+int json_get_write_options(const QoreHashNode* options, const char* err, int& format, const QoreEncoding** enc,
+        int& max_depth, ExceptionSink* xsink) {
+    ConstHashIterator i(options);
+    while (i.next()) {
+        const char* key = i.getKey();
+        QoreValue v = i.get();
+        if (!strcmp(key, "format")) {
+            if (v.isNothing()) {
+                continue;
+            }
+            if (v.getType() != NT_INT) {
+                xsink->raiseException(err, "'format' option must be an integer");
+                return -1;
+            }
+            format = v.getAsBigInt() & JGF_ADD_FORMATTING ? JGF_ADD_FORMATTING : JGF_NONE;
+        } else if (enc && !strcmp(key, "encoding")) {
+            if (v.isNothing()) {
+                continue;
+            }
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException(err, "'encoding' option must be a string");
+                return -1;
+            }
+            // a short string is stored in the value itself, without a string node
+            QoreStringValueHelper name(v);
+            *enc = QEM.findCreate(*name);
+        } else if (strcmp(key, "max_depth")) {
+            xsink->raiseException(err, "unknown option '%s'; the options supported are 'format',%s and 'max_depth'",
+                key, enc ? " 'encoding'" : "");
+            return -1;
+        }
+    }
+    return json_get_max_depth_option(options, err, max_depth, xsink);
+}
+
 static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEncoding* enc, bool& empty,
-        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink);
+        int depth, int max_depth, const char* hint, QoreSandboxManager* sm, ExceptionSink* xsink);
 
 // '{' has already been read and the buffer is set to this character
 static QoreHashNode* get_json_object(const char*& buf, int& line_number, const QoreEncoding* enc,
-        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
+        int depth, int max_depth, const char* hint, QoreSandboxManager* sm, ExceptionSink* xsink) {
     // the depth is limited in every Program
     if (depth >= max_depth) {
-        xsink->raiseException("JSON-PARSE-ERROR", "maximum nesting depth (%d) exceeded at line %d; %s", max_depth,
-            line_number, json_get_nesting_hint(max_depth, sm));
+        xsink->raiseException("JSON-PARSE-ERROR", "maximum nesting depth (%d) exceeded at line %d%s%s", max_depth,
+            line_number, hint ? "; " : "", hint ? hint : "");
         return nullptr;
     }
     // each nested object or array uses stack space
@@ -312,7 +347,7 @@ static QoreHashNode* get_json_object(const char*& buf, int& line_number, const Q
 
         // get value
         bool empty = false;
-        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, max_depth, sm, xsink);
+        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, max_depth, hint, sm, xsink);
         if (*xsink) {
             break;
         }
@@ -351,11 +386,11 @@ static QoreHashNode* get_json_object(const char*& buf, int& line_number, const Q
 
 // '[' has already been read and the buffer is set to this character
 static AbstractQoreNode* get_json_array(const char*& buf, int& line_number, const QoreEncoding* enc,
-        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
+        int depth, int max_depth, const char* hint, QoreSandboxManager* sm, ExceptionSink* xsink) {
     // the depth is limited in every Program
     if (depth >= max_depth) {
-        xsink->raiseException("JSON-PARSE-ERROR", "maximum nesting depth (%d) exceeded at line %d; %s", max_depth,
-            line_number, json_get_nesting_hint(max_depth, sm));
+        xsink->raiseException("JSON-PARSE-ERROR", "maximum nesting depth (%d) exceeded at line %d%s%s", max_depth,
+            line_number, hint ? "; " : "", hint ? hint : "");
         return nullptr;
     }
     // each nested object or array uses stack space
@@ -384,7 +419,7 @@ static AbstractQoreNode* get_json_array(const char*& buf, int& line_number, cons
         }
         //printd(5, "before get_json_value() buf=%s\n", buf);
         bool empty = false;
-        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, max_depth, sm, xsink);
+        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, max_depth, hint, sm, xsink);
         if (*xsink) {
             break;
         }
@@ -507,7 +542,7 @@ static QoreValue get_json_number(const char*& buf, int line_number, ExceptionSin
 }
 
 static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEncoding* enc, bool& empty,
-        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
+        int depth, int max_depth, const char* hint, QoreSandboxManager* sm, ExceptionSink* xsink) {
     assert(!empty);
     // skip whitespace
     skip_whitespace(buf, line_number);
@@ -518,11 +553,11 @@ static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEn
 
     // can expect: 't'rue, 'f'alse, 'n'ull, '{', '[', '"'string...", or a number
     if (*buf == '{') {
-        return get_json_object(buf, line_number, enc, depth, max_depth, sm, xsink);
+        return get_json_object(buf, line_number, enc, depth, max_depth, hint, sm, xsink);
     }
 
     if (*buf == '[') {
-        return get_json_array(buf, line_number, enc, depth, max_depth, sm, xsink);
+        return get_json_array(buf, line_number, enc, depth, max_depth, hint, sm, xsink);
     }
 
     if (*buf == '"') {
@@ -550,12 +585,40 @@ static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEn
     return QoreValue();
 }
 
-static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
-        QoreSandboxManager* sm, ExceptionSink* xsink);
+// the limits of one serialization
+struct JsonWriteLimits {
+    // the governing sandbox, if any
+    QoreSandboxManager* sm;
+    // how many levels deep lists and hashes may be nested
+    int max_depth;
+    // if the caller can raise the limit with an option
+    bool has_option;
+
+    DLLLOCAL JsonWriteLimits(QoreSandboxManager* sm, int max_depth, bool has_option = false)
+            : sm(sm), max_depth(json_get_nesting_limit(max_depth, sm)), has_option(has_option) {
+    }
+
+    // checks a list or hash that has "depth" others around it; returns 0 for OK, -1 if an exception was raised
+    DLLLOCAL int check(int depth, ExceptionSink* xsink) const {
+        if (depth < max_depth) {
+            return 0;
+        }
+        QoreStringMaker desc("maximum nesting depth (%d) exceeded during serialization", max_depth);
+        if (has_option) {
+            desc.sprintf("; %s", json_get_nesting_hint(max_depth, sm));
+        }
+        xsink->raiseException("JSON-SERIALIZATION-ERROR", "%s", desc.c_str());
+        return -1;
+    }
+};
+
+static int do_json_value(QoreString* str, QoreValue v, int format, int depth, const JsonWriteLimits& limits,
+        ExceptionSink* xsink);
 
 static int do_json_list(ExceptionSink* xsink, QoreString* str, const QoreListNode* l, int format,
-        int depth, QoreSandboxManager* sm, unsigned offset = 0) {
+        int depth, const JsonWriteLimits& limits, unsigned offset = 0) {
     assert(l);
+    QoreSandboxManager* sm = limits.sm;
     // each nested list or hash uses stack space
     if (q_check_stack(xsink)) {
         return -1;
@@ -579,7 +642,7 @@ static int do_json_list(ExceptionSink* xsink, QoreString* str, const QoreListNod
             str->addch(' ', format + 2);
         }
         // values are written directly to the output, so a deeply nested value is not copied at each level
-        if (do_json_value(str, li.getValue(), format < 0 ? format : format + 2, depth + 1, sm, xsink)) {
+        if (do_json_value(str, li.getValue(), format < 0 ? format : format + 2, depth + 1, limits, xsink)) {
             return -1;
         }
         if (!li.last()) {
@@ -824,8 +887,9 @@ static int do_json_string(ExceptionSink* xsink, QoreString* str, const QoreStrin
    return do_json_string_intern(xsink, str, *t, format, sm);
 }
 
-static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
-        QoreSandboxManager* sm, ExceptionSink* xsink) {
+static int do_json_value(QoreString* str, QoreValue v, int format, int depth, const JsonWriteLimits& limits,
+        ExceptionSink* xsink) {
+    QoreSandboxManager* sm = limits.sm;
     // a value read through the language unwraps itself, but walking a container gives the stored
     // representation, so a value assigned with ':=' or '@=' arrives here as the reference itself; the target of a
     // weak reference is read with a reference of its own, as another thread can free its list or hash while it is
@@ -854,22 +918,14 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
     qore_type_t vtype = v.getType();
 
     if (vtype == NT_LIST) {
-        // Check sandbox-conditional depth limit (containers only)
-        if (sm && depth >= JSON_MAX_NESTING_DEPTH) {
-            xsink->raiseException("JSON-SERIALIZATION-ERROR",
-                "maximum nesting depth (%d) exceeded during serialization",
-                JSON_MAX_NESTING_DEPTH);
+        if (limits.check(depth, xsink)) {
             return -1;
         }
-        return do_json_list(xsink, str, v.get<const QoreListNode>(), format, depth, sm);
+        return do_json_list(xsink, str, v.get<const QoreListNode>(), format, depth, limits);
     }
 
     if (vtype == NT_HASH) {
-        // Check sandbox-conditional depth limit (containers only)
-        if (sm && depth >= JSON_MAX_NESTING_DEPTH) {
-            xsink->raiseException("JSON-SERIALIZATION-ERROR",
-                "maximum nesting depth (%d) exceeded during serialization",
-                JSON_MAX_NESTING_DEPTH);
+        if (limits.check(depth, xsink)) {
             return -1;
         }
         // each nested list or hash uses stack space
@@ -901,7 +957,7 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
                 str->concat(' ');
             }
             // values are written directly to the output, so a deeply nested value is not copied at each level
-            if (do_json_value(str, hi.get(), format == -1 ? format : format + 2, depth + 1, sm, xsink)) {
+            if (do_json_value(str, hi.get(), format == -1 ? format : format + 2, depth + 1, limits, xsink)) {
                 return -1;
             }
             if (!hi.last()) {
@@ -1059,7 +1115,7 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
 }
 
 QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* where, const char* what,
-        int max_depth) {
+        int max_depth, bool has_option) {
     const QoreEncoding* enc = str->getEncoding();
     size_t skip = 0;
     if (str->size() >= 2) {
@@ -1119,8 +1175,11 @@ QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* wh
 
     // ignore empty values; return NOTHIN in this case
     bool empty = false;
+    int limit = json_get_nesting_limit(max_depth, smh.get());
+    // for the text of an exception: how a caller that has the option can raise the limit
+    const char* hint = has_option ? json_get_nesting_hint(limit, smh.get()) : nullptr;
     ValueHolder rv(get_json_value(buf, line_number, str->getEncoding(), empty, 0,
-        json_get_nesting_limit(max_depth, smh.get()), smh.get(), xsink), xsink);
+        limit, hint, smh.get(), xsink), xsink);
     // a value that is false, such as null, 0 or false, is checked too; so is an empty value: the text up to its end
     // is whitespace, and a NUL byte is not JSON whitespace (RFC 8259 section 2), so that the text after a NUL byte is
     // extra text as any other (issue #6718)
@@ -1144,9 +1203,10 @@ static bool json_needs_utf8(const QoreEncoding* enc) {
     return enc && enc != QCS_UTF8 && !enc->isAsciiCompat();
 }
 
-QoreStringNode* make_json(QoreValue data, int format, const QoreEncoding* enc, ExceptionSink* xsink) {
+QoreStringNode* make_json(QoreValue data, int format, const QoreEncoding* enc, ExceptionSink* xsink, int max_depth,
+        bool has_option) {
     if (json_needs_utf8(enc)) {
-        QoreStringNodeHolder utf8(make_json(data, format, QCS_UTF8, xsink));
+        QoreStringNodeHolder utf8(make_json(data, format, QCS_UTF8, xsink, max_depth, has_option));
         if (!utf8) {
             return nullptr;
         }
@@ -1157,17 +1217,19 @@ QoreStringNode* make_json(QoreValue data, int format, const QoreEncoding* enc, E
     QoreStringNodeHolder str(new QoreStringNode(enc ? enc : QCS_UTF8));
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    if (do_json_value(*str, data, format & JGF_ADD_FORMATTING ? 0 : -1, 0, smh.get(), xsink)) {
+    JsonWriteLimits limits(smh.get(), max_depth, has_option);
+    if (do_json_value(*str, data, format & JGF_ADD_FORMATTING ? 0 : -1, 0, limits, xsink)) {
         return nullptr;
     }
     return str.release();
 }
 
-int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionSink* xsink) {
+int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionSink* xsink, int depth,
+        int max_depth) {
     if (json_needs_utf8(str.getEncoding())) {
         // written in UTF-8 and converted (qore#9494)
         QoreString utf8(QCS_UTF8);
-        if (json_serialize_value(utf8, data, indent, xsink)) {
+        if (json_serialize_value(utf8, data, indent, xsink, depth, max_depth)) {
             return -1;
         }
         str.concat(&utf8, xsink);
@@ -1175,16 +1237,23 @@ int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionS
     }
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    return do_json_value(&str, data, indent, 0, smh.get(), xsink);
+    JsonWriteLimits limits(smh.get(), max_depth);
+    size_t start = str.size();
+    if (do_json_value(&str, data, indent, depth, limits, xsink)) {
+        // the caller's string does not keep a part of the value
+        str.terminate(start);
+        return -1;
+    }
+    return 0;
 }
 
 int json_serialize_list(QoreString& str, const QoreListNode* l, int indent, ExceptionSink* xsink,
-        unsigned offset) {
+        unsigned offset, int depth, int max_depth) {
     assert(l);
     if (json_needs_utf8(str.getEncoding())) {
         // written in UTF-8 and converted (qore#9494)
         QoreString utf8(QCS_UTF8);
-        if (json_serialize_list(utf8, l, indent, xsink, offset)) {
+        if (json_serialize_list(utf8, l, indent, xsink, offset, depth, max_depth)) {
             return -1;
         }
         str.concat(&utf8, xsink);
@@ -1192,5 +1261,12 @@ int json_serialize_list(QoreString& str, const QoreListNode* l, int indent, Exce
     }
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    return do_json_list(xsink, &str, l, indent, 0, smh.get(), offset);
+    JsonWriteLimits limits(smh.get(), max_depth);
+    size_t start = str.size();
+    if (limits.check(depth, xsink) || do_json_list(xsink, &str, l, indent, depth, limits, offset)) {
+        // the caller's string does not keep a part of the list
+        str.terminate(start);
+        return -1;
+    }
+    return 0;
 }

@@ -54,9 +54,16 @@ class DeepNestingTest inherits QUnit::Test {
         list<auto> deepList = nestedList(Depth);
         hash<auto> deepHash = nestedHash(Depth);
         inThread(sub () {
-            assertThrows("STACK-LIMIT-EXCEEDED", \make_json(), (deepList,));
-            assertThrows("STACK-LIMIT-EXCEEDED", \make_json(), (deepHash,));
-            assertThrows("STACK-LIMIT-EXCEEDED", \make_json(), (deepHash, JGF_ADD_FORMATTING));
+            assertThrows("JSON-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)", \make_json(),
+                (deepList,));
+            assertThrows("JSON-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)", \make_json(),
+                (deepHash,));
+            assertThrows("JSON-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)", \make_json(),
+                (deepHash, JGF_ADD_FORMATTING));
+
+            # with a greater limit, the stack limit ends the serialization
+            assertThrows("STACK-LIMIT-EXCEEDED", \make_json(), (deepList, {"max_depth": 2 * Depth}));
+            assertThrows("STACK-LIMIT-EXCEEDED", \make_json(), (deepHash, {"max_depth": 2 * Depth}));
 
             assertEq(strmul("[", Moderate) + "1" + strmul("]", Moderate), make_json(nestedList(Moderate)));
             assertEq(strmul("{\"a\":", Moderate) + "1" + strmul("}", Moderate), make_json(nestedHash(Moderate)));
@@ -98,7 +105,9 @@ class DeepNestingTest inherits QUnit::Test {
             deepToon += strmul(" ", i) + "a:\n";
         }
         inThread(sub () {
-            assertThrows("STACK-LIMIT-EXCEEDED", \make_toon(), (deepHash, {"indent": 1}));
+            assertThrows("TOON-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)", \make_toon(),
+                (deepHash, {"indent": 1}));
+            assertThrows("STACK-LIMIT-EXCEEDED", \make_toon(), (deepHash, {"indent": 1, "max_depth": 2 * Depth}));
             assertThrows("TOON-PARSE-ERROR", "maximum nesting depth \\(256\\)", \parse_toon(),
                 (deepToon, {"indent": 1}));
             assertEq(nestedHash(Moderate), parse_toon(make_toon(nestedHash(Moderate))));
@@ -126,7 +135,9 @@ class DeepNestingTest inherits QUnit::Test {
         inThread(sub () {
             StringOutputStream out();
             JsonStreamWriter writer(out);
-            assertThrows("STACK-LIMIT-EXCEEDED", \writer.value(), (deepList,));
+            assertThrows("JSON-STREAM-WRITER-ERROR", "maximum nesting depth \\(256\\)", \writer.value(), (deepList,));
+            JsonStreamWriter raised(new StringOutputStream(), {"max_depth": 2 * Depth});
+            assertThrows("STACK-LIMIT-EXCEEDED", \raised.value(), (deepList,));
 
             StringOutputStream out2();
             JsonStreamWriter writer2(out2);
@@ -160,7 +171,7 @@ class DeepNestingTest inherits QUnit::Test {
 
     schemaDocuments() {
         hash<auto> deepSchema = nestedSchema(Depth);
-        string deepJson = make_json(nestedSchema(2000));
+        string deepJson = make_json(nestedSchema(2000), {"max_depth": 4000});
         inThread(sub () {
             assertDepthError(sub () { JsonSchema schema(deepSchema); });
             assertDepthError(sub () { JsonSchema schema(deepJson); });
