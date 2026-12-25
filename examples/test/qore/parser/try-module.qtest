@@ -12,6 +12,7 @@
 class TryModuleTest inherits QUnit::Test {
     constructor() : QUnit::Test("TryModule test", "1.0") {
         addTestCase("Test", \testTryModule());
+        addTestCase("blocks in a skipped block", \skippedBlocks());
         set_return_value(main());
     }
 
@@ -96,5 +97,34 @@ our int $i = 1;
             p.run();
             assertEq(1, p.callFunction("get"));
         }
+    }
+
+    #! the code of a block of an available module is skipped up to its own %endtry (qore#10063)
+    skippedBlocks() {
+        foreach string directive in ("%try-module", "%try-reexport-module") {
+            foreach string inner in ("Missing10063", "Util", "(ex) Missing10063 >= 1.0") {
+                string block = directive + " " + inner + "\nconst inner = 1;\n%endtry\n";
+                string label = directive + " " + inner;
+                assertEq(2, getValue("%try-module Util\n" + block + "const val = 1;\n%endtry\nconst val = 2;\n"),
+                    label + ": one block");
+                assertEq(2, getValue("%try-module Util\n" + block + block + "%endtry\nconst val = 2;\n"),
+                    label + ": two blocks after each other");
+                assertEq(2, getValue("%try-module Util\n" + directive + " " + inner + "\n" + block
+                    + "%endtry\n%endtry\nconst val = 2;\n"), label + ": nested");
+                assertEq(2, getValue("%try-reexport-module Util\n" + block + "%endtry\nconst val = 2;\n"),
+                    label + ": in a block that exports the module");
+
+                assertThrows("PARSE-EXCEPTION", "unmatched %endtry", \getValue(),
+                    "%try-module Util\n" + block + "%endtry\n%endtry\nconst val = 2;\n", label);
+                assertThrows("PARSE-EXCEPTION", "%try-module block", \getValue(),
+                    "%try-module Util\n" + block + "const val = 2;\n", label);
+            }
+        }
+    }
+
+    private auto getValue(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(code + "int sub get() { return val; }\n", "skipped");
+        return p.callFunction("get");
     }
 }
