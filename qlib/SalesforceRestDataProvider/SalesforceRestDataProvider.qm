@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.43
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo
@@ -266,7 +266,10 @@ module SalesforceRestDataProvider {
     - a condition with a value that does not have the type of the field, such as text or a list for a number, no value,
       or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the query is sent; the
       query was sent with \c 0 or \c true in place of the value
-    - floating-point numbers are written in a query with all their digits
+    - numbers are written in a query with all the digits that they need and without an exponent; numbers with more than
+      nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the same number.  A number
+      that is not finite is refused with \c WHERE-ERROR
+    - numbers are also accepted in the conditions for \c currency and \c percent fields
 
     @subsection salesforcerestdataprovider_v2_5 SalesforceRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

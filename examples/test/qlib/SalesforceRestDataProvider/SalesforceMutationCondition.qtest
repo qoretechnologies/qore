@@ -83,7 +83,8 @@ class OfflineQueryProvider inherits SalesforceRestObjectDataProvider {
                 "length": 80,
                 "nillable": True,
                 "updateable": True,
-            ), {"Id": "id", "Name": "string", "Flag": "boolean", "Num": "int", "Amt": "double"}.pairIterator())}};
+            ), {"Id": "id", "Name": "string", "Flag": "boolean", "Num": "int", "Amt": "double",
+                "Cur": "currency", "Pct": "percent"}.pairIterator())}};
         }
         push changes, method + " " + path;
         return {};
@@ -177,6 +178,7 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
         }
         assertEq(0, resolved);
 
+        float inf = 1e308 * 10;
         # values in an expression are not converted to the type of the field
         list<list<auto>> rows = (
             ("Flag", True, "true"), ("Flag", False, "false"), ("Flag", 1, "true"), ("Flag", 0, "false"),
@@ -187,8 +189,21 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
             ("Num", "5 or 1=1", NOTHING), ("Num", "5\n", NOTHING), ("Num", "", NOTHING), ("Num", True, NOTHING),
             ("Num", 2026-01-15, NOTHING), ("Num", NOTHING, NOTHING), ("Num", (5,), NOTHING), ("Num", {"x": 5}, NOTHING),
             ("Amt", 1234567.89, "1234567.89"), ("Amt", 1234567.89n, "1234567.89"), ("Amt", 5, "5"),
-            ("Amt", "-1.5e3", "-1.5e3"), ("Amt", "x", NOTHING), ("Amt", "", NOTHING), ("Amt", True, NOTHING),
+            ("Amt", "-1.5e3", "-1500"), ("Amt", "x", NOTHING), ("Amt", "", NOTHING), ("Amt", True, NOTHING),
             ("Amt", NOTHING, NOTHING), ("Amt", (1.5,), NOTHING),
+            # the digits of a number are given as they are needed, without an exponent
+            ("Amt", 123456789.12, "123456789.12"), ("Amt", 123456789.13, "123456789.13"),
+            ("Amt", -123456789.12, "-123456789.12"), ("Amt", 123456789.12n, "123456789.12"),
+            ("Amt", 123456789.13n, "123456789.13"), ("Amt", 0.1, "0.1"), ("Amt", 1.0 / 3, "0.3333333333333333"),
+            ("Amt", 0.1 + 0.2, "0.30000000000000004"), ("Amt", 5.0, "5"), ("Amt", 1e300, "1" + strmul("0", 300)),
+            ("Amt", 1e-300, "0." + strmul("0", 299) + "1"), ("Amt", 1.5e20, "150000000000000000000"),
+            ("Amt", 1.5e-7, "0.00000015"), ("Amt", inf, NOTHING), ("Amt", -inf, NOTHING), ("Amt", inf - inf, NOTHING),
+            ("Amt", number(inf), NOTHING), ("Amt", number(inf - inf), NOTHING), ("Amt", 1e400n, NOTHING),
+            ("Amt", "123456789.13", "123456789.13"), ("Amt", "1e1000000", NOTHING),
+            ("Cur", 123456789.12, "123456789.12"), ("Cur", 123456789.13n, "123456789.13"), ("Cur", "x", NOTHING),
+            ("Pct", 12.5, "12.5"), ("Pct", 7, "7"), ("Pct", inf, NOTHING),
+            ("Num", 1234567891.0, "1234567891"), ("Num", 9223372036854775807n, "9223372036854775807"),
+            ("Num", 9223372036854775808.0, NOTHING), ("Num", 1e300, NOTHING), ("Num", inf, NOTHING),
             ("Name", "it's", "'it\\'s'"), ("Name", "", "''"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
             ("Name", NOTHING, NOTHING), ("Name", ("a",), NOTHING),
         );
@@ -210,6 +225,16 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
         assertNRegex("ZQXMARKERXQZ", run(False, expr(DP_SEARCH_OP_NE, "Num", "ZQXMARKERXQZ")));
         # a condition without an operator has the type of the field
         assertEq("Num = 5", run(False, {"Num": 5}));
+        foreach string field in ("Amt", "Cur", "Pct") {
+            foreach bool update in ((True, False)) {
+                assertEq(field + " = 123456789.12", run(update, {field: 123456789.12}));
+                assertEq(field + " = 123456789.13", run(update, {field: 123456789.13}));
+                assertEq(field + " in (123456789.12,123456789.13)",
+                    run(update, {field: dp_op_in(123456789.12, 123456789.13)}));
+                assertRegex("^refused", run(update, {field: inf}));
+                assertRegex("^refused", run(update, {field: inf - inf}));
+            }
+        }
         assertEq("(Flag = true and Num = 5)", run(True, {"Flag": True, "Num": "5"}));
     }
 }

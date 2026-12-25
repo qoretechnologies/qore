@@ -165,8 +165,8 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
 
         @return the value as it is written in the query
 
-        @throw WHERE-ERROR the value does not have the type of the field, such as a list, a hash, or a template
-        reference, which is not resolved here; a query with another value would find other records
+        @throw WHERE-ERROR the value does not have the type of the field, such as a list, a hash, a number that is not
+        finite, or a template reference, which is not resolved here; a query with another value would find other records
     */
     string getArgValue(string key, auto value) {
         switch (record_info.field_types{key}) {
@@ -176,34 +176,21 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
                 return doDateTimeValue(key, value);
 
             case "int":
-                switch (value.typeCode()) {
-                    case NT_INT:
-                        return value.toString();
-                    case NT_FLOAT:
-                    case NT_NUMBER:
-                        if (value == value.toInt()) {
-                            return value.toInt().toString();
-                        }
-                        break;
-                    case NT_STRING:
-                        if (value =~ /^[+-]?[0-9]+\z/) {
-                            return value;
-                        }
-                        break;
+                if (value.typeCode() == NT_STRING) {
+                    if (value =~ /^[+-]?[0-9]+\z/) {
+                        return value;
+                    }
+                } else if (*string text = DataProvider::getIntegerText(value)) {
+                    return text;
                 }
                 break;
 
+            case "percent":
+            case "currency":
             case "double":
-                switch (value.typeCode()) {
-                    case NT_INT:
-                    case NT_FLOAT:
-                    case NT_NUMBER:
-                        return value.toString();
-                    case NT_STRING:
-                        if (value =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/) {
-                            return value;
-                        }
-                        break;
+                # the digits are written without an exponent, which the syntax of SOQL does not describe
+                if (*string text = DataProvider::getNumberText(value)) {
+                    return text;
                 }
                 break;
 
