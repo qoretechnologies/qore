@@ -116,7 +116,9 @@ public class SalesforceRestDataProvider inherits SalesforceRestDataProviderBase 
         # destroyed after the lock is released: the destructor of an object that it holds can use the registry
         *code previous;
         AutoLock al(dynamic_child_lock);
-        previous = remove dynamic_children{name};
+        # one assignment: readers take no lock, so they must find the old generator or the new one; it also keeps the
+        # child's place in the list
+        previous = dynamic_children{name};
         dynamic_children{name} = generator;
         if (exists owner) {
             dynamic_child_owners{name} = owner;

@@ -158,6 +158,9 @@ class DynamicChildRegistrationTest inherits QUnit::Test {
         const Guard = 2m;
 
         const Rounds = 200;
+
+        #! The lookups while another thread replaces the child all the time
+        const Lookups = 5000;
     }
 
     constructor() : Test("DynamicChildRegistrationTest", "1.0", \ARGV) {
@@ -170,6 +173,9 @@ class DynamicChildRegistrationTest inherits QUnit::Test {
             addTestCase(name + ": a child in use", \inUseTest(), (name, cls));
             addTestCase(name + ": the owner is destroyed", \destroyedOwnerTest(), (name, cls));
             addTestCase(name + ": other threads", \threadsTest(), (name, cls));
+            addTestCase(name + ": the order of the children", \orderTest(), (name, cls));
+            addTestCase(name + ": a child is replaced while others look it up", \replaceTest(), (name, cls));
+            addTestCase(name + ": the owner changes while the former owner removes", \ownerChangeTest(), (name, cls));
         }
         addTestCase("providers that are not extensible", \unsupportedTest());
         set_return_value(main());
@@ -322,6 +328,117 @@ class DynamicChildRegistrationTest inherits QUnit::Test {
         });
         assertEq(0, done.waitForZero(Guard), "all threads end");
         assertEq(NOTHING, errors.empty() ? NOTHING : errors.get(), "errors in the threads");
+    }
+
+    #! A replaced child keeps its place in the list
+    orderTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        list<string> added = ("c1", "c2", "c3");
+        map add(cls, $1, getGenerator($1), "app-a"), added;
+        on_exit map drop(cls, $1, "app-a"), added;
+        assertEq(added, getNames(prov, added), "registered");
+        add(cls, "c1", getGenerator("again"), "app-a");
+        assertEq(added, getNames(prov, added), "the first one replaced");
+        add(cls, "c2", getGenerator("again"));
+        assertEq(added, getNames(prov, added), "the second one replaced, without an owner");
+        assertEq("again", prov.getChildProviderEx("c2").getInfo().desc);
+        # c2 has no owner now: taken over again, so that it can be removed
+        add(cls, "c2", getGenerator("again"), "app-a");
+        assertEq(added, getNames(prov, added), "the second one taken over");
+    }
+
+    #! A child that is replaced is there at any time for the readers, which take no lock
+    replaceTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        add(cls, "added", getGenerator("a"), "app-a");
+        on_exit drop(cls, "added", "app-a");
+        Queue errors();
+        Counter done();
+        bool stop = False;
+        {
+            # the thread has ended when the block is left, also after an error
+            on_exit {
+                stop = True;
+                done.waitForZero(Guard);
+            }
+            startThread(done, errors, sub () {
+                while (!stop) {
+                    add(cls, "added", getGenerator("a"), "app-a");
+                }
+            });
+            int not_listed = 0;
+            int not_found = 0;
+            for (int i = 0; i < Lookups; ++i) {
+                if (!inlist("added", prov.getChildProviderNames())) {
+                    ++not_listed;
+                }
+                try {
+                    prov.getChildProviderEx("added");
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "INVALID-CHILD-PROVIDER") {
+                        rethrow;
+                    }
+                    ++not_found;
+                }
+            }
+            assertEq({"not listed": 0, "not found": 0}, {"not listed": not_listed, "not found": not_found});
+        }
+        assertEq(0, done.getCount(), "the thread has ended");
+        assertEq(NOTHING, errors.empty() ? NOTHING : errors.get(), "errors in the thread");
+    }
+
+    #! The owner and the child change together for deregisterChild(): the former owner never removes the new child
+    ownerChangeTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        Queue errors();
+        Counter done();
+        bool stop = False;
+        {
+            on_exit {
+                stop = True;
+                done.waitForZero(Guard);
+            }
+            startThread(done, errors, sub () {
+                while (!stop) {
+                    drop(cls, "added", "app-a");
+                }
+            });
+            hash<string, int> wrong = {"not listed": 0, "other child": 0, "not removed": 0};
+            for (int i = 0; i < Rounds * 5; ++i) {
+                add(cls, "added", getGenerator("a"), "app-a");
+                add(cls, "added", getGenerator("b"), "app-b");
+                if (!inlist("added", prov.getChildProviderNames())) {
+                    ++wrong."not listed";
+                } else if (prov.getChildProviderEx("added").getInfo().desc != "b") {
+                    ++wrong."other child";
+                }
+                if (!drop(cls, "added", "app-b")) {
+                    ++wrong."not removed";
+                }
+            }
+            assertEq({"not listed": 0, "other child": 0, "not removed": 0}, wrong);
+        }
+        assertEq(0, done.getCount(), "the thread has ended");
+        assertEq(NOTHING, errors.empty() ? NOTHING : errors.get(), "errors in the thread");
+    }
+
+    #! Runs code in a thread; an error goes to the queue, and the counter is zero again when the thread has ended
+    private static startThread(Counter done, Queue errors, code c) {
+        done.inc();
+        on_error done.dec();
+        background sub () {
+            on_exit done.dec();
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+    }
+
+    #! Returns the provider's names that are in the given list, in the provider's order
+    private static list<string> getNames(AbstractDataProvider prov, list<string> names) {
+        return (map $1, prov.getChildProviderNames(), inlist($1, names)) ?? ();
     }
 
     unsupportedTest() {
