@@ -542,8 +542,17 @@ class FailedTransactionEndTest inherits QUnit::Test {
                         arm = sub () { sm.requestInterrupt(); };
                     } else {
                         sm.setWallTimeLimit(50);
-                        # the limit expires in this call of the host
-                        arm = sub () { defer_thread_cancel(sub () { usleep(100ms); }); };
+                        # the limit expires in this call of the host: the wait ends only when the limit stops it
+                        arm = sub () {
+                            Counter never(1);
+                            try {
+                                never.waitForZero();
+                            } catch (hash<ExceptionInfo> ex) {
+                                if (ex.err != "SANDBOX-TIMEOUT") {
+                                    rethrow;
+                                }
+                            }
+                        };
                     }
                     p.callFunction("end", arm, obj, end);
                 }
