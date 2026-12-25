@@ -50,7 +50,7 @@ auto sub swagger(string spec) {
 }
 ";
 
-# schemas with an external reference with an environment variable
+# schemas with an external reference with the name of an environment variable, which is not replaced
 const OpenApi3Spec = make_json({
     "openapi": "3.0.0",
     "info": {"title": "t", "version": "1"},

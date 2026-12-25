@@ -711,7 +711,7 @@ public namespace RestSchemaValidator {
 
         #! Returns the path of the file of an external reference: relative to the directory of the document's
         #! references, if any
-        /** @param ext_ref the file name of the reference, after the substitution of environment variables
+        /** @param ext_ref the file name of the reference as it is written there
         */
         string getFilePath(string ext_ref) {
             return (def_path && !absolute_path(ext_ref)) ? def_path + DirSep + ext_ref : ext_ref;

@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par References in API Documents Are Taken as Written
+    The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
+    external references of a document; give the directory of relative references with the \c def_path option (see
+    @ref openapi3_1_9 and @ref swagger_2_17).
+
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
     \c allOf or <tt>additionalProperties: true</tt>; invalid values previously sent unchecked are refused with
@@ -3694,8 +3699,8 @@
     - @ref httpserverintro "HttpServer" 1.17 defaults @ref HttpServer::HttpServerOptionInfo::idle_threads
       "idle_threads" to twice the CPUs available to the calling thread instead of twice those of the host
       (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
-    - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
-      file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
+    - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
+      (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
       (see @ref csvutil_bom)
     - @ref astparserintro "astparser" module
@@ -4549,8 +4554,8 @@
       - a shared schema object shares the regular expression of its pattern with it (see
         @ref restschemavalidator_2_8; <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
       - external reference resolution in @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" checks
-        file-access permission before environment-variable substitution and base-path resolution so refusals report
-        only the unsubstituted reference (see @ref swagger_2_10 and @ref openapi3_1_5;
+        file-access permission before base-path resolution so refusals report only the reference as written (see
+        @ref swagger_2_10 and @ref openapi3_1_5;
         <a href="https://github.com/qoretechnologies/qore/issues/9580">issue 9580</a>)
       - see @ref restschemavalidator_2_9, @ref restschemavalidator_2_8, @ref restschemavalidator_2_7,
         @ref restschemavalidator_2_6, @ref restschemavalidator_2_5, @ref swagger_2_11, @ref swagger_2_10,
