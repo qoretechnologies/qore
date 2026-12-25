@@ -139,10 +139,20 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit) {
+            *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page_size = limit && limit < DefaultPageSize ? limit : DefaultPageSize;
         int page = 1;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
 
         while (True) {
             # "auto!": a caller's literal params may be narrowed, e.g. to hash<string, string> for {"q": "x"},
@@ -154,9 +164,15 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             hash<auto> response = doGet(path, qparams);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # Check for next page
@@ -164,6 +180,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
         return results;
     }

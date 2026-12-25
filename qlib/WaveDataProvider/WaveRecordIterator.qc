@@ -63,6 +63,12 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
 
         #! Record type for the iterator
         *hash<string, AbstractDataField> recordType;
+
+        #! Seen page tokens for progress guard
+        hash<string, bool> seen_pages = {};
+
+        #! Number of pages fetched so far
+        int page_count = 0;
     }
 
     #! Creates the iterator with a root path and data path
@@ -153,9 +159,11 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
             return True;
         }
 
-        # Check for next page (pagination support)
-        if (!initialized || currentPage <= totalPages) {
-            return fetchNextPage();
+        # Keep advancing across empty intermediate pages while more pages remain
+        while (!initialized || currentPage <= totalPages) {
+            if (fetchNextPage()) {
+                return True;
+            }
         }
 
         return False;
@@ -167,6 +175,7 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
     private bool fetchNextPage() {
         @assert(rest, "REST client must be initialized");
         @assert(pageSize > 0, "page size must be positive");
+        AbstractDataProvider::checkPaginationProgress(\seen_pages, string(currentPage), ++page_count);
         hash<auto> vars = (variables ?? {}) + {
             "page": currentPage,
             "pageSize": pageSize,
@@ -190,6 +199,7 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
 
         if (!connection) {
             initialized = True;
+            totalPages = 0;
             return False;
         }
 
@@ -201,13 +211,15 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
 
         # Update pagination state from pageInfo
         if (connection.pageInfo) {
-            totalPages = connection.pageInfo.totalPages ?? 1;
+            totalPages = connection.pageInfo.totalPages ?? currentPage;
+        } else {
+            totalPages = currentPage;
         }
 
         initialized = True;
         currentPage++;
 
-        # Check for empty results
+        # Empty intermediate page: return False so nextImpl() continues if currentPage <= totalPages
         if (!nodes || !nodes.size()) {
             return False;
         }

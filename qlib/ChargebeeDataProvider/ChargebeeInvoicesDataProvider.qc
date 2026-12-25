@@ -36,7 +36,7 @@ public class ChargebeeInvoicesDataProvider inherits ChargebeeDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -162,6 +162,9 @@ public class ChargebeeInvoicesDataProvider inherits ChargebeeDataProviderBase {
     #! Searches for invoices
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If id provided, get single record
         if (search_options.id) {
             hash<auto> response = doGet("/invoices/" + search_options.id);
@@ -198,20 +201,43 @@ public class ChargebeeInvoicesDataProvider inherits ChargebeeDataProviderBase {
         if (search_options.sort_by) {
             params.sort_by = search_options.sort_by;
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            params.limit = fetch_limit;
         }
-        if (search_options.offset) {
+        if (search_options.offset.typeCode() == NT_STRING && search_options.offset.val()) {
             params.offset = search_options.offset;
         }
 
-        hash<auto> response = doGet("/invoices", params);
-        list<hash<auto>> records = map $1.invoice, response.list, $1.invoice;
-        if (!records) {
-            records = ();
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        list<hash<auto>> records = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = params.offset.val() ? {params.offset: True} : {};
+        int page_count = 0;
+        while (True) {
+            ++page_count;
+            hash<auto> response = doGet("/invoices", params);
+            list<hash<auto>> page = map $1.invoice, response.list, $1.invoice;
+            if (page) {
+                records += page;
+                if (target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page, where_cond, recordType.getFields());
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (!response.next_offset.val()) {
+                break;
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, response.next_offset, page_count);
+            params.offset = response.next_offset;
         }
 
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
+        *hash<auto> local_opts = search_options && search_options.offset.typeCode() == NT_STRING
+            ? (search_options - "offset")
+            : search_options;
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, local_opts,
             recordType.getFields());
     }
 

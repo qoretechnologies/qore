@@ -1,0 +1,265 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A copy of a REST client made with copyWithUrl() or copyForOtherOrigin() has the logger that the client has when the
+# copy is made: the logger that replaced the one of the constructor, the one that was only set later, or none if the
+# logger was removed, so that the copy does not go on logging where the logging was switched off.  Sandboxed code makes
+# the copy with the logger in a RestrictedLogger, as getLogger() gives it the logger; trusted code gets the logger.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires OpenApi3DataProvider
+%requires json
+
+%exec-class RestClientCopyLoggerTest
+
+#! records the messages that it is given
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+
+    #! returns the messages recorded since the last call
+    list<string> take() {
+        return remove msgs ?? ();
+    }
+}
+
+class RestClientCopyLoggerTest inherits QUnit::Test {
+    private {
+        #! the logger that the constructor of the clients gets, and the one that is set later
+        Recorder first_rec();
+        Recorder second_rec();
+        Logger first("first", LoggerLevel::getLevelInfo());
+        Logger second("second", LoggerLevel::getLevelInfo());
+
+        #! creates a client with or without a logger
+        const Clients = {
+            "RestClient": RestClient sub (*Logger logger) {
+                return new RestClient({"url": Url} + (logger ? {"logger": logger} : {}), True);
+            },
+            "RestClientIo": RestClientIo sub (*Logger logger) {
+                return new RestClientIo({"url": Url} + (logger ? {"logger": logger} : {}));
+            },
+        };
+
+        #! copies a client
+        const Copies = {
+            "copyWithUrl()": object sub (object rc) {
+                return rc.copyWithUrl(Url + "/other");
+            },
+            "copyForOtherOrigin()": object sub (object rc) {
+                return rc.copyForOtherOrigin(OtherUrl);
+            },
+        };
+
+        #! nothing connects to these addresses
+        const Url = "http://127.0.0.1:1";
+        const OtherUrl = "http://127.0.0.2:1";
+
+        #! the code of a tenant
+        const TenantSource = "%modern
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+
+object sub copy_client(object rc, string method, string url) {
+    return call_object_method(rc, method, url);
+}
+
+string sub get_logger(object rc) {
+    *Logger::LoggerInterface l = rc.getLogger();
+    return kind(l);
+}
+
+string sub kind(auto l) {
+    return !l ? \"nothing\" : (l instanceof Logger::RestrictedLogger ? \"restricted\" : \"logger\");
+}
+
+# a client of a class of the tenant, which gets the options of a copy
+our string seen;
+
+string sub get_seen() {
+    return seen;
+}
+
+class TenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        seen = kind(opts.logger);
+        return new TenantClient(opts);
+    }
+}
+
+class TenantClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        seen = kind(opts.logger);
+        return RestClientIo::copySelf(opts);
+    }
+}
+
+object sub make_client(string url) {
+    return new TenantClient({\"url\": url});
+}
+
+object sub make_client_with_logger(string url, bool io) {
+    hash<auto> opts = {\"url\": url, \"logger\": new Logger::Logger(\"tenant\",
+        Logger::LoggerLevel::getLevelInfo())};
+    return io ? new TenantClientIo(opts) : new TenantClient(opts);
+}
+";
+    }
+
+    constructor() : QUnit::Test("REST client copy logger", "1.0", \ARGV) {
+        first.addAppender(first_rec);
+        second.addAppender(second_rec);
+        addTestCase("the copy has the present logger", \presentTest());
+        addTestCase("the copy with a URL path mask", \maskTest());
+        addTestCase("a copy that sandboxed code makes", \sandboxTest());
+        addTestCase("a copy that a data provider makes for its url option", \providerTest());
+        set_return_value(main());
+    }
+
+    #! creates a client for each case and calls the code with it, the logger that its copy must have and a label
+    private forEachCase(code<nothing(object, *Logger, string)> check) {
+        foreach hash<auto> i in (Clients.pairIterator()) {
+            object rc = i.value(first);
+            check(rc, first, i.key + ", not changed");
+            rc.setLogger(second);
+            check(rc, second, i.key + ", replaced");
+            rc.setLogger();
+            check(rc, NOTHING, i.key + ", removed");
+
+            rc = i.value();
+            check(rc, NOTHING, i.key + ", none");
+            rc.setLogger(second);
+            check(rc, second, i.key + ", only set later");
+        }
+    }
+
+    #! checks where the client's own logging goes; RestClientIo has no public logging methods, so its logger is used
+    private checkLog(object rc, *Logger expected, string label) {
+        first_rec.take();
+        second_rec.take();
+        if (rc instanceof RestClient) {
+            rc.info("message");
+        } else if (*LoggerInterface logger = rc.getLogger()) {
+            logger.info("message");
+        }
+        assertEq(expected == first ? ("message",) : (), first_rec.take(), label + ": the constructor's logger");
+        assertEq(expected == second ? ("message",) : (), second_rec.take(), label + ": the logger set later");
+    }
+
+    presentTest() {
+        forEachCase(sub (object rc, *Logger expected, string label) {
+            foreach hash<auto> i in (Copies.pairIterator()) {
+                object copy = i.value(rc);
+                string l = label + ", " + i.key;
+                # trusted code gets the logger itself
+                assertTrue(copy.getLogger() === expected, l + ": the logger itself");
+                checkLog(copy, expected, l);
+                # and a copy of the copy too
+                assertTrue(i.value(copy).getLogger() === expected, l + ": a copy of the copy");
+                # the client is not changed by a change of its copy
+                copy.setLogger();
+                assertTrue(rc.getLogger() === expected, l + ": the client keeps its logger");
+            }
+        });
+    }
+
+    maskTest() {
+        foreach hash<auto> i in (Clients.pairIterator()) {
+            object rc = i.value(first);
+            rc.setUrlPathMask(string sub (string path) { return regex_subst(path, "secret", "***"); });
+            rc.setLogger(second);
+            foreach hash<auto> c in (Copies.pairIterator()) {
+                string l = i.key + ", " + c.key;
+                assertTrue(c.value(rc).getLogger() === second, l + ": the logger itself");
+                checkLog(c.value(rc), second, l);
+            }
+            rc.setLogger();
+            foreach hash<auto> c in (Copies.pairIterator()) {
+                checkLog(c.value(rc), NOTHING, i.key + ", removed, " + c.key);
+            }
+        }
+    }
+
+    providerTest() {
+        string schema = make_json({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}});
+        forEachCase(sub (object rc, *Logger expected, string label) {
+            OpenApi3DataProvider prov({"schema": schema, "restclient": rc, "url": OtherUrl});
+            *AbstractRestClient copy = prov.tryGetRestClient();
+            assertTrue(exists copy && copy !== rc, label + ": the provider has a copy");
+            assertEq(OtherUrl, copy.getUrl(), label + ": the URL of the copy");
+            assertTrue(copy.getLogger() === expected, label + ": the logger of the copy");
+            checkLog(copy, expected, label + ", provider");
+            assertTrue(rc.getLogger() === expected, label + ": the client keeps its logger");
+        });
+    }
+
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+
+        forEachCase(sub (object rc, *Logger expected, string label) {
+            foreach hash<auto> i in ({"copyWithUrl": Url + "/other", "copyForOtherOrigin": OtherUrl}.pairIterator()) {
+                string l = label + ", " + i.key + "()";
+                object copy = p.callFunction("copy_client", rc, i.key, i.value);
+                assertEq(expected ? "restricted" : "nothing", p.callFunction("get_logger", copy),
+                    l + ": for the sandboxed code");
+                # the copy itself has only the RestrictedLogger, which logs into the logger of the client
+                *LoggerInterface logger = copy.getLogger();
+                assertEq(exists expected, logger instanceof RestrictedLogger, l + ": the logger of the copy");
+                assertEq(exists expected, exists logger, l + ": a logger");
+                checkLog(copy, expected, l);
+                assertTrue(rc.getLogger() === expected, l + ": the client keeps its logger");
+            }
+        });
+
+        # a client of a class of the sandboxed code: the class makes the copy itself, and gets the logger that the host
+        # gave the client only in a RestrictedLogger, also when the host makes the copy (the host cannot set the logger
+        # of such a RestClientIo client, whose connection manager belongs to the sandboxed code)
+        object rc = p.callFunction("make_client", Url);
+        rc.setLogger(second);
+        foreach hash<auto> i in ({"copyWithUrl": Url + "/other", "copyForOtherOrigin": OtherUrl}.pairIterator()) {
+            call_object_method(rc, i.key, i.value);
+            assertEq("restricted", p.callFunction("get_seen"), i.key + "(): copied by the host");
+            p.callFunction("copy_client", rc, i.key, i.value);
+            assertEq("restricted", p.callFunction("get_seen"), i.key + "(): copied by the sandboxed code");
+        }
+
+        # the class gets a logger of the sandboxed code in the same way, as from getLogger()
+        foreach bool io in (False, True) {
+            object own = p.callFunction("make_client_with_logger", Url, io);
+            foreach hash<auto> i in ({"copyWithUrl": Url + "/other", "copyForOtherOrigin": OtherUrl}.pairIterator()) {
+                string l = sprintf("%s, %s(): own logger", own.className(), i.key);
+                p.callFunction("copy_client", own, i.key, i.value);
+                assertEq("restricted", p.callFunction("get_seen"), l);
+            }
+        }
+    }
+}

@@ -1836,6 +1836,7 @@ int q_move_from_standard_descriptor_intern(int fd) {
 std::atomic<bool> qore_dbg_pipe2_fallback{false};
 std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook{nullptr};
 std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook{nullptr};
+std::atomic<void (*)()> qore_dbg_cloexec_window_rdlock_wait_hook{nullptr};
 std::atomic<void (*)(int keep_fd)> qore_dbg_cloexec_keep_close_hook{nullptr};
 std::atomic<bool> qore_dbg_sock_cloexec_fallback{false};
 #endif
@@ -1884,11 +1885,17 @@ public:
     }
 
     void child() noexcept override {
-        // the child has only this thread, which holds the window exclusively: no shared holder exists, and the lock
-        // is initialized again for the child's own threads
-        pthread_rwlock_unlock(&qore_cloexec_window);
-        pthread_rwlock_destroy(&qore_cloexec_window);
-        pthread_rwlock_init(&qore_cloexec_window, nullptr);
+#if defined(__SANITIZE_THREAD__)
+        // ThreadSanitizer copies its model of the close-on-exec window lock into the child, where the forking thread
+        // holds it exclusively (the hold of prepare()), and does not see the lock being reset below; the thread does
+        // hold it there, so it releases it, which brings the model to the state of the lock that the reset gives
+        (void)pthread_rwlock_unlock(&qore_cloexec_window);
+#endif
+        // reset to the static initializer directly: if another thread was waiting for the lock shared at fork(),
+        // macOS refuses pthread_rwlock_destroy() and pthread_rwlock_init() with EBUSY and the child's next fork()
+        // hangs forever (qore#10038)
+        static const pthread_rwlock_t unlocked = PTHREAD_RWLOCK_INITIALIZER;
+        qore_cloexec_window = unlocked;
     }
 };
 
@@ -1911,7 +1918,17 @@ QoreCloexecWindowSpawnHelper::~QoreCloexecWindowSpawnHelper() noexcept {
     and no other lock is taken while it is held, and its holder waits for nothing.
 */
 static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
+#ifdef DEBUG
+    int lrc = pthread_rwlock_tryrdlock(&qore_cloexec_window);
+    if (lrc == EBUSY) {
+        if (void (*hook)() = qore_dbg_cloexec_window_rdlock_wait_hook.load(std::memory_order_acquire)) {
+            hook();
+        }
+        lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    }
+#else
     int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+#endif
     if (lrc) {
         // EAGAIN: too many shared holders; no pipe is created
         errno = lrc;

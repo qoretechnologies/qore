@@ -292,30 +292,78 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         return getSiteBasePath(req) + "/lists/" + encode_url(list_id, True);
     }
 
+    private {
+        #! Maximum number of page requests followed in a single paginated walk
+        int max_pagination_pages = MaxPaginationPages;
+    }
+
     #! Retrieves every page of a Graph collection, following \c "@odata.nextLink"
     /** @param path the initial path
-        @param limit stop once this many entries have been collected, if given
+        @param limit stop once this many raw entries have been collected, if given
         @param hdr any additional request headers, sent with every page
+        @param where_cond optional local filter used with \a match_target for early stopping
+        @param match_target optional number of records matching \a where_cond (including any
+            \c offset) after which no further pages are fetched
 
-        @return every entry in the collection
+        @return the collected entries
     */
-    private list<hash<auto>> getAllPages(string path, *int limit, *hash<auto> hdr) {
+    private list<hash<auto>> getAllPages(string path, *int limit, *hash<auto> hdr,
+            *hash<auto> where_cond, *int match_target) {
+        if ((exists limit && limit == 0) || (exists match_target && match_target <= 0)) {
+            return ();
+        }
         list<hash<auto>> rv = ();
+        int matched = 0;
+        int page_count = 0;
+        hash<string, bool> seen_paths = {path: True};
         while (True) {
             hash<auto> response = doRestCommand("GET", path, NOTHING, hdr);
+            ++page_count;
             if (response.body.value) {
                 rv += response.body.value;
+                if (exists match_target) {
+                    if (where_cond) {
+                        DefaultRecordIterator it(new ListIterator<hash<auto>>(response.body.value), where_cond);
+                        while (it.next()) {
+                            ++matched;
+                        }
+                    } else {
+                        matched += response.body.value.size();
+                    }
+                    if (matched >= match_target) {
+                        break;
+                    }
+                }
             }
-            if (limit && rv.size() >= limit) {
+            if (limit > 0 && rv.size() >= limit) {
                 return rv[0..limit - 1];
             }
             *string next_link = response.body."@odata.nextLink";
             if (!next_link.val()) {
                 break;
             }
+            if (page_count >= max_pagination_pages) {
+                throw "SHAREPOINT-PAGINATION-ERROR", sprintf("pagination exceeded maximum of %d pages for %y",
+                    max_pagination_pages, path);
+            }
             path = SharePointDataProviderBase::stripGraphBaseUrl(next_link);
+            if (seen_paths{path}) {
+                throw "SHAREPOINT-ERROR", sprintf("pagination loop detected: repeated @odata.nextLink %y", next_link);
+            }
+            seen_paths{path} = True;
         }
         return rv;
+    }
+
+    #! Returns @ref True if the error says that a paginated walk ended before the collection's end
+    /** What was collected until then is incomplete and must not be returned as the whole collection.
+
+        @param ex the error
+
+        @return @ref True for the errors that \c getAllPages() raises itself
+    */
+    private static bool isIncompleteWalk(hash<ExceptionInfo> ex) {
+        return ex.err == "SHAREPOINT-PAGINATION-ERROR" || ex.err == "SHAREPOINT-ERROR";
     }
 
     #! Converts an absolute Graph URL into a path relative to the client's base path
@@ -377,6 +425,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceSiteDrives: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
@@ -410,8 +461,11 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
             log(LoggerLevel::DEBUG, "getReferenceSites: root: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         try {
-            map add($1), getAllPages("sites/root/sites?$select=id,displayName,name,webUrl", MaxPageSize);
+            map add($1), getAllPages("sites/root/sites?$select=id,displayName,name,webUrl");
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceSites: subsites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
@@ -438,16 +492,23 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceLists: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
 
     #! Returns reference data for the items in a list
+    /** Intentionally capped at @ref MaxPageSize (200) items for UI dropdown selection; lists
+        with more items are truncated to the first page.
+    */
     private *list<hash<AllowedValueInfo>> getReferenceListItems(*hash<auto> action_opts) {
         list<hash<AllowedValueInfo>> rv = ();
         try {
             string path = getListBasePath(action_opts) + "/items?$expand=fields&$top=" + MaxPageSize;
+            # Intentional UI picker cap: SharePoint lists can hold tens of thousands of items
             foreach hash<auto> item in (getAllPages(path, MaxPageSize)) {
                 string display = item.fields.Title.val() ? item.fields.Title : sprintf("Item %s", item.id);
                 rv += <AllowedValueInfo>{
@@ -458,6 +519,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceListItems: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
@@ -477,6 +541,9 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                rethrow;
+            }
             log(LoggerLevel::DEBUG, "getReferenceColumns: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;

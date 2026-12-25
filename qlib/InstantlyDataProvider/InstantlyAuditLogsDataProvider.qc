@@ -36,7 +36,7 @@ public class InstantlyAuditLogsDataProvider inherits InstantlyDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -112,6 +112,9 @@ public class InstantlyAuditLogsDataProvider inherits InstantlyDataProviderBase {
     #! Searches for audit log entries
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> params;
 
         if (search_options.user_id) {
@@ -129,11 +132,12 @@ public class InstantlyAuditLogsDataProvider inherits InstantlyDataProviderBase {
         if (search_options.end_date) {
             params.end_date = search_options.end_date;
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            params.limit = fetch_limit;
         }
 
-        list<auto> records = doPaginatedGet("/audit-logs", params);
+        list<auto> records = doPaginatedGet("/audit-logs", params, "items", where_cond, search_options);
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

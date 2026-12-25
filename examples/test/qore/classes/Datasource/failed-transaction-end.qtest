@@ -81,9 +81,6 @@ class FailedTransactionEndTest inherits QUnit::Test {
     }
 
     #! Closes the connections of the test case before the next one starts
-    /** The numbers of the driver's calls are those of the whole process, and a thread of the test case can hold the last
-        reference to a datasource for a moment after it has reported its end.
-    */
     tearDown() {
         on_exit datasources = ();
         foreach AbstractDatasource ds in (datasources) {
@@ -105,7 +102,6 @@ class FailedTransactionEndTest inherits QUnit::Test {
     private list<hash<auto>> runCancelled(code first, code second) {
         Counter ready(1);
         Counter go(1);
-        Counter done(1);
         list<hash<auto>> errs = ();
         bool waited = False;
         code wait = sub () {
@@ -114,7 +110,6 @@ class FailedTransactionEndTest inherits QUnit::Test {
             go.waitForZero();
         };
         int tid = background sub () {
-            on_exit done.dec();
             try {
                 first();
                 defer_thread_cancel(wait);
@@ -134,7 +129,7 @@ class FailedTransactionEndTest inherits QUnit::Test {
         ready.waitForZero();
         cancel_thread(tid, "test");
         go.dec();
-        done.waitForZero();
+        thread_join(tid);
         return errs;
     }
 
@@ -305,14 +300,14 @@ class FailedTransactionEndTest inherits QUnit::Test {
         # the thread ends in a transaction, and its connection is rolled back or closed
         foreach string fault in ("stop-check", "stop-check,rollback") {
             AbstractDatasource ds = getDs(driver, kind, fault);
-            Counter done(1);
-            background sub () {
+            int tid = background sub () {
                 # the exceptions of the thread's end are written to stderr
-                on_exit done.dec();
                 ds.beginTransaction();
                 ds.exec("tx:ended");
             }();
-            done.waitForZero();
+            # Wait for the thread to release its reference to the datasource after transaction cleanup.
+            # A later case counts the driver's calls across all threads, including connection closes.
+            thread_join(tid);
             ds.beginTransaction();
             ds.exec("tx:next");
             ds.commit();
@@ -547,8 +542,17 @@ class FailedTransactionEndTest inherits QUnit::Test {
                         arm = sub () { sm.requestInterrupt(); };
                     } else {
                         sm.setWallTimeLimit(50);
-                        # the limit expires in this call of the host
-                        arm = sub () { defer_thread_cancel(sub () { usleep(100ms); }); };
+                        # the limit expires in this call of the host: the wait ends only when the limit stops it
+                        arm = sub () {
+                            Counter never(1);
+                            try {
+                                never.waitForZero();
+                            } catch (hash<ExceptionInfo> ex) {
+                                if (ex.err != "SANDBOX-TIMEOUT") {
+                                    rethrow;
+                                }
+                            }
+                        };
                     }
                     p.callFunction("end", arm, obj, end);
                 }

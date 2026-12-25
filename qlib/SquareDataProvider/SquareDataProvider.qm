@@ -41,7 +41,7 @@
 module SquareDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module providing a data provider API for Square payments and commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1703,6 +1703,11 @@ module SquareDataProvider {
       the data provider factory for Square
 
     @section squaredataproviderrelnotes Release Notes
+
+    @subsection squaredataproviderv1_4 SquareDataProvider v1.4
+    - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
+      records have been collected, handle \c limit == 0 without extra requests, and guard against pagination cycles
+      (<a href="https://github.com/qoretechnologies/qore/issues/10029">issue 10029</a>)
 
     @subsection squaredataproviderv1_3 SquareDataProvider v1.3
     - the \c setLogger() method of the data providers calls

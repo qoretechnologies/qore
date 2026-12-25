@@ -36,7 +36,7 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -159,6 +159,10 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
     #! Searches for invoices
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options,
+                recordType.getFields());
+        }
         # Get a single invoice by ID
         if (search_options.id) {
             *hash<auto> invoice;
@@ -188,16 +192,18 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
         if (search_options.invoiceNumber) {
             list<hash<auto>> results = ();
             hash<auto> vars = {"businessId": search_options.businessId, "page": 1, "pageSize": 100};
+            hash<string, bool> seen_tokens = {};
+            int page_num = 0;
             while (True) {
                 hash<auto> response = rest.graphql(ListInvoicesQuery, vars);
                 if (response.body.errors) {
                     throw "GRAPHQL-ERROR", response.body.errors[0].message, response.body.errors;
                 }
                 *hash<auto> invoices = response.body.data.business.invoices;
-                if (!invoices || !invoices.edges || !invoices.edges.size()) {
+                if (!invoices) {
                     break;
                 }
-                foreach hash<auto> edge in (invoices.edges) {
+                foreach hash<auto> edge in (invoices.edges ?? ()) {
                     hash<auto> invoice = flattenEdges(edge.node);
                     if (invoice.invoiceNumber == search_options.invoiceNumber) {
                         # Also apply status filter if set
@@ -215,6 +221,7 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
                     break;
                 }
                 vars.page++;
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(vars.page), ++page_num);
             }
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(results),
                 where_cond, search_options, recordType.getFields());
@@ -223,7 +230,11 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
         # Filter by status client-side if specified
         if (search_options.status) {
             list<hash<auto>> results = ();
+            *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+            int matched = 0;
             hash<auto> vars = {"businessId": search_options.businessId, "page": 1, "pageSize": 100};
+            hash<string, bool> seen_tokens = {};
+            int page_num = 0;
             while (True) {
                 hash<auto> response = rest.graphql(ListInvoicesQuery, vars);
                 if (response.body.errors) {
@@ -233,20 +244,28 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
                 if (!invoices || !invoices.edges || !invoices.edges.size()) {
                     break;
                 }
+                list<hash<auto>> page_matches = ();
                 foreach hash<auto> edge in (invoices.edges) {
                     hash<auto> invoice = flattenEdges(edge.node);
                     if (invoice.status == search_options.status) {
-                        results += invoice;
+                        page_matches += invoice;
                     }
                 }
-                # Stop early if limit is reached
-                if (search_options.limit && results.size() >= search_options.limit) {
-                    break;
+                if (page_matches) {
+                    results += page_matches;
+                    if (target > 0) {
+                        matched += AbstractDataProvider::countMatchingRecords(page_matches, where_cond,
+                            recordType.getFields());
+                        if (matched >= target) {
+                            break;
+                        }
+                    }
                 }
                 if (!invoices.pageInfo || vars.page >= invoices.pageInfo.totalPages) {
                     break;
                 }
                 vars.page++;
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(vars.page), ++page_num);
             }
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(results),
                 where_cond, search_options, recordType.getFields());
@@ -254,10 +273,13 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
 
         # Default: paginated list of all invoices
         hash<auto> vars = {"businessId": search_options.businessId};
-        int pageSize = search_options.limit ?? DefaultPageSize;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int pageSize = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
 
-        return new WaveRecordIterator(rest, ListInvoicesQuery, "business", "invoices",
-            vars, pageSize, recordType.getFields());
+        return new DefaultRecordIterator<hash<auto>>(
+            new WaveRecordIterator(rest, ListInvoicesQuery, "business", "invoices",
+                vars, pageSize, recordType.getFields()),
+            where_cond, search_options, recordType.getFields());
     }
 
     #! Returns static provider info

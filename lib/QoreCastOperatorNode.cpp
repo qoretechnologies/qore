@@ -39,7 +39,9 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/qore_enum_decl_private.h"
+#include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreAOTBinary.h"
+#include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/ParseNode.h"
 
 namespace {
@@ -463,7 +465,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
             if (exp) {
                 ReferenceHolder<> holder(this, nullptr);
-                val = new QoreClassCastOperatorNode(loc, nullptr, takeExp(), or_nothing);
+                val = new QoreClassCastOperatorNode(loc, nullptr, takeExp(), or_nothing, parse_context.typeInfo);
             }
             set_cast_analysis();
             return err;
@@ -901,6 +903,13 @@ void qore_class_private::raiseCastError(ExceptionSink* xsink, const QoreClass& a
         qualify ? diagnosticPath(expected) : expected.getName(), private_access ? " in this context" : "");
 }
 
+std::string QoreClassCastOperatorNode::getClassRef() const {
+    if (qc) {
+        return qore_aot_encode_class_ref(qc);
+    }
+    return deferred_type ? qore_aot_deferred_class_path(deferred_type) : "object";
+}
+
 // checks if the value matches the expected type
 int QoreClassCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreValue& val, bool lvalue) const {
     // issue #3331: ignore nothing if it's an "or nothing" cast, or if broken-cast is in effect
@@ -908,24 +917,38 @@ int QoreClassCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreValue&
         return 0;
     }
 
+    const QoreClass* target = qc;
+    if (!target && deferred_type) {
+        // The same node can execute in different Programs. Never bind a Program's class to the node.
+        const char* path = qore_aot_deferred_class_path(deferred_type);
+        target = qore_aot_resolve_class_ref(getProgram(), path, false);
+        if (!target) {
+            if (!*xsink) {
+                xsink->raiseException(qore_aot_source_parse_active() ? "AOT-PENDING-CLASS" : "IR-CAST-ERROR",
+                    "cannot resolve cast type '%s'", path);
+            }
+            return -1;
+        }
+    }
+
     if (val.getType() != NT_OBJECT) {
         xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to %s'%s'", val.getTypeName(),
-            qc ? "class " : "", qc ? qc->getName() : "object");
+            target ? "class " : "", target ? target->getName() : "object");
         return -1;
     }
 
     const QoreObject* obj = val.get<const QoreObject>();
-    if (qc) {
+    if (target) {
         const QoreClass* oc = obj->getClass();
         bool priv;
-        const QoreClass* tc = oc->getClass(*qc, priv);
+        const QoreClass* tc = oc->getClass(*target, priv);
         if (!tc) {
-            qore_class_private::raiseCastError(xsink, *oc, *qc, false);
+            qore_class_private::raiseCastError(xsink, *oc, *target, false);
             return -1;
         }
         //printd(5, "QoreCastOperatorNode::evalImpl() %s -> %s priv: %d\n", oc->getName(), tc->getName(), priv);
         if (priv && !qore_class_private::runtimeCheckPrivateClassAccess(*tc)) {
-            qore_class_private::raiseCastError(xsink, *oc, *qc, true);
+            qore_class_private::raiseCastError(xsink, *oc, *target, true);
             return -1;
         }
     }

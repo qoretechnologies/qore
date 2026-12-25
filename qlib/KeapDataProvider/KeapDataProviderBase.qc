@@ -191,13 +191,29 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit, *string extra_qs) {
+            *int limit, *string extra_qs, *hash<auto> where_cond, *hash<auto> search_options,
+            *hash<string, AbstractDataField> record_type, *code<hash<auto>(hash<auto>)> transform) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int offset = 0;
-        int page_size = limit ?? DefaultPageSize;
+        *string page_token;
+        int page_count = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_size = (limit && limit < DefaultPageSize) ? limit : DefaultPageSize;
         while (True) {
             hash qparams = cast<hash>(params ?? {});
-            qparams.offset = offset;
+            if (page_token.val()) {
+                qparams.page_token = page_token;
+            } else {
+                qparams.offset = offset;
+            }
             qparams.limit = page_size;
             string url = path;
             url += "?" + buildQueryString(qparams);
@@ -205,17 +221,47 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
                 url += "&" + extra_qs;
             }
             hash<auto> response = doRestRequest("GET", url);
-            if (response{result_key}) {
-                results += response{result_key};
+            list<auto> page_recs = response{result_key} ?? ();
+            if (page_recs) {
+                results += page_recs;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond,
+                        record_type, transform);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
+            if (response.next_page_token.val()) {
+                page_token = string(response.next_page_token);
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, "tok:" + page_token, ++page_count);
+                continue;
+            }
+            if (exists response.count) {
+                int total = int(response.count);
+                if (results.size() >= total) {
+                    break;
+                }
+                if (!page_recs.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Keap API returned an empty page for %s while count=%d > "
+                        "collected=%d; cannot determine next offset", path, total, results.size());
+                }
+                offset += page_recs.size();
+                if (offset >= total) {
+                    break;
+                }
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, "off:" + string(offset), ++page_count);
+                continue;
+            }
+            if (!page_recs || page_recs.size() < page_size) {
                 break;
             }
-            offset += page_size;
+            offset += page_recs.size();
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, "off:" + string(offset), ++page_count);
         }
         return results;
     }

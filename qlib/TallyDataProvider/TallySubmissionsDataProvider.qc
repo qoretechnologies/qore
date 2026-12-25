@@ -87,7 +87,7 @@ public class TallySubmissionsDataProvider inherits TallyDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": TallySubmissionsSearchOptions,
+            "search_options": GenericRecordSearchOptions + TallySubmissionsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -101,13 +101,14 @@ public class TallySubmissionsDataProvider inherits TallyDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
+        }
         if (!search_options.form_id) {
             throw "SEARCH-OPTION-ERROR", "missing required 'form_id' search option";
         }
 
         hash<auto> params = {};
-        if (search_options.page) params.page = search_options.page;
-        if (search_options.limit) params.limit = search_options.limit;
         if (search_options.filter) params.filter = search_options.filter;
         if (search_options.startDate) params.startDate = format_date("YYYY-MM-DDTHH:mm:SSZ",
             search_options.startDate);
@@ -115,16 +116,9 @@ public class TallySubmissionsDataProvider inherits TallyDataProviderBase {
             search_options.endDate);
         if (search_options.afterId) params.afterId = search_options.afterId;
 
-        string path = "forms/" + search_options.form_id + "/submissions";
-        if (params) {
-            path += "?" + (
-                map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
-                    params.pairIterator()
-            ).join("&");
-        }
-        hash<auto> response = doRestCommand("GET", path);
-        list<hash<auto>> recs = response.body.submissions ?? ();
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs));
+        list<hash<auto>> recs = fetchAllPages("forms/" + search_options.form_id + "/submissions",
+            "submissions", params, where_cond, search_options);
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

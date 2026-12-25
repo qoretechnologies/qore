@@ -251,8 +251,8 @@ int QoreInstanceOfOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
     // runtime-dependent, so no parse-time "always returns False" warning should be issued:
     // a type parameter of generic code is the type argument of the instantiation that runs, known only at run time
     // (qore#6016)
-    bool type_param = qore_type_contains_type_parameter(ti);
-    bool runtime_dependent = type_param
+    bool unresolved = qore_type_contains_type_parameter(ti) || qore_type_info_contains_aot_deferred(ti);
+    bool runtime_dependent = unresolved
         // lti has no type constraint (ex: "auto"/"any"), so a runtime value could be anything - including a ti
         || !QoreTypeInfo::hasType(lti)
         // (A) ti definitely accepts every value that lti can produce, so instanceof matches at runtime. Conversions
@@ -281,8 +281,8 @@ int QoreInstanceOfOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
     }
 
     // see the argument is a constant value, then eval immediately and substitute this node with the result; not
-    // with a type parameter, whose type is that of the instantiation that runs
-    if (exp.isValue() && !type_param) {
+    // with a type parameter or AOT import whose actual type is only known at run time
+    if (exp.isValue() && !unresolved) {
         SimpleRefHolder<QoreInstanceOfOperatorNode> del(this);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);

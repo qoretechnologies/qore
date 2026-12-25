@@ -155,10 +155,20 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit) {
+            *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page_size = limit && limit < DefaultPageSize ? limit : DefaultPageSize;
         *string after_cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
 
         while (True) {
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
@@ -172,9 +182,15 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             hash<auto> response = doRestRequest("GET", url);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # Check for next page
@@ -183,10 +199,10 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
             after_cursor = response.pagination.end_cursor;
             if (!after_cursor) {
-                log(LoggerLevel::WARN, "Kit API returned has_next_page but no end_cursor "
-                    "for %s; results may be truncated", path);
-                break;
+                throw "PAGINATION-ERROR", sprintf("Kit API returned has_next_page=True for %s "
+                    "without a usable end_cursor", path);
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, after_cursor, ++page_num);
         }
         return results;
     }

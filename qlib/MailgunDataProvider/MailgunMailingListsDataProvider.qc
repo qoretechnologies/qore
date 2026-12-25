@@ -36,7 +36,7 @@ public class MailgunMailingListsDataProvider inherits MailgunDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -86,18 +86,13 @@ public class MailgunMailingListsDataProvider inherits MailgunDataProviderBase {
     #! Searches for mailing lists
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
-
-        if (search_options.limit) {
-            params.limit = search_options.limit;
-        } else {
-            params.limit = DefaultPageSize;
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet(ApiV3 + "/lists/pages", params);
-        list<hash<auto>> records = response.items ?? ();
+        list<hash<auto>> records = fetchAllPagesPaging(ApiV3 + "/lists/pages", NOTHING, where_cond, search_options,
+            recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /** GoogleDriveDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Mime
 %requires DataProvider
@@ -550,7 +552,9 @@ public class GoogleDriveDataProviderTest inherits QUnit::Test {
         100% DPAT_API is a functional regression against it however complete its action list is.
     */
     eventProviderTest() {
-        GoogleRestClientIo client(TestConnOptions + {"api_profile": "drive"});
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
+        GoogleRestClientIo client(TestConnOptions + {"url": server.url, "api_profile": "drive"});
         on_exit client.close();
         GoogleDriveDataProvider::GoogleDriveDataProvider root(client);
 
@@ -605,6 +609,7 @@ public class GoogleDriveDataProviderTest inherits QUnit::Test {
         GoogleDriveWatchNewFolderDataProvider wf(client, {});
         assertNeq(w1.getWatchStreamIdentity(), wf.getWatchStreamIdentity(),
             "the file and folder watches keep separate cursors");
+        assertTrue(server.received());
     }
 
     #! Telling a creation from a modification is the whole difficulty of a "new file" trigger on a change feed

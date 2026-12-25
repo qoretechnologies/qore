@@ -39,7 +39,7 @@ public class KeapNotesDataProvider inherits KeapDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -114,6 +114,9 @@ public class KeapNotesDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (!search_options.contact_id) {
             throw "SEARCH-OPTION-ERROR", "the 'contact_id' search option is required for notes";
         }
@@ -132,7 +135,7 @@ public class KeapNotesDataProvider inherits KeapDataProviderBase {
         hash<auto> params;
 
         list<hash<auto>> all_records = fetchAllPages("contacts/" + contact_id + "/notes",
-            "notes", params, search_options.limit);
+            "notes", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

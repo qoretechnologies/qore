@@ -180,22 +180,26 @@ protected:
 class QoreClassCastOperatorNode : public QoreCastOperatorNode {
 public:
     DLLLOCAL QoreClassCastOperatorNode(const QoreProgramLocation* loc, const QoreClass* qc, QoreValue exp,
-            bool or_nothing)
-            : QoreCastOperatorNode(loc, exp), qc(qc), or_nothing(or_nothing) {
+            bool or_nothing, const QoreTypeInfo* deferred_type = nullptr)
+            : QoreCastOperatorNode(loc, exp), qc(qc), or_nothing(or_nothing), deferred_type(deferred_type) {
+        assert(!deferred_type || !qc);
     }
 
     DLLLOCAL virtual ~QoreClassCastOperatorNode() = default;
 
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
-        return qc ? qc->getTypeInfo() : objectTypeInfo;
+        return qc ? qc->getTypeInfo() : (deferred_type ? deferred_type : objectTypeInfo);
     }
 
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
         ValueHolder n_exp(copy_value_and_resolve_lvar_refs(exp, xsink), xsink);
         if (*xsink)
             return nullptr;
-        return new QoreClassCastOperatorNode(loc, qc, n_exp.release(), or_nothing);
+        return new QoreClassCastOperatorNode(loc, qc, n_exp.release(), or_nothing, deferred_type);
     }
+
+    //! Class reference for both serialized expressions and native AOT slots
+    DLLLOCAL std::string getClassRef() const;
 
     // checks if the value matches the expected type
     DLLLOCAL virtual int checkValue(ExceptionSink* xsink, const QoreValue& val, bool lvalue) const;
@@ -207,6 +211,8 @@ public:
 protected:
     const QoreClass* qc;
     bool or_nothing;
+    // A named type from the source manifest is distinct from the unrestricted cast<object>.
+    const QoreTypeInfo* deferred_type;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 };

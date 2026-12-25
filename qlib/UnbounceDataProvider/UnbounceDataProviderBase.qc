@@ -130,12 +130,26 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         @param params optional query parameters
         @param limit optional maximum number of results to return
         @return a list of all result records
+
+        @note When the Unbounce API response does not include \c metadata.total_count, no continuation
+        flag or total is provided by the service, so a short page (\c size < \c page_size) is treated
+        as the end of results.
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit) {
+            *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int offset = 0;
-        int page_size = limit ?? DefaultPageSize;
+        int page_size = (limit && limit < DefaultPageSize) ? limit : DefaultPageSize;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash qparams = cast<hash>(params ?? {});
             qparams.offset = offset;
@@ -143,17 +157,40 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
             string url = path;
             url += "?" + buildQueryString(qparams);
             hash<auto> response = doRestRequest("GET", url);
-            if (response{result_key}) {
-                results += response{result_key};
+            list<auto> page_recs = response{result_key} ?? ();
+            if (page_recs) {
+                results += page_recs;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
-                break;
+            if (exists response.metadata.total_count) {
+                int total = int(response.metadata.total_count);
+                if (results.size() >= total) {
+                    break;
+                }
+                if (!page_recs.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Unbounce API returned an empty page for %s while total_count=%d > "
+                        "collected=%d; cannot determine next offset", path, total, results.size());
+                }
+                offset += page_recs.size();
+                if (offset >= total) {
+                    break;
+                }
+            } else {
+                if (!page_recs || page_recs.size() < page_size) {
+                    break;
+                }
+                offset += page_recs.size();
             }
-            offset += page_size;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(offset), ++page_num);
         }
         return results;
     }

@@ -252,9 +252,20 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPagesV3(string path, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPagesV3(string path, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page = 1;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # "auto!": a caller's literal params may be narrowed, e.g. to hash<string, string> for {"q": "x"},
             # and adding the int "page" key would then raise RUNTIME-TYPE-ERROR
@@ -263,13 +274,23 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
             qparams.limit = MaxPageSize;
             hash<auto> response = doGetV3(path, qparams);
             auto data = response.data;
+            list<auto> page_items = ();
             if (data.typeCode() == NT_LIST) {
-                results += data;
+                page_items = data;
             } else if (data.typeCode() == NT_HASH) {
-                results += data;
+                page_items = (data,);
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (page_items) {
+                results += page_items;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_items, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # Check pagination meta
@@ -278,21 +299,34 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
         return results;
     }
 
     #! Fetches all pages from a V2 GET endpoint
-    /** V2 returns flat arrays with no pagination meta wrapper
+    /** V2 returns flat arrays with no pagination meta wrapper, continuation flag, or total count,
+        so a short page (\c size < @ref MaxPageSize) is the API's only end-of-results signal.
 
         @param path the API path (relative to /v2, without leading slash)
         @param params optional query parameters
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPagesV2(string path, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPagesV2(string path, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page = 1;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # "auto!": a caller's literal params may be narrowed, e.g. to hash<string, string> for {"q": "x"},
             # and adding the int "page" key would then raise RUNTIME-TYPE-ERROR
@@ -303,12 +337,18 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
             # V2 returns the list directly in the body
             if (response.typeCode() == NT_LIST) {
                 results += response;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             } else {
                 # No more results or unexpected response
                 break;
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # If we got fewer results than the page size, we're done
@@ -316,6 +356,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
         return results;
     }

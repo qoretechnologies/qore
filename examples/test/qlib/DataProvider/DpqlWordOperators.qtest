@@ -1,0 +1,476 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlWordOperatorsTest
+
+#! Tests lists and groups after the DPQL comparison operators that are written as a word (qore#10031)
+class DpqlWordOperatorsTest inherits QUnit::Test {
+    public {
+        #! the operators that take a list after the word
+        const ListOperators = ("containsAny", "findIn", "listContains", "listContainsAny", "notIn");
+
+        #! the operators that take one value after the word, not a list
+        const ValueOperators = ("contains", "endsWith", "like", "regex", "startsWith");
+
+        #! the operators that need more than two arguments and so take no list after the word
+        const CallOperators = ("inRange",);
+
+        const Record = {
+            "name": "Big Pharma",
+            "tags": ("a", "b"),
+            "n": 5,
+            "x": "a",
+            "suffix": "Pharma",
+        };
+    }
+
+    constructor() : Test("DpqlWordOperatorsTest", "1.0", \ARGV) {
+        addTestCase("the test covers every word operator", \allOperators());
+        addTestCase("a list after the word is the list argument of the call", \lists());
+        addTestCase("the tokens for highlighting", \tokens());
+        addTestCase("one value or expression in parentheses is a group", \groups());
+        addTestCase("operators that take no list say so", \refused());
+        addTestCase("in, not in and between", \keywords());
+        addTestCase("lists in larger expressions", \larger());
+        addTestCase("results", \results());
+        addTestCase("operators of a data provider", \providerOperators());
+        set_return_value(main());
+    }
+
+    static hash<DataProviderExpression> parse(string text, *hash<string, hash<DataProviderExpressionInfo>> expmap) {
+        return DataProvider::parseDpqlExpression(text, expmap);
+    }
+
+    #! The expression of a text, after checking that it is read back from its serialized form
+    private hash<DataProviderExpression> parsed(string text) {
+        hash<DataProviderExpression> exp = DpqlWordOperatorsTest::parse(text);
+        string back = DataProvider::serializeDpqlExpression(exp);
+        assertEq(exp, DpqlWordOperatorsTest::parse(back), text + " -> " + back);
+        return exp;
+    }
+
+    #! Checks that a text is refused with one error at the given column
+    private refuse(string text, string code, string desc_pattern, int col,
+            *hash<string, hash<DataProviderExpressionInfo>> expmap) {
+        list<hash<DpqlDiagnostic>> diags = DataProvider::validateDpqlExpression(text, {}, expmap);
+        diags = select diags, $1.severity == "error";
+        assertEq(1, diags.size(), text + ": one error");
+        assertEq((code, 1, col), (diags[0].code, diags[0].line, diags[0].column), text);
+        assertRegex(desc_pattern, diags[0].message, text);
+        assertThrows("DPQL-PARSE-ERROR", desc_pattern, sub () { DpqlWordOperatorsTest::parse(text, expmap); });
+    }
+
+    static hash<DataProviderFieldReference> field(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    #! An operator that is added to the generic expressions must be added to the lists above
+    private allOperators() {
+        list<string> words = sort(select (map $1.symbol, DataProviderGenericExpressions.iterator(),
+            $1.type == DET_Operator && $1.args.size() >= 2 && inlist("Comparison", $1.groups)), $1 =~ /^[a-z]/i
+            && $1 !~ /^(in|between)$/);
+        assertEq(sort(ListOperators + ValueOperators + CallOperators), words);
+    }
+
+    private lists() {
+        hash<string, auto> cases = {
+            '("Pharma", "Motors")': ("Pharma", "Motors"),
+            '("Pharma",)': ("Pharma",),
+            '(1, "b", 2.5, true)': (1, "b", 2.5, True),
+            '(-1, 2)': (-1, 2),
+            '()': (),
+            '((1, 2), (3, 4))': ((1, 2), (3, 4)),
+            '((1, 2),)': ((1, 2),),
+            # text and inline data that are tokens of a list only
+            '(a.b, 1.2.3)': ("a.b", "1.2.3"),
+            '(a:b, c#d)': ("a:b", "c#d"),
+            '(a=1, b)': ({"a": 1}, "b"),
+        };
+        foreach string op in (ListOperators) {
+            foreach hash<auto> i in (cases.pairIterator()) {
+                hash<DataProviderExpression> exp = parsed("@x " + op + " " + i.key);
+                assertEq(2, exp.args.size(), op + " " + i.key);
+                assertEq(DpqlWordOperatorsTest::field("x"), exp.args[0], op + " " + i.key);
+                assertEq(i.value, exp.args[1], op + " " + i.key);
+                # the same expression as the call
+                assertEq(DpqlWordOperatorsTest::parse(op + "(@x, " + i.key + ")"), exp, op + " " + i.key);
+            }
+            # inline binary data
+            assertEq(("a", <0a0b>), parsed("@x " + op + ' ("a", $hexdata<0a0b>)').args[1], op);
+            # text before the list with characters of more than one byte
+            assertEq(("a", "b"), parsed("@größe " + op + ' ("a", "b")').args[1], op);
+            assertEq(("ä", "語"), parsed('"ä語" ' + op + ' ("ä", "語")').args[1], op);
+            # every form of a value before the word
+            foreach string left in ('"t"', "5", "true", "null", "2026-01-02", "<0a>", "(1, 2)", "{a=1}", "$local:x",
+                    "@a[0]", "@a{k}", "@a[0].k", "@a[0].like", "@a[0].count", "(@a)", "upper(@a)", '@"a b"',
+                    # unquoted text, also the word of an operator in the place of a value
+                    "omq", "größe", "contains", "exists", "@z == omq") {
+                if (left == "@z == omq") {
+                    assertEq(DpqlWordOperatorsTest::codes(left + " == (1, 2)"),
+                        DpqlWordOperatorsTest::codes(left + " " + op + " (1, 2)"), op);
+                    continue;
+                }
+                assertEq((1, 2), parsed(left + " " + op + " (1, 2)").args[1], left + " " + op);
+            }
+            # the space before the list and the case of the word do not matter
+            foreach string text in ("@x " + op + "(1, 2)", "@x " + op + "\n\t (1, 2)", "@x " + op.upr() + " (1, 2)") {
+                assertEq(DpqlWordOperatorsTest::parse("@x " + op + " (1, 2)"), DpqlWordOperatorsTest::parse(text),
+                    text);
+            }
+            # an expression in the list: the error says what to write
+            bool varargs = (select DataProviderGenericExpressions.iterator(), $1.symbol == op)[0].varargs;
+            foreach hash<auto> i in ({
+                '@b': "a field reference",
+                'upper(@b)': "a function call",
+                '$local:b': "a template",
+                '$config-item:b': "a template",
+                '!@b': "an expression",
+                '-@b': "an expression",
+                '- upper(@b)': "an expression",
+                '-$local:b': "an expression",
+                '1 + @b': "an expression",
+                '@b + 1': "an expression",
+                '1%@b': "an expression",
+                'a||@b': "an expression",
+                'a<@b': "an expression",
+                '[@b]': "an expression",
+            }.pairIterator()) {
+                refuse("@x " + op + ' ("a", ' + i.key + ")", "DPQL-E013", "A list after '" + op
+                    + "' holds only literal values: .* is " + i.value + (varargs
+                        ? "\\. Write the values as arguments, " + op : "\\. Write the text in quotes"),
+                    op.length() + 5);
+            }
+            refuse("@x " + op + ' (<0a>, "a")', "DPQL-E013", "written as \\$hexdata<0a>", op.length() + 5);
+            # an "@" or a "$" in a word is text
+            assertEq(("<b>", "a"), parsed("@x " + op + " (<b>, a)").args[1], op);
+            assertEq(("a@b.com", "5$", "a-b"), parsed("@x " + op + " (a@b.com, 5$, a-b)").args[1], op);
+            # a comparison with a single "="; a name before it is the key of a hash
+            refuse("@x " + op + " (@y = 1)", "DPQL-E004", "Use '==' to compare", op.length() + 9);
+            assertEq({"y": 1}, parsed("@x " + op + " (y = 1)").args[1], op);
+            # quoted, it is text
+            assertEq(("$local:b", "@b"), parsed("@x " + op + ' ("$local:b", "@b")').args[1], op);
+            # a list that is not closed, and one with a value that is not a literal, as after "=="
+            foreach string right in ('(1, 2', '("a", @b)', '("a", $json<{}>)') {
+                assertEq(DpqlWordOperatorsTest::codes("@x == " + right), DpqlWordOperatorsTest::codes("@x " + op + " "
+                    + right), op + " " + right);
+                assertThrows("DPQL-PARSE-ERROR", \DpqlWordOperatorsTest::parse(), "@x " + op + " " + right);
+            }
+        }
+    }
+
+    #! The tokens for highlighting are the ones that are parsed
+    private tokens() {
+        code<list<int>(string)> types = list<int> sub (string text) {
+            DpqlParser parser(DataProviderGenericExpressions, {});
+            return cast<list<int>>(map $1.type, parser.parseWithInfo(text).tokens, $1.type != DPQL_TOK_WHITESPACE
+                && $1.type != DPQL_TOK_EOF);
+        };
+        assertEq((DPQL_TOK_FIELD, DPQL_TOK_IDENTIFIER, DPQL_TOK_LIST), types('@x containsAny ("a", "b")'));
+        assertEq((DPQL_TOK_FIELD, DPQL_TOK_IDENTIFIER, DPQL_TOK_LPAREN, DPQL_TOK_STRING, DPQL_TOK_RPAREN),
+            types('@x containsAny ("a")'));
+        # a call and the values of "in" are read as before
+        assertEq((DPQL_TOK_IDENTIFIER, DPQL_TOK_LPAREN, DPQL_TOK_FIELD, DPQL_TOK_COMMA, DPQL_TOK_STRING,
+            DPQL_TOK_RPAREN), types('containsAny(@x, "a")'));
+        assertEq((DPQL_TOK_FIELD, DPQL_TOK_IDENTIFIER, DPQL_TOK_LPAREN, DPQL_TOK_STRING, DPQL_TOK_COMMA,
+            DPQL_TOK_STRING, DPQL_TOK_RPAREN), types('@x in ("a", "b")'));
+
+        # all functions that give tokens give the same ones, also for a text with an error before the list, in which
+        # nothing after the error is reported
+        DpqlActionSession session();
+        foreach hash<auto> i in ({
+            '@x containsAny ("a", $hexdata<0a0b>)': (),
+            '@x containsAny (a:b, c#d)': (),
+            '@x == 1 && @y containsAny (a=1, b)': (),
+            '@x contains ("a")': (),
+            'containsAny(@x, "a", @b)': (),
+            '@x contains (1, 2) && @y containsAny ("a", $hexdata<0a0b>)': ("DPQL-E013",),
+            '@x 5 && @y containsAny (a:b, c#d)': ("DPQL-E001",),
+            '@x 5 && omq containsAny (a:b, c#d)': ("DPQL-E001",),
+            '@x =~ /a/ containsAny (a:b, c#d)': ("DPQL-E001",),
+            '@x contains omq containsAny (a:b, c#d)': ("DPQL-E001",),
+            '$local containsAny (a:b, c#d)': ("DPQL-E032",),
+            '@x = 1 && @y containsAny (a:b, c#d)': ("DPQL-E004",),
+            '@x = contains("a", "b")': ("DPQL-E004",),
+            '@x containsAny @y ("a", "b")': ("DPQL-E001",),
+        }.pairIterator()) {
+            hash<DpqlParseResult> result = DataProvider::parseDpqlExpressionWithInfo(i.key);
+            assertEq(i.value, cast<list<string>>(map $1.code, result.diagnostics), i.key);
+            list<hash<DpqlTokenInfo>> toks = DataProvider::getDpqlTokens(i.key);
+            assertEq(result.tokens, toks, i.key);
+            hash<auto> info = session.handleAction("dpql-get-tokens", {"text": i.key});
+            assertEq((map $1.value, toks, $1.type != DPQL_TOK_WHITESPACE), (map $1.text, info.tokens), i.key);
+        }
+        # the name of a function after an operator that is not complete, and a "(" after the operand of a word
+        foreach string text in ('@x = contains("a", "b")', '@x containsAny @y ("a", "b")') {
+            assertEq((), (select DataProvider::getDpqlTokens(text), $1.type == DPQL_TOK_LIST), text);
+        }
+        # the action uses the expressions of the session
+        session = new DpqlActionSession({"base_expressions": {"==": DataProviderGenericExpressions."=="}});
+        assertEq(("@x", "containsAny", "(", '"a"', ",", '"b"', ")"),
+            (map $1.text, session.handleAction("dpql-get-tokens", {"text": '@x containsAny ("a", "b")'}).tokens));
+        # an operator that the given expressions do not have is not one
+        assertEq(DPQL_TOK_LPAREN, (select DataProvider::getDpqlTokens("@x containsAny (1, 2)", {
+            "==": DataProviderGenericExpressions."==",
+        }), $1.type != DPQL_TOK_WHITESPACE)[2].type);
+    }
+
+    #! The codes of the errors of a text
+    static list<string> codes(string text) {
+        return map $1.code, DataProvider::validateDpqlExpression(text, {}), $1.severity == "error";
+    }
+
+    private groups() {
+        hash<DataProviderExpression> sum = <DataProviderExpression>{"exp": "+", "args": ("a", "b")};
+        hash<string, auto> cases = {
+            '("a")': "a",
+            '(("a"))': "a",
+            '(1)': 1,
+            '(-1)': -1,
+            '(@b)': DpqlWordOperatorsTest::field("b"),
+            '("a" + "b")': sum,
+            '("a") + "b"': sum,
+        };
+        foreach string op in (ListOperators + ValueOperators + CallOperators) {
+            # the operand of "regex" is a literal pattern
+            foreach hash<auto> i in (cases.pairIterator()) {
+                if (op == "regex") {
+                    continue;
+                }
+                hash<DataProviderExpression> exp = parsed("@x " + op + " " + i.key);
+                assertEq(i.value, exp.args[1], op + " " + i.key);
+                assertEq(2, exp.args.size(), op + " " + i.key);
+            }
+        }
+        assertEq("a", DpqlWordOperatorsTest::parse('@x regex ("a")').args[1]);
+        # a prefix operator with a "," in the group
+        hash<DataProviderExpression> exp = parsed("@x listContains (count $local:item > 2, @y)");
+        assertEq("count", exp.args[1].exp);
+    }
+
+    private refused() {
+        foreach string op in (ValueOperators) {
+            foreach string right in ('("a", "b")', '("a",)', '()', '((1, 2), (3, 4))') {
+                refuse("@x " + op + " " + right, "DPQL-E013", "'" + op + "' takes one value after it, not a list",
+                    op.length() + 5);
+            }
+        }
+        foreach string op in (CallOperators) {
+            refuse("@x " + op + " (1, 2)", "DPQL-E013", "'" + op + "' needs 3 values", op.length() + 5);
+        }
+        # the list is refused before what follows it is read
+        refuse("@x contains (1, 2) &&", "DPQL-E013", "'contains' takes one value", 13);
+        # it is refused also if the list is only the start of the operand, and before its values are read
+        foreach string right in ('(1, 2) + @y', '(1, 2) + "a"', '("a", @b)', '("a", $json<{}>)') {
+            refuse("@x contains " + right, "DPQL-E013", "'contains' takes one value after it, not a list", 13);
+            refuse("@x startsWith " + right, "DPQL-E013", "'startsWith' takes one value after it, not a list", 15);
+        }
+        # a comparison with a single "=" is reported at the "="
+        refuse("@x contains (@y = 1)", "DPQL-E004", "Use '==' to compare", 17);
+        refuse('@x contains (@"a b" = 1)', "DPQL-E004", "Use '==' to compare", 21);
+        refuse('@x contains (upper(@y) = "A")', "DPQL-E004", "Use '==' to compare", 24);
+        refuse("@x inRange (@y = 1)", "DPQL-E004", "Use '==' to compare", 16);
+        hash<DpqlDiagnostic> diag = DataProvider::validateDpqlExpression("@x contains (\n @y = 1)", {})[0];
+        assertEq(("DPQL-E004", 2, 5, 2, 6), (diag.code, diag.line, diag.column, diag.end_line, diag.end_column));
+        # unquoted text before the word
+        refuse("omq contains (1, 2)", "DPQL-E013", "'contains' takes one value after it", 14);
+        # the word is named as it is written
+        refuse("@x CONTAINS (1, 2)", "DPQL-E013", "'CONTAINS' takes one value", 13);
+        # "not" goes before "in" and "between" only
+        foreach string op in (ListOperators + ValueOperators) {
+            assertThrows("DPQL-PARSE-ERROR", "'not' goes before in or between", \DpqlWordOperatorsTest::parse(),
+                "@x not " + op + ' ("a", "b")');
+        }
+        # a word that is no operator
+        assertThrows("DPQL-PARSE-ERROR", \DpqlWordOperatorsTest::parse(), '@x nope ("a", "b")');
+    }
+
+    private keywords() {
+        hash<DataProviderFieldReference> x = DpqlWordOperatorsTest::field("x");
+        assertEq((x, "a", "b"), parsed('@x in ("a", "b")').args);
+        assertEq((x, "a", "b"), parsed('@x not in ("a", "b")').args);
+        assertEq((x, "a"), parsed('@x in ("a")').args);
+        assertEq((x, "a", DpqlWordOperatorsTest::field("b")), parsed('@x in ("a", @b)').args);
+        assertEq((x, 1, 9), parsed("@x between (1) and (9)").args);
+        assertEq((x, <DataProviderExpression>{"exp": "+", "args": (1, 2)}, 9),
+            parsed("@x between (1 + 2) and 9").args);
+        # a list in a group of its own is what the serializer writes for a list bound
+        assertEq((x, (1, 2), 3), parsed("@x between ((1, 2)) and 3").args);
+        refuse("@x between (1, 2) and 3", "DPQL-E013", "Each bound of 'between' is one value", 12);
+        refuse("omq between (1, 2) and 3", "DPQL-E013", "Each bound of 'between' is one value", 13);
+        refuse("@x between omq and (2, 3)", "DPQL-E013", "Each bound of 'between' is one value", 20);
+        refuse("@x between (@y = 1) and 3", "DPQL-E004", "Use '==' to compare", 16);
+        # "between" is a word of DPQL, also if the expression map does not have it
+        refuse("@x between (1, 2) and 3", "DPQL-E013", "Each bound of 'between' is one value", 12, {
+            "==": DataProviderGenericExpressions."==",
+        });
+        refuse("@x between 1 and (2, 3)", "DPQL-E013", "Each bound of 'between' is one value", 18);
+        # the bound is refused before the rest of the operator is read
+        refuse("@x between (1, 2)", "DPQL-E013", "Each bound of 'between' is one value", 12);
+        refuse("@x not between (1, 2) and 3", "DPQL-E013", "Each bound of 'between' is one value", 16);
+    }
+
+    private larger() {
+        hash<DataProviderExpression> any = DpqlWordOperatorsTest::parse('containsAny(@x, ("a", "b"))');
+        hash<DataProviderExpression> exp = parsed('@x containsAny ("a", "b") && @n == 5');
+        assertEq(DP_OP_AND, exp.exp);
+        assertEq(any, exp.args[0]);
+        exp = parsed('!(@x containsAny ("a", "b"))');
+        assertEq(DP_SEARCH_OP_NOT, exp.exp);
+        assertEq(any, exp.args[0]);
+        exp = parsed('any $local:item containsAny ("a", "b"), @tags');
+        assertEq(("a", "b"), exp.args[0].args[1]);
+        # the state of one operator does not change what follows it: a call and a group after a word
+        exp = parsed('@x contains @y && foo("a", "b") == 1');
+        assertEq(("a", "b"), exp.args[1].args[0].args);
+        exp = parsed('@x contains "a" && upper(@x) == "A"');
+        assertEq(DP_OP_AND, exp.exp);
+        exp = parsed('@x listContains upper("a")');
+        assertEq(("a",), exp.args[1].args);
+        exp = parsed('@x containsAny ("a", "b") || @y listContainsAny (1, 2)');
+        assertEq((("a", "b"), (1, 2)), (map $1.args[1], exp.args));
+        # a prefix operator is no value: the word after it is the name of a function
+        exp = parsed('any contains("abc", "b"), @tags');
+        assertEq((DP_OP_CONTAINS, ("abc", "b")), (exp.args[0].exp, exp.args[0].args));
+        exp = parsed('map omq containsAny ("a", "b"), @tags');
+        assertEq(("omq", ("a", "b")), exp.args[0].args);
+        # a call of the function with the name of an operator after a word
+        exp = parsed('@x contains contains("a", "b")');
+        assertEq((DP_OP_CONTAINS, ("a", "b")), (exp.args[1].exp, exp.args[1].args));
+        # the rule for the list after a word is not one for another list, in the same text or in the next one
+        exp = parsed('@x containsAny ("a", "b") && @y == ("a", $local:x)');
+        assertEq(("a", "$local:x"), exp.args[1].args[1]);
+        DpqlParser parser(DataProviderGenericExpressions, {});
+        assertThrows("DPQL-PARSE-ERROR", "A list after 'containsAny'", \parser.parse(),
+            '@x containsAny ("a", $local:x)');
+        assertEq(("a", "$local:x"), parser.parse('@abcdefghijk== ("a", $local:x)').args[1]);
+        # a call after a word that is not an operator, and one of a name that ends in 0
+        exp = parsed('any contains($local:item, "a"), @tags');
+        assertEq(DP_OP_CONTAINS, exp.args[0].exp);
+        exp = parsed("foo10(1, 2) == foo11(1, 2)");
+        assertEq((("foo10", (1, 2)), ("foo11", (1, 2))), (map ($1.exp, $1.args), exp.args));
+        # binary data in a list or a hash after an operator symbol
+        parsed('@x == ("a", $hexdata<0a0b>)');
+        parsed('@x == {a=$hexdata<0a0b>, b=($hexdata<>,)}');
+    }
+
+    private results() {
+        hash<string, auto> cases = {
+            '@name containsAny ("Pharma", "Motors")': True,
+            '@name containsAny ("Motors", "Foods")': False,
+            '@name containsAny ("Pharma",)': True,
+            '@name containsAny ()': False,
+            '@name containsAny ("Pharma")': True,
+            '@tags listContainsAny ("b", "z")': True,
+            '@tags listContainsAny ("y", "z")': False,
+            '@tags listContains ("b")': True,
+            '@tags listContains ("b",)': False,
+            '@x findIn ("a", "b")': "a",
+            '@x findIn ("c", "d")': NOTHING,
+            '@x notIn ("a", "b")': False,
+            '@x notIn ("c", "d")': True,
+            '@name contains (@suffix)': True,
+            '@name endsWith ("Pharma")': True,
+            '@name startsWith ("Big")': True,
+            '@name like ("%Pharma")': True,
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertEq(i.value, AbstractDataProvider::evalGenericExpression(Record, DpqlWordOperatorsTest::parse(i.key)),
+                i.key);
+        }
+    }
+
+    #! The definition of an operator of a data provider decides, not its name
+    private providerOperators() {
+        hash<string, hash<DataProviderExpressionInfo>> expmap = map {$1.key: $1.value},
+            DataProviderGenericExpressions.pairIterator();
+        foreach hash<auto> i in ({
+            "nearAny": DataProviderSignatureAnyType,
+            "nearList": DataProviderSignatureListType,
+            "nearText": DataProviderSignatureStringType,
+        }.pairIterator()) {
+            expmap{i.key} = <DataProviderExpressionInfo>{
+                "type": DET_Operator,
+                "name": i.key,
+                "display_name": i.key,
+                "short_desc": i.key,
+                "desc": i.key,
+                "symbol": i.key,
+                "groups": "Comparison",
+                "args": (DataProviderSignatureAnyType, i.value),
+                "return_type": AbstractDataProviderTypeMap."bool",
+            };
+        }
+        foreach string op in ("nearAny", "nearList") {
+            assertEq(("a", "b"), DpqlWordOperatorsTest::parse("@x " + op + ' ("a", "b")', expmap).args[1], op);
+        }
+        # the example in the error is a value that the operator takes
+        expmap.nearInt = cast<hash<DataProviderExpressionInfo>>(expmap.nearAny + {
+            "name": "nearInt",
+            "symbol": "nearInt",
+            "args": (DataProviderSignatureAnyType, <DataProviderSignatureTypeInfo>{
+                "type": AbstractDataProviderTypeMap."int",
+            }),
+        });
+        refuse('@x nearInt (1, 2)', "DPQL-E013", "'nearInt' takes one value after it, not a list\\.$", 12, expmap);
+        # a list with a certain type of elements
+        expmap.nearInts = cast<hash<DataProviderExpressionInfo>>(expmap.nearAny + {
+            "name": "nearInts",
+            "symbol": "nearInts",
+            "args": (DataProviderSignatureAnyType, <DataProviderSignatureTypeInfo>{
+                "type": AbstractDataProviderType::get(new Type("list<int>")),
+            }),
+        });
+        assertEq((1, 2), DpqlWordOperatorsTest::parse("@x nearInts (1, 2)", expmap).args[1]);
+        # a value in parentheses can be a hash
+        expmap.nearHash = cast<hash<DataProviderExpressionInfo>>(expmap.nearAny + {
+            "name": "nearHash",
+            "symbol": "nearHash",
+            "args": (DataProviderSignatureAnyType, <DataProviderSignatureTypeInfo>{
+                "type": AbstractDataProviderType::get(new Type("hash<auto>")),
+            }),
+        });
+        assertEq({"a": 1, "b": 2}, DpqlWordOperatorsTest::parse("@x nearHash (a=1, b=2)", expmap).args[1]);
+        refuse('@x nearHash ("a", "b")', "DPQL-E013", "'nearHash' takes one value after it, not a list", 13, expmap);
+        refuse("@x nearHash ()", "DPQL-E013", "'nearHash' takes one value after it, not a list", 13, expmap);
+        refuse("@x nearInts (a=1, b=2)", "DPQL-E013", "'nearInts' takes no hash after it\\.$", 13, expmap);
+        # the expression map decides what the word of a prefix operator is
+        hash<string, hash<DataProviderExpressionInfo>> own = {"==": DataProviderGenericExpressions."=="};
+        own.count = cast<hash<DataProviderExpressionInfo>>(expmap.nearAny + {"name": "count", "symbol": "count"});
+        assertEq(("a", "b"), DpqlWordOperatorsTest::parse('@x count ("a", "b")', own).args[1]);
+        # here "any" is a function of the provider, so that it is a value where nothing is called
+        own = {
+            DP_OP_CONTAINS_ANY: DataProviderGenericExpressions{DP_OP_CONTAINS_ANY},
+            "isAny": cast<hash<DataProviderExpressionInfo>>(expmap.nearAny + {
+                "type": DET_Function,
+                "name": "isAny",
+                "symbol": "any",
+                "groups": "Text",
+            }),
+        };
+        assertEq(("any", (1, 2)), DpqlWordOperatorsTest::parse("any containsAny (1, 2)", own).args);
+        # an operator with a symbol of its own
+        own{DP_OP_FIRST} = cast<hash<DataProviderExpressionInfo>>(DataProviderGenericExpressions{DP_OP_FIRST} + {
+            "symbol": "head",
+        });
+        hash<DataProviderExpression> exp = DpqlWordOperatorsTest::parse('head containsAny("abc", "b"), @tags', own);
+        assertEq((DP_OP_FIRST, DP_OP_CONTAINS_ANY, ("abc", "b")), (exp.exp, exp.args[0].exp, exp.args[0].args));
+        # an operator that is no comparison is not written between its arguments
+        expmap.plus = cast<hash<DataProviderExpressionInfo>>(expmap.nearAny + {
+            "name": "plus",
+            "symbol": "plus",
+            "groups": "Math",
+        });
+        assertThrows("DPQL-PARSE-ERROR", "Something follows a complete value", \DpqlWordOperatorsTest::parse(),
+            ('@x plus ("a", "b")', expmap));
+        refuse('@x nearText ("a", "b")', "DPQL-E013", "'nearText' takes one value after it", 13, expmap);
+        assertEq("a", DpqlWordOperatorsTest::parse('@x nearText ("a")', expmap).args[1]);
+    }
+}

@@ -493,6 +493,119 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         }
         return rv;
     }
+
+    #! Fetches pages from a skip/limit paginated Mailgun endpoint (e.g. /v3/domains, /v3/routes)
+    private list<hash<auto>> fetchAllPagesSkip(string path, *hash<auto> base_params,
+            *hash<auto> where_cond, *hash<auto> search_options, *hash<string, AbstractDataField> record_type) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return ();
+        }
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (exists target && target == 0) {
+            return ();
+        }
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int page_size = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
+        int skip = search_options.skip ? int(search_options.skip) : 0;
+        list<hash<auto>> records = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+
+        while (True) {
+            hash<auto!> params = (base_params ?? {}) + {"limit": page_size};
+            if (skip > 0) {
+                params.skip = skip;
+            }
+            hash<auto> response = doGet(path, params);
+            list<hash<auto>> page_items = response.items ?? ();
+            if (page_items) {
+                records += page_items;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_items, where_cond, record_type);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (exists response.total_count) {
+                int total = int(response.total_count);
+                # "skip" is a position in the collection, and the caller can start behind its end
+                skip += page_items.size();
+                if (skip >= total) {
+                    break;
+                }
+                if (!page_items) {
+                    throw "PAGINATION-ERROR", sprintf("Mailgun API returned an empty page for %s at position %d while "
+                        "total_count=%d; cannot determine next skip offset", path, skip, total);
+                }
+            } else {
+                # without a total, a page with fewer records than requested is the last one
+                if (page_items.size() < page_size) {
+                    break;
+                }
+                skip += page_items.size();
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(skip), ++page_num);
+        }
+        return records;
+    }
+
+    #! Fetches pages from a paging.next URL-paginated Mailgun endpoint (e.g. /v3/lists/pages)
+    private list<hash<auto>> fetchAllPagesPaging(string path, *hash<auto> base_params,
+            *hash<auto> where_cond, *hash<auto> search_options, *hash<string, AbstractDataField> record_type) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return ();
+        }
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (exists target && target == 0) {
+            return ();
+        }
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int page_size = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
+        list<hash<auto>> records = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+        string cur_path = path;
+        *hash<auto> cur_params = (base_params ?? {}) + {"limit": page_size};
+
+        while (True) {
+            hash<auto> response = doGet(cur_path, cur_params);
+            list<hash<auto>> page_items = response.items ?? ();
+            if (page_items) {
+                records += page_items;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_items, where_cond, record_type);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            *string next_url = response.paging.next;
+            if (!next_url.val()) {
+                break;
+            }
+            string next_path;
+            try {
+                hash<UrlInfo> parsed = parse_url(next_url);
+                if (!parsed.path.val()) {
+                    throw "PAGINATION-ERROR", sprintf("Mailgun API returned paging.next %y without a path", next_url);
+                }
+                next_path = parsed.path;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PAGINATION-ERROR") {
+                    rethrow;
+                }
+                throw "PAGINATION-ERROR", sprintf("Mailgun API returned malformed paging.next %y: %s: %s",
+                    next_url, ex.err, ex.desc);
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_path, ++page_num);
+            cur_path = next_path;
+            cur_params = NOTHING;
+        }
+        return records;
+    }
 }
 
 } # namespace MailgunDataProvider

@@ -38,7 +38,7 @@ public class KitPurchasesDataProvider inherits KitDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -103,6 +103,9 @@ public class KitPurchasesDataProvider inherits KitDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If purchase_id provided, get single record
         if (search_options.purchase_id) {
             hash<auto> result = doGet("purchases/" + encode_url(search_options.purchase_id, True));
@@ -111,7 +114,7 @@ public class KitPurchasesDataProvider inherits KitDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages("purchases", "purchases", NOTHING,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

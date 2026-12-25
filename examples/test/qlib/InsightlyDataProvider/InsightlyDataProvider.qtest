@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  InsightlyDataProvider.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -654,15 +656,14 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
     }
 
     eventDataTests() {
-        # This test exercises the fake-data fallback in each watch provider, so it does not
-        # require live credentials. A dummy RestClientIo is constructed; if no real
-        # apikey is present any API call inside getExampleEventData() will fail and the
-        # provider falls back to its getFakeExampleData() implementation.
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
+        # Without a configured live client the local error exercises the example data fallback.
         RestClientIo::RestClientIo rest;
         if (client) {
             rest = client;
         } else {
-            rest = new InsightlyRestClient::InsightlyRestClientIo({"apikey": "test-key"});
+            rest = new InsightlyRestClient::InsightlyRestClientIo({"url": server.url, "apikey": "test-key"});
         }
 
         list<hash<auto>> event_checks = (
@@ -686,6 +687,9 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
                 check.name));
             assertEq(True, example.hasKey(check.key),
                 sprintf("%s example data has %s", check.name, check.key));
+        }
+        if (!client) {
+            assertTrue(server.received());
         }
     }
 

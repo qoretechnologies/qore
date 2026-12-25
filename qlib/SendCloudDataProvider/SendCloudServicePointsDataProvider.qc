@@ -36,7 +36,7 @@ public class SendCloudServicePointsDataProvider inherits SendCloudDataProviderBa
             "supports_native_search": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -136,6 +136,9 @@ public class SendCloudServicePointsDataProvider inherits SendCloudDataProviderBa
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> params;
         foreach string k in (keys SearchOptions) {
             auto v = search_options{k};

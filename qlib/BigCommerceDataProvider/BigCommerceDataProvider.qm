@@ -37,7 +37,7 @@
 module BigCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for BigCommerce e-commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1127,6 +1127,11 @@ module BigCommerceDataProvider {
     - 11 polling-based triggers for carts, customers, orders, products, and shipments
 
     @section bigcommercedataproviderrelnotes Release Notes
+
+    @subsection bigcommercedataproviderv1_5 BigCommerceDataProvider v1.5
+    - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
+      records have been collected, handle \c limit == 0 without extra requests, and guard against pagination cycles
+      (<a href="https://github.com/qoretechnologies/qore/issues/10029">issue 10029</a>)
 
     @subsection bigcommercedataproviderv1_4 BigCommerceDataProvider v1.4
     - the \c setLogger() method of the data providers calls

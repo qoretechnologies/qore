@@ -35,7 +35,7 @@ public class ClickFunnelsEnrollmentsDataProvider inherits ClickFunnelsDataProvid
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = ClickFunnelsDataProviderBase::WorkspaceIdSearchOption + {
@@ -90,6 +90,9 @@ public class ClickFunnelsEnrollmentsDataProvider inherits ClickFunnelsDataProvid
     }
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) { return new ClickFunnelsEnrollmentDataType().getFields(); }
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         setWorkspaceIdFromSearchOpts(search_options);
         if (search_options.enrollment_id) {
             auto result = doGet("courses/enrollments/" + search_options.enrollment_id);
@@ -101,7 +104,7 @@ public class ClickFunnelsEnrollmentsDataProvider inherits ClickFunnelsDataProvid
         hash<auto> params;
         if (search_options.after) { params.after = search_options.after; }
         if (search_options.sort_order) { params.sort_order = search_options.sort_order; }
-        list<auto> records = fetchAllPages("courses/" + search_options.course_id + "/enrollments", params, search_options.limit);
+        list<auto> records = fetchAllPages("courses/" + search_options.course_id + "/enrollments", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }

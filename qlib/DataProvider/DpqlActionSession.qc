@@ -411,7 +411,7 @@ public class DpqlActionSession {
 
     private hash<auto> handleTokenize(*hash<auto> args) {
         string text = getRequiredStringArg(args, "text");
-        list<hash<DpqlTokenInfo>> tokens = DataProvider::getDpqlTokens(text);
+        list<hash<DpqlTokenInfo>> tokens = DataProvider::getDpqlTokens(text, expressions);
         return {
             "tokens": formatTokens(tokens),
         };

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  GoHighLevelDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -28,6 +29,7 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -227,14 +229,14 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeGoHighLevelHandler handler();
         server.setHandler("gohighlevel", "", NOTHING, handler);
         server.setDefaultHandler("gohighlevel", handler);
 
         GoHighLevelDataProvider::GoHighLevelDataProvider provider({
             "gohighlevelrestclient_options": {
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "token": "test-token",
                 "location_id": "loc1",
             },
@@ -251,7 +253,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         assertEq("contacts/search", handler.requests[0].path);
         assertEq("Bearer test-token", handler.requests[0].authorization);
         assertEq("2021-07-28", handler.requests[0].version);
-        assertEq({"query": "john", "pageLimit": 5, "locationId": "loc1"}, handler.requests[0].body);
+        assertEq({"query": "john", "pageLimit": 5, "page": 1, "locationId": "loc1"}, handler.requests[0].body);
 
         # a GET request gets the location ID as a query parameter
         handler.requests = ();
@@ -530,23 +532,14 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
 
     #! Trigger example data tests
     triggerExampleDataTests() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         checkJson();
-        GoHighLevelDataProvider::GoHighLevelDataProvider prov;
-        try {
-            prov = new GoHighLevelDataProvider::GoHighLevelDataProvider({
-                "gohighlevelrestclient_options": {
-                },
-            });
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OAUTH2-ERROR") {
-                testSkip("OAuth2 requires manual authorization - skipping trigger tests");
-            }
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to GoHighLevel API: %s", ex.desc));
-            }
-            rethrow;
-        }
+        GoHighLevelDataProvider::GoHighLevelDataProvider prov({
+            "gohighlevelrestclient_options": {
+                "url": server.url,
+            },
+        });
 
         AbstractDataProvider events = prov.getChildProvider("events");
         list<string> triggerNames = (
@@ -572,6 +565,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
             assertTrue(exampleData instanceof hash,
                 sprintf("%s getExampleEventData() should return a hash", triggerName));
         }
+        assertTrue(server.received());
     }
 
     #! Negative tests - test error handling and invalid inputs

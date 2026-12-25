@@ -209,10 +209,20 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         for pagination.
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
-            *int limit, *string extra_qs) {
+            *int limit, *string extra_qs, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page = 1;
         int page_size = (limit && limit < DefaultPageSize) ? limit : DefaultPageSize;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash qparams = cast<hash>(params ?? {});
             qparams.page = page;
@@ -225,15 +235,26 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
             hash<auto> response = doRestRequest("GET", url);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
+            if (exists response.pagination.total_pages) {
+                if (page >= int(response.pagination.total_pages)) {
+                    break;
+                }
+            } else if (!response{result_key} || response{result_key}.size() < page_size) {
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
         return results;
     }
@@ -249,10 +270,20 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         in the request body for pagination.
     */
     list<hash<auto>> fetchAllPagesPost(string path, string result_key, *hash<auto> body,
-            *int limit) {
+            *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page = 1;
         int page_size = (limit && limit < DefaultPageSize) ? limit : DefaultPageSize;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # "auto!": a caller's literal body may be narrowed, e.g. to hash<string, string> for {"q": "x"},
             # and adding the int "page" key would then raise RUNTIME-TYPE-ERROR
@@ -262,15 +293,26 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
             hash<auto> response = doRestRequest("POST", path, request_body);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
+            if (exists response.pagination.total_pages) {
+                if (page >= int(response.pagination.total_pages)) {
+                    break;
+                }
+            } else if (!response{result_key} || response{result_key}.size() < page_size) {
                 break;
             }
             ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
         return results;
     }

@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.20";
+    version = "1.21";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_21 Version 1.21
+    - fixed the \c encode_chars option with more than one character, which had no effect
+      (<a href="https://github.com/qoretechnologies/qore/issues/10047">issue 10047</a>)
 
     @subsection httpclientio_v1_20 Version 1.20
     - added @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects" (moved from the RestClientIo module), the
@@ -2524,7 +2528,7 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         if (target.encoding() != "UTF-8") {
             target = convert_encoding(target, "UTF-8");
         }
-        hash<string, bool> extra = map {$1: True}, (encode_chars ?? "").split("");
+        hash<string, bool> extra = map {$1: True}, ((encode_chars ?? "") =~ x/(.)/sg) ?? ();
         binary octets = target.toBinary();
         # an empty target with characters to encode is returned empty
         string rv = "";

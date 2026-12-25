@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.26";
+    version = "2.27";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_27 RestClient v2.27
+    - a copy of a client made with @ref RestClient::RestClient::copyWithUrl() "copyWithUrl()" or
+      @ref RestClient::RestClient::copyForOtherOrigin() "copyForOtherOrigin()" has the logger that
+      the client has when the copy is made, or none if it was removed, and not the one that the client was created
+      with
+      (<a href="https://github.com/qoretechnologies/qore/issues/9983">issue 9983</a>)
 
     @section restclientv2_26 RestClient v2.26
     - fixed @ref RestClient::RestClient::setPingValidatorFor() "RestClient::setPingValidatorFor()" to acquire
@@ -7746,7 +7753,10 @@ hash<auto> ans = rest.del("/orders/1");
     #! Returns a new RestClient pointed at a different URL with the same configuration
     /** Constructs a new @ref RestClient instance using the saved constructor options plus
         the new URL. The caller-supplied client is not modified. The new instance inherits
-        the parent's token (if any) so it does not fire a duplicate OAuth2 login.
+        the parent's token (if any) so it does not fire a duplicate OAuth2 login, and the logger that the
+        parent has when the copy is made (none if it was removed).  If the copy is made by sandboxed code that may
+        not receive the logger itself, or by library code that such code calls, the copy has it in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger".
 
         @param new_url the new target URL
 
@@ -7837,6 +7847,14 @@ hash<auto> ans = rest.del("/orders/1");
         # the copy keeps the headers declared sensitive, also those declared after this client was created
         if (sensitive_headers) {
             opts.sensitive_headers = keys sensitive_headers;
+        }
+        # the copy has the logger that this client has now, or none, and not the one that its constructor got; code
+        # that may not receive the logger itself, also through library code, makes the copy with a RestrictedLogger
+        *LoggerInterface current_logger = LoggerWrapper::getLoggerForCaller(logger);
+        if (current_logger) {
+            opts.logger = current_logger;
+        } else {
+            remove opts.logger;
         }
         # Inherit the parent's current token if one is set
         if (token.val()) {

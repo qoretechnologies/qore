@@ -423,6 +423,10 @@ public:
         aot_deferred_placeholder = true;
     }
 
+    const char* classPath() const {
+        return hashdecl ? nullptr : qore_path.c_str();
+    }
+
     bool samePlaceholder(const QoreAOTDeferredTypeInfo& other) const {
         return hashdecl == other.hashdecl
             && or_nothing == other.or_nothing
@@ -560,6 +564,10 @@ const QoreTypeInfo* qore_get_aot_deferred_type_info(const QoreProgramLocation* l
 
 bool qore_type_info_is_aot_deferred(const QoreTypeInfo* ti) {
     return ti && ti->isAotDeferredPlaceholder();
+}
+
+const char* qore_aot_deferred_class_path(const QoreTypeInfo* ti) {
+    return qore_type_info_is_aot_deferred(ti) ? static_cast<const QoreAOTDeferredTypeInfo*>(ti)->classPath() : nullptr;
 }
 
 bool qore_type_info_aot_deferred_compare(const QoreTypeInfo* a, const QoreTypeInfo* b, bool& result) {
@@ -7537,6 +7545,56 @@ bool qore_type_contains_wildcard(const QoreTypeInfo* ti) {
                 }
             }
         }
+    }
+    return false;
+}
+
+bool qore_type_info_contains_aot_deferred(const QoreTypeInfo* ti) {
+    // Walk type arguments, not the fields of a class or hashdecl. Keep the native stack bounded even for
+    // mixed code, union and container types, and visit shared subtrees only once (qore#10014).
+    std::vector<const QoreTypeInfo*> pending;
+    std::unordered_set<const QoreTypeInfo*> seen;
+    auto add = [&](const QoreTypeInfo* child) {
+        if (child && seen.insert(child).second) {
+            pending.push_back(child);
+        }
+    };
+    while (ti) {
+        if (qore_type_info_is_aot_deferred(ti)) {
+            return true;
+        }
+        if (const auto* u = QoreTypeInfo::getUnionType(ti)) {
+            for (const auto* member : orphanable_type_vec_view_t(u->getOrphanableMemberTypes())) {
+                add(member);
+            }
+        } else if (const auto* pc = QoreTypeInfo::getParameterizedClassType(ti)) {
+            for (const auto* arg : pc->getTypeArgs()) {
+                add(arg);
+            }
+        } else if (const auto* wc = QoreTypeInfo::getWildcardType(ti)) {
+            add(wc->getBound());
+        } else if (const auto* hd = QoreTypeInfo::getTypedHash(ti)) {
+            const auto* hp = typed_hash_decl_private::get(*hd);
+            if (hp->isParameterizedHashDecl()) {
+                for (const auto* arg : hp->getTypeArgs()) {
+                    add(arg);
+                }
+            }
+        } else if (const auto* code = QoreTypeInfo::getComplexCodeType(ti)) {
+            add(code->getReturnType());
+            for (const auto* param : code->getParamTypes()) {
+                add(param);
+            }
+        } else {
+            add(QoreTypeInfo::getReturnComplexHashOrNothing(ti));
+            add(QoreTypeInfo::getReturnComplexListOrNothing(ti));
+            add(QoreTypeInfo::getReturnComplexReferenceOrNothing(ti));
+        }
+        if (pending.empty()) {
+            break;
+        }
+        ti = pending.back();
+        pending.pop_back();
     }
     return false;
 }

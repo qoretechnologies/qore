@@ -38,7 +38,7 @@
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -756,6 +756,11 @@ module SharePointDataProvider {
       provider class
 
     @section sharepointdataproviderrelnotes Release Notes
+
+    @subsection sharepointdataproviderv1_2 SharePointDataProvider v1.2
+    - searches with a condition apply \c limit, \c offset and \c columns after the condition, read every page that is
+      needed, and raise an error if a collection cannot be read to its end
+      (<a href="https://github.com/qoretechnologies/qore/issues/10029">issue 10029</a>)
 
     @subsection sharepointdataproviderv1_1 SharePointDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

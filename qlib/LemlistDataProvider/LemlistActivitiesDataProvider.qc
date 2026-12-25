@@ -36,7 +36,7 @@ public class LemlistActivitiesDataProvider inherits LemlistDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -128,6 +128,9 @@ public class LemlistActivitiesDataProvider inherits LemlistDataProviderBase {
     #! Searches for activities
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> params;
 
         if (search_options.type) {
@@ -142,24 +145,11 @@ public class LemlistActivitiesDataProvider inherits LemlistDataProviderBase {
         if (exists search_options.isFirst) {
             params.isFirst = search_options.isFirst ? "true" : "false";
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
-        } else {
-            params.limit = DefaultPageSize;
-        }
-        if (search_options.offset) {
-            params.offset = search_options.offset;
-        }
 
-        auto response = doGet("/activities", params);
-        list<hash<auto>> records;
-        if (response.typeCode() == NT_LIST) {
-            records = response;
-        } else if (response.activities.typeCode() == NT_LIST) {
-            records = response.activities;
-        }
+        list<hash<auto>> records = fetchAllPages("/activities", "activities", params, where_cond, search_options,
+            recordType.getFields());
 
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, NOTHING,
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }
 

@@ -10921,6 +10921,10 @@ static bool qore_aot_get_conditional_aggregate_shape(
 
 static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
         const UserSignature& sig, AOTAggregateReturnInfo& result) {
+    // Even an empty hash may require the linked hashdecl's initialization and validation.
+    if (qore_type_info_contains_aot_deferred(func.specializeType(sig.getReturnTypeInfo()))) {
+        return false;
+    }
     // the code without the paths of a debugger's flow requests (#6201)
     const QoreIRCodeBlocks code_blocks(func);
     if (QORE_ENV_IS_SET("QORE_DISABLE_AOT_AGGREGATE_RETURN_PROJECTION")
@@ -41250,11 +41254,8 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
         return id;
     }
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
-        const QoreClass* cast_qc = QoreTypeInfo::getUniqueReturnClass(cc->getCastTypeInfo());
         id.kind = AOTExprKind::CAST_CLASS;
-        // See NewObjectCallNode note re: getNamespacePath(); "object" is
-        // the generic cast<object>(...) sentinel when there is no class.
-        id.ref1 = cast_qc ? qore_aot_encode_class_ref(cast_qc) : "object";
+        id.ref1 = cc->getClassRef();
         id.flags = cc->isOrNothing() ? 1 : 0;
         return id;
     }

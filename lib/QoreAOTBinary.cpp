@@ -15429,9 +15429,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
 
     // QoreClassCastOperatorNode: cast<ClassName>(obj)
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
-        const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(cc->getCastTypeInfo());
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::CAST_CLASS));
-        std::string class_ref = qc ? qore_aot_encode_class_ref(qc) : "object";
+        std::string class_ref = cc->getClassRef();
         writer.writeStringRef(class_ref.c_str());
         writer.writeU8(cc->isOrNothing() ? 1 : 0);
         return write_cast_inner(cc->getExp());

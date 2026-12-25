@@ -38,7 +38,7 @@ public class GoHighLevelTasksDataProvider inherits GoHighLevelDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -111,6 +111,9 @@ public class GoHighLevelTasksDataProvider inherits GoHighLevelDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # contact_id is required for the tasks API
         string contact_id = search_options.contact_id;
         if (!contact_id) {
@@ -126,8 +129,9 @@ public class GoHighLevelTasksDataProvider inherits GoHighLevelDataProviderBase {
 
         # List all tasks for the contact
         *hash<auto> qparams;
-        if (search_options.limit) {
-            qparams.limit = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            qparams.limit = fetch_limit;
         }
         hash<auto> response = doGet("contacts/" + contact_id + "/tasks", qparams);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.tasks ?? ()),

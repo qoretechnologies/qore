@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.28.0";
+    version = "3.29.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -122,6 +122,26 @@ module SqlUtil {
     - @ref SqlUtil::RestartableTransaction "RestartableTransaction": bounded,
       driver-independent restart decisions for complete idempotent transaction
       bodies
+
+    @section sqlutil_error_sql Controlling SQL in Statement Errors
+
+    When a statement executed via @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement"
+    (\c AbstractTable::execData()) or the upsert of \c PgsqlTable with \c UpsertAuto, \c UpsertInsertOnly,
+    \c UpsertInsertFirst, or \c UpsertUpdateFirst raises a driver exception, %SqlUtil normally appends
+    <tt>(SQL: ...)</tt> (and <tt>args: ...</tt> for PostgreSQL upserts) to the exception description for
+    debugging.
+
+    A datasource or statement wrapper that conceals SQL statements and bind values from callers can suppress this
+    suffix by setting the \c hide_sql key to strict boolean @ref True (<tt>=== True</tt>) in the exception
+    argument hash (\c ex.arg).  When <tt>ex.arg</tt> is a hash with <tt>hide_sql === True</tt>, %SqlUtil rethrows
+    the exception with the driver's original error code, argument hash, and description unchanged; any other value
+    (including non-boolean truthy values such as \c 1) keeps the default diagnostic suffix.
+
+    Note that \c hide_sql only suppresses the SQL and argument suffix that %SqlUtil appends; it does not alter
+    or redact text that the database server itself includes in the driver's error description (for example,
+    PostgreSQL's <tt>Failing row contains (...)</tt> detail on a \c CHECK constraint failure contains the entire
+    row).  Callers that must conceal row values from end users must filter or replace the server's error text
+    separately.
 
     @section sql_identifiers SQL Identifiers
 
@@ -771,6 +791,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_29_0 SqlUtil v3.29.0
+    - statement and upsert errors keep the driver error text without appending SQL text or bind values when the
+      datasource exception argument sets \c hide_sql to \c True
 
     @section sqlutilv3_28_0 SqlUtil v3.28.0
     - @ref SqlUtil::op_in() "op_in()" and @ref SqlUtil::op_in_select() "op_in_select()" work in the conditions of a

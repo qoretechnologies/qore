@@ -1,0 +1,581 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires BulkSqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class SqlUtilUpsertErrorAndPoolTest
+
+#! Recording AbstractSQLStatement that simulates a driver error with optional hide_sql flag
+class RecordingErrorStatement inherits AbstractSQLStatement {
+    public {
+        string prepared_sql = "";
+        int exec_calls = 0;
+        string err_code;
+        string err_desc;
+        auto err_arg;
+        list<auto> last_args = ();
+    }
+
+    constructor(string err_code, string err_desc, auto err_arg) {
+        self.err_code = err_code;
+        self.err_desc = err_desc;
+        self.err_arg = err_arg;
+    }
+
+    prepare(string sql, ...) { prepared_sql = sql; }
+    prepareRaw(string sql) { prepared_sql = sql; }
+    bind(...) {}
+    bindPlaceholders(...) {}
+    bindValues(...) {}
+    bindArgs(softlist<auto> vargs) {}
+    bindPlaceholdersArgs(softlist<auto> vargs) {}
+    bindValuesArgs(softlist<auto> vargs) {}
+    define() {}
+    exec(...) { ++exec_calls; throw err_code, err_desc, err_arg; }
+    execArgs(softlist<auto> vargs) {
+        ++exec_calls;
+        last_args = vargs;
+        throw err_code, err_desc, err_arg;
+    }
+    int affectedRows() { return 0; }
+    hash<auto> getOutput() { return {}; }
+    hash<auto> getOutputRows() { return {}; }
+    bool active() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    close() {}
+    commit() {}
+    rollback() {}
+    beginTransaction() {}
+    bool next() { return False; }
+    bool valid() { return False; }
+    *hash<auto> fetchRow() { return NOTHING; }
+    *hash<auto> getValue() { return NOTHING; }
+    auto memberGate(string key) { return NOTHING; }
+    list<auto> fetchRows(softint rows = -1) { return (); }
+    hash<auto> fetchColumns(softint rows = -1) { return {}; }
+    hash<auto> describe() { return {}; }
+    string getSQL() { return prepared_sql; }
+}
+
+#! Mock DatasourcePool subclass simulating a PostgreSQL pool with getSQLStatement() tracking
+%ifndef NoSqlite3
+class MockPgsqlPool inherits DatasourcePool {
+    public {
+        int get_stmt_calls = 0;
+        *RecordingErrorStatement last_stmt;
+        bool hide_sql = True;
+        string err_code = "DBI:PGSQL:ERROR";
+        string err_desc = "ERROR: new row for relation violates check constraint";
+        hash<auto> base_arg = {"alterr": "23514"};
+    }
+
+    constructor() : DatasourcePool("sqlite3:@:memory:") {}
+
+    string getDriverName() { return "pgsql"; }
+    auto getServerVersion() { return 160000; }
+    auto select(string sql, ...) { return {}; }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRow(string sql, ...) { return {"schemaname": "public"}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return {"schemaname": "public"}; }
+
+    auto vexec(string sql, *softlist<auto> vargs) {
+        hash<auto> arg = base_arg + (hide_sql ? {"hide_sql": True} : {});
+        throw err_code, err_desc, arg;
+    }
+
+    AbstractSQLStatement getSQLStatement() {
+        ++get_stmt_calls;
+        hash<auto> arg = base_arg + (hide_sql ? {"hide_sql": True} : {});
+        last_stmt = new RecordingErrorStatement(err_code, err_desc, arg);
+        return last_stmt;
+    }
+}
+%endif
+
+#! Mock PgsqlTable subclass with fixed in-memory schema for offline execData/upsert/bulk-closure tests
+class MockPgsqlTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    private {
+        PgsqlPrimaryKey my_pk;
+    }
+
+    constructor(AbstractDatasource ds) : PgsqlTable(ds, "public.t_upsert") {
+        schema = "public";
+        columns = new Columns({
+            "id": new PgsqlColumn("id", "integer", "integer", 4, False, NOTHING, NOTHING, 0),
+            "secret": new PgsqlColumn("secret", "text", "text", 0, True, NOTHING, NOTHING, 0),
+        });
+        my_pk = new PgsqlPrimaryKey("t_upsert_pkey", {"id": columns.id});
+        server_version = 160000;
+        inDb = True;
+    }
+
+    runExecData(AbstractSQLStatement stmt, *list<auto> args) {
+        execData(stmt, NOTHING, args);
+    }
+
+    bool hasAtomicUpsert() { return True; }
+    private bool hasPgsqlArrayBind() { return True; }
+
+    private Columns describeImpl() { return columns; }
+    private PgsqlPrimaryKey getPrimaryKeyImpl() { return my_pk; }
+    private Indexes getIndexesImpl() { return new Indexes(); }
+    private Constraints getConstraintsImpl() { return new Constraints(); }
+    private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opt) { return new ForeignConstraints(); }
+    private Triggers getTriggersImpl() { return new Triggers(); }
+    private bool checkExistenceImpl() { return True; }
+}
+
+#! Thin SQLStatement wrapper that marks driver exceptions with hide_sql: True when enabled
+class HideSqlStatement inherits AbstractSQLStatement {
+    private {
+        AbstractSQLStatement inner;
+        code<bool()> should_hide;
+        *code<nothing(string)> on_err;
+    }
+
+    constructor(AbstractSQLStatement inner, code<bool()> should_hide, *code<nothing(string)> on_err) {
+        self.inner = inner;
+        self.should_hide = should_hide;
+        self.on_err = on_err;
+    }
+
+    prepare(string sql, ...) {
+        call_object_method_args(inner, "prepare", (sql,) + argv);
+    }
+    prepareRaw(string sql) { inner.prepareRaw(sql); }
+    bind(...) { inner.bindArgs(argv); }
+    bindPlaceholders(...) { inner.bindPlaceholdersArgs(argv); }
+    bindValues(...) { inner.bindValuesArgs(argv); }
+    bindArgs(softlist<auto> vargs) { inner.bindArgs(vargs); }
+    bindPlaceholdersArgs(softlist<auto> vargs) { inner.bindPlaceholdersArgs(vargs); }
+    bindValuesArgs(softlist<auto> vargs) { inner.bindValuesArgs(vargs); }
+    define() { inner.define(); }
+    exec(...) {
+        try {
+            inner.execArgs(argv);
+        } catch (hash<ExceptionInfo> ex) {
+            if (on_err) {
+                on_err(ex.desc);
+            }
+            if (should_hide()) {
+                hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ({} + ex.arg + {"hide_sql": True}) : {"hide_sql": True};
+                throw ex.err, ex.desc, arg;
+            }
+            rethrow;
+        }
+    }
+    execArgs(softlist<auto> vargs) {
+        try {
+            inner.execArgs(vargs);
+        } catch (hash<ExceptionInfo> ex) {
+            if (on_err) {
+                on_err(ex.desc);
+            }
+            if (should_hide()) {
+                hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ({} + ex.arg + {"hide_sql": True}) : {"hide_sql": True};
+                throw ex.err, ex.desc, arg;
+            }
+            rethrow;
+        }
+    }
+    int affectedRows() { return inner.affectedRows(); }
+    hash<auto> getOutput() { return inner.getOutput(); }
+    hash<auto> getOutputRows() { return inner.getOutputRows(); }
+    bool active() { return inner.active(); }
+    bool currentThreadInTransaction() { return inner.currentThreadInTransaction(); }
+    close() { inner.close(); }
+    commit() { inner.commit(); }
+    rollback() { inner.rollback(); }
+    beginTransaction() { inner.beginTransaction(); }
+    bool next() { return inner.next(); }
+    bool valid() { return inner.valid(); }
+    *hash<auto> fetchRow() { return inner.fetchRow(); }
+    *hash<auto> getValue() { return inner.getValue(); }
+    auto memberGate(string key) { return inner.memberGate(key); }
+    list<auto> fetchRows(softint rows = -1) { return inner.fetchRows(rows); }
+    hash<auto> fetchColumns(softint rows = -1) { return inner.fetchColumns(rows); }
+    hash<auto> describe() { return inner.describe(); }
+    string getSQL() { return inner.getSQL(); }
+}
+
+#! Live DatasourcePool wrapper that tracks getSQLStatement() and optionally sets hide_sql on errors
+class TrackingHideSqlPool inherits DatasourcePool {
+    public {
+        bool hide_sql = True;
+        int get_stmt_calls = 0;
+        *string last_driver_desc;
+    }
+
+    constructor(string connstr) : DatasourcePool(connstr) {}
+
+    auto vexec(string sql, *softlist<auto> vargs) {
+        try {
+            return DatasourcePool::vexec(sql, vargs);
+        } catch (hash<ExceptionInfo> ex) {
+            last_driver_desc = ex.desc;
+            if (hide_sql) {
+                hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ({} + ex.arg + {"hide_sql": True}) : {"hide_sql": True};
+                throw ex.err, ex.desc, arg;
+            }
+            rethrow;
+        }
+    }
+
+    AbstractSQLStatement getSQLStatement() {
+        ++get_stmt_calls;
+        AbstractSQLStatement inner = DatasourcePool::getSQLStatement();
+        return new HideSqlStatement(inner, bool sub () { return hide_sql; },
+            nothing sub (string d) { last_driver_desc = d; });
+    }
+}
+
+class SqlUtilUpsertErrorAndPoolTest inherits QUnit::Test {
+    private {
+        *string pg_connstr;
+    }
+
+    constructor() : QUnit::Test("SqlUtilUpsertErrorAndPool", "1.0", \ARGV) {
+        pg_connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        addTestCase("recorded SQL across all drivers: hide_sql suppresses SQL and preserves driver error",
+            \recordedAllDriversTest());
+        addTestCase("PgsqlTable upsert & bulk closures: hide_sql and pool getSQLStatement()",
+            \pgsqlMockUpsertAndPoolTest());
+        addTestCase("live SQLite3: hide_sql suppresses SQL/values in execData/upsert",
+            \liveSqlite3Test());
+        addTestCase("live PostgreSQL: upsert & bulk closures with TrackingHideSqlPool",
+            \livePgsqlTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    recordedAllDriversTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module required for in-memory base datasource");
+%else
+        MockPgsqlPool pool();
+        MockPgsqlTable tbl(pool);
+        list<hash<auto>> drivers = (
+            {"drv": "pgsql", "err": "DBI:PGSQL:ERROR", "desc": "ERROR: check constraint failed",
+                "arg": {"alterr": "23514"}},
+            {"drv": "oracle", "err": "DBI:ORACLE:ERROR", "desc": "ORA-02290: check constraint violated",
+                "arg": {"code": 2290}},
+            {"drv": "mysql", "err": "DBI:MYSQL:ERROR", "desc": "Check constraint is violated", "arg": {"code": 3819}},
+            {"drv": "mssql", "err": "DBI:FREETDS:ERROR", "desc": "CHECK constraint conflict", "arg": {"code": 547}},
+            {"drv": "sqlite3", "err": "DBI:SQLITE3:ERROR", "desc": "CHECK constraint failed", "arg": {"code": 19}},
+            {"drv": "firebird", "err": "DBI:JDBC:ERROR", "desc": "Operation violates CHECK constraint",
+                "arg": {"sqlstate": "23000"}},
+        );
+
+        string secret_val = "TOP-SECRET-VAL-998877";
+        string sql_text = "insert into probe_tbl (id, val) values (%v, %v)";
+
+        foreach hash<auto> d in (drivers) {
+            # 1. hide_sql === True -> keeps driver err/arg/desc, omits SQL text
+            {
+                RecordingErrorStatement st(d.err, d.desc, d.arg + {"hide_sql": True});
+                st.prepare(sql_text);
+                try {
+                    tbl.runExecData(st, (1, secret_val));
+                    fail("expected driver error for " + d.drv);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(d.err, ex.err, d.drv + ": preserves driver error code");
+                    assertEq(d.desc, ex.desc, d.drv + ": hide_sql=True keeps exact driver desc without SQL");
+                    assertFalse(ex.desc.contains("SQL:"), d.drv + ": no SQL: suffix");
+                    assertFalse(ex.desc.contains(secret_val), d.drv + ": no row value in desc");
+                    assertEq(d.arg + {"hide_sql": True}, ex.arg, d.drv + ": preserves driver exception arg");
+                }
+            }
+
+            # 2. Without hide_sql -> appends (SQL: ...)
+            {
+                RecordingErrorStatement st(d.err, d.desc, d.arg);
+                st.prepare(sql_text);
+                try {
+                    tbl.runExecData(st, (1, secret_val));
+                    fail("expected driver error without hide_sql for " + d.drv);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(d.err, ex.err, d.drv + " default: preserves driver error code");
+                    assertEq(sprintf("%s (SQL: %s)", d.desc, sql_text), ex.desc,
+                        d.drv + " default: appends (SQL: ...)");
+                }
+            }
+        }
+
+        # Edge cases on ex.arg types: hide_sql must be strict boolean True
+        hash<string, string> narrowed_arg = {"k": "v"};
+        foreach auto bad_arg in (NOTHING, "plain-string", {"hide_sql": False}, {"hide_sql": 1}, {"hide_sql": "true"},
+                narrowed_arg) {
+            RecordingErrorStatement st("DBI:PGSQL:ERROR", "driver-msg", bad_arg);
+            st.prepare(sql_text);
+            try {
+                tbl.runExecData(st, (1, secret_val));
+                fail("expected exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(sprintf("driver-msg (SQL: %s)", sql_text), ex.desc,
+                    sprintf("non-True hide_sql arg %y still appends SQL", bad_arg));
+            }
+        }
+%endif
+    }
+
+    pgsqlMockUpsertAndPoolTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module required for MockPgsqlPool");
+%else
+        MockPgsqlPool pool();
+        MockPgsqlTable tbl(pool);
+        string secret = "SENSITIVE-TOKEN-ABC123";
+
+        # 1. getUpsertAuto() with hide_sql = True
+        pool.hide_sql = True;
+        code<int(hash<auto>)> up_auto = tbl.getUpsertClosure({"id": 1, "secret": secret}, AbstractTable::UpsertAuto);
+        try {
+            up_auto({"id": 1, "secret": secret});
+            fail("expected upsert error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DBI:PGSQL:ERROR", ex.err, "upsert auto preserves err");
+            assertEq("23514", ex.arg.alterr, "upsert auto preserves SQLSTATE");
+            assertEq(pool.err_desc, ex.desc, "upsert auto with hide_sql=True omits SQL and values");
+            assertFalse(ex.desc.contains("SQL:"), "upsert auto: no SQL:");
+            assertFalse(ex.desc.contains(secret), "upsert auto: no secret value");
+        }
+
+        # 2. getUpsertInsertOnly() with hide_sql = True
+        code<int(hash<auto>)> up_ins = tbl.getUpsertClosure({"id": 1, "secret": secret},
+            AbstractTable::UpsertInsertOnly);
+        try {
+            up_ins({"id": 1, "secret": secret});
+            fail("expected insert-only upsert error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DBI:PGSQL:ERROR", ex.err, "upsert insert-only preserves err");
+            assertEq(pool.err_desc, ex.desc, "upsert insert-only with hide_sql=True omits SQL and values");
+            assertFalse(ex.desc.contains(secret), "upsert insert-only: no secret value");
+        }
+
+        # 3. Without hide_sql -> preserves diagnostic (SQL: ... args: ...)
+        pool.hide_sql = False;
+        try {
+            up_auto({"id": 1, "secret": secret});
+            fail("expected upsert error without hide_sql");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.desc.contains("(SQL: insert into "), "upsert auto without hide_sql includes SQL");
+            assertTrue(ex.desc.contains(secret), "upsert auto without hide_sql includes bind arg");
+        }
+
+        # 4. getBulkUpsertClosure() uses pool.getSQLStatement() (not new SQLStatement(ds))
+        pool.hide_sql = True;
+        pool.get_stmt_calls = 0;
+        code<int(hash<auto>)> bulk_up = tbl.getBulkUpsertClosure({"id": (1, 2), "secret": (secret, "x")},
+            AbstractTable::UpsertAuto);
+        assertEq(1, pool.get_stmt_calls, "bulk upsert allocated statement via pool.getSQLStatement()");
+        assertTrue(exists pool.last_stmt && pool.last_stmt.prepared_sql.contains("on conflict"),
+            "bulk upsert prepared ON CONFLICT SQL on pool statement");
+        try {
+            bulk_up({"id": (1, 2), "secret": (secret, "x")});
+            fail("expected bulk upsert error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DBI:PGSQL:ERROR", ex.err, "bulk upsert preserves err");
+            assertEq(pool.err_desc, ex.desc, "bulk upsert with hide_sql=True omits SQL text");
+            assertFalse(ex.desc.contains("SQL:"), "bulk upsert: no SQL: suffix");
+            assertFalse(ex.desc.contains(secret), "bulk upsert: no secret value");
+        }
+
+        # 5. getBulkUpdateClosure() also uses pool.getSQLStatement()
+        pool.get_stmt_calls = 0;
+        code<int(hash<auto>, hash<auto>)> bulk_upd = tbl.getBulkUpdateClosure(
+            {"secret": (secret,)}, {"id": (1,)});
+        assertEq(1, pool.get_stmt_calls, "bulk update allocated statement via pool.getSQLStatement()");
+        try {
+            bulk_upd({"secret": (secret,)}, {"id": (1,)});
+            fail("expected bulk update error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DBI:PGSQL:ERROR", ex.err, "bulk update preserves err");
+            assertEq(pool.err_desc, ex.desc, "bulk update with hide_sql=True omits SQL text");
+            assertFalse(ex.desc.contains("SQL:"), "bulk update: no SQL: suffix");
+        }
+%endif
+    }
+
+    liveSqlite3Test() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%else
+        TmpDir td("sqlutil-upsert-sqlite3-");
+        string db_path = td.path + "/test.db";
+        TrackingHideSqlPool pool("sqlite3:@" + db_path);
+        pool.exec("create table t_live (id integer primary key, val integer not null check (val > 0), tag text)");
+        pool.commit();
+
+        Table tbl(pool, "t_live");
+        string secret = "SQLITE-SECRET-445566";
+
+        # Valid insert succeeds
+        assertEq(AbstractTable::UR_Inserted, tbl.upsert({"id": 1, "val": 10, "tag": "ok"}));
+        pool.commit();
+
+        # Failing upsert with hide_sql = True preserves driver error code and omits SQL/values
+        pool.hide_sql = True;
+        try {
+            tbl.upsert({"id": 2, "val": -5, "tag": secret});
+            fail("expected SQLite CHECK constraint failure");
+        } catch (hash<ExceptionInfo> ex) {
+            pool.rollback();
+            assertEq("SQLITE3-EXEC", ex.err, "SQLite live: preserves driver error code");
+            assertFalse(ex.desc.contains("SQL:"), "SQLite live: no SQL: in desc");
+            assertFalse(ex.desc.contains(secret), "SQLite live: no secret value in desc");
+        }
+
+        # Failing BulkUpsertOperation with hide_sql = True
+        BulkUpsertOperation bup(tbl);
+        try {
+            bup.queueData({"id": 3, "val": -9, "tag": secret});
+            bup.flush();
+            fail("expected SQLite bulk upsert CHECK failure");
+        } catch (hash<ExceptionInfo> ex) {
+            bup.discard();
+            pool.rollback();
+            assertEq("SQLITE3-EXEC", ex.err, "SQLite live bulk: preserves driver error code");
+            assertFalse(ex.desc.contains("SQL:"), "SQLite live bulk: no SQL: in desc");
+            assertFalse(ex.desc.contains(secret), "SQLite live bulk: no secret value in desc");
+        }
+
+        # Failing insertFromIterator exercises execData(AbstractSQLStatement) on live SQLite3
+        pool.hide_sql = True;
+        try {
+            tbl.insertFromIterator(new ListIterator(({"id": 4, "val": -9, "tag": secret},)));
+            fail("expected SQLite insertFromIterator CHECK failure (hide_sql=True)");
+        } catch (hash<ExceptionInfo> ex) {
+            pool.rollback();
+            assertEq("SQLITE3-STATEMENT-EXEC-ERROR", ex.err,
+                "SQLite live insertFromIterator (hide_sql=True): preserves driver error code");
+            assertFalse(ex.desc.contains("SQL:"), "SQLite live insertFromIterator (hide_sql=True): no SQL: in desc");
+            assertFalse(ex.desc.contains(secret),
+                "SQLite live insertFromIterator (hide_sql=True): no secret value in desc");
+        }
+
+        pool.hide_sql = False;
+        try {
+            tbl.insertFromIterator(new ListIterator(({"id": 5, "val": -9, "tag": secret},)));
+            fail("expected SQLite insertFromIterator CHECK failure (hide_sql=False)");
+        } catch (hash<ExceptionInfo> ex) {
+            pool.rollback();
+            assertEq("SQLITE3-STATEMENT-EXEC-ERROR", ex.err,
+                "SQLite live insertFromIterator (hide_sql=False): preserves driver error code");
+            assertTrue(ex.desc.contains("SQL:"), "SQLite live insertFromIterator (hide_sql=False): includes SQL:");
+            assertTrue(ex.desc.contains("insert into t_live"),
+                "SQLite live insertFromIterator (hide_sql=False): includes SQL text");
+        }
+%endif
+    }
+
+    livePgsqlTest() {
+%ifdef NoPgsql
+        testSkip("pgsql module not available");
+%else
+        if (!pg_connstr) {
+            testSkip("QORE_DB_CONNSTR_PGSQL not set");
+        }
+        *string schema = PgsqlRunSchema::setup(pg_connstr, "sqlutil_upsert_err");
+        if (!schema) {
+            testSkip("isolated PostgreSQL schema not available");
+        }
+        on_exit PgsqlRunSchema::teardown();
+        TrackingHideSqlPool pool(pg_connstr);
+        pool.exec("create table t_pg_live (id integer primary key, val integer not null, tag text)");
+        # Trigger raises SQLSTATE 23514 without PG's own DETAIL: Failing row contains (...) line
+        pool.execRaw("create function t_pg_live_check() returns trigger as $$ begin "
+            "if new.val <= 0 then raise exception 'val must be positive' using errcode = '23514'; end if; "
+            "return new; end; $$ language plpgsql");
+        pool.execRaw("create trigger t_pg_live_trg before insert or update on t_pg_live "
+            "for each row execute function t_pg_live_check()");
+        pool.commit();
+
+        Table tbl(pool, "t_pg_live");
+        string secret = "PG-SECRET-778899";
+
+        # 1. Valid upsert succeeds (PG atomic upsert returns UR_Verified)
+        assertEq(AbstractTable::UR_Verified, tbl.upsert({"id": 1, "val": 10, "tag": "ok"}));
+        pool.commit();
+
+        # 2. Failing UpsertAuto with hide_sql = True keeps exact driver desc without SQL/values
+        pool.hide_sql = True;
+        try {
+            tbl.upsert({"id": 2, "val": -1, "tag": secret}, AbstractTable::UpsertAuto);
+            fail("expected PG CHECK failure");
+        } catch (hash<ExceptionInfo> ex) {
+            pool.rollback();
+            assertEq("DBI:PGSQL:ERROR", ex.err, "PG live upsert auto: preserves driver error code");
+            assertEq("23514", ex.arg.alterr, "PG live upsert auto: preserves SQLSTATE 23514");
+            assertEq(pool.last_driver_desc, ex.desc, "PG live upsert auto: keeps exact driver desc");
+            assertFalse(ex.desc.contains("SQL:"), "PG live upsert auto: no SQL: in desc");
+            assertFalse(ex.desc.contains(secret), "PG live upsert auto: no secret value in desc");
+        }
+
+        # 2b. Failing UpsertAuto with hide_sql = False appends SQL/values (default compat)
+        pool.hide_sql = False;
+        try {
+            tbl.upsert({"id": 2, "val": -1, "tag": secret}, AbstractTable::UpsertAuto);
+            fail("expected PG CHECK failure (hide_sql=False)");
+        } catch (hash<ExceptionInfo> ex) {
+            pool.rollback();
+            assertEq("DBI:PGSQL:ERROR", ex.err, "PG live upsert auto (hide_sql=False): preserves driver error code");
+            assertTrue(ex.desc.contains("SQL:"), "PG live upsert auto (hide_sql=False): includes SQL:");
+            assertTrue(ex.desc.contains(secret), "PG live upsert auto (hide_sql=False): includes args");
+        }
+
+        # 3. Failing UpsertInsertOnly with hide_sql = True
+        pool.hide_sql = True;
+        try {
+            tbl.upsert({"id": 3, "val": -2, "tag": secret}, AbstractTable::UpsertInsertOnly);
+            fail("expected PG insert-only CHECK failure");
+        } catch (hash<ExceptionInfo> ex) {
+            pool.rollback();
+            assertEq("DBI:PGSQL:ERROR", ex.err, "PG live upsert insert-only: preserves driver error code");
+            assertEq("23514", ex.arg.alterr, "PG live upsert insert-only: preserves SQLSTATE 23514");
+            assertEq(pool.last_driver_desc, ex.desc, "PG live upsert insert-only: keeps exact driver desc");
+            assertFalse(ex.desc.contains("SQL:"), "PG live upsert insert-only: no SQL: in desc");
+            assertFalse(ex.desc.contains(secret), "PG live upsert insert-only: no secret value in desc");
+        }
+
+        # 4. BulkUpsertOperation uses pool.getSQLStatement() and respects hide_sql = True
+        pool.get_stmt_calls = 0;
+        BulkUpsertOperation bup(tbl);
+        try {
+            bup.queueData({"id": 4, "val": -3, "tag": secret});
+            bup.flush();
+            fail("expected PG bulk upsert CHECK failure");
+        } catch (hash<ExceptionInfo> ex) {
+            bup.discard();
+            pool.rollback();
+            assertGe(1, pool.get_stmt_calls, "PG live bulk upsert used pool.getSQLStatement()");
+            assertEq("DBI:PGSQL:ERROR", ex.err, "PG live bulk upsert: preserves driver error code");
+            assertEq("23514", ex.arg.alterr, "PG live bulk upsert: preserves SQLSTATE 23514");
+            assertEq(pool.last_driver_desc, ex.desc, "PG live bulk upsert: keeps exact driver desc");
+            assertFalse(ex.desc.contains("SQL:"), "PG live bulk upsert: no SQL: in desc");
+            assertFalse(ex.desc.contains(secret), "PG live bulk upsert: no secret value in desc");
+        }
+%endif
+    }
+}

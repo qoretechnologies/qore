@@ -37,7 +37,7 @@ public class SquareServicesDataProvider inherits SquareDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -83,17 +83,22 @@ public class SquareServicesDataProvider inherits SquareDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # Search catalog for ITEM objects (services are items with appointment-related product_type)
         # hash<auto!>: the literal is narrowed to its value type; adding the limit would throw
         hash<auto!> body = {
             "object_types": ("ITEM",),
         };
-        if (search_options.limit) {
-            body.limit = search_options.limit;
+        # When name filter is applied client-side, do not cap fetch before local filtering
+        *int fetch_limit = search_options.name ? NOTHING : AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            body.limit = fetch_limit;
         }
 
         list<hash<auto>> all_records = fetchAllPagesPost("catalog/search", "objects", body,
-            search_options.limit);
+            fetch_limit, search_options.name ? NOTHING : where_cond, search_options);
 
         # Filter for appointment services and by name if specified
         list<hash<auto>> filtered = ();

@@ -46,6 +46,11 @@ const HangGuard = 60s;
 
 #! A server connection that reports everything that it receives
 class QuietConnection inherits WebSocketConnection {
+    public {
+        #! Called by a broadcast before it waits for the connection
+        *code<nothing()> before_wait;
+    }
+
     private {
         QuietHandler test_handler;
     }
@@ -89,6 +94,14 @@ class QuietConnection inherits WebSocketConnection {
     whileSending(code<nothing()> c) {
         AutoLock al(send_lock);
         c();
+    }
+
+    #! Runs the code of the test, if any, before the broadcast waits for the connection
+    sendWaitingFrames(list<binary> frames, int deadline_us) {
+        if (before_wait) {
+            before_wait();
+        }
+        WebSocketConnection::sendWaitingFrames(frames, deadline_us);
     }
 
     #! Calls refuseMessages() while the thread holds the lock of the connection's sends
@@ -409,7 +422,13 @@ class WebSocketRefuseMessagesTest inherits QUnit::Test {
             # the broadcast sends in the order of the connections: once the second client has the message, the
             # broadcast waits for the first connection
             Queue done();
+            # however late this thread runs, the wait of the broadcast does not end before the messages are refused
+            Counter refused(1);
+            conn.before_wait = sub () {
+                refused.waitForZero();
+            };
             conn.whileSending(sub () {
+                on_error refused.dec();
                 background sub () {
                     try {
                         h.sendAll("to all");
@@ -420,6 +439,7 @@ class WebSocketRefuseMessagesTest inherits QUnit::Test {
                 }();
                 assertEq("to all", queue2.get(HangGuard), "the other client gets the message");
                 conn.refuseMessages();
+                refused.dec();
                 if (timeout) {
                     assertEq("sent", done.get(HangGuard), "the broadcast ends");
                 }

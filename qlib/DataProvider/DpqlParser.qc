@@ -134,6 +134,16 @@ const hash<string, string> DpqlPrefixOperatorExamples = {
 */
 public const DPQL_FIELD_NAME_ESCAPES = "\\\", \\\\, \\., \\n, \\r and \\t";
 
+#! Infix operator words that compare text, and so take no list, although the type of their second argument allows it
+/** They take a value of any type, which is compared as its text (qore#10031)
+
+    @since %DataProvider 3.37
+*/
+const DpqlTextOperators = {
+    DP_OP_STARTS_WITH: True,
+    DP_OP_ENDS_WITH: True,
+};
+
 #! The tokens that start a value and that cannot follow a value
 /** An identifier can follow a value as an operator word (\c in, \c between, \c and, \c like)
 
@@ -215,6 +225,10 @@ public class DpqlParser {
         /** @since DataProvider 3.4
         */
         hash<string, string> symbol_to_name;
+        #! The operators that are words (@ref getOperatorWords())
+        hash<string, bool> operator_words;
+        #! The list literal after an infix operator word: its token, the word and if the operator takes more arguments
+        *hash<auto> word_list;
         #! Available fields for type resolution
         /** @since DataProvider 3.4
         */
@@ -248,9 +262,8 @@ public class DpqlParser {
             *hash<string, AbstractDataField> fields) {
         self.expressions = expressions;
         self.fields = fields;
-        if (expressions) {
-            buildSymbolToNameMap();
-        }
+        symbol_to_name = DpqlParser::getSymbolToNameMap(expressions);
+        operator_words = DpqlParser::getOperatorWords(expressions);
     }
 
     #! Builds a symbol-to-name lookup map from the expression map
@@ -263,9 +276,15 @@ public class DpqlParser {
         token — camelCase symbols (e.g. \c startsWith) could never match case-sensitively
         (issue #5348).
 
+        @param expressions the expression map
+
+        @return the names of the expressions by lower-case symbol
+
         @since DataProvider 3.4
     */
-    private buildSymbolToNameMap() {
+    private static hash<string, string> getSymbolToNameMap(
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        hash<string, string> rv();
         foreach string ename in (keys expressions) {
             hash<DataProviderExpressionInfo> info = expressions{ename};
             if (!info.symbol) {
@@ -276,8 +295,44 @@ public class DpqlParser {
             if (sym =~ /\(\)$/) {
                 sym = substr(sym, 0, sym.length() - 2);
             }
-            symbol_to_name{sym.lwr()} = ename;
+            rv{sym.lwr()} = ename;
         }
+        return rv;
+    }
+
+    #! Returns the operators that are words
+    /** The infix operators, after which an operand comes, are the comparison operators of the expression map that are
+        written between their arguments, and \c between with its \c and.  The values after \c in are not an operand but
+        arguments, which can be any expressions.  The prefix operators are \c map, \c take, \c any and the others that
+        are written before their arguments.
+
+        @param expressions the expression map
+
+        @return the words in lower case as keys; the value is \c True for an infix and \c False for a prefix operator
+
+        @since %DataProvider 3.37
+    */
+    static hash<string, bool> getOperatorWords(*hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        hash<string, bool> rv = map {$1.lwr(): False}, keys DpqlPrefixOperatorSpecs;
+        foreach hash<auto> i in (DpqlParser::getSymbolToNameMap(expressions).pairIterator()) {
+            if (DpqlParser::isInfixOperator(expressions{i.value})) {
+                # the values after "in" are arguments
+                if (i.key != "in") {
+                    rv{i.key} = True;
+                }
+            } else if (DpqlPrefixOperatorSpecs{i.value}) {
+                rv{i.key} = False;
+            } else {
+                # the expression map gives the word of a prefix operator another meaning
+                remove rv{i.key};
+            }
+        }
+        return rv + {"between": True, "and": True};
+    }
+
+    #! Returns True if an expression is a comparison operator that is written between its arguments
+    private static bool isInfixOperator(hash<DataProviderExpressionInfo> info) {
+        return info.type == DET_Operator && inlist("Comparison", info.groups) && info.args.size() >= 2;
     }
 
     #! Resolves a DPQL surface symbol to the internal expression name
@@ -336,18 +391,10 @@ public class DpqlParser {
         remove prefix_op_paren_tok;
         remove prefix_op_name_tok;
         remove last_tok;
+        remove word_list;
 
         # Initialize tokenizer
-        tokenizer = new DpqlTokenizer(text);
-
-        # Collect all tokens first for syntax highlighting
-        tokens = tokenizer.getAllTokens();
-
-        # Get tokenizer errors from full scan (these should come first)
-        list<hash<DpqlDiagnostic>> tokenizer_errors = tokenizer.getErrors();
-
-        # Reset tokenizer for parsing
-        tokenizer = new DpqlTokenizer(text);
+        tokenizer = new DpqlTokenizer(text, operator_words);
 
         # Parse the expression
         *hash<DataProviderExpression> exp;
@@ -392,6 +439,13 @@ public class DpqlParser {
                     line, column, line, column);
             }
         }
+
+        # Collect all tokens for syntax highlighting, also those that were not parsed after an error
+        DpqlTokenizer scanner(text, operator_words);
+        tokens = scanner.getAllTokens();
+
+        # Get tokenizer errors from full scan (these should come first)
+        list<hash<DpqlDiagnostic>> tokenizer_errors = scanner.getErrors();
 
         # Prepend tokenizer errors (they should come first)
         errors = tokenizer_errors + errors;
@@ -1369,7 +1423,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     }
                     if (kw == "between") {
                         nextToken();  # consume 'between'
-                        skipWhitespace();
+                        checkBetweenBound();
                         auto low = parseAdditiveExpr();
                         skipWhitespace();
                         hash<DpqlTokenInfo> and_tok = peek();
@@ -1379,7 +1433,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                             throw "DPQL-PARSE-ERROR", "Expected 'and'";
                         }
                         nextToken();  # consume 'and'
-                        skipWhitespace();
+                        checkBetweenBound();
                         auto high = parseAdditiveExpr();
                         if (negated) {
                             return <DataProviderExpression>{
@@ -1400,13 +1454,35 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 *string exp_name = symbol_to_name{kw};
                 if (exp_name && expressions{exp_name}) {
                     hash<DataProviderExpressionInfo> info = expressions{exp_name};
-                    if (info.type == DET_Operator && inlist("Comparison", info.groups)
-                            && info.args.size() >= 2) {
+                    if (DpqlParser::isInfixOperator(info)) {
                         nextToken();  # consume the operator keyword
                         skipWhitespace();
+                        *hash<DpqlTokenInfo> list_tok;
+                        if (!atEnd() && peek().type == DPQL_TOK_LIST) {
+                            list_tok = peek();
+                            checkSingleEquals(list_tok);
+                            checkInfixList(tok, list_tok, exp_name, info);
+                            word_list = {
+                                "tok": list_tok,
+                                "word": tok.value,
+                                "varargs": info.varargs,
+                            };
+                        }
+                        auto right = parseAdditiveExpr();
+                        if (list_tok) {
+                            *AbstractDataProviderType type = inferArgType(right);
+                            if (type && !AbstractDataProvider::isArgTypeCompatible(info.args[1].type, type)) {
+                                if (right.typeCode() == NT_HASH && !(right instanceof hash<DataProviderExpression>)) {
+                                    addError(sprintf("'%s' takes no hash after it.", tok.value), "DPQL-E013",
+                                        list_tok);
+                                    throw "DPQL-PARSE-ERROR", "The operator takes no hash";
+                                }
+                                throwNoInfixList(tok, list_tok, info);
+                            }
+                        }
                         return <DataProviderExpression>{
                             "exp": exp_name,
-                            "args": (left, parseAdditiveExpr()),
+                            "args": (left, right),
                         };
                     }
                 }
@@ -1417,6 +1493,94 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         # No operator - return the value as-is
         return left;
+    }
+
+    #! Skips the whitespace before a bound of \c between and refuses a list literal as the bound
+    /** A list in a group of its own, <tt>((1, 2))</tt>, is not refused, as @ref DpqlSerializer writes a list bound so
+
+        @throw DPQL-PARSE-ERROR a list literal comes next; the error has been added
+
+        @since %DataProvider 3.37
+    */
+    private checkBetweenBound() {
+        skipWhitespace();
+        if (!atEnd() && peek().type == DPQL_TOK_LIST) {
+            checkSingleEquals(peek());
+            addError("Each bound of 'between' is one value, not a list, as in @age between 18 and 65.", "DPQL-E013",
+                peek());
+            throw "DPQL-PARSE-ERROR", "A list is not a bound of 'between'";
+        }
+    }
+
+    #! Refuses a comparison in parentheses with a single \c "=", which is read as a list literal
+    /** Only a field reference or a function call before the \c "=" is a comparison; a name is the key of a hash
+
+        @param list_tok the token of the list literal
+
+        @throw DPQL-PARSE-ERROR the literal is such a comparison; the error has been added
+
+        @since %DataProvider 3.37
+    */
+    private checkSingleEquals(hash<DpqlTokenInfo> list_tok) {
+        *string left = (list_tok.value =~ x/^(\(\s*@"(?:[^"\\]|\\.)*"\s*)=[^=~]/
+            ?? list_tok.value =~ x/^(\(\s*@[^,="'()!<>]*)=[^=~]/
+            ?? list_tok.value =~ x/^(\(\s*[\p{L}_][\p{L}\p{N}_]*\s*\([^,="']*\)\s*)=[^=~]/u)[0];
+        if (left) {
+            list<string> lines = left.split("\n");
+            int line = list_tok.line + lines.size() - 1;
+            int column = lines.last().length() + (lines.size() == 1 ? list_tok.column : 1);
+            addError("Use '==' to compare: a single '=' isn't an operator.", "DPQL-E004", line, column,
+                line, column + 1);
+            throw "DPQL-PARSE-ERROR", "A single '=' is not an operator";
+        }
+    }
+
+    #! Refuses the list literal after an infix operator word that takes no list there
+    /** An operator takes none if the type of its second argument allows neither a list nor a hash (which can be written
+        in parentheses as well), if it compares text only, or if it needs more than two arguments, which are written in
+        a function call.  The list is refused before it is read, as an error in it does not matter then
+
+        @param op_tok the token of the operator word
+        @param list_tok the token of the list literal
+        @param name the name of the operator in the expression map
+        @param info the definition of the operator
+
+        @throw DPQL-PARSE-ERROR the operator takes no list; the error has been added
+
+        @since %DataProvider 3.37
+    */
+    private checkInfixList(hash<DpqlTokenInfo> op_tok, hash<DpqlTokenInfo> list_tok, string name,
+            hash<DataProviderExpressionInfo> info) {
+        int required = AbstractDataProvider::getRequiredArgCount(info);
+        if (required > 2) {
+            addError(sprintf("'%s' needs %d values, so write all of them in its parentheses: %s(first, second, ...).",
+                op_tok.value, required, op_tok.value), "DPQL-E013", list_tok);
+            throw "DPQL-PARSE-ERROR", "The operator needs more arguments";
+        }
+        AbstractDataProviderType type = info.args[1].type;
+        # a list of a certain element type is not assignable from any list: the values decide (see the caller)
+        if (DpqlTextOperators{name} || (type.hasType() && type.getBaseTypeName() !~ /list|hash/
+                && !AbstractDataProvider::isArgTypeCompatible(type, AbstractDataProviderTypeMap."list"))) {
+            throwNoInfixList(op_tok, list_tok, info);
+        }
+    }
+
+    #! Adds the error for a list literal after an infix operator word that takes no list, and throws it
+    /** @param op_tok the token of the operator word
+        @param list_tok the token of the list literal
+        @param info the definition of the operator
+
+        @throw DPQL-PARSE-ERROR always
+
+        @since %DataProvider 3.37
+    */
+    private throwNoInfixList(hash<DpqlTokenInfo> op_tok, hash<DpqlTokenInfo> list_tok,
+            hash<DataProviderExpressionInfo> info) {
+        string example = AbstractDataProvider::isArgTypeCompatible(info.args[1].type,
+            AbstractDataProviderTypeMap."string") ? sprintf(", as in @name %s \"abc\"", op_tok.value) : "";
+        addError(sprintf("'%s' takes one value after it, not a list%s.", op_tok.value, example), "DPQL-E013",
+            list_tok);
+        throw "DPQL-PARSE-ERROR", "The operator takes no list";
     }
 
     #! Parses a regex expression after =~ or !~
@@ -3023,6 +3187,10 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 ++k;
             }
             bool is_call = j > i && k < len && chars[k] == "(";
+            # after an infix operator word, an expression in a list was never read as text, so it is not now
+            if (word_list && word_list.tok == tok) {
+                checkWordListItem(tok, chars, i);
+            }
             if (c == "@" || is_call) {
                 addError(sprintf("A %s holds only literal values: %y is a %s. Write the text in quotes to use it as a "
                     "value.", tok.type == DPQL_TOK_HASH ? "hash" : "list", chars[i..(max(j, i + 1) - 1)].join(""),
@@ -3030,6 +3198,50 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
             }
             i = max(j, i + 1) - 1;
+        }
+    }
+
+    #! Throws an error if an item of the list literal after an infix operator word is an expression
+    /** An item is text only if no field reference, template or function call is in it: \c "@" in a word, such as that
+        of an e-mail address, is text
+
+        @param tok the token of the list literal
+        @param chars the characters of the literal with its quoted values replaced
+        @param start the position of the first character of the item
+
+        @throw DPQL-PARSE-ERROR the item is an expression or binary data in the form of an expression; the error has
+        been added
+
+        @since %DataProvider 3.37
+    */
+    private checkWordListItem(hash<DpqlTokenInfo> tok, list<string> chars, int start) {
+        int end = start;
+        while (end < chars.size() && chars[end] !~ /^[,(){}=]$/) {
+            ++end;
+        }
+        string item = trim(chars[start..(max(end, start + 1) - 1)].join(""));
+        if (item =~ /^<(?:[0-9a-fA-F]{2})*>$/) {
+            addError(sprintf("Binary data in a list is written as $hexdata%s.", item), "DPQL-E013", tok);
+            throw "DPQL-PARSE-ERROR", "Invalid list literal";
+        }
+        *string kind;
+        if (end > start && end < chars.size() && chars[end] == "(") {
+            kind = item =~ /^[^\s!+*\/\-]+$/ ? "a function call" : "an expression";
+        } else if (item =~ /^@\S*$/) {
+            kind = "a field reference";
+        } else if (item =~ /^\$[a-zA-Z_][a-zA-Z0-9_\-]*:\S*$/) {
+            kind = "a template";
+        } else if (item =~ /(?:^|[\s!+*\/\-%&|<>\[])(?:@\S|\$[a-zA-Z_][a-zA-Z0-9_\-]*:)/) {
+            kind = "an expression";
+        }
+        if (kind) {
+            string hint = word_list.varargs
+                ? sprintf("Write the values as arguments, %s(first, second, ...), or a text in quotes.",
+                    word_list.word)
+                : "Write the text in quotes to use it as a value.";
+            addError(sprintf("A list after '%s' holds only literal values: %y is %s. %s", word_list.word, item, kind,
+                hint), "DPQL-E013", tok);
+            throw "DPQL-PARSE-ERROR", "Invalid list literal";
         }
     }
 

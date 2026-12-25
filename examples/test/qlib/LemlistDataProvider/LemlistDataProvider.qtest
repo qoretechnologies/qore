@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP client requests to a loopback server
 
 /*  LemlistDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -61,6 +62,13 @@ class FakeLemlistHandler inherits AbstractHttpRequestHandler {
             "authorization": hdr.authorization,
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
+        if (hdr.path =~ /^api\/activities/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(({"campaignId": "local-campaign", "leadEmail": "lead@example.invalid"},)),
+            };
+        }
         if (hdr.path =~ /^api\/campaigns\/missing/) {
             return <HttpResponseInfo>{
                 "code": 404,
@@ -90,6 +98,7 @@ class FakeLemlistHandler inherits AbstractHttpRequestHandler {
 
 public class LemlistDataProviderTest inherits QUnit::Test {
     private {
+        string local_url;
         #! Lemlist REST client for integration tests
         *LemlistRestClient::LemlistRestClientIo client;
 
@@ -138,6 +147,14 @@ public class LemlistDataProviderTest inherits QUnit::Test {
             }
         }
 
+        # Metadata enumeration can request sample records. Keep the fixture alive through all cases.
+        HttpServer local_server(<HttpServerOptionInfo>{
+            "logger": new Logger("local", LoggerLevel::getLevelError()),
+        });
+        on_exit local_server.stop();
+        int port = local_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        local_server.setDefaultHandler("test", new FakeLemlistHandler());
+        local_url = "http://127.0.0.1:" + port + "/api";
         set_return_value(main());
     }
 
@@ -157,29 +174,17 @@ public class LemlistDataProviderTest inherits QUnit::Test {
     private checkJson() {
     }
 
-    #! Creates a LemlistDataProvider for unit tests
-    /** Catches connection errors and skips the test (for CI where external APIs may be unavailable)
-        @return the provider, or NOTHING if the test should be skipped
-    */
-    private *LemlistDataProvider::LemlistDataProvider tryCreateProvider() {
-        try {
-            return new LemlistDataProvider::LemlistDataProvider({"apikey": "x"});
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Lemlist API: %s", ex.desc));
-            }
-            rethrow;
-        }
+    private LemlistDataProvider::LemlistDataProvider createLocalProvider() {
+        return new LemlistDataProvider::LemlistDataProvider({
+            "lemlistrestclient_options": {"url": local_url},
+            "apikey": "x",
+        });
     }
 
     #! Basic sanity tests - provider instantiation
     sanityTests() {
         checkJson();
-        *LemlistDataProvider::LemlistDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        LemlistDataProvider::LemlistDataProvider prov = createLocalProvider();
         assertEq("lemlist", prov.getName());
         assertEq("Lemlist data provider for sales outreach and email campaign management", prov.getDesc());
     }
@@ -203,10 +208,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
     #! Metadata tests - verify provider info structure
     metadataTests() {
         checkJson();
-        *LemlistDataProvider::LemlistDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        LemlistDataProvider::LemlistDataProvider prov = createLocalProvider();
         hash<DataProviderInfo> info = prov.getInfo();
 
         assertTrue(info.supports_children);
@@ -223,10 +225,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
     #! Child provider tests - verify hierarchy
     childProviderTests() {
         checkJson();
-        *LemlistDataProvider::LemlistDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        LemlistDataProvider::LemlistDataProvider prov = createLocalProvider();
 
         # Check top-level child names
         list<string> children = prov.getChildProviderNames();
@@ -410,10 +409,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
     #! Negative tests - test error handling and invalid inputs
     negativeTests() {
         checkJson();
-        *LemlistDataProvider::LemlistDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        LemlistDataProvider::LemlistDataProvider prov = createLocalProvider();
 
         # Test getting non-existent child provider
         assertThrows("INVALID-CHILD-PROVIDER", sub() {
@@ -440,17 +436,9 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         });
 
         # Test REST client URL
-        try {
-            LemlistRestClient::LemlistRestClient client1({"apikey": "x"});
-            assertTrue(client1.getURL() =~ /api\.lemlist\.com/);
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Lemlist API: %s", ex.desc));
-                return;
-            }
-            rethrow;
-        }
+        # Check default URL selection without opening a connection.
+        LemlistRestClient::LemlistRestClient client1({"apikey": "x"}, True);
+        assertTrue(client1.getURL() =~ /api\.lemlist\.com/);
     }
 
     #! Connection tests - verify connection scheme registration
@@ -476,12 +464,12 @@ public class LemlistDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeLemlistHandler handler();
         server.setHandler("lemlist", "", NOTHING, handler);
         server.setDefaultHandler("lemlist", handler);
 
-        string url = "http://localhost:" + port + "/api";
+        string url = "http://127.0.0.1:" + port + "/api";
         string auth = "Basic " + ":test-key".toBase64();
         LemlistDataProvider::LemlistDataProvider provider({
             "lemlistrestclient_options": {
@@ -1013,10 +1001,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
     #! Webhook trigger tests - verify event provider structure
     webhookTriggerTests() {
         checkJson();
-        *LemlistDataProvider::LemlistDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        LemlistDataProvider::LemlistDataProvider prov = createLocalProvider();
 
         AbstractDataProvider events = prov.getChildProvider("events");
 
@@ -1039,6 +1024,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
                 sprintf("example data for %s should be a hash", eventName));
             assertTrue(exists exampleData.type,
                 sprintf("example data for %s should have 'type' field", eventName));
+            assertEq("local-campaign", exampleData.campaignId);
             assertTrue(exists exampleData.campaignId,
                 sprintf("example data for %s should have 'campaignId' field", eventName));
             assertTrue(exists exampleData.leadEmail,

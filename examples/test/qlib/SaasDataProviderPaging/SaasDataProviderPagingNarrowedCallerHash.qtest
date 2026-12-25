@@ -334,8 +334,9 @@ class SaasDataProviderPagingNarrowedCallerHashTest inherits QUnit::Test {
         list<hash<auto>> rv = dp.fetchAllPages("lead", {"query": "x"});
         assertEq(({"id": "a"}, {"id": "b"}), rv);
         int page_size = CloseDataProvider::DefaultPageSize;
+        # the next request goes on after the records received, also if a page is shorter than requested
         assertEq(({"query": "x", "_limit": page_size, "_skip": 0},
-            {"query": "x", "_limit": page_size, "_skip": page_size}), dp.calls);
+            {"query": "x", "_limit": page_size, "_skip": 1}), dp.calls);
     }
 
     gorgiasTest() {

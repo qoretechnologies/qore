@@ -144,6 +144,7 @@
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreIRToLLVM.h"
 #include "qore/intern/QoreAOT.h"
+#include "qore/intern/QoreCastOperatorNode.h"
 #include "qore/intern/QoreAOTBatchMemory.h"
 #include "qore/intern/QoreMinusOperatorNode.h"
 #include "qore/intern/QorePlusOperatorNode.h"
@@ -39325,6 +39326,203 @@ static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeC
     return rv.release();
 }
 
+//! State of dbg_cloexec_window_fork_waiter_check() (qore#10038)
+struct DLLLOCAL DbgCloexecForkWaiterState {
+    std::mutex m;
+    std::condition_variable cv;
+    bool start_waiter = false;
+    bool waiter_blocking = false;
+    bool done = false;
+};
+
+static DbgCloexecForkWaiterState* dbg_cloexec_fork_waiter_state = nullptr;
+
+//! Called right before the waiter thread blocks in pthread_rwlock_rdlock() on qore_cloexec_window (qore#10038)
+static void dbg_cloexec_fork_waiter_rdlock_hook() {
+    DbgCloexecForkWaiterState* s = dbg_cloexec_fork_waiter_state;
+    if (!s) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(s->m);
+    s->waiter_blocking = true;
+    s->cv.notify_all();
+}
+
+//! Runs in the forking thread immediately after QoreCloexecWindowForkHandler::prepare() holds qore_cloexec_window
+//! exclusively (before QFLR_HASH_PROCESS_KEY = 1600 > QFLR_CLOEXEC_WINDOW = 1550) (qore#10038)
+static void dbg_cloexec_fork_waiter_prepare_hook(const char* name) {
+    if (strcmp(name, "hash_process_key")) {
+        return;
+    }
+    DbgCloexecForkWaiterState* s = dbg_cloexec_fork_waiter_state;
+    if (!s) {
+        return;
+    }
+    std::unique_lock<std::mutex> l(s->m);
+    s->start_waiter = true;
+    s->cv.notify_all();
+    // bounded wait only ends a failed check
+    s->cv.wait_for(l, std::chrono::seconds(10), [s] () { return s->waiter_blocking || s->done; });
+}
+
+//! Forks while another thread is waiting for qore_cloexec_window shared, and checks that the child can fork() again
+//! within a bounded time (qore#10038)
+static QoreValue f_dbg_cloexec_window_fork_waiter_check(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    constexpr int max_iterations = 8;
+    constexpr int child_timeout_ms = 5000;
+    int completed = 0;
+    int waiter_blocked_count = 0;
+    bool timed_out = false;
+    int fork_err = 0;
+
+    bool old_pipe_fallback = qore_dbg_pipe2_fallback.exchange(true);
+    bool old_sock_fallback = qore_dbg_sock_cloexec_fallback.exchange(true);
+    struct FallbackGuard {
+        bool old_pipe;
+        bool old_sock;
+        ~FallbackGuard() {
+            qore_fork_prepare_hook.store(nullptr, std::memory_order_release);
+            qore_dbg_cloexec_window_rdlock_wait_hook.store(nullptr, std::memory_order_release);
+            dbg_cloexec_fork_waiter_state = nullptr;
+            qore_dbg_pipe2_fallback.store(old_pipe);
+            qore_dbg_sock_cloexec_fallback.store(old_sock);
+        }
+    } fguard{old_pipe_fallback, old_sock_fallback};
+
+    for (int iter = 0; iter < max_iterations; ++iter) {
+        int spipe[2] = {-1, -1};
+        if (qore_pipe_cloexec(spipe, true)) {
+            fork_err = errno;
+            break;
+        }
+
+        DbgCloexecForkWaiterState s;
+        dbg_cloexec_fork_waiter_state = &s;
+        qore_dbg_cloexec_window_rdlock_wait_hook.store(dbg_cloexec_fork_waiter_rdlock_hook, std::memory_order_release);
+
+        std::thread waiter;
+        try {
+            waiter = std::thread([&s] () {
+                {
+                    std::unique_lock<std::mutex> l(s.m);
+                    s.cv.wait_for(l, std::chrono::seconds(10), [&s] () { return s.start_waiter || s.done; });
+                    if (s.done) {
+                        return;
+                    }
+                }
+                int wfds[2] = {-1, -1};
+                if (!qore_pipe_cloexec(wfds, false)) {
+                    ::close(wfds[0]);
+                    ::close(wfds[1]);
+                }
+            });
+        } catch (const std::exception&) {
+            qore_dbg_cloexec_window_rdlock_wait_hook.store(nullptr, std::memory_order_release);
+            dbg_cloexec_fork_waiter_state = nullptr;
+            ::close(spipe[0]);
+            ::close(spipe[1]);
+            fork_err = EAGAIN;
+            break;
+        }
+
+        qore_fork_prepare_hook.store(dbg_cloexec_fork_waiter_prepare_hook, std::memory_order_release);
+        pid_t pid = fork();
+        if (!pid) {
+            // child: clear hooks before calling fork() again so the second fork() does not wait for a dead thread
+            qore_fork_prepare_hook.store(nullptr, std::memory_order_release);
+            qore_dbg_cloexec_window_rdlock_wait_hook.store(nullptr, std::memory_order_release);
+            dbg_cloexec_fork_waiter_state = nullptr;
+            ::close(spipe[0]);
+
+            pid_t gpid = fork();
+            if (!gpid) {
+                _exit(0);
+            }
+            char status_byte = '1';
+            if (gpid > 0) {
+                int gstatus = 0;
+                pid_t wrc;
+                do {
+                    wrc = waitpid(gpid, &gstatus, 0);
+                } while (wrc < 0 && errno == EINTR);
+                if (wrc == gpid && WIFEXITED(gstatus) && WEXITSTATUS(gstatus) == 0) {
+                    status_byte = '0';
+                }
+            }
+            ssize_t wr = ::write(spipe[1], &status_byte, 1);
+            (void)wr;
+            ::close(spipe[1]);
+            _exit(0);
+        }
+
+        // parent
+        qore_fork_prepare_hook.store(nullptr, std::memory_order_release);
+        qore_dbg_cloexec_window_rdlock_wait_hook.store(nullptr, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> l(s.m);
+            s.done = true;
+            s.cv.notify_all();
+        }
+        waiter.join();
+        dbg_cloexec_fork_waiter_state = nullptr;
+        ::close(spipe[1]);
+
+        if (s.waiter_blocking) {
+            ++waiter_blocked_count;
+        }
+
+        if (pid < 0) {
+            fork_err = errno;
+            ::close(spipe[0]);
+            break;
+        }
+
+        // bounded wait only ends a failed check (child hung in its second fork())
+        struct pollfd pfd = {spipe[0], POLLIN, 0};
+        int prc;
+        do {
+            prc = ::poll(&pfd, 1, child_timeout_ms);
+        } while (prc < 0 && errno == EINTR);
+
+        char status_byte = '1';
+        if (prc > 0) {
+            ssize_t rrc;
+            do {
+                rrc = ::read(spipe[0], &status_byte, 1);
+            } while (rrc < 0 && errno == EINTR);
+        } else {
+            timed_out = true;
+            ::kill(pid, SIGKILL);
+        }
+        ::close(spipe[0]);
+
+        int cstatus = 0;
+        pid_t wrc;
+        do {
+            wrc = waitpid(pid, &cstatus, 0);
+        } while (wrc < 0 && errno == EINTR);
+
+        if (timed_out || status_byte != '0') {
+            if (!timed_out) {
+                fork_err = ECHILD;
+            }
+            break;
+        }
+        ++completed;
+    }
+
+    if (fork_err) {
+        return xsink->raiseErrnoException("DBG-CLOEXEC-WINDOW-ERROR", fork_err, "fork waiter check failed");
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("ok", !timed_out && completed == max_iterations, xsink);
+    rv->setKeyValue("timed_out", timed_out, xsink);
+    rv->setKeyValue("waiter_blocked", waiter_blocked_count, xsink);
+    rv->setKeyValue("iterations", completed, xsink);
+    return rv.release();
+}
+
 //! Accepts a waiting loopback connection with qore_accept_cloexec() as on a system without \c accept4() (qore#8844)
 /** With \a blocking, the listening socket is made blocking first, which the fallback refuses (\c EINVAL) before it
     takes the close-on-exec window, where an accept() could wait for a connection and fork() with it.  Returns a hash
@@ -46649,12 +46847,36 @@ static void ut_aot_timeout_flag_readers(UnitTestCounters& c) {
     }
 }
 
+extern "C" uint64_t qore_rt_cast_by_type_path(uint64_t inner_bits, const char* type_path, int64_t or_nothing,
+    ExceptionSink* xsink);
+
+// A linked program normally has every class. Exercise the unresolved state directly (qore#10014).
+static void ut_aot_deferred_cast(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const auto* ti = qore_get_aot_deferred_type_info(&loc_builtin, "UtMissingCastTarget", false, false);
+    ReferenceHolder<QoreClassCastOperatorNode> node(
+        new QoreClassCastOperatorNode(&loc_builtin, nullptr, QoreValue(), false, ti), &xsink);
+    ReferenceHolder<QoreClassCastOperatorNode> copy(
+        static_cast<QoreClassCastOperatorNode*>(node->copyBackground(&xsink)), &xsink);
+    UT_ASSERT(c, !xsink && copy && copy->getTypeInfo() == ti, "background copy retains the unresolved class");
+    xsink.clear();
+
+    ValueHolder list(new QoreListNode(autoTypeInfo), &xsink);
+    QoreSimpleValue raw;
+    raw.setRawBits(qore_rt_cast_by_type_path(list->rawBits(), "list<object<UtMissingCastTarget>>", 0, &xsink));
+    ValueHolder result(QoreValue(raw), &xsink);
+    QoreValue err = xsink.isException() ? xsink.getExceptionErr() : QoreValue();
+    UT_ASSERT(c, QoreStringDataHelper(err) == "IR-CAST-ERROR", "a missing list element class prevents a cast");
+    xsink.clear();
+}
+
 //! Debug-only: runs the unit tests of the AOT value reader with crafted payloads (qore#5848)
 static QoreValue f_dbg_run_aot_value_reader_tests(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_aot_value_reader_bounds(c);
     ut_aot_timeout_flag_readers(c);
+    ut_aot_deferred_cast(c);
     return make_unit_test_result(c, xsink);
 }
 
@@ -67898,6 +68120,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_cloexec_window_check", f_dbg_cloexec_window_check, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "dir", stringTypeInfo, QORE_PARAM_NO_ARG, "method",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "kind", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_cloexec_window_fork_waiter_check", f_dbg_cloexec_window_fork_waiter_check, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_accept_cloexec_fallback", f_dbg_accept_cloexec_fallback, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "blocking");
     qns.addBuiltinVariant("dbg_dup2_cloexec_keep_check", f_dbg_dup2_cloexec_keep_check, QCF_NO_FLAGS,

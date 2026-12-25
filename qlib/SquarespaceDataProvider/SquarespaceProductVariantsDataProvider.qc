@@ -39,7 +39,7 @@ public class SquarespaceProductVariantsDataProvider inherits SquarespaceDataProv
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -115,6 +115,9 @@ public class SquarespaceProductVariantsDataProvider inherits SquarespaceDataProv
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (!search_options.product_id) {
             throw "SEARCH-OPTION-ERROR", "product_id is required to list product variants";
         }
@@ -135,11 +138,6 @@ public class SquarespaceProductVariantsDataProvider inherits SquarespaceDataProv
                 }
             }
             variants = filtered;
-        }
-
-        # Apply limit if provided
-        if (search_options.limit && variants.size() > search_options.limit) {
-            variants = variants[0..search_options.limit - 1];
         }
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(variants), where_cond,

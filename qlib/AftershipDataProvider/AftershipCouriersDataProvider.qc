@@ -46,9 +46,12 @@ public class AftershipCouriersDataProvider inherits AftershipDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
+        }
         hash<auto> response = doTrackingCommand("GET", "couriers");
         list<hash<auto>> couriers = response.body.data.couriers ?? ();
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(couriers));
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(couriers), where_cond, search_options);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

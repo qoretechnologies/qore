@@ -7347,6 +7347,113 @@ string path = "order." + AbstractDataProvider::escapeFieldPathKey("Unit.Price");
         return path.join(separator);
     }
 
+    #! Returns the effective number of records to fetch from a remote API before local filtering
+    /** @param where_cond the search condition that will be evaluated locally by @ref DefaultRecordIterator, or
+        @ref nothing if no local filtering is needed
+        @param search_options the search options hash (may contain \c limit and numeric \c offset)
+
+        @return \c 0 if \c search_options.limit is \c 0 (no records should be fetched and no remote request made);
+        @ref nothing if \a where_cond is non-empty (so the fetch is not truncated before local filtering) or if
+        \c search_options.limit is not set or negative; or \c offset + \c limit (or \c limit when \c offset is not
+        a positive integer) when no local condition is present and \c search_options.limit is positive
+
+        @since %DataProvider 3.36
+    */
+    static *int getFetchLimit(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return 0;
+        }
+        if (where_cond) {
+            return NOTHING;
+        }
+        if (exists search_options.limit && search_options.limit > 0) {
+            return search_options.offset.typeCode() == NT_INT && search_options.offset > 0
+                ? search_options.offset + search_options.limit
+                : search_options.limit;
+        }
+        return NOTHING;
+    }
+
+    #! Returns the number of matching records needed before local pagination can stop fetching pages
+    /** @param search_options the search options hash (may contain \c limit and numeric \c offset)
+
+        @return \c 0 if \c search_options.limit is \c 0, \c offset + \c limit (or \c limit when \c offset is not
+        a positive integer) when \c search_options.limit is positive, or @ref nothing otherwise
+
+        @since %DataProvider 3.36
+    */
+    static *int getTargetRecordCount(*hash<auto> search_options) {
+        if (!exists search_options.limit) {
+            return NOTHING;
+        }
+        if (search_options.limit == 0) {
+            return 0;
+        }
+        if (search_options.limit > 0) {
+            return search_options.offset.typeCode() == NT_INT && search_options.offset > 0
+                ? search_options.offset + search_options.limit
+                : search_options.limit;
+        }
+        return NOTHING;
+    }
+
+    #! Verifies that a paginated fetch loop is making forward progress and stays within page bounds
+    /** Tracks every continuation token (cursor, next-link URL, or page identifier) in \a seen_tokens and throws
+        \c PAGINATION-CYCLE-ERROR if a token repeats or \c PAGINATION-LIMIT-ERROR if \a page_count exceeds
+        \a max_pages.
+
+        @param seen_tokens reference to the set of previously seen continuation tokens
+        @param token the continuation token for the next page
+        @param page_count the 1-based page number about to be fetched
+        @param max_pages maximum allowed pages before raising \c PAGINATION-LIMIT-ERROR
+
+        @throw PAGINATION-CYCLE-ERROR the service repeated a previously seen continuation token
+        @throw PAGINATION-LIMIT-ERROR pagination exceeded \a max_pages
+
+        @since %DataProvider 3.36
+    */
+    static checkPaginationProgress(reference<hash<string, bool>> seen_tokens, string token, int page_count,
+            int max_pages = 10000) {
+        if (seen_tokens{token}) {
+            throw "PAGINATION-CYCLE-ERROR", sprintf("pagination did not advance: repeated continuation token %y on "
+                "page %d", token, page_count);
+        }
+        if (page_count > max_pages) {
+            throw "PAGINATION-LIMIT-ERROR", sprintf("pagination exceeded maximum page count (%d)", max_pages);
+        }
+        seen_tokens{token} = True;
+    }
+
+    #! Counts how many records in \a records match \a where_cond using @ref DefaultRecordIterator
+    /** Used by paginated fetch loops to stop fetching additional pages once enough matching records have been
+        collected for \c offset + \c limit.
+
+        @param records the page of records to evaluate
+        @param where_cond the search condition, or @ref nothing to count all records
+        @param record_type optional record type fields
+        @param transform optional record transformation applied to each record before evaluating \a where_cond
+
+        @return the number of matching records in \a records
+
+        @since %DataProvider 3.36
+    */
+    static int countMatchingRecords(list<auto> records, *hash<auto> where_cond,
+            *hash<string, AbstractDataField> record_type, *code<hash<auto>(hash<auto>)> transform) {
+        if (!where_cond) {
+            return records.size();
+        }
+        if (!records.size()) {
+            return 0;
+        }
+        list<auto> eval_records = transform ? (map transform($1), records) : records;
+        DefaultRecordIterator<hash<auto>> it(new ListHashIterator(eval_records), where_cond, NOTHING, record_type);
+        int n = 0;
+        while (it.next()) {
+            ++n;
+        }
+        return n;
+    }
+
     #! Returns @ref True if a field path is one key, read as it is written
     /** A field path with no dot and no backslash is the one key it is written as, so a record or a column block can
         be read by it directly.  Any other path is read with @ref getFieldPath(), as @ref getFieldValue() reads it:

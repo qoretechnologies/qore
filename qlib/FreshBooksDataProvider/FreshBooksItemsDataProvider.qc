@@ -36,7 +36,7 @@ public class FreshBooksItemsDataProvider inherits FreshBooksDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -82,6 +82,9 @@ public class FreshBooksItemsDataProvider inherits FreshBooksDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         *string account_id = search_options.account_id;
 
         # If id provided, get single record
@@ -93,21 +96,32 @@ public class FreshBooksItemsDataProvider inherits FreshBooksDataProviderBase {
 
         # Build query params from search options
         hash<auto> params;
-        if (search_options.limit) {
-            params.per_page = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            params.per_page = fetch_limit;
         }
 
         # Fetch all pages
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        int matched = 0;
         list<hash<auto>> all_records = ();
         int page = 1;
+        hash<string, bool> seen_pages = {};
         while (True) {
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(page), page);
             params.page = page;
             hash<auto> result = doGet(accountPath("/items/items", account_id), params);
             if (result.items) {
                 all_records += result.items;
+                if (target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(result.items, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
             # Check if there are more pages
-            if (!result.items || page >= (result.pages ?? 1)) {
+            if (page >= (result.pages ?? 1)) {
                 break;
             }
             ++page;

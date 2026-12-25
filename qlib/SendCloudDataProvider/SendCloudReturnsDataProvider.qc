@@ -36,7 +36,7 @@ public class SendCloudReturnsDataProvider inherits SendCloudDataProviderBase {
             "supports_native_search": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -119,6 +119,9 @@ public class SendCloudReturnsDataProvider inherits SendCloudDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.id) {
             hash<auto> resp = doGet(sprintf("returns/%d", search_options.id));
             hash<auto> record = resp."return" ?? resp;
@@ -153,7 +156,7 @@ public class SendCloudReturnsDataProvider inherits SendCloudDataProviderBase {
         if (search_options.cursor) {
             params.cursor = search_options.cursor;
         }
-        list<auto> records = fetchAllCursorPages("returns", "returns", params, search_options.limit);
+        list<auto> records = fetchAllCursorPages("returns", "returns", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
 
         # client-side post-filter so advertised filters always match returned records
         if (search_options.status.val() || search_options.parcel_id || created_from || created_to) {

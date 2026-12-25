@@ -181,9 +181,20 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         The cursor parameter cannot be combined with other filter params (modifiedAfter/modifiedBefore),
         so on subsequent pages only the cursor parameter is used.
     */
-    list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         *string cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash<auto> qparams;
             if (cursor) {
@@ -198,15 +209,22 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
             hash<auto> response = doGet(path, qparams);
             if (response{result_key}) {
                 results += response{result_key};
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             cursor = response.pagination.nextPageCursor;
             if (!cursor) {
                 break;
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
         }
         return results;
     }

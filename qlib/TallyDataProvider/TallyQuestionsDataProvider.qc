@@ -45,7 +45,7 @@ public class TallyQuestionsDataProvider inherits TallyDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": TallyQuestionsSearchOptions,
+            "search_options": GenericRecordSearchOptions + TallyQuestionsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -59,6 +59,9 @@ public class TallyQuestionsDataProvider inherits TallyDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
+        }
         if (!search_options.form_id) {
             throw "SEARCH-OPTION-ERROR", "missing required 'form_id' search option";
         }
@@ -66,7 +69,7 @@ public class TallyQuestionsDataProvider inherits TallyDataProviderBase {
         string path = "forms/" + search_options.form_id + "/questions";
         hash<auto> response = doRestCommand("GET", path);
         list<hash<auto>> recs = response.body.questions ?? ();
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs));
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

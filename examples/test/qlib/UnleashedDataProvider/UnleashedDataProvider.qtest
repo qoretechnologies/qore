@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP client requests to a loopback server
 
 /*  UnleashedDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -444,22 +445,13 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
     #! Corner case tests - edge cases and boundary conditions
     cornerCaseTests() {
         checkJson();
-        # Test REST client URL
-        try {
-            UnleashedRestClient::UnleashedRestClient client1({
-                "api_id": "x",
-                "apikey": "x",
-            });
-            assertTrue(client1.getURL() =~ /api\.unleashedsoftware\.com/);
-            assertFalse(client1.getURL() =~ /\/v2$/);
-        } catch (hash<ExceptionInfo> ex) {
-            if (QUnit::Test::isConnectionError(ex) || ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-SSL-ERROR"
-                    || ex.err == "QOREADDRINFO-GETINFO-ERROR" || ex.err == "SOCKET-TIMEOUT" || ex.err == "HTTPCLIENT-NEGOTIATE-TIMEOUT" || ex.err == "HTTPCLIENT-TIMEOUT") {
-                testSkip(sprintf("cannot connect to Unleashed API: %s", ex.desc));
-                return;
-            }
-            rethrow;
-        }
+        # Check the default URL without opening a connection.
+        UnleashedRestClient::UnleashedRestClient client1({
+            "api_id": "x",
+            "apikey": "x",
+        }, True);
+        assertTrue(client1.getURL() =~ /api\.unleashedsoftware\.com/);
+        assertFalse(client1.getURL() =~ /\/v2$/);
     }
 
     #! Connection tests - verify connection scheme registration
@@ -993,14 +985,14 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeUnleashedHandler handler();
         server.setHandler("unleashed", "", NOTHING, handler);
         server.setDefaultHandler("unleashed", handler);
 
         UnleashedDataProvider::UnleashedDataProvider provider({
             "unleashedrestclient_options": {
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "api_id": "test-id",
                 "apikey": "test-key",
             },

@@ -40,7 +40,7 @@ public class UnbounceLeadDeletionRequestsDataProvider inherits UnbounceDataProvi
             "children_can_support_apis": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -105,6 +105,9 @@ public class UnbounceLeadDeletionRequestsDataProvider inherits UnbounceDataProvi
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (!search_options.page_id) {
             throw "UNBOUNCE-ERROR", "page_id is required for querying lead deletion requests";
         }

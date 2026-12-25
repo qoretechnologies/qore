@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
 
 /*  DeelDataProvider.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -28,6 +29,7 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -447,14 +449,14 @@ public class DeelDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeDeelHandler handler();
         server.setHandler("deel", "", NOTHING, handler);
         server.setDefaultHandler("deel", handler);
 
         DeelDataProvider::DeelDataProvider provider({
             "deelrestclient_options": {
-                "url": "http://localhost:" + port + "/rest/v2",
+                "url": "http://127.0.0.1:" + port + "/rest/v2",
                 "apikey": "test-token",
             },
         });
@@ -993,11 +995,15 @@ public class DeelDataProviderTest inherits QUnit::Test {
 
     #! Watch trigger tests - verify polling trigger providers
     watchTriggerTests() {
+        ProviderExampleServer::ProviderExampleServer server();
+        on_exit server.stop();
         checkJson();
-        *DeelDataProvider::DeelDataProvider prov = tryCreateProvider();
-        if (!prov) {
-            return;
-        }
+        DeelDataProvider::DeelDataProvider prov({
+            "deelrestclient_options": {
+                "url": server.url,
+                "apikey": "fake-test-token-for-unit-tests",
+            },
+        });
 
         AbstractDataProvider events = prov.getChildProvider("events");
 
@@ -1037,5 +1043,6 @@ public class DeelDataProviderTest inherits QUnit::Test {
                     triggerName);
             }
         }
+        assertTrue(server.received());
     }
 }

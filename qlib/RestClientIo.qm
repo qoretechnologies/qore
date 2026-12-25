@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.17";
+    version = "1.18";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,13 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_18 Version 1.18
+    - a copy of a client made with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" or
+      @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()" has the logger that
+      the client has when the copy is made, or none if it was removed, and not the one that the client was created
+      with
+      (<a href="https://github.com/qoretechnologies/qore/issues/9983">issue 9983</a>)
 
     @subsection restclientio_v1_17 Version 1.17
     - moved the class \c AbstractOwnedObjects to the HttpClientIo module, as
@@ -2492,6 +2499,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             is not valid for the new URL, the copy will refresh on the first
             request via the normal 401 retry path.
 
+            @note The copy has the logger that this client has when the copy is made (none if it was removed).  If the
+            copy is made by sandboxed code that may not receive the logger itself, or by library code that such code
+            calls, the copy has it in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger"
+
             @note The copy of a @ref RestClientIo::RestClientIoPool "RestClientIoPool" is a pool of the same class with
             the same pool options, which shares this pool's connection manager (qore#8876)
 
@@ -2662,6 +2673,14 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
             if (sealed_creds) {
                 opts.oauth2_sealed_credentials = sealed_creds;
+            }
+            # the copy has the logger that this client has now, or none, and not the one that its constructor got; code
+            # that may not receive the logger itself, also through library code, makes the copy with a RestrictedLogger
+            *LoggerInterface current_logger = LoggerWrapper::getLoggerForCaller(logger);
+            if (current_logger) {
+                opts.logger = current_logger;
+            } else {
+                remove opts.logger;
             }
             # the copy keeps the headers declared sensitive, also those declared after this client was created
             {

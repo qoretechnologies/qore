@@ -396,6 +396,7 @@ SqlUtil::AbstractTable method getDropPartitionSqlImpl(string partition_name, *ha
 SqlUtil::AbstractTable method getDropReferencingForeignConstraintsSqlUnlocked(list<string> columns, *hash<auto> opt)
 SqlUtil::AbstractTable method getDropSqlImpl(*hash<auto> opt)
 SqlUtil::AbstractTable method getDropTableOptions()
+SqlUtil::AbstractTable method getErrorTextWithSql(hash<::Qore::ExceptionInfo> ex, *string sql, *list<auto> args)
 SqlUtil::AbstractTable method getExchangePartitionOptions()
 SqlUtil::AbstractTable method getExchangePartitionOptionsImpl()
 SqlUtil::AbstractTable method getExchangePartitionSqlImpl(string partition_name, object<::SqlUtil::AbstractTable> exchange_table, *hash<auto> opt)

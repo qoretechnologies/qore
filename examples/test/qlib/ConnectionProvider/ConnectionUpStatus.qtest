@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - first-request callbacks on loopback HTTP connections and UNIX domain sockets
 
 /*  ConnectionUpStatus.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -32,11 +33,12 @@
 */
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../TestSocketDir.qm
 %requires Util
-%requires FsUtil
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -58,6 +60,57 @@
 %requires JsonRpcConnection
 
 %exec-class ConnectionUpStatusTest
+
+#! A connection with an update that waits before it uses the connection
+class RaceConnection inherits HttpConnection {
+    constructor(string name, string description, string url, hash<auto> options)
+            : HttpConnection(name, description, url, options) {
+    }
+
+    code<nothing()> getUpdate(Queue begin, Queue done, bool other) {
+        return sub () {
+            begin.push(True);
+            if (!done.get(5000)) {
+                throw "TIMEOUT";
+            }
+            last_check = now_us();
+            if (other) {
+                # the same error from another object, while the connection itself is there
+                throw "OBJECT-ALREADY-DELETED", "other object";
+            }
+        };
+    }
+
+    code<auto()> getProbe() {
+        return auto sub () {
+            return last_check;
+        };
+    }
+}
+
+#! Collects callback errors sent to the client logger
+class FirstConnectionAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> errors = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("first-connection", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG && params.toString().find("callback of a submitted request") >= 0) {
+            AutoLock al(m);
+            push errors, params.toString();
+        }
+    }
+
+    list<string> getErrors() {
+        AutoLock al(m);
+        return errors;
+    }
+}
 
 #! a connection whose connections succeed or fail as the test sets
 class TestConnection inherits AbstractConnection {
@@ -277,11 +330,11 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         set_global_url_parse_mode(UrlParseMode::Strict);
         Logger logger("server", LoggerLevel::getLevelError());
 
-        # a private directory with a short name under the temporary directory, as the path of a UNIX domain socket is
-        # limited (sun_path); it is removed with all its sockets when the test ends, also after an error (the
-        # on_exit blocks below run first: the servers stop before their sockets are removed)
-        sock_dir = make_tmp_dir("q");
-        on_exit remove_tree(sock_dir);
+        # a private directory with a short path also with a long TMPDIR, as the path of a UNIX domain socket is limited
+        # (sun_path); it is removed with all its sockets when the test ends, also after an error (the on_exit blocks
+        # below run first: the servers stop before their sockets are removed)
+        TestSocketDir sock_tmp();
+        sock_dir = sock_tmp.path;
         # the longest socket path that the test derives must fit in sun_path
         checkSocketPath(sock_dir + "/" + LongestSocketName);
 
@@ -336,6 +389,7 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         addTestCase("credentials that read as other targets", \lentCredentialsTest());
         addTestCase("ambiguous targets on every caller path", \callerPathsTest());
         addTestCase("HTTP connection", \httpTest());
+        addTestCase("first request after releasing the connection", \firstRequestLifetimeTest());
         addTestCase("first connection of an async client", \asyncFirstConnectionTest());
         addTestCase("WebSocket connection", \webSocketTest());
         addTestCase("SSE connection", \sseTest());
@@ -1215,6 +1269,96 @@ string sub own_ping(string url) {
         assertNeverChecked(conn, "bad path");
         assertFalse(conn.ping().ok);
         assertDown(conn, ".+", "ping() of a database that cannot be opened");
+    }
+
+    # Exercise the callback with a deterministic pause inside the update. Compile the body of the production method
+    # that makes the callback, and give it closures of a connection of the test, so that the module needs no test
+    # hooks. The live client below checks the production closures.
+    private testFirstConnectionRace() {
+        string path = get_script_dir() + "/../../../../qlib/ConnectionProvider/AbstractConnection.qc";
+        if (!is_file(path)) {
+            path = get_script_dir() + "/../../../../../qlib/ConnectionProvider/AbstractConnection.qc";
+        }
+        string src = ReadOnlyFile::readTextFile(path);
+        int start = src.find("firstConnectionCallback(code<nothing()> update, code<auto()> probe) {");
+        assertTrue(start >= 0);
+        src = src.substr(start);
+        src = src.substr(src.find("\n"));
+        src = src.substr(0, src.find("\n    }\n"));
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("%modern\ncode sub callback(code<nothing()> update, code<auto()> probe) {" + src + "\n}",
+            "first-connection-race");
+        string endpoint = "http://127.0.0.1:" + rest_port;
+        foreach string mode in ("remove", "delete", "other") {
+            Logger capture("race", LoggerLevel::ALL);
+            FirstConnectionAppender sink();
+            capture.addAppender(sink);
+            *RaceConnection h = new RaceConnection("race", "test", endpoint, {"monitor": False});
+            h.setLogger(capture);
+            HttpClientConnectionManager manager = h.getAsync(False);
+            Queue begin();
+            Queue done();
+            manager.setFirstConnectionCallback(pgm.callFunction("callback", h.getUpdate(begin, done, mode == "other"),
+                h.getProbe()));
+            background sub () {
+                if (begin.get(5000)) {
+                    if (mode == "delete") {
+                        delete h;
+                    } else if (mode == "remove") {
+                        remove h;
+                    }
+                    done.push(True);
+                }
+            }();
+            assertEq(200, manager.request(endpoint, "GET", "/x").status_code);
+            if (mode == "other") {
+                assertEq(1, sink.getErrors().size());
+                assertTrue(sink.getErrors()[0].find("other object") >= 0);
+            } else {
+                assertNothing(h);
+                assertEq((), sink.getErrors(), mode);
+            }
+        }
+    }
+
+    #! The client can outlive the connection whose status it updates (qore#10037)
+    firstRequestLifetimeTest() {
+        testFirstConnectionRace();
+        foreach bool keep in (True, False) {
+            Logger log("client", LoggerLevel::ALL);
+            FirstConnectionAppender app();
+            log.addAppender(app);
+            *RestConnection conn = new RestConnection("rest", "test", "rest://127.0.0.1:" + rest_port,
+                {"monitor": False});
+            conn.setLogger(log);
+            RestClientIo client = conn.getAsync(False);
+            auto observer := conn;
+            if (!keep) {
+                remove conn;
+                *RestConnection remaining = observer;
+                assertNothing(remaining, "the client must not keep the connection alive");
+            }
+            date start = now_us();
+            assertEq("OK", client.restGet("/x").body);
+            if (keep) {
+                assertUp(conn, start, "first request with a live connection");
+            }
+            assertEq((), app.getErrors());
+        }
+
+        # Even the same exception from an unrelated callback must still be logged.
+        Logger log("other", LoggerLevel::ALL);
+        FirstConnectionAppender app();
+        log.addAppender(app);
+        RestConnection conn("rest", "test", "rest://127.0.0.1:" + rest_port, {"monitor": False});
+        conn.setLogger(log);
+        RestClientIo client = conn.getAsync(False);
+        assertTrue(client.setFirstConnectionCallback(sub () {
+            throw "OBJECT-ALREADY-DELETED", "unrelated callback failure";
+        }));
+        assertEq("OK", client.restGet("/x").body);
+        assertEq(1, app.getErrors().size());
+        assertTrue(app.getErrors()[0].find("OBJECT-ALREADY-DELETED") >= 0);
     }
 
     #! the first connection of an async HTTP or REST client marks its connection up, as get() does (issue #7274)

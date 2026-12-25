@@ -137,10 +137,21 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int page_size = limit && limit < DefaultPageSize ? limit : DefaultPageSize;
         *string cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
 
         while (True) {
             # "auto!": a caller's literal params may be narrowed, e.g. to hash<string, string> for {"q": "x"},
@@ -154,9 +165,15 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
             hash<auto> response = doGet(path, qparams);
             if (response.data) {
                 results += response.data;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response.data, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # Check for next page cursor
@@ -164,6 +181,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
             if (!cursor) {
                 break;
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
         }
         return results;
     }

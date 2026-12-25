@@ -18,7 +18,7 @@ public class BaseLinkerCourierPackagesDataProvider inherits BaseLinkerDataProvid
             "supports_read": True,
             "supports_children": True,
             "children_can_support_apis": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -73,6 +73,9 @@ public class BaseLinkerCourierPackagesDataProvider inherits BaseLinkerDataProvid
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (!exists search_options.order_id) {
             throw "BASELINKER-SEARCH-ERROR", "`order_id` search option is required";
         }

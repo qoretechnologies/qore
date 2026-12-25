@@ -2832,6 +2832,10 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
 
+//! debug builds, tests: called right before a thread blocks in pthread_rwlock_rdlock() on the close-on-exec window
+//! after tryrdlock() returned EBUSY (qore#10038)
+DLLLOCAL extern std::atomic<void (*)()> qore_dbg_cloexec_window_rdlock_wait_hook;
+
 //! debug builds, tests: called right before qore_dup2_cloexec() closes its kept reference to the replaced open file
 //! description, so a test can verify that the close-on-exec window is no longer held (qore#8844)
 DLLLOCAL extern std::atomic<void (*)(int keep_fd)> qore_dbg_cloexec_keep_close_hook;

@@ -39,7 +39,7 @@ public class FreshsalesAppointmentsDataProvider inherits FreshsalesDataProviderB
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -115,6 +115,9 @@ public class FreshsalesAppointmentsDataProvider inherits FreshsalesDataProviderB
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.id) {
             hash<auto> result = doGet("appointments/" + string(search_options.id));
             hash<auto> appointment = result.appointment ?? result;
@@ -130,7 +133,7 @@ public class FreshsalesAppointmentsDataProvider inherits FreshsalesDataProviderB
         }
 
         list<hash<auto>> all_records = fetchAllPages("appointments", "appointments", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records),
             where_cond, search_options);
     }
