@@ -377,6 +377,9 @@ QoreValue QoreHashMapOperatorNode::mapIterator(AbstractIteratorHelper& h, Except
             if (*xsink)
                 return QoreValue();
 
+            // a key borrowed from a variable is pinned while the value is evaluated, which can assign the variable
+            QoreBorrowedValuePin key_pin(ekey, e[1].needsEval());
+
             // we have to convert to a string in the default encoding to use a hash key
             QoreHashKeyHelper key(*ekey, xsink);
             if (*xsink)
