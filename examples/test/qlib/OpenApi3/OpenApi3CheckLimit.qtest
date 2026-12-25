@@ -135,8 +135,13 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         be another one than that of this source tree
     */
     private requireLimit() {
-        if (!doc.getSchemaObjectAt("#/components/schemas/Node").hasCallableMethod("excludesObject")) {
-            testSkip(sprintf("%y has no limit of the checks", get_module_hash().OpenApi3.filename));
+        try {
+            # the class that counts the checks is not known in modules without the limit
+            Program p(PO_NEW_STYLE);
+            p.parse("%requires OpenApi3\nbool sub active() { return exists ValueCheckBudget::getCurrent(); }\n",
+                "limit");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("%y has no limit of the checks: %s", get_module_hash().OpenApi3.filename, ex.err));
         }
     }
 
@@ -375,9 +380,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
 
     private typesTest() {
         requireLimit();
-        if (!AbstractDataProviderType::isAlternativeCheckFailure(Limit)) {
-            testSkip(sprintf("%y has no limit of the checks", get_module_hash().DataProvider.filename));
-        }
+        assertTrue(AbstractDataProviderType::isAlternativeCheckFailure(Limit));
         AbstractDataProviderType node = doc.getSchemaObjectAt("#/components/schemas/Node").getDataType(True);
         hash<auto> deep = makeNode(40, "none");
         HashDataType record("record");

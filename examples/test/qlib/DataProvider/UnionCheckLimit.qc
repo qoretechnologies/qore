@@ -1,16 +1,10 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
-%modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-
-%requires QUnit
-%requires DataProvider
-
-%exec-class UnionCheckLimitTest
 
 #! The checks of one value in the alternatives of unions are limited; the limit changes no other result
-class UnionCheckLimitTest inherits QUnit::Test {
+/** UnionCheckLimit-1.qtest and UnionCheckLimit-2.qtest run a part of the cases each (see addPartCase())
+*/
+class UnionCheckLimitBase inherits QUnit::Test {
     private {
         const Limit = "SCHEMA-CHECK-LIMIT-ERROR";
 
@@ -19,20 +13,31 @@ class UnionCheckLimitTest inherits QUnit::Test {
 
         #! Exactly one alternative can match
         QoreUnionDataType one_match = makeUnion(True);
+
+        #! The part of the cases that this test runs
+        int part;
     }
 
-    constructor() : Test("union check limit", "1.0", \ARGV) {
-        addTestCase("small values have the same results as before", \smallTest());
-        addTestCase("large flat values are accepted", \flatTest());
-        addTestCase("a small deep value ends with the error of the limit", \deepTest());
-        addTestCase("the nested alternatives of single values are counted", \singleTest());
-        addTestCase("the error keeps its code in other types", \codeTest());
-        addTestCase("a list or a hash without declared fields has one limit", \oneLimitTest());
-        addTestCase("a part is counted when it is checked", \countTest());
-        addTestCase("a check of a long list or a wide hash counts as more than one", \wideTest());
-        addTestCase("a check leaves no budget behind", \budgetTest());
-        addTestCase("a type that is restored from its description has the limit", \restoredTest());
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        self.part = part;
+        addPartCase(1, "small values have the same results as before", \smallTest());
+        addPartCase(1, "large flat values are accepted", \flatTest());
+        addPartCase(1, "a small deep value ends with the error of the limit", \deepTest());
+        addPartCase(1, "the nested alternatives of single values are counted", \singleTest());
+        addPartCase(1, "the error keeps its code in other types", \codeTest());
+        addPartCase(2, "a list or a hash without declared fields has one limit", \oneLimitTest());
+        addPartCase(2, "a part is counted when it is checked", \countTest());
+        addPartCase(2, "a check of a long list or a wide hash counts as more than one", \wideTest());
+        addPartCase(1, "a check leaves no budget behind", \budgetTest());
+        addPartCase(1, "a type that is restored from its description has the limit", \restoredTest());
         set_return_value(main());
+    }
+
+    #! Adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! Returns a union with two kinds of node that have the same field for their children, and a leaf
@@ -63,8 +68,13 @@ class UnionCheckLimitTest inherits QUnit::Test {
         be another one than that of this source tree
     */
     private requireLimit() {
-        if (!AbstractDataProviderType::isAlternativeCheckFailure(Limit)) {
-            testSkip(sprintf("%y has no limit of the checks", get_module_hash().DataProvider.filename));
+        try {
+            # the class that counts the checks is not known in modules without the limit
+            Program p(PO_NEW_STYLE);
+            p.parse("%requires DataProvider\nbool sub active() { return exists ValueCheckBudget::getCurrent(); }\n",
+                "limit");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("%y has no limit of the checks: %s", get_module_hash().DataProvider.filename, ex.err));
         }
     }
 
@@ -162,6 +172,14 @@ class UnionCheckLimitTest inherits QUnit::Test {
         requireLimit();
         # one level of alternatives does not multiply anything, so a long list can be checked
         assertEq("ok", check(new ListDataType("list", makeSingle(1)), (map "a", xrange(1, 20000))), "long list");
+        list<AbstractDataProviderType> texts = ();
+        for (int i = 0; i < 150; ++i) {
+            push texts, AbstractDataProviderTypeMap."string".copyWithConstraints(<DataTypeConstraintInfo>{
+                "enum_values": ("t" + i,),
+            });
+        }
+        assertEq("ok", check(new ListDataType("list", new QoreUnionDataType(texts)), (map "t149", xrange(0, 1000))),
+            "long list of values with many alternatives");
         # the checks of all elements are counted together; the size of its name limits the nesting of such a union
         list<AbstractDataProviderType> types = (makeSingle(8), AbstractDataProviderTypeMap."string");
         ListDataType type("list", new QoreUnionDataType(types));
@@ -171,6 +189,7 @@ class UnionCheckLimitTest inherits QUnit::Test {
 
     private codeTest() {
         requireLimit();
+        assertTrue(AbstractDataProviderType::isAlternativeCheckFailure(Limit));
         hash<auto> deep = makeNode(40);
         HashDataType record("record");
         record.addField(new QoreDataField("node", "a node", one_match));
@@ -210,6 +229,17 @@ class UnionCheckLimitTest inherits QUnit::Test {
         HashDataType map_type("map");
         map_type.setDefaultOtherFieldType(type);
         assertEq(Limit, check(map_type, h), "hash");
+
+        # an element that needs more than the limit of its own parts ends the check, also in a long list, whose limit
+        # is higher
+        hash<auto> leaf = {"name": "n"};
+        l = ();
+        for (int i = 0; i < 1000; ++i) {
+            push l, leaf;
+        }
+        assertEq("ok", check(new ListDataType("nodes", one_match), l), "long list");
+        push l, makeNode(12);
+        assertEq(Limit, check(new ListDataType("nodes", one_match), l), "long list with a small deep element");
     }
 
     #! Returns hash types that each have a mandatory field of their own as the first of their fields
@@ -245,7 +275,7 @@ class UnionCheckLimitTest inherits QUnit::Test {
 
         requireLimit();
         AbstractDataProviderType int_type = AbstractDataProviderTypeMap."int";
-        # each alternative checks each element of a list and each undeclared field of a hash
+        # each alternative checks each element of a list and each field of a hash
         list<auto!> l = ();
         hash<auto!> h = {};
         for (int i = 0; i < 1000; ++i) {
@@ -254,10 +284,13 @@ class UnionCheckLimitTest inherits QUnit::Test {
         }
         HashDataType map_type("map");
         map_type.setDefaultOtherFieldType(int_type);
+        HashDataType record_type("record");
+        map record_type.addField(new QoreDataField($1, "a field", int_type)), keys h;
         hash<string, hash<auto>> types = {
             "list": {"type": new ListDataType("ints", int_type), "value": l},
             "soft list": {"type": new SoftListDataType(int_type), "value": l},
             "hash": {"type": map_type, "value": h},
+            "hash with declared fields": {"type": record_type, "value": h},
         };
         foreach hash<auto> i in (types.pairIterator()) {
             foreach hash<auto> c in (({"n": 10, "exp": "TYPE-VALUE-ERROR"}, {"n": 150, "exp": Limit})) {
