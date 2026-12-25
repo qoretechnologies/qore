@@ -716,7 +716,7 @@ the state of the new object. Each scoped definition has a decision about this in
 - `shared-held`: the new object holds the object whose state it shares in a member, so a registration that reaches the
   new object reads the other one with it, judges its provenance and values, and registers both or neither; a later
   change through either is the change of a registered object, with the gaps that the rule of the poll operations has
-  (qore#9746, and qore#9742 for the queues and streams of the socket's QUIC sessions; see
+  (qore#9968, and qore#9742 for the queues and streams of the socket's QUIC sessions; see
   design/module-sandboxing-audit-guide.md). These are the poll operations of `Socket`, whose member `"sock"` is the
   socket (qore#9732), except for the two that are refused, and the new object is the calling code's.
 - `shared-refused`: no registration accepts the object, as its class declares no value rule (statements, channel
