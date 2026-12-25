@@ -47,6 +47,8 @@ public hashdecl AnalyticsWindowStats {
     #! The number of values in the window
     int n = 0;
     #! The sum of the values in the window: their exact sum rounded once to the nearest float
+    /** 0 for a processor whose AbstractAnalyticsProcessor::usesWindowSums() returns @ref False, as \c mean
+    */
     float sum = 0.0;
     #! The mean of the values in the window (0 for an empty window)
     /** The sum of the values rounded once from their exact sum, divided by their number: see
@@ -354,6 +356,9 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         #! Per-field numbers of the values of the ring buffer that are not finite: keys \c pinf, \c ninf and \c nan
         hash<string, hash<string, int>> ring_special;
 
+        #! Whether the ring buffers keep the exact sums of their windows: usesWindowSums(), read at the first value
+        *bool ring_sums_used;
+
         #! Per-field total record counts
         hash<string, int> counts;
 
@@ -493,6 +498,17 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         return False;
     }
 
+    #! Returns True if analyzeRecordStats() uses the sum or the mean of the window statistics
+    /** When it returns @ref False, the ring buffer keeps no exact sum of its window, and the statistics given to
+        analyzeRecordStats() have only their \c n, \c last and \c oldest members (\c sum and \c mean are 0); it is
+        read once, when the first value is added to a ring buffer; the default returns @ref True
+
+        @since %DataProvider 3.20
+    */
+    private bool usesWindowSums() {
+        return True;
+    }
+
     #! Analyzes a single record value with the statistics of its sliding window (record-level processors)
     /** Called instead of analyzeRecord() when usesWindowStats() returns @ref True
 
@@ -587,15 +603,27 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
             return <AnalyticsWindowStats>{};
         }
         int pos = ring_pos{field} ?? 0;
+        if (!ring_sums_used) {
+            # the processor uses neither the sum nor the mean of the window
+            return <AnalyticsWindowStats>{
+                "n": n,
+                "last": ring_vals{field}[(pos + n - 1) % n],
+                "oldest": ring_vals{field}[pos],
+            };
+        }
         return AbstractAnalyticsProcessor::makeWindowStats(ring_sums{field}, ring_special{field}, n,
             ring_vals{field}[(pos + n - 1) % n], ring_vals{field}[pos]);
     }
 
     #! Adds a value to the ring buffer of a field, replacing its oldest value when it is full
-    /** The oldest value is removed from the exact sum before the value is added
+    /** The oldest value is removed from the exact sum before the value is added, when the processor uses the sums
+        (usesWindowSums())
     */
     private addRingValue(string field, float value) {
-        if (!ring_sums{field}) {
+        if (!exists ring_sums_used) {
+            ring_sums_used = usesWindowSums();
+        }
+        if (ring_sums_used && !ring_sums{field}) {
             ring_sums{field} = new AnalyticsExactSum();
             ring_special{field} = {"pinf": 0, "ninf": 0, "nan": 0};
         }
@@ -604,12 +632,16 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
             push ring_vals{field}, value;
         } else {
             int pos = ring_pos{field} ?? 0;
-            AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field},
-                ring_vals{field}[pos], -1);
+            if (ring_sums_used) {
+                AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field},
+                    ring_vals{field}[pos], -1);
+            }
             ring_vals{field}[pos] = value;
             ring_pos{field} = (pos + 1) % n;
         }
-        AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field}, value, 1);
+        if (ring_sums_used) {
+            AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field}, value, 1);
+        }
     }
 
     #! Returns the values of the ring buffer of a field from the oldest to the most recent

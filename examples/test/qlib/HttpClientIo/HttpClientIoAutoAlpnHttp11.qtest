@@ -9,6 +9,9 @@
 %requires QUnit
 %requires FsUtil
 %requires HttpClientIo
+%requires Logger
+%requires Util
+%requires ../../TestConnectionCount.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -16,14 +19,30 @@
 
 %exec-class HttpClientIoAutoAlpnHttp11Test
 
+%include ../../qore/classes/TestConnectProxy.qc
+
 #! issue #5671: with an automatic protocol selection, a TLS server without HTTP/2 is reached over HTTP/1.1
 /** The TCP leg of the automatic protocol selection offered only ALPN "h2"; a TLS server that does not do HTTP/2 and
     is strict about ALPN (nginx on an "ssl" listener without "http2 on") refused the handshake with a
     no_application_protocol alert, which gave no HTTP/1.1 attempt.  The leg now offers "h2" and "http/1.1", and a
     server that selects HTTP/1.1 is used over HTTP/1.1; an explicit HTTP/2 selection still offers "h2" only.
+
+    issue #10086: the TCP connection of HTTP/2 that the asynchronous paths start (the race of the poll operation and of
+    \c requestAsync(), and a probe again after the HTTP/1.1 interval) offers "h2" only, and the alert
+    no_application_protocol of such a server was another TLS error, so that no HTTP/1.1 attempt followed; the alert is
+    now \c HTTP2-ALPN-ERROR, recognized by its number, so that every fallback that a refusal of HTTP/2 gives applies.
 */
 class HttpClientIoAutoAlpnHttp11Test inherits QUnit::Test {
     private {
+        #! the paths of a request
+        const Apis = ("request", "request_async", "submit_async", "poll_op", "stream");
+
+        #! the paths whose race offers "h2" only on the TCP connection of HTTP/2, so that the server sends the alert
+        const AlertApis = {"request_async": True, "poll_op": True};
+
+        #! the TLS alert no_application_protocol (RFC 7301 section 3.2)
+        const NoApplicationProtocol = 120;
+
         const CertPem = "-----BEGIN CERTIFICATE-----
 MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
 BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
@@ -77,6 +96,24 @@ l50Xb2GWQesIt9k5jF5IOw==
     constructor() : QUnit::Test("HttpClientIoAutoAlpnHttp11Test", "1.0") {
         addTestCase("auto: a server that only negotiates http/1.1 is reached over HTTP/1.1", \testAuto());
         addTestCase("h2: a server that only negotiates http/1.1 refuses the connection", \testH2());
+        addTestCase("the alert of a refused handshake is in the socket exception", \testSocketAlert());
+        foreach string api in (Apis) {
+            addTestCase("auto, " + api + ": the alert gives HTTP/1.1", \testAlertFallback(), (api, False));
+            # a stream via a proxy is not retried with HTTP/1.1 after any refusal of HTTP/2 (not only the alert)
+            if (api != "stream") {
+                addTestCase("auto, " + api + " via a proxy: HTTP/1.1 is used", \testAlertFallback(), (api, True));
+            }
+        }
+        addTestCase("h2, async: the alert is HTTP2-ALPN-ERROR", \testH2Async());
+        addTestCase("auto: HTTP/1.1 is used after the first request", \testCachedH1());
+        addTestCase("auto: an expired HTTP/1.1 is probed again and kept", \testReprobeStrict(), (False,));
+        addTestCase("auto via a proxy: an expired HTTP/1.1 is probed again and kept", \testReprobeStrict(), (True,));
+        addTestCase("auto: a server that later negotiates h2 is used over HTTP/2", \testLaterH2());
+        foreach string api in (("request_async", "poll_op", "request")) {
+            addTestCase("auto, " + api + ": an untrusted certificate gives no second attempt",
+                \testUntrustedCert(), (api,));
+        }
+        addTestCase("auto: the alert comes before an untrusted certificate", \testAlertBeforeUntrustedCert());
         set_return_value(main());
     }
 
@@ -88,32 +125,274 @@ l50Xb2GWQesIt9k5jF5IOw==
     testH2() {
         testSkip("the process module is not available");
     }
+
+    testSocketAlert() {
+        testSkip("the process module is not available");
+    }
+
+    testAlertFallback(string api, bool proxy) {
+        testSkip("the process module is not available");
+    }
+
+    testH2Async() {
+        testSkip("the process module is not available");
+    }
+
+    testCachedH1() {
+        testSkip("the process module is not available");
+    }
+
+    testReprobeStrict(bool proxy) {
+        testSkip("the process module is not available");
+    }
+
+    testLaterH2() {
+        testSkip("the process module is not available");
+    }
+
+    testUntrustedCert(string api) {
+        testSkip("the process module is not available");
+    }
+
+    testAlertBeforeUntrustedCert() {
+        testSkip("the process module is not available");
+    }
 %else
     testAuto() {
-        hash<auto> h = startServer();
-        on_exit stopServer(h.process);
+        StrictServer server = startServer();
+        on_exit server.stop();
         HttpClientIo::HttpClientConnectionManager mgr = getManager("auto");
         on_exit mgr.closeAll();
-        hash<auto> resp = mgr.request("https://127.0.0.1:" + h.port, "GET", "/");
+        hash<auto> resp = mgr.request(server.url, "GET", "/");
         assertEq(200, resp.status_code);
         assertEq("http/1.1 ok", resp.body);
         assertEq("1.1", resp.http_version, "the connection uses HTTP/1.1");
     }
 
     testH2() {
-        hash<auto> h = startServer();
-        on_exit stopServer(h.process);
+        StrictServer server = startServer();
+        on_exit server.stop();
         HttpClientIo::HttpClientConnectionManager mgr = getManager("h2");
         on_exit mgr.closeAll();
         string err;
         try {
-            mgr.request("https://127.0.0.1:" + h.port, "GET", "/");
+            mgr.request(server.url, "GET", "/");
             err = "connected";
         } catch (hash<ExceptionInfo> ex) {
             err = sprintf("%s: %s", ex.err, ex.desc);
         }
         assertRegex("^HTTPCLIENT-CONNECT-ERROR: .*no application protocol", err,
             "an explicit HTTP/2 selection offers h2 only");
+    }
+
+    #! issue #10086: the number of a received TLS alert is in the argument of SOCKET-SSL-ERROR
+    testSocketAlert() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+
+        Socket s();
+        s.setAlpnProtocols(("h2",));
+        s.acceptAllCertificates(True);
+        hash<ExceptionInfo> ex = getException(sub () { s.connectSSL("127.0.0.1:" + server.port, 10s); });
+        assertEq("SOCKET-SSL-ERROR", ex.err);
+        assertEq(NoApplicationProtocol, ex.arg.ssl_alert, "the alert no_application_protocol (120)");
+
+        # an error that the client finds itself is no alert of the server
+        Socket untrusted();
+        untrusted.setAlpnProtocols(("h2", "http/1.1"));
+        untrusted.acceptAllCertificates(False);
+        ex = getException(sub () { untrusted.connectSSL("127.0.0.1:" + server.port, 10s); });
+        assertEq("SOCKET-SSL-ERROR", ex.err);
+        assertRegex("certificate verify failed", ex.desc);
+        assertNothing(ex.arg.ssl_alert, "a failed verification of the certificate is no alert of the server");
+    }
+
+    #! issue #10086: each path of the automatic protocol selection uses HTTP/1.1 after the alert
+    /** The server refuses the TCP connection of HTTP/2 of the asynchronous race, which offers "h2" only, with the alert
+        no_application_protocol; the connection fails with \c HTTP2-ALPN-ERROR, so that the race connects again with
+        HTTP/1.1 and keeps it.  The other paths, and every path via a proxy, offer "h2" and "http/1.1", so the server
+        selects HTTP/1.1 without an alert
+    */
+    testAlertFallback(string api, bool proxy) {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        *TestConnectProxy test_proxy;
+        if (proxy) {
+            test_proxy = new TestConnectProxy();
+        }
+        on_exit if (test_proxy) {
+            test_proxy.shutdown();
+        }
+        StrictAlpnManager mgr(test_proxy ? "http://127.0.0.1:" + test_proxy.getPort() : NOTHING);
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = runRequest(mgr, api, server.url);
+        assertEq(200, resp.status_code);
+        assertEq("http/1.1 ok", resp.body, "served over HTTP/1.1");
+        assertEq("h1", mgr.cached(server.url), "the refusal of HTTP/2 is kept");
+        hash<string, int> counts = server.getCounts();
+        if (!proxy && AlertApis{api}) {
+            assertEq(1, counts.refused, "the connection of HTTP/2 offered h2 only, and the server refused it");
+            assertEq(1, counts.completed, "the connection of HTTP/1.1");
+        } else {
+            assertEq(0, counts.refused, "the connection offered http/1.1 too");
+            assertGt(0, counts.completed, "the server selected HTTP/1.1");
+        }
+        if (test_proxy) {
+            assertGt(0, test_proxy.getRequests().size(), "the connections go through the proxy");
+        }
+    }
+
+    #! issue #10086: an explicit HTTP/2 selection gets HTTP2-ALPN-ERROR for the alert, also on the asynchronous path
+    testH2Async() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        HttpClientIo::HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        hash<ExceptionInfo> ex = getException(sub () { mgr.requestAsync(server.url, "GET", "/").get(30s); });
+        string err = sprintf("%s: %s", ex.err, ex.desc);
+        assertRegex("HTTP2-ALPN-ERROR", err, "the alert is a refusal of HTTP/2");
+        assertRegex("no_application_protocol", err, "the error names the alert");
+        hash<string, int> counts = server.getCounts();
+        assertGt(0, counts.refused, "the server refused HTTP/2");
+        assertEq(0, counts.completed, "an explicit HTTP/2 selection does not try HTTP/1.1");
+    }
+
+    #! issue #10086: after the first request, HTTP/1.1 is used without another HTTP/2 attempt
+    testCachedH1() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        StrictAlpnManager mgr();
+        on_exit mgr.closeAll();
+
+        assertEq(200, mgr.requestAsync(server.url, "GET", "/").get(30s).status_code);
+        assertEq("h1", mgr.cached(server.url));
+        hash<string, int> first = server.getCounts();
+        assertEq({"refused": 1, "completed": 1}, first, "premise: one refusal and one HTTP/1.1 connection");
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> resp = mgr.requestAsync(server.url, "GET", "/").get(30s);
+            assertEq("http/1.1 ok", resp.body);
+        }
+        # the server closes every HTTP/1.1 connection after its response, so each request makes one handshake
+        assertEq({"refused": 1, "completed": 4}, server.getCounts(),
+            "one HTTP/1.1 handshake for each later request, and HTTP/2 is not tried again");
+    }
+
+    #! issue #10086: when the kept HTTP/1.1 expires, HTTP/2 is tried again and refused again
+    testReprobeStrict(bool proxy) {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        *TestConnectProxy test_proxy;
+        if (proxy) {
+            test_proxy = new TestConnectProxy();
+        }
+        on_exit if (test_proxy) {
+            test_proxy.shutdown();
+        }
+        StrictAlpnManager mgr(test_proxy ? "http://127.0.0.1:" + test_proxy.getPort() : NOTHING);
+        on_exit mgr.closeAll();
+
+        assertEq(200, mgr.requestAsync(server.url, "GET", "/").get(30s).status_code);
+        assertEq("h1", mgr.cached(server.url));
+        mgr.expireH1(server.url);
+        assertNeq("h1", mgr.selectProtocol(server.url), "premise: an expired HTTP/1.1 is probed again");
+        hash<string, int> before = server.getCounts();
+        hash<auto> resp = mgr.requestAsync(server.url, "GET", "/").get(30s);
+        assertEq("http/1.1 ok", resp.body);
+        assertEq("h1", mgr.cached(server.url), "HTTP/1.1 is kept again");
+        hash<string, int> after = server.getCounts();
+        if (proxy) {
+            # via a proxy, the probe offers "h2" and "http/1.1": the server selects HTTP/1.1 without an alert
+            assertEq(before.refused, after.refused, "no alert via a proxy");
+            assertGt(before.completed, after.completed, "HTTP/1.1 was used again");
+        } else {
+            assertEq(before.refused + 1, after.refused, "HTTP/2 was tried again and refused");
+            assertEq(before.completed + 1, after.completed, "then HTTP/1.1");
+        }
+    }
+
+    #! issue #10086: a server that negotiates h2 after the HTTP/1.1 fallback is used over HTTP/2 after the interval
+    testLaterH2() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        StrictAlpnManager mgr();
+        on_exit mgr.closeAll();
+
+        assertEq("http/1.1 ok", mgr.requestAsync(server.url, "GET", "/").get(30s).body);
+        assertEq("h1", mgr.cached(server.url));
+        server.enableH2();
+        # before the interval, HTTP/1.1 is still used
+        assertEq("http/1.1 ok", mgr.requestAsync(server.url, "GET", "/").get(30s).body);
+        mgr.expireH1(server.url);
+        hash<auto> resp = mgr.requestAsync(server.url, "GET", "/").get(30s);
+        assertEq(200, resp.status_code);
+        assertEq("h2 ok", resp.body, "served over HTTP/2");
+        assertEq("h2", mgr.cached(server.url), "HTTP/2 is kept");
+    }
+
+    #! issue #10086: another TLS error than the alert gives no HTTP/1.1 attempt
+    /** The server negotiates h2, so that its certificate, which the client does not trust, is the first error of the
+        handshake (a server that refuses "h2" sends the alert before its certificate)
+    */
+    testUntrustedCert(string api) {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        server.enableH2();
+        ConnectionRecorder recorder();
+        StrictAlpnManager mgr(NOTHING, False, recorder.getLogger());
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, api, server.url); });
+        assertRegex("certificate verify failed", sprintf("%s: %s", ex.err, ex.desc));
+        # the client logs each TCP connection that it creates before it connects (the counts of the server are not
+        # exact for a handshake that the client ends)
+        assertEq(1, recorder.getTcpConnections(), "the certificate error gives no second attempt");
+        assertEq({"refused": 0, "completed": 0}, server.getCounts(), "no handshake completed");
+        assertNeq("h1", mgr.cached(server.url), "the certificate error is no refusal of HTTP/2");
+    }
+
+    #! issue #10086: a server that refuses "h2" sends the alert before its certificate: HTTP/1.1 is tried and fails
+    testAlertBeforeUntrustedCert() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        ConnectionRecorder recorder();
+        StrictAlpnManager mgr(NOTHING, False, recorder.getLogger());
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { mgr.requestAsync(server.url, "GET", "/").get(30s); });
+        assertRegex("certificate verify failed", sprintf("%s: %s", ex.err, ex.desc),
+            "the certificate error of the connection of HTTP/1.1");
+        assertEq(2, recorder.getTcpConnections(), "the connection of HTTP/2 and the one of HTTP/1.1");
+        assertEq({"refused": 1, "completed": 0}, server.getCounts(), "HTTP/2 was refused with the alert");
+    }
+
+    private hash<auto> runRequest(HttpClientIo::HttpClientConnectionManager mgr, string api, string url) {
+        switch (api) {
+            case "request":
+                return mgr.request(url, "GET", "/");
+            case "request_async":
+                return mgr.requestAsync(url, "GET", "/").get(30s);
+            case "submit_async":
+                return mgr.submitRequestAsync(url, "GET", "/").future.get();
+            case "poll_op": {
+                HttpClientIo::HttpClientRequestPollOperation op(mgr, url, "GET");
+                return op.startAsync().get(30s);
+            }
+            case "stream": {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                return stream.request("GET", "/");
+            }
+        }
+        throw "TEST-ERROR", sprintf("unknown API %y", api);
+    }
+
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was raised";
     }
 
     private HttpClientIo::HttpClientConnectionManager getManager(string protocol) {
@@ -126,33 +405,13 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     #! starts the node server that only negotiates http/1.1; skips the test if node is not available
-    private hash<auto> startServer() {
+    private StrictServer startServer() {
         string node_bin = ENV.NODE_BIN ?? "node";
         if (system(node_bin + " -v > /dev/null 2>&1")) {
             testSkip("node is not available");
         }
-        TmpDir dir("http11-only-tls-");
-        foreach hash<auto> i in ({"cert.pem": CertPem, "key.pem": KeyPem}.pairIterator()) {
-            File f();
-            f.open2(dir.path + "/" + i.key, O_CREAT | O_TRUNC | O_WRONLY);
-            f.write(i.value);
-            f.close();
-        }
-        Process p(node_bin, (get_script_dir() + "/http11-only-tls-server.js", dir.path + "/cert.pem",
-            dir.path + "/key.pem"));
-        on_error stopServer(p);
-        string line = "";
-        while (line !~ /\n/) {
-            *string s = p.readStdout(1024, 60s);
-            if (!exists s) {
-                throw "TEST-ERROR", sprintf("the node server did not start: %s", p.readStderr(4096, 0) ?? "");
-            }
-            line += s;
-        }
-        *string port = (line =~ x/READY ([0-9]+)/)[0];
-        if (!exists port) {
-            throw "TEST-ERROR", "the node server reported no port: " + line;
-        }
+        StrictServer server(node_bin, get_script_dir() + "/http11-only-tls-server.js", CertPem, KeyPem);
+        on_error server.stop();
         # the server must refuse a client that offers only "h2" with the no_application_protocol alert, as nginx does;
         # a node without ALPNCallback (before 18.18) completes the handshake without ALPN instead, which a client
         # without the fix also handles, so the test would prove nothing
@@ -162,29 +421,195 @@ l50Xb2GWQesIt9k5jF5IOw==
         # only a completed handshake means that the node is too old; any other error than the alert is a failure
         bool handshake_completed;
         try {
-            probe.connectSSL("127.0.0.1:" + port, 10s);
+            probe.connectSSL("127.0.0.1:" + server.port, 10s);
             handshake_completed = True;
             probe.close();
         } catch (hash<ExceptionInfo> ex) {
             # the server is stopped by the on_error handler above, also when the test is skipped
             if (ex.desc !~ /no application protocol/) {
                 throw ex.err, sprintf("probing the http/1.1-only server at port %d with a TLS client offering only "
-                    "\"h2\" failed with another error than no_application_protocol: %s", port, ex.desc), ex.arg;
+                    "\"h2\" failed with another error than no_application_protocol: %s", server.port, ex.desc),
+                    ex.arg;
             }
         }
         if (handshake_completed) {
             testSkip(sprintf("node %s does not refuse a client without http/1.1 with no_application_protocol (node "
                 ">= 18.18 is needed)", trim(`node -v`)));
         }
-        # the certificate files are read at startup
-        return {"process": p, "port": port};
+        # the probe's handshake is not counted by the test cases
+        server.resetCounts();
+        return server;
+    }
+%endif
+}
+
+%ifndef NoProcess
+#! the node server that only negotiates http/1.1, and its commands
+class StrictServer {
+    public {
+        string port;
+        string url;
     }
 
-    private stopServer(Process p) {
+    private {
+        Process p;
+        string buf = "";
+        hash<string, int> base = {"refused": 0, "completed": 0, "failed": 0};
+        # the certificate files are read at startup, so the directory can be removed when the server listens
+        TmpDir dir("http11-only-tls-");
+    }
+
+    constructor(string node_bin, string script, string cert_pem, string key_pem) {
+        foreach hash<auto> i in ({"cert.pem": cert_pem, "key.pem": key_pem}.pairIterator()) {
+            File f();
+            f.open2(dir.path + "/" + i.key, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(i.value);
+            f.close();
+        }
+        p = new Process(node_bin, (script, dir.path + "/cert.pem", dir.path + "/key.pem"));
+        on_error stop();
+        string line = readLine();
+        *string port = (line =~ x/READY ([0-9]+)/)[0];
+        if (!exists port) {
+            throw "TEST-ERROR", "the node server reported no port: " + line;
+        }
+        self.port = port;
+        url = "https://127.0.0.1:" + port;
+    }
+
+    #! the TLS handshakes since the server started or resetCounts() was called
+    /** @return \c refused: refused with the alert no_application_protocol; \c completed: completed handshakes
+
+        Both are counted before the client can see the outcome of the handshake, so they are exact when the client has
+        seen it
+    */
+    hash<string, int> getCounts() {
+        p.write("count\n");
+        string line = readLine();
+        (*string refused, *string completed) = (line =~ x/^COUNT ([0-9]+) ([0-9]+) [0-9]+$/);
+        if (!exists completed) {
+            throw "TEST-ERROR", "unexpected answer of the node server to \"count\": " + line;
+        }
+        return {
+            "refused": refused.toInt() - base.refused,
+            "completed": completed.toInt() - base.completed,
+        };
+    }
+
+    resetCounts() {
+        base += getCounts();
+    }
+
+    #! the server also negotiates h2 from now on
+    enableH2() {
+        p.write("h2\n");
+        string line = readLine();
+        if (line != "H2") {
+            throw "TEST-ERROR", "unexpected answer of the node server to \"h2\": " + line;
+        }
+    }
+
+    stop() {
         if (p.running()) {
             p.terminate();
         }
         p.wait();
     }
-%endif
+
+    private string readLine() {
+        while (True) {
+            *int i = buf.find("\n");
+            if (i >= 0) {
+                string line = buf.substr(0, i);
+                splice buf, 0, i + 1;
+                return line;
+            }
+            *string s = p.readStdout(1024, 60s);
+            if (!exists s) {
+                throw "TEST-ERROR", sprintf("the node server gave no answer: %s", p.readStderr(4096, 0) ?? "");
+            }
+            buf += s;
+        }
+    }
 }
+
+#! counts the TCP connections (HTTP/2 or HTTP/1.1) that a connection manager creates, from its debug log
+class ConnectionRecorder inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        int tcp = 0;
+        Logger logger("alpn-connections", LoggerLevel::getLevelDebug());
+    }
+
+    constructor() : LoggerAppenderWithLayout("alpn-connections", new LoggerLayoutPattern("%m")) {
+        open();
+        logger.addAppender(self);
+    }
+
+    Logger getLogger() {
+        return logger;
+    }
+
+    int getTcpConnections() {
+        AutoLock al(m);
+        return tcp;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^HttpClientConnection\[[0-9]+\/h[12]\]: creating /) {
+            AutoLock al(m);
+            ++tcp;
+        }
+    }
+}
+
+#! a connection manager whose protocol cache the test can read and age
+class StrictAlpnManager inherits HttpClientIo::HttpClientConnectionManager {
+    constructor(*string proxy_url, bool accept_all_certs = True, *Logger logger)
+            : HttpClientIo::HttpClientConnectionManager(StrictAlpnManager::getOptions(proxy_url, accept_all_certs,
+                logger)) {
+    }
+
+    static hash<HttpClientIo::HttpClientConnectionManagerOptions> getOptions(*string proxy_url,
+            bool accept_all_certs, *Logger logger) {
+        hash<HttpClientIo::HttpClientConnectionManagerOptions> opts =
+            <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "accept_all_certs": accept_all_certs,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        };
+        if (proxy_url) {
+            opts.proxy_url = proxy_url;
+        }
+        if (logger) {
+            opts.logger = logger;
+        }
+        return opts;
+    }
+
+    *string cached(string url) {
+        AutoReadLock al(pool_lock);
+        return protocol_cache{getKey(url)};
+    }
+
+    string selectProtocol(string url) {
+        hash<UrlInfo> info = parse_url(url);
+        info.port = info.port ?? 443;
+        AutoWriteLock al(pool_lock);
+        return resolveProtocol(info, getKey(url), True);
+    }
+
+    #! the kept HTTP/1.1 fallback of the server is older than the interval after which it is probed again
+    expireH1(string url) {
+        string key = getKey(url);
+        AutoWriteLock al(pool_lock);
+        @assert(protocol_cache{key} == "h1");
+        h1_probe_times{key} = clock_get_monotonic_us() - H1_REPROBE_INTERVAL.durationMicroseconds() - 1000000;
+    }
+
+    private static string getKey(string url) {
+        hash<UrlInfo> info = parse_url(url);
+        return sprintf("%s:%d", info.host, info.port ?? 443);
+    }
+}
+%endif

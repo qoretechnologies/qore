@@ -26,13 +26,13 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes >= 1.2
+%requires(reexport) QoreLlmTypes >= 1.4
 %requires reflection
 
 %requires json
 
 module QoreLlmUtils {
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";

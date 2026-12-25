@@ -2558,6 +2558,11 @@ public:
     //! reused), or that of the work item of other code that it runs (see runtime_get_thread_generation(), qore#7010)
     uint64_t work_gen = qore_new_work_generation();
 
+    //! the application Program that started this background thread (set only by captureForThread(), read only by
+    //! QoreCallContextScope::apply(); gives no right by itself; qore#9827)
+    const QoreProgram* started_by_app_pgm = nullptr;
+    qore_program_id_t started_by_app_pgm_id = 0;
+
     DLLLOCAL ThreadData(int ptid, QoreProgram* p, bool n_foreign = false,
             int n_flags = QTF_NONE) :
             tid(ptid),
@@ -23855,6 +23860,9 @@ void QoreThreadRuntimeParseOptions::refPrograms() {
     if (override.override_pgm) {
         const_cast<QoreProgram*>(override.override_pgm)->depRef();
     }
+    if (started_by_app_pgm) {
+        const_cast<QoreProgram*>(started_by_app_pgm)->depRef();
+    }
 }
 
 void QoreThreadRuntimeParseOptions::derefPrograms() {
@@ -23873,10 +23881,49 @@ void QoreThreadRuntimeParseOptions::derefPrograms() {
     if (override.override_pgm) {
         const_cast<QoreProgram*>(override.override_pgm)->depDeref();
     }
+    if (started_by_app_pgm) {
+        const_cast<QoreProgram*>(started_by_app_pgm)->depDeref();
+    }
 }
 
 QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::captureForThread() {
     QoreThreadRuntimeParseOptions rv = capture();
+    // Record the application that started the thread (while clearing app_pgm_id to 0 as before, qore#8682),
+    // so a sandboxed module worker started with background can apply a CallContext of that same application and
+    // no other (qore#9827).  A thread started from such a thread inherits the recorded application only if the
+    // Program is still alive.
+    qore_program_id_t starter_id = rv.override.app_pgm_id;
+    const QoreProgram* starter_pgm = nullptr;
+    if (starter_id) {
+        QoreProgram* live = qore_program_private::getReferencedProgram(starter_id);
+        if (live) {
+            if (!qore_program_private::get(*live)->dataDestructionStarted()) {
+                starter_pgm = live;
+                live->depRef();
+            }
+            ExceptionSink xsink;
+            live->deref(&xsink);
+            xsink.clear();
+        }
+    } else {
+        ThreadData* td = thread_data.get();
+        if (td->started_by_app_pgm && td->started_by_app_pgm_id) {
+            QoreProgram* live = qore_program_private::getReferencedProgram(
+                td->started_by_app_pgm, td->started_by_app_pgm_id);
+            if (live) {
+                if (!qore_program_private::get(*live)->dataDestructionStarted()) {
+                    starter_pgm = live;
+                    starter_id = td->started_by_app_pgm_id;
+                    live->depRef();
+                }
+                ExceptionSink xsink;
+                live->deref(&xsink);
+                xsink.clear();
+            }
+        }
+    }
+    rv.started_by_app_pgm = starter_pgm;
+    rv.started_by_app_pgm_id = starter_pgm ? starter_id : 0;
     // clear the application to 0 (no application), while keeping module_pgm/override_pgm/reflection_app so the
     // thread keeps app 0 instead of falling back to a target Program's ID
     rv.override.app_pgm_id = 0;
@@ -24045,6 +24092,12 @@ QoreThreadRuntimeParseOptionsHelper::QoreThreadRuntimeParseOptionsHelper(const Q
     } else if (o->new_work) {
         td->work_gen = qore_new_work_generation();
     }
+    // the application that started the thread: set only by captureForThread(); 0 for capture() so thread-pool
+    // and I/O workers never carry a recorded application across tasks (qore#9827)
+    old_started_by_app_pgm = td->started_by_app_pgm;
+    old_started_by_app_pgm_id = td->started_by_app_pgm_id;
+    td->started_by_app_pgm = o->started_by_app_pgm;
+    td->started_by_app_pgm_id = o->started_by_app_pgm_id;
     // the work runs as part of a lent Program call: the record of the call is pushed for it (qore#7693); the options
     // hold the Programs, so the record's pointers stay valid while it is installed
     // and whether it acts for a borrower that does not hold the DEBUGGER domain (qore#8782)
@@ -24098,6 +24151,19 @@ void QoreThreadRuntimeParseOptionsHelper::restoreCallerRestrictions() {
     td->thread_program_creation = old_program_creation;
     td->thread_lent_lacks_debugger = old_lacks_debugger;
     td->work_gen = old_work_gen;
+    td->started_by_app_pgm = old_started_by_app_pgm;
+    td->started_by_app_pgm_id = old_started_by_app_pgm_id;
+}
+
+void qore_get_thread_started_by_app(const QoreProgram*& pgm, qore_program_id_t& id) {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        pgm = td->started_by_app_pgm;
+        id = td->started_by_app_pgm_id;
+    } else {
+        pgm = nullptr;
+        id = 0;
+    }
 }
 
 const QoreProgram* runtime_get_foreign_code_program(ThreadData* td) {

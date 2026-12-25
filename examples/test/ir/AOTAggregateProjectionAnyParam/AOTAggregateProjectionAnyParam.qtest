@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class AOTAggregateProjectionAnyParamTest
+
+#! Tests the type of a constant element of a list or hash that a function makes from a parameter of the type any
+/** The read takes the element from the argument, without the call.  A parameter of the type any is bound to a list or
+    hash without its complex type, but compiled code gave the argument with its type, which then refused a value that
+    the interpreter stores (qore#10024).
+*/
+class AOTAggregateProjectionAnyParamTest inherits QUnit::Test {
+    public {
+        #! the lines that the program prints
+        const Expected = (
+            "any_lists: list stored, list stored, list stored, hash stored, hash stored, hash stored, "
+                "list stored, hash stored, list stored, list stored",
+            "any_hashes: list stored, list stored, list stored, hash stored, hash stored, hash stored, "
+                "list stored, hash stored",
+            "no_narrow: list stored, hash stored, list stored, hash stored",
+            "kept: list<int> RUNTIME-TYPE-ERROR, hash<string, int> RUNTIME-TYPE-ERROR, "
+                "hash<Decl> RUNTIME-TYPE-ERROR, list<int> RUNTIME-TYPE-ERROR, "
+                "hash<string, int> RUNTIME-TYPE-ERROR, list<int> RUNTIME-TYPE-ERROR, "
+                "hash<string, int> RUNTIME-TYPE-ERROR",
+            "containers: list stored, list stored, hash stored, list stored, hash stored",
+            "calls: list stored, hash stored, list stored, list stored, list stored, hash stored",
+            "untyped: list stored, list stored, hash stored, hash stored, string, string",
+            "others: integer, string, float, bool, date, object<Counted>, nothing, list stored",
+            "arguments: list<int> [1, 2], hash<string, int> {k: 1}",
+            "objects left: 0",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("AOTAggregateProjectionAnyParam", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "AOTAggregateProjectionAnyParam-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-aotaggregateprojectionanyparam-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                checkOutput("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                    libqore_dir, exe)));
+            }
+        }
+    }
+
+    private checkOutput(string label, string out) {
+        assertEq(Expected, (select out.split("\n"), $1), label);
+    }
+}

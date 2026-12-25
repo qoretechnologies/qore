@@ -97,6 +97,35 @@ class QoreRateOfChangeProcessor inherits DataProvider::QoreRateOfChangeProcessor
 }
 }
 
+# a rate of change subclass that asks for the window statistics and records the means it is given
+class OptInRateOfChange inherits QoreRateOfChangeProcessor {
+    public {
+        list<float> means;
+    }
+    constructor(hash<auto> o) : QoreRateOfChangeProcessor(o) {}
+    private bool usesWindowStats() { return True; }
+    hash<auto> analyzeRecordStats(string field, float value, hash<AnalyticsWindowStats> stats, int total_count) {
+        push means, stats.mean;
+        return QoreRateOfChangeProcessor::analyzeRecordStats(field, value, stats, total_count);
+    }
+}
+
+# a subclass with the name of the built-in rate of change class in another namespace that asks for the window
+# statistics and records the means it is given
+namespace FakeOptIn {
+class QoreRateOfChangeProcessor inherits DataProvider::QoreRateOfChangeProcessor {
+    public {
+        list<float> means;
+    }
+    constructor(hash<auto> o) : DataProvider::QoreRateOfChangeProcessor(o) {}
+    private bool usesWindowStats() { return True; }
+    hash<auto> analyzeRecordStats(string field, float value, hash<AnalyticsWindowStats> stats, int total_count) {
+        push means, stats.mean;
+        return DataProvider::QoreRateOfChangeProcessor::analyzeRecordStats(field, value, stats, total_count);
+    }
+}
+}
+
 # a subclass with its own analysis of each record
 class OwnMovingAverage inherits QoreMovingAverageProcessor {
     constructor(hash<auto> o) : QoreMovingAverageProcessor(o) {}
@@ -123,6 +152,7 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
         addTestCase("values that are not numbers are skipped", \skippedValues());
         addTestCase("flush and reuse", \flushReuse());
         addTestCase("DataFrame blocks", \dataFrameBlocks());
+        addTestCase("rate of change without smoothing keeps no window sums", \unsmoothedRateOfChange());
         set_return_value(main());
     }
 
@@ -157,6 +187,13 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
         }
         rv += proc.flushRecords() ?? ();
         return rv;
+    }
+
+    # feeds the values of the field v to a processor, one record at a time, without flushing it
+    static feed(AbstractDataProcessor proc, list<auto> values, string field = "v") {
+        foreach auto v in (values) {
+            proc.processRecord({field: v});
+        }
     }
 
     # the value of a member of a processor (through reflection: the test reads the state of the base class)
@@ -336,6 +373,13 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
             list<hash<auto>> fev = events(fma, values);
             assertEq(n, fma.record_calls, label + ": moving average: analyzeRecord() for each value");
             assertEq((), member(fma, "ring_vals").v ?? (), label + ": moving average: no ring buffer");
+            # before the flush: the window is in the history buffer, not in a ring buffer
+            Fake::QoreMovingAverageProcessor fma_open(opts);
+            feed(fma_open, values);
+            assertEq((), member(fma_open, "ring_vals").v ?? (),
+                label + ": moving average: no ring buffer before the flush");
+            assertEq(min(w, n), member(fma_open, "buffers").v.lsize(),
+                label + ": moving average: the history buffer before the flush");
             HistoryMovingAverage hma(opts);
             assertEq(events(hma, values), fev, label + ": moving average: the events of an ordinary subclass");
             assertEq(n, hma.record_calls, label + ": moving average: ordinary subclass: analyzeRecord()");
@@ -349,6 +393,11 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
                 list<hash<auto>> rev = events(froc, values);
                 assertEq(n, froc.record_calls, rlabel + ": analyzeRecord() for each value");
                 assertEq((), member(froc, "ring_vals").v ?? (), rlabel + ": no ring buffer");
+                Fake::QoreRateOfChangeProcessor froc_open(ropts);
+                feed(froc_open, values);
+                assertEq((), member(froc_open, "ring_vals").v ?? (), rlabel + ": no ring buffer before the flush");
+                assertEq(min(w, n), member(froc_open, "buffers").v.lsize(),
+                    rlabel + ": the history buffer before the flush");
                 HistoryRateOfChange hroc(ropts);
                 assertEq(events(hroc, values), rev, rlabel + ": the events of an ordinary subclass");
                 assertEq(n, hroc.record_calls, rlabel + ": ordinary subclass: analyzeRecord()");
@@ -411,6 +460,137 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
             list<hash<auto>> e = events(p[0], values[0..199]) + events(p[0], values[200..399]);
             list<hash<auto>> r = events(p[1], values[0..199]) + events(p[1], values[200..399]);
             assertEq(r, e, p[0].className() + " flushed and reused");
+        }
+    }
+
+    # asserts that two lists of events are the same: their floats by assertSame() (NaN by its classification)
+    private assertSameEvents(list<hash<auto>> expected, list<hash<auto>> actual, string label) {
+        assertEq(expected.lsize(), actual.lsize(), label + ": the number of events");
+        foreach hash<auto> e in (expected) {
+            hash<auto> a = actual[$#] ?? {};
+            assertEq(keys e, keys a, sprintf("%s: event %d keys", label, $#));
+            foreach string k in (keys e) {
+                if (e{k}.typeCode() == NT_FLOAT && a{k}.typeCode() == NT_FLOAT) {
+                    assertSame(e{k}, a{k}, sprintf("%s: event %d %s", label, $#, k));
+                } else {
+                    assertEq(e{k}, a{k}, sprintf("%s: event %d %s", label, $#, k));
+                }
+            }
+        }
+    }
+
+    # the events of a processor in DataFrame blocks of the given size, then flushed
+    static list<hash<auto>> blockEvents(AbstractAnalyticsProcessor proc, list<float> values, int block) {
+        list<hash<auto>> recs = map ("v": $1), values;
+        list<hash<auto>> got;
+        for (int s = 0; s < recs.lsize(); s += block) {
+            DataFrame::DataFrame df(recs[s..min(s + block - 1, recs.lsize() - 1)]);
+            *auto out = proc.processRecordsShape(df, DataProviderShape::DataFrameBlock);
+            if (exists out) {
+                got += out.toRecords();
+            }
+        }
+        got += proc.flushRecords() ?? ();
+        return got;
+    }
+
+    unsmoothedRateOfChange() {
+        # every stream of the oracle, with every window: the events of the built-in without window sums are those
+        # of the history list of a subclass (which computes the exact statistics of each window), and the rates
+        # are those of each value against the one before it
+        foreach hash<auto> c in (cases) {
+            list<float> values = map num($1), c.values;
+            int n = values.lsize();
+            foreach hash<auto> w in (c.windows + ({"w": 1},)) {
+                hash<auto> opts = {"fields": "v", "window_size": w.w, "smoothing": False};
+                QoreRateOfChangeProcessor proc(opts);
+                list<hash<auto>> ev = events(proc, values);
+                string label = sprintf("%s, window %d", c.name, w.w);
+                assertSameEvents(events(new HistoryRateOfChange(opts), values), ev, label + ": the history list path");
+                assertEq(n + 1, ev.lsize(), label + ": one event per value and the flush");
+                for (int i = 1; i < n; ++i) {
+                    list<float> exp = rate(values[i], values[i - 1]);
+                    assertSame(exp[0], ev[i].rate_of_change, sprintf("%s: rate %d", label, i));
+                    assertSame(exp[1], ev[i].percent_change, sprintf("%s: percent %d", label, i));
+                    assertEq(i + 1, ev[i].window_count, sprintf("%s: count %d", label, i));
+                }
+                # the flush: the last value against the one before it, when the window holds two values
+                if (min(n, w.w) > 1) {
+                    assertSame(rate(values[n - 1], values[n - 2])[0], ev.last().rate_of_change, label + ": flush");
+                } else {
+                    assertEq(0.0, ev.last().rate_of_change, label + ": flush of a window of one value");
+                }
+                assertEq(n + 1, ev.last().window_count, label + ": flush count");
+            }
+        }
+
+        list<float> values = (0.0, 0.0, 5.0, -0.0, 1e308, -1e308, @inf@, @inf@, -@inf@, @nan@, 3.0, 0.0, 7.5,
+            2.0, 1e20, -1e20, 4.0);
+        hash<auto> opts = {"fields": "v", "window_size": 3, "smoothing": False};
+        # no exact sum and no counts of values that are not finite are kept, but the window is
+        QoreRateOfChangeProcessor proc(opts);
+        foreach float v in (values) {
+            proc.processRecord({"v": v});
+        }
+        assertEq((), keys (member(proc, "ring_sums") ?? {}), "no exact sums");
+        assertEq((), keys (member(proc, "ring_special") ?? {}), "no special counts");
+        assertEq((-1e20, 4.0, 1e20), sort(member(proc, "ring_vals").v), "the window");
+        assertFalse(member(proc, "ring_sums_used"), "the sums are not used");
+        # with smoothing the sums are kept
+        QoreRateOfChangeProcessor sproc(opts + {"smoothing": True});
+        sproc.processRecord({"v": 1.0});
+        assertEq("AnalyticsExactSum", member(sproc, "ring_sums").v.className(), "smoothing: an exact sum");
+        assertTrue(member(sproc, "ring_sums_used"), "smoothing: the sums are used");
+        # zero, signed zero, values that are not finite: the same events as the history list path
+        assertSameEvents(events(new HistoryRateOfChange(opts), values),
+            events(new QoreRateOfChangeProcessor(opts), values), "zero and values that are not finite");
+        list<hash<auto>> ev = events(new QoreRateOfChangeProcessor(opts), values);
+        assertTrue(ev[7].rate_of_change.nanp(), "inf after inf: NaN");
+        assertEq(0.0, ev[1].percent_change, "no percent change against 0");
+        assertTrue(ev[10].rate_of_change.nanp(), "3 after NaN: NaN");
+        assertEq(-2e20, ev[15].rate_of_change, "-1e20 after 1e20, no cancellation through a mean");
+
+        # a subclass that asks for the window statistics without smoothing still gets the exact means
+        OptInRateOfChange oroc(opts);
+        list<hash<auto>> oev = events(oroc, (2.0, 1e20, -1e20, 4.0));
+        assertEq((0.0, 2.0, 5e19, 2.0 / 3), oroc.means, "opt-in subclass: the exact means");
+        assertSameEvents(events(new QoreRateOfChangeProcessor(opts), (2.0, 1e20, -1e20, 4.0)), oev,
+            "opt-in subclass: the events of the built-in");
+        assertTrue(member(oroc, "ring_sums_used"), "opt-in subclass: the sums are used");
+        # a subclass with the same name as the built-in class, in another namespace, is a subclass: it keeps the sums
+        FakeOptIn::QoreRateOfChangeProcessor froc(opts);
+        list<hash<auto>> fev = events(froc, (2.0, 1e20, -1e20, 4.0));
+        assertEq((0.0, 2.0, 5e19, 2.0 / 3), froc.means, "same-name subclass: the exact means");
+        assertTrue(member(froc, "ring_sums_used"), "same-name subclass: the sums are used");
+        FakeOptIn::QoreRateOfChangeProcessor froc_open(opts);
+        feed(froc_open, (2.0, 1e20, -1e20, 4.0));
+        assertEq("AnalyticsExactSum", member(froc_open, "ring_sums").v.className(),
+            "same-name subclass: an exact sum before the flush");
+        assertSameEvents(events(new DataProvider::QoreRateOfChangeProcessor(opts), (2.0, 1e20, -1e20, 4.0)), fev,
+            "same-name subclass: the events of the built-in");
+        # a same-name subclass that does not ask for the window statistics takes the history list
+        Fake::QoreRateOfChangeProcessor hroc2(opts);
+        events(hroc2, (2.0, 1e20, -1e20, 4.0));
+        assertEq(4, hroc2.record_calls, "same-name subclass without the window statistics: analyzeRecord()");
+
+        # flush and reuse, skipped values, and DataFrame blocks of several sizes
+        list<auto!> mixed = map float($1 % 23) * 0.25 + 1e10 * ($1 % 2), xrange(400);
+        for (int i = 0; i < 400; i += 13) {
+            mixed[i] = NOTHING;
+        }
+        for (int i = 6; i < 400; i += 19) {
+            mixed[i] = "n/a";
+        }
+        opts.window_size = 30;
+        QoreRateOfChangeProcessor rp(opts);
+        HistoryRateOfChange hp(opts);
+        assertSameEvents(events(hp, mixed[0..199]) + events(hp, mixed[200..399]),
+            events(rp, mixed[0..199]) + events(rp, mixed[200..399]), "flushed and reused, skipped values");
+        list<float> fvalues = map float($1 % 31) - 15.0 + ($1 % 7 ? 0.0 : 1e18), xrange(1000);
+        list<hash<auto>> exp = events(new HistoryRateOfChange(opts), fvalues);
+        foreach int block in ((1, 7, 300, 1000)) {
+            assertSameEvents(exp, blockEvents(new QoreRateOfChangeProcessor(opts), fvalues, block),
+                sprintf("DataFrame blocks of %d", block));
         }
     }
 

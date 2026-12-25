@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.3.0";
+    version = "1.4.0";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -2659,6 +2659,17 @@ public class LlmThreadPoolExecutor inherits LlmAsyncExecutor {
         state.push(get_call_context(), task);
     }
 
+    #! Hands a task over to the workers with a failure callback for context/dispatch errors
+    /** @param task the task to run
+        @param error_cb called with the exception if the task cannot be run (for example if its call context cannot
+        be applied)
+
+        @throw LLM-ASYNC-EXECUTOR-ERROR the executor has been shut down
+    */
+    executeWithErrorCallback(code<nothing()> task, code<nothing(hash<ExceptionInfo>)> error_cb) {
+        state.push(get_call_context(), task, error_cb);
+    }
+
     #! Returns the number of worker threads
     int getThreadCount() {
         return state.getThreadCount();
@@ -3178,8 +3189,14 @@ public class LlmAsyncOperation {
         if (submit) {
             # the executor's task references the operation, which stays alive until its tasks have run
             LlmAsyncOperation op = self;
+            code<nothing()> drain_task = sub () { op.drain(); };
             try {
-                executor.execute(sub () { op.drain(); });
+                if (executor instanceof LlmThreadPoolExecutor && executor.className() == "LlmThreadPoolExecutor") {
+                    cast<LlmThreadPoolExecutor>(executor).executeWithErrorCallback(drain_task,
+                        sub (hash<ExceptionInfo> ex) { op.executorFailed(ex); });
+                } else {
+                    executor.execute(drain_task);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 executorFailed(ex);
                 return False;
@@ -3791,12 +3808,12 @@ class LlmThreadPoolState {
         }
     }
 
-    push(CallContext ctx, code<nothing()> task) {
+    push(CallContext ctx, code<nothing()> task, *code<nothing(hash<ExceptionInfo>)> error_cb) {
         AutoLock al(m);
         if (stopped) {
             throw "LLM-ASYNC-EXECUTOR-ERROR", "the executor has been shut down";
         }
-        tasks.push({"ctx": ctx, "task": task});
+        tasks.push({"ctx": ctx, "task": task, "error_cb": error_cb});
     }
 
     int getThreadCount() {
@@ -3846,6 +3863,12 @@ class LlmThreadPoolState {
             try {
                 with_call_context(work.ctx, work.task);
             } catch (hash<ExceptionInfo> ex) {
+                if (work.error_cb) {
+                    try {
+                        work.error_cb(ex);
+                    } catch (hash<ExceptionInfo> ignore) {
+                    }
+                }
                 # a task handles its own errors; one that does not cannot stop the worker
             }
         }

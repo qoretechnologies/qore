@@ -52,7 +52,7 @@ class RestSchemaTypeDigestsTest inherits QUnit::Test {
         on_exit remove_tree(dir);
         string output = dir + DirSep + "types.json";
         string qore = TestInterpreter::qore_interpreter();
-        string cmd = sprintf("%s %s lazy %s %s 2>&1", qore, get_script_dir() + DirSep + "RestSchemaModuleTypes.q",
+        string cmd = sprintf("%s --enable-debug %s lazy %s %s 2>&1", qore, get_script_dir() + DirSep + "RestSchemaModuleTypes.q",
             output, Modules.join(" "));
         string log = backquote(cmd);
         if (!is_file(output)) {

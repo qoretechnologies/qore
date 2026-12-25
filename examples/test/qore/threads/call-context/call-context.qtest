@@ -94,6 +94,8 @@ auto sub in_worker_code(bool use_ctx) {
         addTestCase("a context is used only in the Program that captured it", \otherProgramTest());
         addTestCase("a context of an application that no longer exists is refused", \deletedApplicationTest());
         addTestCase("the code of a restricted submitter is checked", \codeCheckTest());
+        addTestCase("a background worker of a sandboxed app accepts only its starter app (qore#9827)",
+            \backgroundWorkerOwnerAppTest());
         CallCtxLib::Lib::startWorker();
         on_exit CallCtxLib::Lib::stopWorker();
         set_return_value(main());
@@ -218,5 +220,55 @@ auto sub in_worker_code(bool use_ctx) {
         assertEq("INVALID-FUNCTION-ACCESS", a.callFunction("in_worker_code", True));
         # the module's own code runs
         assertTrue(a.callFunction("in_worker", "restricted", True));
+    }
+
+    #! a module worker started with background from sandboxed app A accepts only A's CallContext, restores app 0
+    #! after the scope, refuses B even under the same SandboxManager, and refuses A after A is deleted (qore#9827)
+    backgroundWorkerOwnerAppTest() {
+        SandboxManager shared_sm();
+        shared_sm.setNetworkDefaultPolicy(True);
+        string src = TenantSource
+            + "\nCallCtxLib::TenantWorker sub make_worker() { return new CallCtxLib::TenantWorker(); }\n"
+            + "CallContext sub get_worker_ctx(CallCtxLib::TenantWorker w) { return w.getContext(); }\n";
+
+        Program a(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        a.setSandboxManager(shared_sm);
+        a.parse(src, "tenant-a");
+
+        Program b(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        b.setSandboxManager(shared_sm);
+        b.parse(src, "tenant-b");
+
+        CallCtxLib::TenantWorker w = a.callFunction("make_worker");
+        on_exit w.stop();
+
+        CallContext actx = a.callFunction("get_worker_ctx", w);
+        CallContext bctx = b.callFunction("get_worker_ctx", w);
+
+        # A's own context succeeds; worker has no application before and after the scope
+        hash<auto> ra = w.runWithCtx(actx);
+        assertNothing(ra.before_app, "background worker starts with no application");
+        assertEq(a.getProgramId(), ra.inside_app, "inside with_call_context, worker runs for A");
+        assertNothing(ra.after_app, "after with_call_context returns, worker has no application again");
+
+        # B's context (same SandboxManager!) is refused with PERMISSION-DENIED
+        hash<auto> rb = w.runWithCtx(bctx);
+        assertNothing(rb.before_app);
+        assertEq("PERMISSION-DENIED", rb.error, "B's context on A's worker (same SandboxManager) is refused");
+        assertNothing(rb.after_app);
+
+        # A child thread started from A's worker inherits started_by_app == A (accepts A, refuses B)
+        hash<auto> ca = w.runInChildThread(actx);
+        assertNothing(ca.before_app);
+        assertEq(a.getProgramId(), ca.inside_app, "child thread of A's worker accepts A's context");
+        assertNothing(ca.after_app);
+        hash<auto> cb = w.runInChildThread(bctx);
+        assertEq("PERMISSION-DENIED", cb.error, "child thread of A's worker still refuses B's context");
+
+        # Once A is deleted, A's worker refuses A's context with CALL-CONTEXT-ERROR
+        delete a;
+        hash<auto> rdel = w.runWithCtx(actx);
+        assertEq("CALL-CONTEXT-ERROR", rdel.error, "deleted starter application is refused with CALL-CONTEXT-ERROR");
+        assertNothing(rdel.after_app);
     }
 }

@@ -937,6 +937,11 @@ private:
 
     //! Records the error, retaining the underlying exception argument when present
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
+    //! Records the error of the TLS handshake with the server: \c HTTP2-ALPN-ERROR for the alert no_application_protocol
+    /** The server supports none of the protocols offered with ALPN ("h2"), as for a server that completes the
+        handshake and selects another protocol or none (qore#10086); any other error is recorded as it is
+    */
+    DLLLOCAL void setTlsError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg);
     //! Records the exception that a step of the connect sequence raised in \a xsink as the error of the operation
     /** The steps that start the next operation of the connection (the TLS upgrade, which loads the CA certificates
         and the client certificate and key; the proxy CONNECT; the multiplexing) raise their failure in \a xsink,

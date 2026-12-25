@@ -105,7 +105,7 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
         on_exit remove_tree(dir);
         string output = dir + DirSep + mode + ".json";
         string qore = TestInterpreter::qore_interpreter();
-        string cmd = sprintf("%s %s %s %s %s 2>&1", qore, get_script_dir() + DirSep + "RestSchemaModuleTypes.q",
+        string cmd = sprintf("%s --enable-debug %s %s %s %s 2>&1", qore, get_script_dir() + DirSep + "RestSchemaModuleTypes.q",
             mode, output, modules.join(" "));
         string log = backquote(cmd);
         if (!is_file(output)) {

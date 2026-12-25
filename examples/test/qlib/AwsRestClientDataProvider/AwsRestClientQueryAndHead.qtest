@@ -58,6 +58,7 @@ public class AwsRestClientQueryAndHeadTest inherits QUnit::Test {
         addTestCase("AwsRestClientHeadDataProvider publishes its request type", \headRequestTypeTest());
         addTestCase("all eight AWS verb providers send query_args and merge with existing path query",
             \allVerbsQueryArgsTest());
+        addTestCase("empty list in query_args produces no parameter", \emptyListQueryArgsTest());
         addTestCase("AWS Signature V4 covers query_args appended before signing", \signatureCoversQueryTest());
         set_return_value(main());
     }
@@ -133,6 +134,27 @@ public class AwsRestClientQueryAndHeadTest inherits QUnit::Test {
         assertEq(200, r_merge."status-code");
         assertEq("items?existing=1&page=2", handler.last_path,
             "existing query in path is merged with query_args using '&'");
+    }
+
+    emptyListQueryArgsTest() {
+        AwsRestClientIo aws = makeClient();
+        AwsRestClientGetDataProvider get_dp(aws);
+
+        # An empty list alone produces no parameter and no '?'
+        hash<auto> r_only = get_dp.doRequest({
+            "path": "/items",
+            "query_args": {"empty": ()},
+        });
+        assertEq(200, r_only."status-code", "empty list alone succeeds");
+        assertEq("items", handler.last_path, "empty list alone produces no query string");
+
+        # An empty list alongside other parameters produces no parameter for the empty-list key
+        hash<auto> r_mixed = get_dp.doRequest({
+            "path": "/items",
+            "query_args": {"a": "1", "empty": (), "b": "2"},
+        });
+        assertEq(200, r_mixed."status-code", "empty list with other params succeeds");
+        assertEq("items?a=1&b=2", handler.last_path, "empty list key omitted from query string");
     }
 
     private string computeExpectedSigV4(string method, string canonical_uri, string canonical_query,

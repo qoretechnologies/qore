@@ -42,7 +42,7 @@
 %requires Logger >= 1.8
 
 module AwsRestClient {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -157,6 +157,23 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_12 AwsRestClient v1.12
+    - build AWS Signature V4 canonical query strings from the raw query as sent (splitting only on \c &, preserving
+      unencoded semicolons and repeated keys with flags, and matching synchronous clients without \c pre_encoded_urls)
+      across @ref AwsRestClient::AwsRestClient "AwsRestClient",
+      @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo", and presigned URLs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9974">issue 9974</a>)
+    - sign presigned URLs using @ref AwsRestClient::AwsRestClientBase::getCanonicalUri()
+      "AwsRestClientBase::getCanonicalUri()" so S3 paths are not double-encoded in the signature and empty S3 paths
+      normalize to \c "/"; the path given to
+      @ref AwsRestClient::AwsRestClientBase::getPresignedUrl() "AwsRestClientBase::getPresignedUrl()" must be
+      percent-encoded by the caller
+      (<a href="https://github.com/qoretechnologies/qore/issues/9985">issue 9985</a>)
+    - preserve trailing \c "/" and percent-encode reserved path characters (such as \c +, \c ;, \c :, \c @) per
+      RFC 3986 in @ref AwsRestClient::AwsRestClientBase::getCanonicalUri() "AwsRestClientBase::getCanonicalUri()" for
+      non-S3 services across synchronous, asynchronous, and presigned requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/9986">issue 9986</a>)
 
     @subsection awsrestclientv1_11 AwsRestClient v1.11
     - requests and presigned URLs with a tilde in a query parameter are signed as AWS expects, and a query parameter
@@ -386,7 +403,8 @@ public class AwsRestClientBase {
 
         @param http_method the HTTP method the URL is signed for; a URL signed for one method does not work
         with another
-        @param path the URI path, which may carry its own query arguments
+        @param path the URI path, already percent-encoded as it is to be sent (for example \c "/bucket/my%%20file.txt");
+        it is signed and put in the URL as given, and it may carry its own query arguments
         @param expires how long the URL remains valid; AWS rejects anything over 7 days
         @param query additional query arguments to sign into the URL
 
@@ -423,8 +441,12 @@ public class AwsRestClientBase {
 
         # arguments already on the path are signed along with the ones added here; a URL whose signature did
         # not cover them would be rejected the moment the recipient used it
-        hash<UriQueryInfo> uri_info = parse_uri_query(path);
-        hash<auto> params = (uri_info.params ?? {}) + (query ?? {}) + {
+        int qpos = path.find("?");
+        string uri_path = qpos >= 0 ? path.substr(0, qpos) : path;
+        if (!uri_path.val()) {
+            uri_path = "/";
+        }
+        hash<auto> params = (query ?? {}) + {
             "X-Amz-Algorithm": AwsSignatureAlgorithm,
             "X-Amz-Credential": sprintf("%s/%s", aws_keyid, scope),
             "X-Amz-Date": aws_date,
@@ -436,17 +458,9 @@ public class AwsRestClientBase {
             params."X-Amz-Security-Token" = aws_token;
         }
 
-        string canonical_query = AwsRestClientBase::getCanonicalQueryString(params);
+        string canonical_query = AwsRestClientBase::getCanonicalQueryStringForPath(path, params, True);
 
-        string uri = uri_info.method ?? "/";
-        if (!aws_s3) {
-            uri = normalize_dir_unix(uri, "/");
-        }
-        uri = encode_url(uri, False);
-        # every service other than S3 encodes the canonical URI twice
-        if (!aws_s3) {
-            uri = encode_url(uri, False);
-        }
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, True);
 
         # the canonical request, with only "host" signed and the payload left unsigned
         string cstr = http_method + "\n"
@@ -467,7 +481,7 @@ public class AwsRestClientBase {
         signing_key = hmac(QoreDigest, AwsTermination, signing_key);
         string sig = hmac(QoreDigest, req_string, signing_key).toHex();
 
-        return sprintf("%s%s?%s&X-Amz-Signature=%s", getAwsBaseUrl(), uri_info.method ?? "/", canonical_query,
+        return sprintf("%s%s?%s&X-Amz-Signature=%s", getAwsBaseUrl(), uri_path, canonical_query,
             sig);
     }
 
@@ -480,20 +494,20 @@ public class AwsRestClientBase {
         return replace(encode_url(str, True), "%7E", "~");
     }
 
-    #! Returns the canonical query string for AWS Signature V4
-    /** Parameters are URI-encoded per RFC 3986 (leaving unreserved characters \c A-Z, \c a-z, \c 0-9, \c -, \c .,
-        \c _, and \c ~ unencoded) and sorted by encoded name and then encoded value; AWS rebuilds the same string
-        when it verifies the signature, so any difference in order or encoding is a signature mismatch rather than a
-        readable error.
+    #! Formats and sorts pre-encoded query parameter pairs into an AWS Signature V4 canonical query string
+    static private string formatCanonicalQueryPairs(list<hash<auto>> pairs) {
+        if (!pairs) {
+            return "";
+        }
+        pairs = sort(pairs, int sub (hash<auto> l, hash<auto> r) {
+            int c = l.key <=> r.key;
+            return c ? c : (l.val <=> r.val);
+        });
+        return foldl $1 + "&" + $2, (map sprintf("%s=%s", $1.key, $1.val), pairs);
+    }
 
-        @param params the query parameters (a list value emits one entry per element, sorted by encoded value)
-
-        @return the canonical query string
-
-        @since AwsRestClient 1.4
-    */
-    static string getCanonicalQueryString(hash<auto> params) {
-        list<hash<auto>> pairs = ();
+    #! Appends encoded parameter pairs from a parameter hash to \a pairs
+    static private appendCanonicalQueryParams(reference<list<hash<auto>>> pairs, hash<auto> params) {
         foreach hash<auto> i in (params.pairIterator()) {
             string enc_key = uriEncodeQueryComponent(i.key);
             if (i.value.typeCode() == NT_LIST) {
@@ -510,14 +524,72 @@ public class AwsRestClientBase {
                 };
             }
         }
-        if (!pairs) {
-            return "";
+    }
+
+    #! Returns the canonical query string for AWS Signature V4 from a request path's raw query
+    /** Splits the raw query (after the first \c ?) on \c & only — never on \c ; — and splits each non-empty
+        segment on its first \c = (segments without \c = have an empty value), preserving repeated keys including
+        flags.  When \a percent_encoded is @ref True (async @ref AwsRestClientIo, synchronous @ref AwsRestClient with
+        \c pre_encoded_urls, and presigned URLs), each raw name and value is percent-decoded before RFC 3986
+        re-encoding; when @ref False (synchronous @ref AwsRestClient without \c pre_encoded_urls, where
+        @ref Qore::HTTPClient percent-encodes literal \c %% as \c %%25 on the wire), raw names and values are encoded
+        directly so the signed canonical query matches the wire query.
+
+        @param path request path, optionally containing a query string
+        @param extra_params optional additional query parameters (override same-named keys from \a path)
+        @param percent_encoded @ref True if \c %%xx sequences in \a path's query are sent as percent-encoded octets
+
+        @return the canonical query string
+
+        @since AwsRestClient 1.12
+    */
+    static string getCanonicalQueryStringForPath(string path, *hash<auto> extra_params, bool percent_encoded = True) {
+        list<hash<auto>> pairs = ();
+        int qpos = path.find("?");
+        if (qpos >= 0) {
+            string raw_query = path.substr(qpos + 1);
+            if (raw_query.val()) {
+                foreach string part in (raw_query.split("&")) {
+                    if (!part.val()) {
+                        continue;
+                    }
+                    int eq = part.find("=");
+                    string raw_key = eq >= 0 ? part.substr(0, eq) : part;
+                    string raw_val = eq >= 0 ? part.substr(eq + 1) : "";
+                    string key = percent_encoded ? decode_url(raw_key) : raw_key;
+                    if (extra_params && extra_params.hasKey(key)) {
+                        continue;
+                    }
+                    string val = percent_encoded ? decode_url(raw_val) : raw_val;
+                    push pairs, {
+                        "key": uriEncodeQueryComponent(key),
+                        "val": uriEncodeQueryComponent(val),
+                    };
+                }
+            }
         }
-        pairs = sort(pairs, int sub (hash<auto> l, hash<auto> r) {
-            int c = l.key <=> r.key;
-            return c ? c : (l.val <=> r.val);
-        });
-        return foldl $1 + "&" + $2, (map sprintf("%s=%s", $1.key, $1.val), pairs);
+        if (extra_params) {
+            appendCanonicalQueryParams(\pairs, extra_params);
+        }
+        return formatCanonicalQueryPairs(pairs);
+    }
+
+    #! Returns the canonical query string for AWS Signature V4
+    /** Parameters are URI-encoded per RFC 3986 (leaving unreserved characters \c A-Z, \c a-z, \c 0-9, \c -, \c .,
+        \c _, and \c ~ unencoded) and sorted by encoded name and then encoded value; AWS rebuilds the same string
+        when it verifies the signature, so any difference in order or encoding is a signature mismatch rather than a
+        readable error.
+
+        @param params the query parameters (a list value emits one entry per element, sorted by encoded value)
+
+        @return the canonical query string
+
+        @since AwsRestClient 1.4
+    */
+    static string getCanonicalQueryString(hash<auto> params) {
+        list<hash<auto>> pairs = ();
+        appendCanonicalQueryParams(\pairs, params);
+        return formatCanonicalQueryPairs(pairs);
     }
 
     #! Returns the canonical URI used by AWS Signature Version 4
@@ -534,13 +606,26 @@ public class AwsRestClientBase {
         @since AwsRestClient 1.4
     */
     static string getCanonicalUri(string path, bool s3, bool path_is_encoded = False) {
-        string uri = parse_uri_query(path).method ?? "/";
+        string uri = parse_uri_query(path).method;
+        if (!uri.val()) {
+            uri = "/";
+        }
         if (s3) {
             return uri;
         }
+        bool trailing_slash = uri.size() > 1 && uri[uri.size() - 1] == "/";
         uri = normalize_dir_unix(uri, "/");
-        uri = encode_url(uri, False);
-        return path_is_encoded ? uri : encode_url(uri, False);
+        if (uri == "/") {
+            return "/";
+        }
+        if (!path_is_encoded) {
+            uri = encode_url(uri, False);
+        }
+        string encoded = foldl $1 + "/" + $2, (map uriEncodeQueryComponent($1), uri.split("/"));
+        if (trailing_slash && encoded[encoded.size() - 1] != "/") {
+            encoded += "/";
+        }
+        return encoded;
     }
 
     static private string trimall(string str) {
@@ -1545,9 +1630,6 @@ AwsRestClient rest({
         # 1: HTTP request method
         string cstr = http_method + "\n";
 
-        # make canonical URI
-        hash<UriQueryInfo> uri_info = parse_uri_query(path);
-
         # NOTE: an S3 path is used exactly as given, and is deliberately not encoded here.
         #
         # S3 URI-encodes the canonical path once, every other service twice
@@ -1558,18 +1640,15 @@ AwsRestClient rest({
         # SignatureDoesNotMatch: that is how an object key containing a space and a listing continuation token
         # containing "/" both failed.
         #
-        # Other services keep the previous behavior exactly: their callers pass unencoded paths, which are
-        # normalized and then encoded twice.
+        # Other services normalize the path, percent-encode it once if it is not already encoded on the wire
+        # (getPreEncodedUrls()), and then RFC 3986 percent-encode each path segment once more per SigV4.
         # 2: canonical URI parameter
-        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3);
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, getPreEncodedUrls());
         # add to canonical string
         cstr += uri + "\n";
 
         # 3: canonical query string
-        if (uri_info.params) {
-            cstr += AwsRestClientBase::getCanonicalQueryString(uri_info.params);
-        }
-        cstr += "\n";
+        cstr += AwsRestClientBase::getCanonicalQueryStringForPath(path, NOTHING, getPreEncodedUrls()) + "\n";
 
         # 4: canonical headers
         # convert header keys to lowercase
@@ -2442,20 +2521,15 @@ hash<RestClient::RestResponseInfo> response = future.get();
             reference<string> signed_headers, *bool path_is_encoded, *string payload_hash) {
         string cstr = http_method + "\n";
 
-        hash<UriQueryInfo> uri_info = parse_uri_query(path);
-
         # NOTE: an S3 path is used exactly as given, and is deliberately not encoded here; see the same
         # decision in AwsRestClient::getCanonicalSignature().  An S3 caller builds an already-encoded path,
         # and encoding it again would sign "%2520" where the wire carried "%20", which AWS reports as
-        # SignatureDoesNotMatch.  Other services keep the previous behavior: their callers pass unencoded
-        # paths, which are normalized and then encoded twice
-        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, path_is_encoded ?? False);
+        # SignatureDoesNotMatch.  Other services normalize the path (already wire-encoded by default in
+        # AwsRestClientIo) and RFC 3986 percent-encode each path segment once more per SigV4
+        string uri = AwsRestClientBase::getCanonicalUri(path, aws_s3, path_is_encoded ?? True);
         cstr += uri + "\n";
 
-        if (uri_info.params) {
-            cstr += AwsRestClientBase::getCanonicalQueryString(uri_info.params);
-        }
-        cstr += "\n";
+        cstr += AwsRestClientBase::getCanonicalQueryStringForPath(path, NOTHING, True) + "\n";
 
         # Convert header keys to lowercase and sort
         hdr = map {$1.key.lwr(): $1.value}, hdr.pairIterator();

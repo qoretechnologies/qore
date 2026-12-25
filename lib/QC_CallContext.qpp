@@ -69,7 +69,8 @@ qore_call_context_private::~qore_call_context_private() {
     }
 }
 
-bool qore_call_context_private::coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const {
+bool qore_call_context_private::coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur,
+        bool allow_started_by_app) const {
     // the functional domains that the running code may not use must be denied by the context too, and the positive
     // options (which grant access) of the context must be granted to the running code too
     const QoreParseOptions& domains = call_context_restriction_domains();
@@ -88,8 +89,9 @@ bool qore_call_context_private::coversRestrictionsOf(const QoreThreadRuntimePars
     // lacks the DEBUGGER domain is compared (qore#7693, qore#8782)
     const QoreCallParseOptionsOverride& o = runtime_po.override;
     const QoreCallParseOptionsOverride& co = cur.override;
+    bool app_ok = o.app_pgm_id == co.app_pgm_id || (allow_started_by_app && !co.app_pgm_id && o.app_pgm_id);
     return o.mask == co.mask && o.value == co.value && o.replace == co.replace && o.module_pgm == co.module_pgm
-        && o.app_pgm_id == co.app_pgm_id && o.sandboxed == co.sandboxed && o.reflection_app == co.reflection_app
+        && app_ok && o.sandboxed == co.sandboxed && o.reflection_app == co.reflection_app
         && o.override_pgm == co.override_pgm
         && o.code_pgm == co.code_pgm && runtime_po.lent == cur.lent && runtime_po.lent_target == cur.lent_target
         && runtime_po.lent_borrower == cur.lent_borrower;
@@ -197,19 +199,26 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     // code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
     // context that adds to them: the same sandbox and application, with all of its restrictions; a context never
     // removes a restriction or replaces a sandbox or an application of the running code (code without them, a trusted
-    // worker, can run work in any context: the context only adds restrictions and an application to it)
+    // worker, can run work in any context: the context only adds restrictions and an application to it).  A thread
+    // without an application that was started by an application (captureForThread(), qore#9827) may apply a context
+    // of that same application (and no other) within the same sandbox and module override.
+    const QoreProgram* started_by_app_pgm = nullptr;
+    qore_program_id_t started_by_app_pgm_id = 0;
+    qore_get_thread_started_by_app(started_by_app_pgm, started_by_app_pgm_id);
+    bool started_by_same_app = !cur.override.app_pgm_id && c.runtime_po.override.app_pgm_id
+        && started_by_app_pgm && started_by_app_pgm_id == c.runtime_po.override.app_pgm_id;
     if (cur_restricted) {
         if (!cur_sandbox.sameSandbox(c.sandbox)) {
             xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox than the "
                 "one that governs the running code, which cannot run work in it");
             return -1;
         }
-        if (cur.override.app_pgm_id != c.runtime_po.override.app_pgm_id) {
+        if (cur.override.app_pgm_id != c.runtime_po.override.app_pgm_id && !started_by_same_app) {
             xsink->raiseException("PERMISSION-DENIED", "the call context runs for another application than the "
                 "running code, which has restrictions and cannot run work for another application");
             return -1;
         }
-        if (!c.coversRestrictionsOf(cur)) {
+        if (!c.coversRestrictionsOf(cur, started_by_same_app)) {
             xsink->raiseException("PERMISSION-DENIED", "the call context does not have all the restrictions of the "
                 "running code, which cannot run work in it");
             return -1;
@@ -217,9 +226,11 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     }
 
     // the application must still exist: no work runs for an application that is gone or being deleted; its reference
-    // is held while the work runs
+    // is held while the work runs; when matching started_by_app_pgm, verify pointer+ID so a reused ID never matches
     if (qore_program_id_t app_id = c.runtime_po.override.app_pgm_id) {
-        app = qore_program_private::getReferencedProgram(app_id);
+        app = started_by_same_app
+            ? qore_program_private::getReferencedProgram(started_by_app_pgm, app_id)
+            : qore_program_private::getReferencedProgram(app_id);
         if (!app || qore_program_private::get(**app)->dataDestructionStarted()) {
             xsink->raiseException("CALL-CONTEXT-ERROR", "the application that the call context runs for no longer "
                 "exists");
