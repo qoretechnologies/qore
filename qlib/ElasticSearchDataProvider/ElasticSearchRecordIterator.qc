@@ -66,7 +66,7 @@ public class ElasticSearchRecordIterator inherits DataProvider::AbstractDataProv
         self.index = index;
         self.record_type = record_type;
 
-        string uri = sprintf("%s/_search", name);
+        string uri = sprintf("%s/_search", ElasticSearchIndexTableDataProvider::getIndexPath(name));
 
         if (search_options) {
             uri = ElasticSearchIndexTableDataProvider::getQueryOptions(uri, search_options,

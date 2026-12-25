@@ -438,7 +438,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
         this call
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        string uri = sprintf("%s/_doc", name);
+        string uri = sprintf("%s/_doc", getIndexPath(name));
         if (create_options) {
             uri = getQueryOptions(uri, create_options, ElasticSearchDocumentCreateDataProvider::QueryArgs);
         }
@@ -490,9 +490,38 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
         return TypeMap{prop.type} ?? AbstractDataProviderTypeMap."any";
     }
 
+    #! Returns a value as one segment of a URI path
+    /** @param value the value, such as the ID of a document
+
+        @return the value encoded for a URI path, so that it is always one segment
+
+        @throw PATH-ERROR the value is empty, \c "." or \c "..", which do not name anything in a path
+
+        @since ElasticSearchDataProvider 1.7
+    */
+    static string getPathSegment(string value) {
+        if (value == "" || value == "." || value == "..") {
+            throw "PATH-ERROR", sprintf("%y cannot be used as a name in a request path", value);
+        }
+        return encode_url(value, True);
+    }
+
+    #! Returns the name of an index, or a list of names or patterns, as one segment of a URI path
+    /** @param index the name; commas between names and \c "*" in patterns are kept
+
+        @return the name encoded for a URI path
+
+        @throw PATH-ERROR the name is empty, \c "." or \c "..", which do not name anything in a path
+
+        @since ElasticSearchDataProvider 1.7
+    */
+    static string getIndexPath(string index) {
+        return replace(replace(getPathSegment(index), "%2C", ","), "%2A", "*");
+    }
+
     #! Returns a URI path with query options
     static string getQueryOptions(string uri, hash<auto> search_options, list<string> query_args) {
-        bool q;
+        bool q = uri.find("?") >= 0;
         foreach string arg in (query_args) {
             if (!exists search_options{arg}) {
                 continue;
@@ -503,7 +532,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
             } else {
                 uri += "&";
             }
-            uri += sprintf("%s=%s", arg, search_options{arg});
+            uri += sprintf("%s=%s", arg, encode_url(string(search_options{arg}), True));
         }
         return uri;
     }
@@ -524,7 +553,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
                 "the document to %s in index %y; got %d fields (%y)", action, name, where_cond.size(),
                 keys where_cond);
         }
-        string rv = sprintf("%s/%s/%s", name, uri_str, where_cond._id);
+        string rv = sprintf("%s/%s/%s", getIndexPath(name), uri_str, getPathSegment(where_cond._id));
         return search_options && query_args ? getQueryOptions(rv, search_options, query_args) : rv;
     }
 

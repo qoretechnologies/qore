@@ -93,7 +93,8 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
         self.batch_size = batch_size;
 
         # Make initial scroll request
-        string uri = sprintf("%s/_search?scroll=%s&size=%d", name, scroll_timeout, batch_size);
+        string uri = sprintf("%s/_search?scroll=%s&size=%d", OpenSearchIndexTableDataProvider::getIndexPath(name),
+            encode_url(scroll_timeout, True), batch_size);
 
         if (search_options) {
             uri = OpenSearchIndexTableDataProvider::getQueryOptions(uri, search_options,
