@@ -8517,6 +8517,17 @@ static size_t qore_ir_fold_scalar_list_queries(QoreIRFunction& func,
     if (folded.empty()) {
         return 0;
     }
+    // the lists removed: the release of one of them that an iterator's exit or step names (the temporaries of a
+    // fold's expression and the values of its loop) is removed with it, as the list held only scalars
+    std::unordered_set<uint32_t> eliminated_values;
+    for (const QoreIRInstruction* inst : eliminated) {
+        eliminated_values.insert(inst->result.id);
+    }
+    auto drop_eliminated = [&eliminated_values](std::vector<QoreIRValue>& values) {
+        values.erase(std::remove_if(values.begin(), values.end(), [&eliminated_values](const QoreIRValue& v) {
+            return v.isValid() && eliminated_values.count(v.id);
+        }), values.end());
+    };
     for (const auto& block : func.blocks) {
         auto& instructions = block->instructions;
         for (auto it = instructions.begin(); it != instructions.end();) {
@@ -8527,6 +8538,24 @@ static size_t qore_ir_fold_scalar_list_queries(QoreIRFunction& func,
             if (eliminated.count(it->get())) {
                 it = instructions.erase(it);
                 continue;
+            }
+            switch ((*it)->opcode) {
+                case QoreIROpcode::IteratorCreate:
+                case QoreIROpcode::IteratorCreateIterate:
+                case QoreIROpcode::IteratorCreateSelectors:
+                case QoreIROpcode::IteratorCreateSource:
+                case QoreIROpcode::IteratorCreateReverse: {
+                    auto& create = static_cast<QoreIRIteratorCreateInstruction&>(**it);
+                    drop_eliminated(create.exit_release_values);
+                    drop_eliminated(create.exit_release_temps);
+                    break;
+                }
+                case QoreIROpcode::IteratorNext:
+                case QoreIROpcode::IteratorNextSelectors:
+                    drop_eliminated(static_cast<QoreIRIteratorNextInstruction&>(**it).release_values);
+                    break;
+                default:
+                    break;
             }
             auto fold_it = folded.find(it->get());
             if (fold_it == folded.end()) {
