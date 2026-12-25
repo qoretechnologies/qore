@@ -2175,10 +2175,13 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertEq(1400, downloaded.size());
 
         list<hash<auto>> dw = drainQueue(wq);
-        list<hash<auto>> dop = select filterType(dw, "SOCKET-OPERATION-WARNING"), $1.operation == "recv";
         list<hash<auto>> dtp = select filterType(dw, "SOCKET-THROUGHPUT-WARNING"), $1.dir == "recv";
-        assertEq(1, dop.size(), sprintf("expected 1 FTP data recv op warning, got: %y", dw));
         assertEq(1, dtp.size(), sprintf("expected 1 FTP data recv tp warning, got: %y", dw));
+        # both warnings of the data transfer have its time; a reply on the control connection that took longer than the
+        # limit on a loaded host has its own warning with another time
+        list<hash<auto>> dop = select filterType(dw, "SOCKET-OPERATION-WARNING"), $1.operation == "recv"
+            && $1.us == dtp[0].us;
+        assertEq(1, dop.size(), sprintf("expected 1 FTP data recv op warning, got: %y", dw));
         assertEq(1400, dtp[0].bytes);
         assertEq("ftp-ctrl-obj", dtp[0].arg.label);
 
@@ -2820,6 +2823,11 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     hc.setTimeout(to_ms);
                     assertThrows("SOCKET-TIMEOUT", \hc.post(),
                         ("/cancel-post?id=partC-" + scale, payload, {"Content-Type": "application/octet-stream"}));
+                    # the upload did not end before the timeout of the request: repeat with longer times
+                    if (gate_c.drained.waitForZero(5s) && !last_scale) {
+                        gate_c.release_reply.push("done");
+                        continue;
+                    }
                     assertEq(0, gate_c.drained.waitForZero(5s),
                         sprintf("proto %s Part C premise: server must have drained body before reply gate", proto));
                     hash<auto> u_c = hc.getUsageInfo();
@@ -2869,6 +2877,11 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     hc.setTimeout(to_ms);
                     assertThrows("SOCKET-TIMEOUT", \hc.post(),
                         ("/cancel-post?id=partD-" + scale, payload, {"Content-Type": "application/octet-stream"}));
+                    # the upload did not end before the timeout of the request: repeat with longer times
+                    if (gate_d.drained.waitForZero(5s) && !last_scale) {
+                        gate_d.release_reply.push("done");
+                        continue;
+                    }
                     assertEq(0, gate_d.drained.waitForZero(5s),
                         sprintf("proto %s Part D premise: server must have drained body before reply gate", proto));
                     hash<auto> u_d = hc.getUsageInfo();
