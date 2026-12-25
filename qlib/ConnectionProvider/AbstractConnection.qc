@@ -2926,6 +2926,8 @@ conn.checkSandboxAccess(True);
     #! returns an async-I/O-capable connection object
     /** Calls @ref getAsyncImpl() to acquire a connection object that uses non-blocking,
         multiplexed I/O (e.g., HTTP/2, HTTP/3, or HTTP/1.1 via \c HttpClientIo).
+        The first connection notification does not keep this object alive. If the object is gone when the
+        client submits its first request, the notification silently skips the status update.
 
         @param connect if @ref True "True" then the connection should be returned connected
         @param rtopts runtime options for connection acquisition
@@ -3017,6 +3019,29 @@ conn.checkSandboxAccess(True);
         return HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url);
     }
 
+    # Create the closure in a static method so it never captures self. A closure bound to a deleted self
+    # raises before the body can check whether the connection still exists (qore#10037).
+    private:internal static code<nothing()> firstConnectionCallback(AbstractConnection conn) {
+        auto target := conn;
+        return sub () {
+            if (*AbstractConnection live = target) {
+                try {
+                    live.last_check = now_us();
+                    live.handleConnected();
+                } catch (hash<ExceptionInfo> ex) {
+                    # A strong reference protects against release, but another thread can still explicitly
+                    # delete this connection between the binding and either access. Check the weak target again.
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                    if (*AbstractConnection remaining = target) {
+                        rethrow;
+                    }
+                }
+            }
+        };
+    }
+
     #! Marks the connection up when the async client that getAsync() created was first connected
     /** An async HTTP or REST client connects on demand: when its first request is submitted on a connection, which is
         possible only on a connection that was made successfully (connected, and with the TLS handshake made for
@@ -3029,10 +3054,7 @@ conn.checkSandboxAccess(True);
         @param o the object created by getAsyncImpl(); objects that do not support it are left as they are
     */
     private:internal watchFirstConnection(object o) {
-        code<nothing()> cb = sub () {
-            last_check = now_us();
-            handleConnected();
-        };
+        code<nothing()> cb = AbstractConnection::firstConnectionCallback(self);
         if (o instanceof HttpClientIo::HttpClientConnectionManager) {
             cast<HttpClientIo::HttpClientConnectionManager>(o).setFirstConnectionCallback(cb, creator_proof);
         } else if (o.hasCallableMethod("setFirstConnectionCallback")) {
