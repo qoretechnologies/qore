@@ -19,6 +19,12 @@ public class TypeNameLimitsTest inherits QUnit::Test {
         #! the most bytes of a type name
         const TextSize = 4096;
 
+        #! the most levels of type arguments
+        const Levels = 128;
+
+        #! the most levels of soft lists in a type
+        const SoftListLevels = 6;
+
         #! the longest name of a union, in bytes
         const UnionNameSize = 16384;
 
@@ -31,7 +37,10 @@ public class TypeNameLimitsTest inherits QUnit::Test {
 
     constructor() : Test("TypeNameLimits", "1.0") {
         addTestCase("length of a type name", \lengthTest());
+        addTestCase("nesting of a type name", \nestingTest());
+        addTestCase("nesting of soft lists", \softListTest());
         addTestCase("length of the name of a union", \unionNameTest());
+        addTestCase("descriptions restored one after the other", \storedTest());
         addTestCase("alternatives of a union", \splitTest());
         addTestCase("nesting of a description", \descriptionTest());
         set_return_value(main());
@@ -69,6 +78,62 @@ public class TypeNameLimitsTest inherits QUnit::Test {
                 assertLt(400, ex.desc.size());
             }
         }
+    }
+
+    private nestingTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        foreach string prefix in ("", "*", "int|", "string|*") {
+            AbstractDataProviderType::get(prefix + nested(Levels));
+            assertThrows("UNKNOWN-TYPE", "nested too deeply", \AbstractDataProviderType::get(),
+                prefix + nested(Levels + 1));
+        }
+        # the name of a type that is not known is kept, as before
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("string").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        info.name = nested(Levels + 1);
+        assertEq(info.name, AbstractDataProviderType::get(info).getName());
+    }
+
+    #! each way to a type that is refused before it is used
+    private softListTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        string text = nestedSoftList(SoftListLevels);
+        string over = nestedSoftList(SoftListLevels + 1);
+        foreach string prefix in ("", "*", "int|", "string|*") {
+            assertEq(prefix + text, AbstractDataProviderType::get(prefix + text).getName());
+            # one name is enough: nothing is compared by the caller
+            assertEq(prefix =~ /\|/ ? NT_ALL : NT_LIST, AbstractDataProviderType::get(prefix + text).getBaseTypeCode());
+            assertThrows("UNKNOWN-TYPE", "at most 6 levels", \AbstractDataProviderType::get(), prefix + over);
+        }
+        # the types that arrays in a schema give
+        AbstractDataProviderType t = AbstractDataProviderType::get("int");
+        for (int i = 0; i < SoftListLevels; ++i) {
+            t = new SoftListDataType(t, True);
+        }
+        assertEq(nestedSoftList(SoftListLevels, "*"), t.getName());
+        assertThrows("UNKNOWN-TYPE", "at most 6 levels", sub () { new SoftListDataType(t, True); });
+        # fields of a type
+        assertEq(text, new QoreDataField("f", "f", AbstractDataProviderType::get(text)).getType().getName());
+        assertEq(text, new QoreDataField("f", "f", new Type(text)).getType().getName());
+        # a description of a type whose name is not known keeps the name and gives a type without it
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("string").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        info.name = over;
+        AbstractDataProviderType plain = AbstractDataProviderType::get(info);
+        assertEq(over, plain.getName());
+        assertEq("string", plain.getValueType().getName());
+        # types at the limit are compared in both orders
+        AbstractDataProviderType a = AbstractDataProviderType::get(text);
+        AbstractDataProviderType b = AbstractDataProviderType::get("code");
+        assertTrue(a.isAssignableFrom(a));
+        a.isAssignableFrom(b);
+        assertFalse(b.isAssignableFrom(a));
     }
 
     private unionNameTest() {
@@ -120,9 +185,61 @@ public class TypeNameLimitsTest inherits QUnit::Test {
         }
     }
 
+    #! a description that is refused does not affect the ones before and after it
+    private storedTest() {
+        if (!hasLibraryLimits()) {
+            testSkip("the Qore library has no limits for the names of types");
+        }
+        hash<string, hash<DataTypeInfo>> stored = map {$1.key: $1.value.getInfo()}, {
+            "first": new SoftListDataType(AbstractDataProviderType::get("int")),
+            "most": new SoftListDataType(AbstractDataProviderType::get(nestedSoftList(SoftListLevels - 1))),
+            "last": new HashDataType("H", {"f": new QoreDataField("f", "f", AbstractDataProviderType::get("string"))}),
+        }.pairIterator();
+        # the element type of the refused one is the type with the most levels
+        hash<DataTypeInfo> over = stored.first;
+        over.element_type = stored.most;
+        over.name = nestedSoftList(SoftListLevels + 1);
+        over.unique_key = "";
+        remove over.path;
+        stored = {"first": stored.first, "over": over, "most": stored.most, "last": stored.last};
+        for (int i = 0; i < 2; ++i) {
+            hash<string, string> result = {};
+            foreach hash<auto> s in (stored.pairIterator()) {
+                try {
+                    result{s.key} = AbstractDataProviderType::get(s.value).getName();
+                } catch (hash<ExceptionInfo> ex) {
+                    result{s.key} = ex.desc =~ /at most 6 levels/ ? "refused" : ex.err + ": " + ex.desc;
+                }
+            }
+            assertEq({
+                "first": "softlist<int>",
+                "over": "refused",
+                "most": nestedSoftList(SoftListLevels),
+                "last": "H",
+            }, result);
+        }
+    }
+
+    #! returns @ref True if the Qore library has limits for the levels and the number of types in the name of a type
+    /** The name here has only three levels; the library counts each of its 33 types eight times
+    */
+    private static bool hasLibraryLimits() {
+        try {
+            new Type("softlist<softlist<softlist<union<" + strmul("int|", 32) + "string>>>>");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "UNKNOWN-TYPE" && ex.desc =~ /a total of at most 256/;
+        }
+        return False;
+    }
+
     #! returns a type with a name of the given size
     private static AbstractDataProviderType named(int size) {
         return new HashDataType(AutoHashType, strmul("n", size));
+    }
+
+    #! returns a type with the given number of levels of soft lists
+    private static string nestedSoftList(int levels, string prefix = "") {
+        return strmul(prefix + "softlist<", levels) + "int" + strmul(">", levels);
     }
 
     private splitTest() {
@@ -268,5 +385,10 @@ public class TypeNameLimitsTest inherits QUnit::Test {
             }
         }
         return info;
+    }
+
+    #! returns a type with the given number of levels
+    private static string nested(int levels) {
+        return strmul("list<", levels) + "int" + strmul(">", levels);
     }
 }
