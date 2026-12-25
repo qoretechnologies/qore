@@ -10,6 +10,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
+%requires Logger
 
 %exec-class StreamListenerOrderTest
 
@@ -110,10 +111,30 @@ class InterruptedListener {
     }
 }
 
+#! Counts the errors of the calls that tasks make
+class TaskErrorLog inherits LoggerAppenderWithLayout {
+    public {
+        Queue errors();
+    }
+
+    constructor() : LoggerAppenderWithLayout("task-errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^listener of stream/) {
+            errors.push(params);
+        }
+    }
+}
+
 #! holds the only reference to a stream
 class StreamHolder {
     public {
         *HttpClientStreamHandle stream;
+
+        #! the errors that the connection manager of the stream logs
+        TaskErrorLog log();
     }
 }
 
@@ -141,6 +162,7 @@ class StreamListenerOrderTest inherits QUnit::Test {
             addTestCase(protocol + ": notifications during a call", \run(), (protocol, \duringTest()));
             addTestCase(protocol + ": a call that raises an exception", \run(), (protocol, \errorTest()));
             addTestCase(protocol + ": a call in a thread that is cancelled", \run(), (protocol, \cancelTest()));
+            addTestCase(protocol + ": a call in a sandbox that is stopped", \run(), (protocol, \stoppedTest()));
             addTestCase(protocol + ": a notification before the registration", \run(), (protocol, \beforeTest()));
             addTestCase(protocol + ": notifications during the registration", \run(), (protocol, \registrationTest()));
             addTestCase(protocol + ": a listener that registers another one", \run(), (protocol, \replaceTest()));
@@ -177,12 +199,15 @@ class StreamListenerOrderTest inherits QUnit::Test {
             port = server.addListener(info).port;
         }
         server.waitForAsyncIo();
+        StreamHolder holder();
+        Logger logger("listener", LoggerLevel::getLevelError());
+        logger.addAppender(holder.log);
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "protocol": protocol,
             "accept_all_certs": True,
+            "logger": logger,
         });
         on_exit mgr.closeAll();
-        StreamHolder holder();
         holder.stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port));
         int id = holder.stream.submitAsync("GET", "/held").stream_id;
         # not in the call: the stream would be referenced until the call returns
@@ -296,6 +321,37 @@ class StreamListenerOrderTest inherits QUnit::Test {
         assertEq("THREAD-CANCELLED", first.get(HangGuard), "the thread of the first call is cancelled");
         assertEq(0, listener.last.waitForZero(HangGuard), "the call is made again each time");
         assertEq(InterruptedListener::Interrupted + 1, listener.calls, "one more call");
+    }
+
+    #! A stopped sandbox makes no call: the task that is to make it ends, and no other one follows
+    stoppedTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        register(conn, id, listener);
+        SandboxManager sandbox();
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "stopped");
+        # tasks that follow each other without an end would end with it
+        on_exit sandbox.clearInterrupt();
+        string err;
+        pgm.callFunction("call_it", sub () {
+            sandbox.requestInterrupt();
+            try {
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        });
+        assertEq("PROGRAM-INTERRUPTED", err, "the notification is interrupted");
+        assertRegex("PROGRAM-INTERRUPTED", holder.log.errors.get(HangGuard), "the task is interrupted");
+        # each other task would log an error; the time is no limit for anything that must happen
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "no other task");
+        assertEq(0, listener.calls, "no call is made");
+        # the stream was given back, and the notification is still recorded
+        listener.data.push(1);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq((1,), listener.found, "the next notification makes the call");
+        assertEq(1, listener.calls, "once");
     }
 
     beforeTest(HttpClientConnection conn, int id, StreamHolder holder) {
