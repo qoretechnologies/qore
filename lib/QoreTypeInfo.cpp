@@ -8604,6 +8604,10 @@ public:
         if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return;
         }
+        if (QoreTypeInfo::isMortal(ti)) {
+            // also below the root: the type arguments of a hashdecl are not in a base set of its own type
+            addBaseSet(p, ti);
+        }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
             if (const TypedHashDecl* hd = spec.getHashDecl()) {
@@ -8742,6 +8746,13 @@ private:
             return false;
         }
         bool found = false;
+        if (!depth && QoreTypeInfo::isMortal(ti)) {
+            // never marked, also if the specs lead to no declaration
+            found = true;
+            if (!Probe) {
+                addBaseSet(*p, ti);
+            }
+        }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
             if (const TypedHashDecl* hd = spec.getHashDecl()) {
@@ -8820,6 +8831,29 @@ private:
         if (std::find(enums.begin(), enums.end(), ed) == enums.end()) {
             enums.push_back(ed);
             qore_enum_decl_private::get(*ed)->ref();
+        }
+    }
+
+    //! References every declaration of the base set of a mortal type; the caller holds the type lock
+    /** The specs of a type do not lead to all that it is built on: those of "? super X" are the specs of any type, and
+        those of "? extends X" and of a union are copies, without the signature of a code type.  The base set has every
+        mortal declaration that the type is built on, at any depth, and those that the type names itself, but not one
+        that is not mortal and is nested more deeply: only the specs can lead to that one.  A mortal type is freed only
+        when one of its bases has no reference left but that of its retirement (type_owner_derived_group_ready()), so a
+        holder that references all of them keeps the type as well.
+        The declaration is taken from the owner, as the type of a pending class can name the class that it was bound to.
+    */
+    DLLLOCAL static void addBaseSet(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti) {
+        for (const QoreTypeOwner* o : *ti->getBaseOwners()) {
+            if (auto c = dynamic_cast<const QoreTypeOwnerOf<qore_class_private>*>(o)) {
+                get(p).addClass(c->getOwner()->cls);
+            } else if (auto h = dynamic_cast<const QoreTypeOwnerOf<typed_hash_decl_private>*>(o)) {
+                get(p).addHashDecl(h->getOwner()->getHashDecl());
+            } else {
+                auto e = dynamic_cast<const QoreTypeOwnerOf<qore_enum_decl_private>*>(o);
+                assert(e);
+                get(p).addEnum(e->getOwner()->getEnumDecl());
+            }
         }
     }
 

@@ -450,6 +450,11 @@ A retired declaration is freed when:
    published (`qore_type_owner_keep_names()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).
 
+A holder that keeps the declarations of a mortal type and does not count the type itself (`QoreExternalTypeDeclRefs`,
+`QoreTypeDeclRefs`, `QoreTypeDeclPin`) references every declaration of its **base set**, also for wildcard, union and code
+types.  By point 3 for each of the bases, such a holder keeps the type, too.  For the types that are kept until library
+cleanup, the bound of `? super X` is not kept whole: their pointers are repointed to the tombstone at the retirement.
+
 The declarations that a declaration names must exist when it is retired and as long as it is retired.  Two rules give
 that:
 

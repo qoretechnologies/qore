@@ -1160,6 +1160,10 @@ bool qore_type_needs_decl_pin(const QoreTypeInfo* ti) {
     if (!ti) {
         return false;
     }
+    // a mortal type is built on a declaration that can be freed, which its specs do not always lead to ("? super X")
+    if (QoreTypeInfo::isMortal(ti)) {
+        return true;
+    }
     // on the path of every generic call (CodeEvaluationHelper::setTypeParamInstantiation()): classified with the
     // type's flag, not a dynamic_cast (issue #6126)
     if (ti->isComplexCode()) {

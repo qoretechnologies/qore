@@ -468,6 +468,11 @@ public:
         return name;
     }
 
+    //! Returns the enum declaration
+    DLLLOCAL const QoreEnumDecl* getEnumDecl() const {
+        return ed;
+    }
+
     DLLLOCAL const QoreProgramLocation* getParseLocation() const {
         return loc;
     }
