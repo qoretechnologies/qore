@@ -55,11 +55,15 @@ class FtpWarnTag {
 class StallChunkInputStream inherits InputStream {
     private {
         Counter rel;
+        *code<nothing()> on_chunk1;
+        timeout wait_ms;
         int step = 0;
     }
 
-    constructor(Counter r) {
+    constructor(Counter r, *code<nothing()> on_c1, timeout w = 15s) {
         rel = r;
+        on_chunk1 = on_c1;
+        wait_ms = w;
     }
 
     *binary read(int limit) {
@@ -69,7 +73,10 @@ class StallChunkInputStream inherits InputStream {
         }
         if (step == 1) {
             ++step;
-            rel.waitForZero(10s);
+            if (on_chunk1) {
+                on_chunk1();
+            }
+            rel.waitForZero(wait_ms);
             return binary(strmul("B", 2048));
         }
         return NOTHING;
@@ -195,8 +202,31 @@ class AsyncConsistencyHandler inherits AbstractHttpRequestHandler {
     }
 
     private {
+        Mutex stream_stall_lock();
+        *int stream_chunk1_sent_us;
+        timeout stream_stall_wait = 15s;
         Mutex gate_m();
         hash<string, hash<auto>> gates();
+    }
+
+    resetStreamStall(timeout wait_ms = 15s) {
+        AutoLock al(stream_stall_lock);
+        if (stream_chunk2_release.getCount() > 0) {
+            stream_chunk2_release.dec();
+        }
+        stream_chunk2_release = new Counter(1);
+        stream_chunk1_sent_us = NOTHING;
+        stream_stall_wait = wait_ms;
+    }
+
+    private recordStreamChunk1Sent() {
+        AutoLock al(stream_stall_lock);
+        stream_chunk1_sent_us = clock_get_monotonic_us();
+    }
+
+    *int getStreamChunk1SentUs() {
+        AutoLock al(stream_stall_lock);
+        return stream_chunk1_sent_us;
     }
 
     hash<auto> createGate(string id, bool hold_reply = False) {
@@ -377,7 +407,7 @@ class AsyncConsistencyHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": "application/octet-stream"},
-                "body": new StallChunkInputStream(stream_chunk2_release),
+                "body": new StallChunkInputStream(stream_chunk2_release, \recordStreamChunk1Sent(), stream_stall_wait),
             };
         }
         if (cx.raw_path == "/stream-reset") {
@@ -2261,32 +2291,60 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
             # Part C: OutputStream streaming timeout + cancelStream preserves 4 KiB bytes_recv on H2/H3
             if (proto != "1.1") {
-                h.stream_chunk2_release = new Counter(1);
-                Queue q();
-                HTTPClient hc({
-                    "url": url,
-                    "ssl_verify_cert": False,
-                    "http_version": proto,
-                    "timeout": 5s,
-                });
-                hc.setWarningQueue(50, 0, q, "stream-os-" + proto, 50ms);
-                assertEq("ok", hc.get("/fast"));
-                drainQueue(q);
-                hc.clearStats();
+                list<int> timeouts = (500, 2000, 10000);
+                bool partc_checked = False;
+                hash<auto> last_state();
+                foreach int timeout_ms in (timeouts) {
+                    h.resetStreamStall(timeout_ms + 5000);
+                    Queue q();
+                    HTTPClient hc({
+                        "url": url,
+                        "ssl_verify_cert": False,
+                        "http_version": proto,
+                        "timeout": 5s,
+                    });
+                    hc.setWarningQueue(50, 0, q, "stream-os-" + proto, 50ms);
+                    assertEq("ok", hc.get("/fast"));
+                    drainQueue(q);
+                    hc.clearStats();
 
-                hc.setTimeout(500);
-                BinaryOutputStream bos();
-                assertThrows("HTTP-CLIENT-TIMEOUT", \hc.send(), (bos, NOTHING, "GET", "/stream-stall"));
-                assertGe(4096, bos.getData().size());
-                list<hash<auto>> w_cb = drainQueue(q);
-                list<hash<auto>> cb_ops = select w_cb,
-                    $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
-                assertEq(1, cb_ops.size(),
-                    sprintf("proto %s: streaming OutputStream timeout must emit 1 recv warning, got: %y", proto, w_cb));
-                hash<auto> u_cb = hc.getUsageInfo();
-                assertGe(4096, u_cb.bytes_recv,
-                    sprintf("proto %s: streaming cancel must preserve 4 KiB bytes_recv, got: %y", proto, u_cb));
-                h.stream_chunk2_release.dec();
+                    hc.setTimeout(timeout_ms);
+                    BinaryOutputStream bos();
+                    int start_us = clock_get_monotonic_us();
+                    assertThrows("HTTP-CLIENT-TIMEOUT", \hc.send(), (bos, NOTHING, "GET", "/stream-stall"));
+                    *int chunk1_us = h.getStreamChunk1SentUs();
+                    int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
+                    if (exists chunk1_us && chunk1_us <= deadline_margin_us) {
+                        assertGe(4096, bos.getData().size());
+                        list<hash<auto>> w_cb = drainQueue(q);
+                        list<hash<auto>> cb_ops = select w_cb,
+                            $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
+                        assertEq(1, cb_ops.size(),
+                            sprintf("proto %s: streaming OutputStream timeout must emit 1 recv warning, got: %y", proto, w_cb));
+                        hash<auto> u_cb = hc.getUsageInfo();
+                        assertGe(4096, u_cb.bytes_recv,
+                            sprintf("proto %s: streaming cancel must preserve 4 KiB bytes_recv, got: %y", proto, u_cb));
+                        h.stream_chunk2_release.dec();
+                        partc_checked = True;
+                        break;
+                    }
+                    last_state = {
+                        "proto": proto,
+                        "timeout_ms": timeout_ms,
+                        "start_us": start_us,
+                        "chunk1_sent_us": chunk1_us,
+                        "margin_us": exists chunk1_us ? (start_us + timeout_ms * 1000 - chunk1_us) : NOTHING,
+                        "bos_bytes": bos.getData().size(),
+                        "usage": hc.getUsageInfo(),
+                    };
+                    if (h.stream_chunk2_release.getCount() > 0) {
+                        h.stream_chunk2_release.dec();
+                    }
+                }
+                if (!partc_checked) {
+                    fail(sprintf("proto %s Part C: server did not deliver chunk 1 >= 100ms before client timeout across %y ms; last state: %y",
+                        proto, timeouts, last_state));
+                }
             }
         }
     }
@@ -2770,7 +2828,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                         peer.readHTTPHeader(5s);
                         string chunk = strmul("A", 4096);
                         peer.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1000\r\n" + chunk + "\r\n");
-                        srv.send_done_us = clock_getmicros();
+                        srv.send_done_us = clock_get_monotonic_us();
                         release_peer.waitForZero(timeout_ms + 5000);
                     } catch (hash<ExceptionInfo> ex) {
                         srv.err = sprintf("%s: %s", ex.err, ex.desc);
@@ -2785,7 +2843,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 });
                 hc.setEventQueue(evq, NOTHING, True);
                 hc.setWarningQueue(100, 0, wq, "b2a-h1", 100ms);
-                int client_end_us;
+                int start_us;
                 {
                     on_exit {
                         if (release_peer.getCount()) {
@@ -2793,14 +2851,15 @@ class SocketWarningQueueTest inherits QUnit::Test {
                         }
                         listener.close();
                     }
+                    start_us = clock_get_monotonic_us();
                     assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/chunked-stall",));
-                    client_end_us = clock_getmicros();
                 }
                 int join_rc = done.waitForZero(10s);
 
                 hash<auto> u = hc.getUsageInfo();
+                int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
                 if (join_rc == 0 && !exists srv.err && exists srv.send_done_us
-                        && (client_end_us - srv.send_done_us) >= 100000) {
+                        && srv.send_done_us <= deadline_margin_us) {
                     list<hash<auto>> evs = drainQueue(evq);
                     list<hash<auto>> chunk_evs = select evs, $1.event == EVENT_HTTP_CHUNKED_DATA_RECEIVED;
                     assertTrue(chunk_evs.size() > 0 && chunk_evs[0].read == 4096,
@@ -2825,8 +2884,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 last_state = {
                     "timeout_ms": timeout_ms,
                     "join_rc": join_rc,
-                    "client_end_us": client_end_us,
-                    "margin_us": exists srv.send_done_us ? (client_end_us - srv.send_done_us) : NOTHING,
+                    "start_us": start_us,
+                    "margin_us": exists srv.send_done_us ? (start_us + timeout_ms * 1000 - srv.send_done_us) : NOTHING,
                     "server": srv,
                     "usage": u,
                 };
@@ -2872,31 +2931,64 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 "timeout": 5s,
             });
             assertEq("ok", hc.get("/fast"));
-            hc.clearStats();
             hc.setEventQueue(evq, NOTHING, True);
             hc.setWarningQueue(150, 0, wq, "b2b-" + proto, 150ms);
-            hc.setTimeout(500);
-            assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/stream-stall",));
 
-            list<hash<auto>> evs = drainQueue(evq);
-            list<hash<auto>> hdr_evs = select evs, $1.event == EVENT_HTTP_MESSAGE_RECEIVED;
-            assertGt(0, hdr_evs.size(),
-                sprintf("proto %s B2b premise: event queue must observe response headers, got: %y", proto, evs));
-            hash<auto> u = hc.getUsageInfo();
-            assertGe(4096, u.bytes_recv,
-                sprintf("proto %s B2b: buffered GET timeout must credit received headers+body >= 4096, got: %y",
-                    proto, u));
-            assertGt(0, u.us_recv,
-                sprintf("proto %s B2b: buffered GET timeout must credit us_recv > 0, got: %y", proto, u));
-            list<hash<auto>> ws = drainQueue(wq);
-            list<hash<auto>> recv_ws = select ws,
-                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
-            list<hash<auto>> send_ws = select ws,
-                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
-            assertEq(1, recv_ws.size(),
-                sprintf("proto %s B2b: buffered GET timeout must emit 1 recv warning, got: %y", proto, ws));
-            assertEq(0, send_ws.size(),
-                sprintf("proto %s B2b: buffered GET timeout must emit 0 send warnings, got: %y", proto, ws));
+            list<int> timeouts = (500, 2000, 10000);
+            bool b2b_checked = False;
+            hash<auto> last_state();
+            foreach int timeout_ms in (timeouts) {
+                h.resetStreamStall(timeout_ms + 5000);
+                hc.clearStats();
+                drainQueue(evq);
+                drainQueue(wq);
+                hc.setTimeout(timeout_ms);
+                int start_us = clock_get_monotonic_us();
+                assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/stream-stall",));
+                *int chunk1_us = h.getStreamChunk1SentUs();
+                int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
+                if (exists chunk1_us && chunk1_us <= deadline_margin_us) {
+                    list<hash<auto>> evs = drainQueue(evq);
+                    list<hash<auto>> hdr_evs = select evs, $1.event == EVENT_HTTP_MESSAGE_RECEIVED;
+                    assertGt(0, hdr_evs.size(),
+                        sprintf("proto %s B2b premise: event queue must observe response headers, got: %y", proto, evs));
+                    hash<auto> u = hc.getUsageInfo();
+                    assertGe(4096, u.bytes_recv,
+                        sprintf("proto %s B2b: buffered GET timeout must credit received headers+body >= 4096, got: %y",
+                            proto, u));
+                    assertGt(0, u.us_recv,
+                        sprintf("proto %s B2b: buffered GET timeout must credit us_recv > 0, got: %y", proto, u));
+                    list<hash<auto>> ws = drainQueue(wq);
+                    list<hash<auto>> recv_ws = select ws,
+                        $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
+                    list<hash<auto>> send_ws = select ws,
+                        $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
+                    assertEq(1, recv_ws.size(),
+                        sprintf("proto %s B2b: buffered GET timeout must emit 1 recv warning, got: %y", proto, ws));
+                    assertEq(0, send_ws.size(),
+                        sprintf("proto %s B2b: buffered GET timeout must emit 0 send warnings, got: %y", proto, ws));
+                    b2b_checked = True;
+                    break;
+                }
+                last_state = {
+                    "proto": proto,
+                    "timeout_ms": timeout_ms,
+                    "start_us": start_us,
+                    "chunk1_sent_us": chunk1_us,
+                    "margin_us": exists chunk1_us ? (start_us + timeout_ms * 1000 - chunk1_us) : NOTHING,
+                    "usage": hc.getUsageInfo(),
+                };
+                if (h.stream_chunk2_release.getCount() > 0) {
+                    h.stream_chunk2_release.dec();
+                }
+                hc.disconnect();
+                hc.setTimeout(5s);
+                assertEq("ok", hc.get("/fast"));
+            }
+            if (!b2b_checked) {
+                fail(sprintf("proto %s B2b: server did not deliver chunk 1 >= 100ms before client timeout across %y ms; last state: %y",
+                    proto, timeouts, last_state));
+            }
 
             # Verify a subsequent completed request on the same client does not double-count cancelled bytes
             if (h.stream_chunk2_release.getCount() > 0) {
@@ -3010,7 +3102,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     on_exit peer.close();
                     peer.readHTTPHeader(5s);
                     peer.send(wire_bytes);
-                    srv.send_done_us = clock_getmicros();
+                    srv.send_done_us = clock_get_monotonic_us();
                     release_peer.waitForZero(timeout_ms + 5000);
                 } catch (hash<ExceptionInfo> ex) {
                     srv.err = sprintf("%s: %s", ex.err, ex.desc);
@@ -3019,7 +3111,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
             HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": timeout_ms});
             hc.clearStats();
-            int client_end_us;
+            int start_us;
             {
                 on_exit {
                     if (release_peer.getCount()) {
@@ -3027,24 +3119,25 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     }
                     listener.close();
                 }
+                start_us = clock_get_monotonic_us();
                 assertThrows("SOCKET-TIMEOUT", \hc.get(), ("/stall",));
-                client_end_us = clock_getmicros();
             }
             int join_rc = done.waitForZero(10s);
 
             hash<auto> u = hc.getUsageInfo();
+            int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
             if (join_rc == 0 && !exists srv.err && exists srv.send_done_us
-                    && (client_end_us - srv.send_done_us) >= 100000) {
+                    && srv.send_done_us <= deadline_margin_us) {
                 assertEq(expected_bytes, u.bytes_recv,
                     sprintf("%s (timeout=%dms, margin=%dus): expected exact %d bytes_recv, got: %y (server: %y)",
-                        label, timeout_ms, client_end_us - srv.send_done_us, expected_bytes, u, srv));
+                        label, timeout_ms, start_us + timeout_ms * 1000 - srv.send_done_us, expected_bytes, u, srv));
                 return;
             }
             last_state = {
                 "timeout_ms": timeout_ms,
                 "join_rc": join_rc,
-                "client_end_us": client_end_us,
-                "margin_us": exists srv.send_done_us ? (client_end_us - srv.send_done_us) : NOTHING,
+                "start_us": start_us,
+                "margin_us": exists srv.send_done_us ? (start_us + timeout_ms * 1000 - srv.send_done_us) : NOTHING,
                 "server": srv,
                 "usage": u,
             };
@@ -3300,7 +3393,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                         on_exit peer.close();
                         peer.readHTTPHeader(5s);
                         peer.send(hdr + strmul("A", 4096));
-                        srv.send_done_us = clock_getmicros();
+                        srv.send_done_us = clock_get_monotonic_us();
                         peer_release.waitForZero(timeout_ms + 5000);
                     } catch (hash<ExceptionInfo> ex) {
                         srv.err = sprintf("%s: %s", ex.err, ex.desc);
@@ -3317,6 +3410,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
                 bool hit_hold = False;
                 hash<auto> outcome();
+                int start_us = clock_get_monotonic_us();
                 {
                     on_exit {
                         if (release.getCount()) {
@@ -3335,9 +3429,9 @@ class SocketWarningQueueTest inherits QUnit::Test {
                         on_exit caller_done.dec();
                         try {
                             hc.get("/gap-cancel");
-                            res.push({"err": NOTHING, "client_end_us": clock_getmicros()});
+                            res.push({"err": NOTHING});
                         } catch (hash<ExceptionInfo> ex) {
-                            res.push({"err": ex.err, "desc": ex.desc, "client_end_us": clock_getmicros()});
+                            res.push({"err": ex.err, "desc": ex.desc});
                         }
                     }();
 
@@ -3365,9 +3459,13 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 }
                 int join_rc = server_done.waitForZero(10s);
 
-                if (hit_hold && join_rc == 0 && !exists srv.err && exists srv.send_done_us
-                        && exists outcome.client_end_us
-                        && (outcome.client_end_us - srv.send_done_us) >= 100000) {
+                int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
+                bool server_in_time = (join_rc == 0 && !exists srv.err && exists srv.send_done_us
+                    && srv.send_done_us <= deadline_margin_us);
+                if (server_in_time) {
+                    assertTrue(hit_hold,
+                        sprintf("M3 (timeout=%dms): server finished in time (%y) but I/O thread did not reach hold (outcome: %y)",
+                            timeout_ms, srv, outcome));
                     assertEq("SOCKET-TIMEOUT", outcome.err);
                     assertEq(expected_bytes, hc.getUsageInfo().bytes_recv,
                         "M3: deferred cancel flush must credit exact 4137 bytes (41 header + 4096 in-flight delta)");
@@ -3382,9 +3480,9 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     "timeout_ms": timeout_ms,
                     "hit_hold": hit_hold,
                     "join_rc": join_rc,
+                    "start_us": start_us,
                     "outcome": outcome,
-                    "margin_us": (exists srv.send_done_us && exists outcome.client_end_us)
-                        ? (outcome.client_end_us - srv.send_done_us) : NOTHING,
+                    "margin_us": exists srv.send_done_us ? (start_us + timeout_ms * 1000 - srv.send_done_us) : NOTHING,
                     "server": srv,
                     "usage": hc.getUsageInfo(),
                 };
