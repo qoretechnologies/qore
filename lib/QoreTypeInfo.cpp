@@ -10268,10 +10268,40 @@ qore_type_result_e QoreTypeSpec::match(const QoreTypeSpec& t, bool& may_not_matc
     return QTI_NOT_EQUAL;
 }
 
+#ifdef DEBUG
+std::atomic<int> qore_dbg_place_union_types{0};
+
+void* QoreUnionTypeInfo::operator new(size_t size) {
+#ifndef _Q_WINDOWS
+    int n = qore_dbg_place_union_types.load(std::memory_order_relaxed);
+    while (n > 0) {
+        if (qore_dbg_place_union_types.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {
+            void* p = nullptr;
+            if (posix_memalign(&p, 65536, size)) {
+                throw std::bad_alloc();
+            }
+            return p;
+        }
+    }
+#endif
+    void* p = malloc(size);
+    if (!p) {
+        throw std::bad_alloc();
+    }
+    return p;
+}
+
+void QoreUnionTypeInfo::operator delete(void* p) {
+    free(p);
+}
+#endif
+
 qore_type_result_e QoreTypeSpec::checkMatchType(const QoreTypeSpec& t, bool& may_not_match,
         qore_type_result_e& max_result) const {
     qore_type_t ot = t.getType();
-    if (u.t == NT_ALL) {
+    // a spec with a pointer has no type code: only a type that can be anything can match it here
+    const bool has_code = holdsTypeCode();
+    if (has_code && uT() == NT_ALL) {
         // issue #3887 if both sides are "ALL" then the match is "NEAR" and not "WILDCARD"
         qore_type_result_e rv = ot == NT_ALL ? QTI_NEAR : QTI_WILDCARD;
         max_result = rv;
@@ -10282,10 +10312,9 @@ qore_type_result_e QoreTypeSpec::checkMatchType(const QoreTypeSpec& t, bool& may
         max_result = QTI_IDENT;
         return QTI_AMBIGUOUS;
     }
-    if (u.t == ot) {
+    if (has_code && uT() == ot) {
         // check special cases
-        if ((u.t == NT_LIST || u.t == NT_HASH || u.t == NT_BUFFER) && t.typespec != QTS_TYPE && t.typespec != QTS_EMPTYLIST
-                && t.typespec != QTS_EMPTYHASH) {
+        if ((ot == NT_LIST || ot == NT_HASH || ot == NT_BUFFER) && !t.holdsTypeCode()) {
             max_result = QTI_NEAR;
             return QTI_NEAR;
         }
@@ -10304,7 +10333,7 @@ qore_type_result_e QoreTypeSpec::tryMatchReferenceType(const QoreTypeSpec& t, bo
     // parse time (see QoreFunction::parseFindVariant()), and the call is resolved at run time (issue #5686)
     switch (t.typespec) {
         case QTS_TYPE: {
-            if (t.u.t == NT_REFERENCE) {
+            if (t.uT() == NT_REFERENCE) {
                 may_not_match = true;
                 return QTI_AMBIGUOUS;
             }
@@ -10374,10 +10403,14 @@ qore_type_result_e QoreTypeSpec::matchType(qore_type_t t) const {
         qore_type_t bt = QoreTypeInfo::getBaseType(uEd()->getBaseTypeInfo());
         return t == bt ? QTI_IDENT : QTI_NOT_EQUAL;
     }
-    if (u.t == NT_ALL || u.t == NT_REFERENCE) {
+    if (!holdsTypeCode()) {
+        // the conversion of an initializer (QTS_INITIALIZER_FILTER) is no type of a value
+        return QTI_NOT_EQUAL;
+    }
+    if (uT() == NT_ALL || uT() == NT_REFERENCE) {
         return QTI_WILDCARD;
     }
-    return u.t == t ? QTI_IDENT : QTI_NOT_EQUAL;
+    return uT() == t ? QTI_IDENT : QTI_NOT_EQUAL;
 }
 
 qore_type_result_e QoreTypeSpec::matchReturnType(qore_type_t t) const {
@@ -11770,7 +11803,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 // takes an E value as an E value, wherever E is in the union, also in an optional type, and for
                 // hash keys and members too; qore#6277); checked only for an enum value, so that the acceptance of
                 // other values does not change
-                if ((u.t != NT_ALL || accept.map) && typeInfo.getAcceptSpecs().size() > 1
+                if ((uT() != NT_ALL || accept.map) && typeInfo.getAcceptSpecs().size() > 1
                         && qore_type_info_has_enum_spec_for(typeInfo, n)) {
                     break;
                 }
@@ -11778,7 +11811,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 // whatever stores it: a variable, a parameter, a member, or a hash key or list element of a container
                 // whose value type is the plain type, as an assignment to the container's element converts it; only
                 // an enum type or auto keeps the enum value (qore#6274)
-                if (u.t != NT_ALL) {
+                if (uT() != NT_ALL) {
                     QoreValue base_val = n.getEnumMember()->getValue();
                     base_val.ref();
                     n.discard(xsink);
@@ -11787,7 +11820,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             }
             // a value of the spec's type is checked for its state only if it can be one that a type takes as no
             // value (qore#7760); any other one is checked before it is refused, as it is taken as no value
-            if (u.t == t) {
+            if (uT() == t) {
                 // the value's type is known here: one load of its state
                 if (t >= NT_LIST) [[unlikely]] {
                     if (t == NT_LIST) {
@@ -11807,7 +11840,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 ok = true;
             } else if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
                 goto dead_value;
-            } else if (u.t == NT_ALL) {
+            } else if (uT() == NT_ALL) {
                 ok = true;
             }
             break;
@@ -11818,7 +11851,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
                 goto dead_value;
             }
-            if (u.t == NT_ALL || u.t == t) {
+            if (uT() == NT_ALL || uT() == t) {
                 ok = true;
             }
             break;
@@ -11842,7 +11875,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
         assert(!priv_error);
         if (accept.map) {
             // a union with a member of the value's own type keeps the value as it is (qore#6407)
-            if (typeInfo.unionAcceptsExactly(n, typespec == QTS_TYPE && u.t != NT_ALL ? u.t : n.getType())) {
+            if (typeInfo.unionAcceptsExactly(n, typespec == QTS_TYPE && uT() != NT_ALL ? uT() : n.getType())) {
                 return true;
             }
             // A matching date member would have kept the value above. A validator for the other
@@ -11909,7 +11942,7 @@ bool QoreTypeSpec::operator==(const QoreTypeSpec& other) const {
         case QTS_TYPE:
         case QTS_EMPTYLIST:
         case QTS_EMPTYHASH:
-            return u.t == other.u.t;
+            return uT() == other.uT();
         case QTS_CLASS:
             return qore_class_private::get(*uQc())->equal(*qore_class_private::get(*other.uQc()));
         case QTS_HASHDECL:
@@ -12551,7 +12584,7 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
         case QTS_EMPTYHASH:
         case QTS_TYPE:
             // check special cases
-            if (u.t == NT_HASH) {
+            if (uT() == NT_HASH) {
                 const qore_hash_private* h = nullptr;
                 if (ot == NT_HASH) {
                     h = qore_hash_private::get(*n.get<const QoreHashNode>());
@@ -12569,7 +12602,7 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                     return exact ? QTI_IDENT : QTI_AMBIGUOUS;
                 }
             }
-            if (u.t == NT_LIST) {
+            if (uT() == NT_LIST) {
                 const qore_list_private* l = nullptr;
                 if (ot == NT_LIST) {
                     l = qore_list_private::get(*n.get<const QoreListNode>());
@@ -12587,13 +12620,13 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                     return exact ? QTI_IDENT : QTI_AMBIGUOUS;
                 }
             }
-            if (u.t == NT_BUFFER && ot == NT_BUFFER) {
+            if (uT() == NT_BUFFER && ot == NT_BUFFER) {
                 return QTI_NEAR;
             }
 
-            if (u.t == NT_ALL || u.t == ot) {
+            if (uT() == NT_ALL || uT() == ot) {
                 // the object type does not match a deleted object, which is no value
-                if (u.t == NT_OBJECT
+                if (uT() == NT_OBJECT
                         && !qore_object_private::isValidInline(static_cast<const QoreObject*>(n.getPtr())))
                         [[unlikely]] {
                     goto dead_value;
@@ -12601,7 +12634,7 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                 return exact ? QTI_IDENT : QTI_AMBIGUOUS;
             }
             // the type of no value matches a value that a type takes as no value
-            if (u.t == NT_NOTHING && QoreTypeInfo::mayBeDeadType(ot) && qore_value_is_dead(n, ot)) [[unlikely]] {
+            if (uT() == NT_NOTHING && QoreTypeInfo::mayBeDeadType(ot) && qore_value_is_dead(n, ot)) [[unlikely]] {
                 goto dead_value;
             }
             break;

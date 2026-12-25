@@ -5632,9 +5632,21 @@ protected:
 //! Maximum number of types allowed in a union type
 constexpr size_t QORE_MAX_UNION_MEMBERS = 100;
 
+#ifdef DEBUG
+//! the number of the next union types to be made at an address whose low 16 bits are 0, as the code NT_NOTHING is
+//! (tests)
+DLLLOCAL extern std::atomic<int> qore_dbg_place_union_types;
+#endif
+
 //! Type info for explicitly declared union types (union<T1, T2, ...>)
 class QoreUnionTypeInfo : public QoreTypeInfo {
 public:
+#ifdef DEBUG
+    // see qore_dbg_place_union_types
+    DLLLOCAL static void* operator new(size_t size);
+    DLLLOCAL static void operator delete(void* p);
+#endif
+
     //! Constructor for explicit union types
     /** @param members the member types as declared (without duplicates)
     */

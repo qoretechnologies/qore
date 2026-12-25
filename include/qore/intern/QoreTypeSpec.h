@@ -269,12 +269,12 @@ public:
     DLLLOCAL bool acceptsEnumDecl(const QoreEnumDecl* ed) const;
 
     DLLLOCAL bool isRuntimeBaseType(qore_type_t t) const {
-        return typespec == QTS_TYPE && u.t == t;
+        return typespec == QTS_TYPE && uT() == t;
     }
 
     //! returns the base type of a plain type spec (QTS_TYPE), or -1 for any other spec (see isRuntimeBaseType())
     DLLLOCAL qore_type_t getRuntimeBaseType() const {
-        return typespec == QTS_TYPE ? u.t : static_cast<qore_type_t>(-1);
+        return typespec == QTS_TYPE ? uT() : static_cast<qore_type_t>(-1);
     }
 
     DLLLOCAL const char* getName() const;
@@ -397,7 +397,7 @@ public:
                 return uTi();
 
             case QTS_TYPE:
-                return getTypeInfoForType(u.t);
+                return getTypeInfoForType(uT());
 
             case QTS_HARDREF:
                 return referenceTypeInfo;
@@ -430,7 +430,7 @@ public:
             case QTS_COMPLEXREF:
                 return referenceTypeInfo;
             case QTS_TYPE:
-                return getTypeInfoForType(u.t);
+                return getTypeInfoForType(uT());
             case QTS_EMPTYLIST:
                 return emptyListTypeInfo;
             case QTS_EMPTYHASH:
@@ -584,6 +584,21 @@ protected:
         const QoreTypeInfo* ti;
         const QoreEnumDecl* ed;
     } u;
+
+    //! returns true if the kind of the spec holds a type code; every other kind holds a pointer
+    DLLLOCAL bool holdsTypeCode() const {
+        return typespec == QTS_TYPE || typespec == QTS_EMPTYLIST || typespec == QTS_EMPTYHASH
+            || typespec == QTS_HARDREF;
+    }
+
+    //! returns the type code of a spec that holds one (see holdsTypeCode())
+    /** Read for another kind, it would be a part of the address of a type or a declaration, which can be equal to a
+        type code
+    */
+    DLLLOCAL qore_type_t uT() const {
+        assert(holdsTypeCode());
+        return u.t;
+    }
 
     DLLLOCAL const QoreTypeInfo* uTi() const {
         return __atomic_load_n(&u.ti, __ATOMIC_ACQUIRE);

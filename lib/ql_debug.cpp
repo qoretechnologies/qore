@@ -506,6 +506,14 @@ static QoreValue f_dbg_rt_box_unsafe(const QoreListNode* params, RuntimeConfig& 
     return QoreTypeInfo::isUnsafeReceiver(ti);
 }
 
+#ifdef DEBUG
+//! the next union type that is made lies at an address whose low 16 bits are 0 (True), or no more (False); returns the
+//! number of types that were still to be placed so: 0 if the last one asked for was made
+static QoreValue f_dbg_place_union_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_place_union_types.exchange(HARD_QORE_VALUE_BOOL(params, 0) ? 1 : 0);
+}
+#endif
+
 //! Returns True if a marking event of the current Program's root namespace did not complete (qore#7540)
 static QoreValue f_dbg_runtime_refresh_pending(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     RootQoreNamespace* root = getProgram()->getRootNS();
@@ -67498,6 +67506,10 @@ void init_debug_functions(QoreNamespace& qns) {
     dbg_rt_box->addTypeParameter("T");
     qns.addSystemClass(dbg_rt_box);
     qns.addBuiltinVariant("dbg_rt_box_unsafe", f_dbg_rt_box_unsafe, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
+#ifdef DEBUG
+    qns.addBuiltinVariant("dbg_place_union_type", f_dbg_place_union_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "place");
+#endif
     qns.addBuiltinVariant("dbg_runtime_refresh_pending", f_dbg_runtime_refresh_pending, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_runtime_variant_refreshes", f_dbg_runtime_variant_refreshes, QCF_NO_FLAGS,
