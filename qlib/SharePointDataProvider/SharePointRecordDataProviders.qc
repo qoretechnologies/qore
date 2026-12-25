@@ -75,6 +75,7 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
             "supports_delete": True,
             "has_record": True,
             "supports_native_search": True,
+            "search_options": GenericRecordSearchOptions,
             "record_requires_search_options": False,
         };
 
@@ -128,6 +129,9 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
     #! Returns an iterator over the records matching the given condition
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
+        }
         # a lookup by key is a direct read rather than a filtered list; a list item ID is an integer, so a key value
         # that is not one matches no item, and no request is made for it
         auto key = where_cond{RecordKeyField};
@@ -150,20 +154,27 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
                     }
                 }
             }
-            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(rv));
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(rv), NOTHING, search_options);
         }
 
         *string filter = SharePointRecordTableDataProvider::getODataFilter(where_cond);
+        bool local_filter = !filter.val() && where_cond;
         string path = getListBasePath(getListOptions()) + "/items?$expand=fields&$top=" + MaxPageSize;
         if (filter.val()) {
             path += "&$filter=" + encode_url(filter, True);
         }
+        *int page_limit;
+        if (!local_filter && exists search_options.limit && search_options.limit >= 0) {
+            page_limit = search_options.offset > 0
+                ? search_options.offset + search_options.limit
+                : search_options.limit;
+        }
         list<hash<auto>> items = map SharePointRecordTableDataProvider::flattenItem($1),
-            getAllPages(path, search_options.limit, NonIndexedQueryHeaders);
+            getAllPages(path, page_limit, NonIndexedQueryHeaders);
 
         # when the condition could not be turned into a $filter the framework evaluates it here
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(items),
-            filter.val() ? NOTHING : where_cond);
+            local_filter ? where_cond : NOTHING, search_options);
     }
 
     #! Creates a list item from the given record
@@ -207,9 +218,16 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
     */
     private list<string> getMatchingIds(*hash<auto> where_cond, *hash<auto> search_options) {
         list<string> rv = ();
-        AbstractDataProviderRecordIterator<hash<auto>> i = searchRecords(where_cond, search_options);
+        # Ignore output column projection when fetching item keys for update/delete so RecordKeyField is never dropped
+        *hash<auto> id_opts = search_options ? search_options - "columns" : NOTHING;
+        AbstractDataProviderRecordIterator<hash<auto>> i = searchRecords(where_cond, id_opts);
         while (i.next()) {
-            rv += string(i.getValue(){RecordKeyField});
+            *string id = exists i.getValue(){RecordKeyField} ? string(i.getValue(){RecordKeyField}) : NOTHING;
+            if (!id.val()) {
+                throw "SHAREPOINT-ERROR", sprintf("matching SharePoint item is missing required key field %y",
+                    RecordKeyField);
+            }
+            rv += id;
         }
         return rv;
     }
@@ -466,6 +484,9 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                 lists = getAllPages("sites/" + SharePointDataProviderBase::getSitePathSegment(site.id, True) + "/lists?"
                     + ListSelect + "&$top=" + MaxPageSize);
             } catch (hash<ExceptionInfo> ex) {
+                if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
+                    rethrow;
+                }
                 log(LoggerLevel::DEBUG, "getTableMap: site %y: %s: %s", site.id, ex.err,
                     log_get_masked_exception_desc(ex));
                 continue;
@@ -500,11 +521,12 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                     + "?$select=id,displayName,name").body;
             } else {
                 rv += doRestCommand("GET", "sites/root?$select=id,displayName,name").body;
-                rv += getAllPages("sites/root/sites?$select=id,displayName,name", MaxPageSize);
+                rv += getAllPages("sites/root/sites?$select=id,displayName,name");
             }
         } catch (hash<ExceptionInfo> ex) {
-            # a site option that is not a site is an error of the configuration, not a site out of reach
-            if (ex.err == "SHAREPOINT-SITE-ERROR" || ex.err == "VALUE-ERROR") {
+            # a site option that is not a site or a pagination bound/cycle failure must not silently truncate
+            if (ex.err == "SHAREPOINT-SITE-ERROR" || ex.err == "VALUE-ERROR"
+                    || SharePointDataProviderBase::isIncompleteWalk(ex)) {
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "getRecordSites: %s: %s", ex.err, log_get_masked_exception_desc(ex));

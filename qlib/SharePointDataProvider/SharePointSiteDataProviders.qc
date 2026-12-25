@@ -56,7 +56,7 @@ public class SharePointSitesDataProvider inherits SharePointDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": SharePointSitesSearchOptions,
+            "search_options": GenericRecordSearchOptions + SharePointSitesSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -82,24 +82,54 @@ public class SharePointSitesDataProvider inherits SharePointDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
+        }
         return new DefaultRecordIterator<hash<auto>>(
-            new ListIterator<hash<auto>>(getSites(search_options.search)), where_cond);
+            new ListIterator<hash<auto>>(getSites(search_options.search, where_cond, search_options)),
+            where_cond, search_options);
     }
 
     #! Returns the sites matching the given search term, or the root site and its subsites
     /** @param search the search term, if any
+        @param where_cond optional local filter used for early pagination stop
+        @param search_options optional search options (\c limit and \c offset)
 
         @return the matching sites
     */
-    private list<hash<auto>> getSites(*string search) {
+    private list<hash<auto>> getSites(*string search, *hash<auto> where_cond, *hash<auto> search_options) {
+        *int target;
+        if (exists search_options.limit && search_options.limit > 0) {
+            int offset = (search_options.offset.typeCode() == NT_INT && search_options.offset > 0)
+                ? search_options.offset : 0;
+            target = search_options.limit + offset;
+        }
         if (search.val()) {
             # the term has to be URL-encoded: an unencoded space makes Graph answer with an HTML
             # error page, which then fails to deserialize rather than reporting anything useful
-            return getAllPages("sites?search=" + encode_url(search, True) + "&" + SiteSelect, MaxPageSize);
+            return getAllPages("sites?search=" + encode_url(search, True) + "&" + SiteSelect,
+                NOTHING, NOTHING, where_cond, target);
         }
         list<hash<auto>> rv = ();
-        rv += doRestCommand("GET", "sites/root?" + SiteSelect).body;
-        rv += getAllPages("sites/root/sites?" + SiteSelect, MaxPageSize);
+        hash<auto> root = doRestCommand("GET", "sites/root?" + SiteSelect).body;
+        rv += root;
+        *int subsite_target = target;
+        if (exists subsite_target) {
+            int root_matched = 0;
+            if (where_cond) {
+                DefaultRecordIterator it(new ListIterator<hash<auto>>((root,)), where_cond);
+                if (it.next()) {
+                    root_matched = 1;
+                }
+            } else {
+                root_matched = 1;
+            }
+            subsite_target -= root_matched;
+            if (subsite_target <= 0) {
+                return rv;
+            }
+        }
+        rv += getAllPages("sites/root/sites?" + SiteSelect, NOTHING, NOTHING, where_cond, subsite_target);
         return rv;
     }
 }
@@ -167,7 +197,7 @@ public class SharePointDrivesDataProvider inherits SharePointDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": SharePointDrivesSearchOptions,
+            "search_options": GenericRecordSearchOptions + SharePointDrivesSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -193,10 +223,13 @@ public class SharePointDrivesDataProvider inherits SharePointDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
+        }
         string path = getSiteBasePath(search_options) + "/drives?$select=id,name,description,driveType,"
             "webUrl,createdDateTime,lastModifiedDateTime&$top=" + MaxPageSize;
         return new DefaultRecordIterator<hash<auto>>(
-            new ListIterator<hash<auto>>(getAllPages(path)), where_cond);
+            new ListIterator<hash<auto>>(getAllPages(path)), where_cond, search_options);
     }
 }
 }

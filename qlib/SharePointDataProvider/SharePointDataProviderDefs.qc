@@ -59,6 +59,9 @@ public const MinPollInterval = 30;
 #! Maximum page size for API requests
 public const MaxPageSize = 200;
 
+#! Maximum number of page requests followed in a single paginated walk
+public const MaxPaginationPages = 10000;
+
 #! List templates that hold documents rather than records
 /** A document library is reached through the drive-item API
     (@ref SharePointDataProvider::AppName "the file actions"), so it is excluded where lists are offered as record tables.

@@ -60,7 +60,7 @@ public class SharePointListsDataProvider inherits SharePointDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": SharePointListsSearchOptions,
+            "search_options": GenericRecordSearchOptions + SharePointListsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -86,6 +86,9 @@ public class SharePointListsDataProvider inherits SharePointDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
+        }
         string path = getSiteBasePath(search_options) + "/lists?" + ListSelect + "&$top=" + MaxPageSize;
         list<hash<auto>> all = getAllPages(path);
         bool want_system = search_options.include_system ?? False;
@@ -93,7 +96,7 @@ public class SharePointListsDataProvider inherits SharePointDataProviderBase {
         list<hash<auto>> rv = map $1, all,
             (want_system || !exists $1.system)
                 && (want_libs || !DocumentLibraryTemplates{$1.list.template});
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(rv), where_cond);
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(rv), where_cond, search_options);
     }
 }
 
@@ -347,7 +350,7 @@ public class SharePointColumnsDataProvider inherits SharePointDataProviderBase {
             "supports_read": True,
             "has_record": True,
             "supports_native_search": True,
-            "search_options": SharePointColumnsSearchOptions,
+            "search_options": GenericRecordSearchOptions + SharePointColumnsSearchOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -373,10 +376,13 @@ public class SharePointColumnsDataProvider inherits SharePointDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
+        }
         list<hash<auto>> cols = (search_options.writable_only ?? False)
             ? getListColumns(search_options)
             : getAllPages(getListBasePath(search_options) + "/columns?$top=" + MaxPageSize);
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(cols), where_cond);
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(cols), where_cond, search_options);
     }
 }
 }
