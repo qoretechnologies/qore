@@ -3050,7 +3050,7 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         */
         private:internal ensureRequestToken() {
             HttpClientIo::HttpClientOwnerIdentity::callLimited(
-                getRequestStarterIntern(rest_client_io_stream_maker, self, False), sub () { ensureToken(); });
+                getRequestStarterIntern(RestClientIoStreamMaker::get(), self, False), sub () { ensureToken(); });
         }
 
         #! Shares the internally created manager's lifetime owner with a copied client
@@ -8917,9 +8917,8 @@ obs.observersReady();
         final *code<bool()> startStreamFor(object access, HttpClientIo::HttpClientOwnerIdentity maker,
                 HttpClientStreamingIo::SseObservable obs, hash<RestClientIoStreamRequest> req) {
             RestClientIoCookieAccess::check(access);
-            *HttpClientIo::HttpClientOwnerIdentity previous = rest_client_io_stream_maker;
-            rest_client_io_stream_maker = maker;
-            on_exit rest_client_io_stream_maker = previous;
+            RestClientIoStreamStart start();
+            new RestClientIoStreamMaker(maker, start);
             return startSseObservableOperation(obs, req.method, req.path, req.body, req.hdr, req.request_context,
                 req.format, req.raw, req.start_timeout_ms);
         }
@@ -9571,8 +9570,53 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
 #! The code that started the request that the current thread submits; see RestClientIoStarterScope (qore#9992)
 thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_starter;
 
-#! The code that made the event stream that the current thread starts (qore#9992)
-thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_stream_maker;
+#! The innermost entry for an event stream that the current thread starts, also if its start has ended (qore#9992)
+thread_local *RestClientIo::RestClientIoStreamMaker rest_client_io_stream_maker;
+
+#! The start of an event stream: a local variable of RestClientIo::startStreamFor(); see RestClientIoStreamMaker
+final class RestClientIoStreamStart {
+}
+
+#! Names the code that made the event stream that the current thread starts (qore#9992)
+/** Not exported.  An entry counts while the local variable of the call that starts the stream exists.  Nothing has to
+    run at the end of that call, where a destructor or an exit block can fail for lack of stack: get() leaves out the
+    entries of the calls that have ended
+*/
+final class RestClientIoStreamMaker {
+    private:internal {
+        HttpClientIo::HttpClientOwnerIdentity maker;
+        #! A weak reference
+        *RestClientIoStreamStart start;
+        #! The entry of the enclosing start
+        *RestClientIoStreamMaker outer;
+    }
+
+    #! Makes the entry the innermost one of the current thread
+    constructor(HttpClientIo::HttpClientOwnerIdentity maker, RestClientIoStreamStart start) {
+        self.maker = maker;
+        self.start := start;
+        outer = RestClientIoStreamMaker::getEntry();
+        rest_client_io_stream_maker = self;
+    }
+
+    #! Returns the code that made the event stream that the current thread starts, if it starts one
+    static *HttpClientIo::HttpClientOwnerIdentity get() {
+        *RestClientIoStreamMaker entry = RestClientIoStreamMaker::getEntry();
+        return entry ? entry.maker : NOTHING;
+    }
+
+    #! Returns the innermost entry whose call has not ended, and removes those of the calls that have
+    private:internal static *RestClientIoStreamMaker getEntry() {
+        while (rest_client_io_stream_maker && !rest_client_io_stream_maker.start) {
+            rest_client_io_stream_maker = rest_client_io_stream_maker.outer;
+        }
+        return rest_client_io_stream_maker;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "RestClientIoStreamMaker objects cannot be copied";
+    }
+}
 
 #! Tells the submit methods of a client for whom an I/O thread submits a request (qore#9992)
 /** Those methods can be overridden and are public, so they have no argument for it.  They take it with take(), which
@@ -10369,7 +10413,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         #! The code that made the event stream, and so chose the request
         /** Both the code that made the observable and the code that makes this object, which can be an override */
         list<HttpClientIo::HttpClientOwnerIdentity> makers = (new HttpClientIo::HttpClientOwnerIdentity(),)
-            + (rest_client_io_stream_maker ? (rest_client_io_stream_maker,) : ());
+            + (map $1, (RestClientIoStreamMaker::get(),), $1);
 
         #! @ref True once the operation was started: another start would change the starter of a running request
         bool started = False;

@@ -24,6 +24,8 @@
 
 %modern
 
+%allow-weak-references
+
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
 %requires Logger >= 1.7

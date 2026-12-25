@@ -186,7 +186,8 @@ with the `url_path_mask_source` option, which such code sets anyway. The token r
 The scope and the limit are separate on purpose. A scope gives rights and lasts for one call of the manager; a limit
 takes rights away and lasts for the whole step (`start()`, `continuePoll()`), because methods of the restricted code
 run between the calls of the manager and can change its target, the manager itself or the identity that is handed over.
-The limit is a call and not an object, so that no code can end it early or keep it.
+The limit is an empty object that is local to the call that sets it, and the thread has only a weak reference to it: no
+other code can end the limit early or keep it, and nothing has to run at the end of the call to take it back.
 
 Restricted code is also the code of a module that a workspace loaded by its path when trusted code calls it: the ID of
 the calling Program is that of the trusted code then, and `HttpClientOwnerIdentity::hasCallersId()` tells the two apart,

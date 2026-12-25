@@ -33,11 +33,14 @@ thread_local *int http_client_request_program_id;
 #! The connection manager that decides with @ref http_client_request_program_id; no other one does
 thread_local *HttpClientIo::HttpClientConnectionManager http_client_request_manager;
 
-#! The number of @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() calls of the thread that limit it (qore#9992)
+#! The limit of the outermost @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() call that limits the thread
 /** It only takes rights away: with one, a manager that belongs to a client sends requests only to the origin of that
-    client, whoever the caller is
+    client, whoever the caller is.
+
+    A weak reference, which is @ref False when that call has ended: nothing has to run for it at the end of the call,
+    where a destructor or an exit block can fail for lack of stack (qore#9992)
 */
-thread_local *int http_client_request_limits;
+thread_local *HttpClientIo::HttpClientRequestLimit http_client_request_limit;
 
 #! Main namespace
 public namespace HttpClientIo {
@@ -165,7 +168,7 @@ public final class HttpClientOwnerIdentity {
         HttpClientOwnerIdentity rv();
         *int id = rv.program_id;
         # a request that is started in a limited step is limited until it ends
-        bool in_limit = http_client_request_limits.toBool();
+        bool in_limit = http_client_request_limit ? True : False;
         bool same = exists id && owner && !in_limit;
         bool limited = in_limit;
         foreach HttpClientOwnerIdentity maker in (makers) {
@@ -285,8 +288,12 @@ public final class HttpClientOwnerIdentity {
         if (!starter || !starter.isLimitedFor(SandboxManager::getCallerProgramId())) {
             return step();
         }
-        http_client_request_limits = (http_client_request_limits ?? 0) + 1;
-        on_exit --http_client_request_limits;
+        # the limit of an enclosing call lasts longer than this call
+        if (http_client_request_limit) {
+            return step();
+        }
+        HttpClientRequestLimit limit();
+        http_client_request_limit := limit;
         return step();
     }
 
@@ -304,6 +311,12 @@ public final class HttpClientOwnerIdentity {
         return SandboxManager::getCallerProgramId() ?? http_client_owner_program_id
             ?? (SandboxManager::isProcessWideRegistrationAllowed() ? TrustedOwnerId : NOTHING);
     }
+}
+
+#! A limit of the requests of the current thread; see callLimited() (qore#9992)
+/** Not exported.  The limit is in force while the object exists, which is a local variable of that method
+*/
+final class HttpClientRequestLimit {
 }
 
 #! The clients that library code makes in a trusted build while the object exists belong to the given owner (qore#9899)

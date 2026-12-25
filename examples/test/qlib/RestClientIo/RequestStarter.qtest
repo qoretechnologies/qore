@@ -25,6 +25,30 @@
 %append-module-path "${SCRIPT_DIR}/own-rest-clients"
 %requires OwnedManagerLibrary
 
+# starts a stream of another client before each of its own
+class OtherStreamFirst inherits RestClientIo::RestClientIo {
+    public {
+        bool started = False;
+    }
+
+    private {
+        RestClientIo::RestClientIo other;
+    }
+
+    constructor(hash<auto> opts, RestClientIo::RestClientIo other) : RestClientIo(opts) {
+        self.other = other;
+    }
+
+    private *code<bool()> startSseObservableOperation(HttpClientStreamingIo::SseObservable obs, string method,
+            string path, auto body, *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context,
+            RestClientIo::RestClientIoStreamFormat format, bool raw, *int start_timeout_ms) {
+        other.restObserveSse("GET", "/ok").observersReady();
+        started = True;
+        return RestClientIo::startSseObservableOperation(obs, method, path, body, hdr, request_context, format, raw,
+            start_timeout_ms);
+    }
+}
+
 %exec-class RequestStarterTest
 
 class GateHandler inherits AbstractHttpRequestHandler {
@@ -294,6 +318,7 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
         addTestCase("the owner serves a workspace", \ownerServes());
         addTestCase("a sandboxed owner that is trusted serves a workspace", \trustedOwners());
         addTestCase("a request that is started in a limited step", \startedInLimit());
+        addTestCase("the limit ends with its call", \limitEnds());
         addTestCase("a stream whose client is gone", \clientGone());
         addTestCase("copies that the library keeps", \keptCopies());
         addTestCase("a client that claims another owner", \claimedOwner());
@@ -717,6 +742,217 @@ code sub ready(object obs) { return sub () { obs.observersReady(); }; }
         assertEq("/token", refresh().path);
     }
 
+    limitEnds() {
+        # the limit of the thread ends with the call that made it, however the call ends and wherever it was made
+        HttpClientIo::HttpClientOwnerIdentity other = HttpClientIo::HttpClientOwnerIdentity::getClassOwner(
+            workspace("c", "class Any {} object sub any() { return new Any(); }").callFunction("any"));
+        # an identity without a Program, as that of a request in which the workspace had a part
+        *HttpClientIo::HttpClientOwnerIdentity part = HttpClientIo::HttpClientOwnerIdentity::getStarter(other, ());
+        assertTrue(part && part.isRestricted(), "a request in which the workspace had a part is limited");
+        Queue results();
+        # in a thread of its own: the limit is one of the thread
+        background sub () {
+            on_exit results.push(NOTHING);
+            code step = bool sub () { return isLimited(); };
+            try {
+                results.push({"name": "in the call", "limited":
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, step)});
+                results.push({"name": "after the call", "limited": isLimited()});
+                results.push({"name": "after an inner call", "limited":
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, bool sub () {
+                        HttpClientIo::HttpClientOwnerIdentity::callLimited(part, step);
+                        return isLimited();
+                    })});
+                try {
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, sub () { throw "STEP"; });
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"name": "after an exception", "limited": isLimited(), "err": ex.err});
+                }
+                try {
+                    HttpClientIo::HttpClientOwnerIdentity::callLimited(other, sub () { recurse(0); });
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"name": "after a recursion", "limited": isLimited(), "err": ex.err});
+                }
+                # the call is made at each depth near the last one at which it works; the frames of the second kind have
+                # another size, so that the stack ends at another place of the call with each number of them
+                hash<string, int> errs;
+                bool left = False;
+                for (int others = 0; others < 20 && !left; ++others) {
+                    code at = sub (int depth) {
+                        callAt(depth, others, sub () {
+                            HttpClientIo::HttpClientOwnerIdentity::callLimited(part, sub () {});
+                        });
+                    };
+                    int works = 1;
+                    int fails = 1 << 20;
+                    while (fails - works > 1) {
+                        int depth = (works + fails) / 2;
+                        try {
+                            at(depth);
+                            works = depth;
+                        } catch (hash<ExceptionInfo> ex) {
+                            fails = depth;
+                        }
+                    }
+                    for (int depth = max(1, works - 5); depth < works + 5; ++depth) {
+                        try {
+                            at(depth);
+                        } catch (hash<ExceptionInfo> ex) {
+                            errs{ex.err} = (errs{ex.err} ?? 0) + 1;
+                        }
+                    }
+                    left = isLimited();
+                }
+                results.push({"name": "at each depth", "limited": left, "err": (keys errs).join(",")});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"name": "error", "limited": True, "err": ex.err + ": " + ex.desc});
+            }
+        }();
+        hash<string, hash<auto>> got;
+        while (*hash<auto> h = results.get(120s)) {
+            got{h.name} = h - "name";
+        }
+        assertEq({"limited": True}, got."in the call");
+        assertEq({"limited": False}, got."after the call");
+        assertEq({"limited": True}, got."after an inner call");
+        assertEq({"limited": False, "err": "STEP"}, got."after an exception");
+        assertEq({"limited": False, "err": "STACK-LIMIT-EXCEEDED"}, got."after a recursion");
+        assertEq({"limited": False, "err": "STACK-LIMIT-EXCEEDED"}, got."at each depth");
+        assertEq(6, got.size());
+
+        # also if the sandbox of the workspace limits the stack of a call into it
+        background stackEnds(part, results);
+        assertEq({"limited": False, "errs": ("STACK-LIMIT-EXCEEDED",)}, results.get(120s));
+
+        # also if the step of the workspace is stopped
+        foreach hash<auto> i in ({
+            "time limit": "SANDBOX-TIMEOUT",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "cancellation": "THREAD-CANCELLED",
+        }.pairIterator()) {
+            background stopStep(i.key, part, results);
+            assertEq({"before": False, "in the step": True, "err": i.value, "after": False}, results.get(60s), i.key);
+        }
+    }
+
+    #! a workspace makes the call at each depth near the end of the stack that its sandbox gives to a call
+    private stackEnds(HttpClientIo::HttpClientOwnerIdentity part, Queue results) {
+        try {
+            Program p = workspace("e", "sub at(int depth, int others, bool by_reference, code c) {
+                if (by_reference) {
+                    call_function(\\at(), depth, others, False, c);
+                } else if (others > 0) {
+                    map at(depth, others - 1, False, c), (1,);
+                } else if (depth > 0) {
+                    at(depth - 1, 0, False, c);
+                } else {
+                    c();
+                }
+            }
+            sub call(int depth, int others, bool by_reference, *object part) {
+                at(depth, others, by_reference, sub () {
+                    if (part) {
+                        HttpClientIo::HttpClientOwnerIdentity::callLimited(part, sub () {});
+                    }
+                });
+            }");
+            p.getSandboxManager().setMaxStackSize(256 * 1024);
+            hash<string, bool> errs;
+            bool left = False;
+            for (int i = 0; i < 120 && !left; ++i) {
+                int others = i / 2;
+                bool by_reference = (i % 2).toBool();
+                int works = 1;
+                int fails = 1 << 16;
+                while (fails - works > 1) {
+                    int depth = (works + fails) / 2;
+                    try {
+                        p.callFunction("call", depth, others, by_reference);
+                        works = depth;
+                    } catch (hash<ExceptionInfo> ex) {
+                        fails = depth;
+                    }
+                }
+                for (int depth = max(1, works - 50); depth <= works && !left; ++depth) {
+                    try {
+                        p.callFunction("call", depth, others, by_reference, part);
+                    } catch (hash<ExceptionInfo> ex) {
+                        errs{ex.err} = True;
+                    }
+                    left = isLimited();
+                }
+            }
+            results.push({"limited": left, "errs": keys errs});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err + ": " + ex.desc});
+        }
+    }
+
+    #! stops the step of a workspace and reports if the current thread is limited before and after it
+    private stopStep(string how, HttpClientIo::HttpClientOwnerIdentity part, Queue results) {
+        try {
+            Program p = workspace("d", "sub run(object part, Queue started) {
+                HttpClientIo::HttpClientOwnerIdentity::callLimited(part, sub () {
+                    started.push(HttpClientIo::HttpClientOwnerIdentity::getStarter((), ()).isRestricted());
+                    while (True) { usleep(1ms); }
+                });
+            }");
+            SandboxManager sm = p.getSandboxManager();
+            bool before = isLimited();
+            *string err;
+            Queue started();
+            *bool in_step;
+            int tid = gettid();
+            if (how == "time limit") {
+                sm.setWallTimeLimit(3000);
+            } else {
+                background sub () {
+                    # put back for the check below
+                    started.push(started.get(30s));
+                    if (how == "interrupt") {
+                        sm.requestInterrupt();
+                    } else {
+                        cancel_thread(tid);
+                    }
+                }();
+            }
+            try {
+                p.callFunction("run", part, started);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            if (!started.empty()) {
+                in_step = started.get();
+            }
+            results.push({"before": before, "in the step": in_step, "err": err, "after": isLimited()});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err + ": " + ex.desc});
+        }
+    }
+
+    #! returns True if a request that is started now is limited
+    private static bool isLimited() {
+        *HttpClientIo::HttpClientOwnerIdentity now = HttpClientIo::HttpClientOwnerIdentity::getStarter((), ());
+        return !now || now.isRestricted();
+    }
+
+    #! calls itself until the end of the stack
+    private static int recurse(int n) {
+        return recurse(n + 1) + 1;
+    }
+
+    #! makes the call at the given depth; the given number of frames is of another kind
+    private static callAt(int depth, int others, code c) {
+        if (others > 0) {
+            map callAt(depth, others - 1, c), (1,);
+        } else if (depth > 0) {
+            callAt(depth - 1, 0, c);
+        } else {
+            c();
+        }
+    }
+
     keptCopies() {
         # the workspace is the first that needs the copy, and the owner uses the client later
         Program p = workspace();
@@ -882,6 +1118,17 @@ code sub ready(object obs) { return sub () { obs.observersReady(); }; }
         handler.gate.push(True);
         assertRegex(Refused, result(auto sub () { return streamStatus(rest.obs, observer); }));
         assertFalse(connected(lent.getConnectionManager(), other_url));
+
+        # a stream of the workspace has its maker also after its client started another one
+        rest = new OtherStreamFirst({"url": url, "data": "json"}, client());
+        object obs = p.callFunction("stream", rest);
+        observer = new QueueObserver();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertTrue(rest.started);
+        handler.gate.push(True);
+        assertRegex(Refused, result(auto sub () { return streamStatus(obs, observer); }));
+        assertFalse(connected(rest.getConnectionManager(), other_url));
     }
 
     claimedOwner() {
@@ -948,6 +1195,16 @@ code sub ready(object obs) { return sub () { obs.observersReady(); }; }
             op = p.callFunction("poll_op", mgr, url + "/ok");
             f = call(op, "startAsync");
             assertEq("status 200", result(auto sub () { return f.get(30s).status_code; }), "own server" + how);
+
+            # the owner's next event stream in the same thread has no part of the workspace
+            HttpClientStreamingIo::SseObservable own = lent.restObserveSse("GET", "/x");
+            QueueObserver own_observer();
+            own.registerObserver(own_observer);
+            RestClientIo::RestClientIoSseObservableStartOperation stream(lent, own, "GET", "/x", NOTHING,
+                {"Accept": "text/event-stream"});
+            stream.start();
+            handler.gate.push(True);
+            assertEq(200, streamStatus(own, own_observer), "the owner's stream" + how);
         }
     }
 

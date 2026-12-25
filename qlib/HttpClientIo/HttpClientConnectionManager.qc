@@ -5412,7 +5412,7 @@ printf("%d connection(s) migrated\n", migrated);
             return NOTHING;
         }
         # restricted code had a part in the request that the caller, or the thread, continues (qore#9992)
-        if (http_client_request_limits || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+        if (http_client_request_limit || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return lent_proof;
         }
         # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862); an I/O thread
@@ -5442,7 +5442,7 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.26
     */
     checkLimitedTarget(string request_url) {
-        if (http_client_request_limits) {
+        if (http_client_request_limit) {
             parseRequestUrl(request_url);
         }
     }
