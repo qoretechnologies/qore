@@ -1085,8 +1085,8 @@ public:
 
     //! Returns true if no more datagrams are taken for a stream that has been opened
     /** Those that are kept can still be read.  Whatever ends the datagrams of a stream calls
-        @ref notifyDatagramData() after that, which wakes the threads that wait for them.  False for a stream that has
-        not been opened.
+        @ref notifyDatagramData() after that, which wakes the threads that wait for them, or, as resetStream(), has a
+        caller that wakes the socket's I/O thread.  False for a stream that has not been opened.
 
         @param stream_id the HTTP/3 stream ID
     */

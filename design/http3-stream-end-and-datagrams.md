@@ -85,7 +85,13 @@ until the stream has closed, as the note of the cancel goes then. A cancelled re
 noted for that in `cancelled_requests_` until the stream closes.
 
 `readQuicDatagram()` returns nothing when no datagram is left and `datagramsEnded()` is true: no more are taken for a
-stream that was opened. Whatever ends the datagrams of a stream then wakes the readers (`notifyDatagramData()`).
+stream that was opened. A read that waits has to run again when the datagrams of its stream end:
+
+- the release and the cancel of a stream and its close wake the readers (`notifyDatagramData()`). A poll operation on the
+  I/O thread that cancels its stream wakes nothing itself; a read that ran before the packet that closes the stream
+  would otherwise wait for the peer's next packet;
+- the reset of a tunnel (`resetStream()`) does not: its caller always wakes the socket's I/O thread, which then runs
+  all operations of the socket, also if there was no memory for the STOP_SENDING.
 
 `endDatagrams()` ends the registrations of a closed session and wakes the readers in `readQuicDatagram()`, which
 return the datagrams that are kept before they report the close. `markClosed()` calls it, and so does the thread that

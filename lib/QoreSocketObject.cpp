@@ -2544,10 +2544,13 @@ private:
             case Action::SetStreamInputStream:
             case Action::StreamingResponseWithStream:
             case Action::ConnectResponse:
-            case Action::Reset:
             case Action::Datagram:
             case Action::Trailers:
                 return output == 0;
+            case Action::Reset:
+                // the stream has ended for the application also if there was no memory for the STOP_SENDING: a read that
+                // waits for its datagrams runs again (QuicSession::datagramsEnded())
+                return true;
             case Action::Cleanup:
                 // a STOP_SENDING queued by the cleanup is only written when the I/O thread handles the session; while
                 // the server drains, the end of a stream can end the drain of its session, which the I/O thread

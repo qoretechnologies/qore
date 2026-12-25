@@ -28,6 +28,8 @@
 
 #! a hang guard only
 const HangGuard = 30s;
+# less than the time (15 s) after which a connection sends a PING, which would run a read that was not woken
+const WakeGuard = 10s;
 
 #! the limits of a connection for the datagrams without a registered Queue
 const MaxDatagrams = 4096;
@@ -239,6 +241,10 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         }
         addTestCase("a read that waits: the server resets the tunnel", \run(),
             (\streamReadEndTest(), "CONNECT", "reset", True));
+        addTestCase("a read that waits: the I/O thread cancels the stream, as the body of the response cannot be read",
+            \run(), (\lastPacketTest(), True));
+        addTestCase("a read that waits: the response ends the stream, and the client sends nothing more", \run(),
+            (\lastPacketTest(), False));
         addTestCase("the end of a Queue registered after the cancel of a request", \run(), \cancelledRequestTest());
         addTestCase("a client's read that waits: the client cancels the request", \run(),
             (\clientReadEndTest(), True));
@@ -1033,13 +1039,17 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         hash<auto> req = handler.entered.get(HangGuard);
         sendAll(s, repeat(req.stream, 3), 10);
         *Queue result;
+        # nothing else is on the way when the client resets the stream
+        requestAfterEnd(req.session);
         if (waiting) {
             result = readInThread(server_socket, req.session, req.stream, True, 3);
         }
         on_exit call_function("dbg_quic_drop_session_input", req.session, False);
         if (how == "close") {
             s.cancel();
-            requestAfterEnd(req.session);
+            if (!waiting) {
+                requestAfterEnd(req.session);
+            }
         } else {
             # the client's answer, which closes the stream, does not arrive before the read ends
             call_function("dbg_quic_drop_session_input", req.session, True);
@@ -1050,7 +1060,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
             }
         }
         if (waiting) {
-            assertEq((0, 1, 2, NOTHING), result.get(HangGuard), "the read ends with the stream");
+            assertEq((0, 1, 2, NOTHING), result.get(WakeGuard), "the read ends with the stream");
         } else {
             # a cancel drops what was not read; the dispatch still has what arrived before the client's reset
             result = readInThread(server_socket, req.session, req.stream, False, how == "close" ? 3 : 0);
@@ -1062,6 +1072,54 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         requestAfterEnd(req.session);
         hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
         assertEq(0, r.cancelled_requests, "no record of the stream is left");
+    }
+
+    #! The stream ends in the I/O thread, and the server gets no other packet
+    /** The I/O thread can run the read before it ends the stream.  A client otherwise acknowledges what the server sends
+        then, and that packet would run the read again: this test runs the client itself, and stops before that
+
+        @param failed True: the I/O thread cancels the stream, as it cannot read the body of the response; False: it
+        processes the client's acknowledgement of the response, which closes the stream
+    */
+    private lastPacketTest(bool failed) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        Socket sock();
+        on_exit sock.close();
+        AbstractPollOperation op = connectSocket(sock);
+        on_exit op.abort();
+        int stream_id = sock.submitQuicRequest("GET", "/action", suppress_wake: True);
+        # sends the request
+        op.continuePoll();
+        hash<auto> req = handler.entered.get(HangGuard);
+        assertEq(stream_id, req.stream, "the request of the client");
+        Queue result = readInThread(server_socket, req.session, req.stream, True, 0);
+        if (failed) {
+            # the I/O thread reads only built-in streams: this one fails, as its data is not compressed
+            server_socket.submitQuicStreamingResponseWithStream(req.session, req.stream, 200, NOTHING,
+                new TransformInputStream(new BinaryInputStream(<00112233445566778899>),
+                    get_decompressor(COMPRESSION_ALG_GZIP)));
+        } else {
+            server_socket.submitQuicResponse(req.session, req.stream, 200, NOTHING, "done");
+        }
+        while (!failed) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (!info) {
+                op.getOutput();
+                continue;
+            }
+            Socket::poll((info,), HangGuard);
+            # what has arrived is not read any more, so that it is not acknowledged
+            hash<auto> r = call_function("dbg_socket_stream_records", server_socket, req.session);
+            if (!r.open_bidi_streams) {
+                break;
+            }
+        }
+        assertEq((NOTHING,), result.get(WakeGuard), "the read ends with the stream");
+        handler.go.push(True);
+        checkResult(True);
     }
 
     #! A Queue registered for a cancelled request that is not a tunnel gets its end while the dispatch runs
@@ -1141,12 +1199,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         };
         Socket sock();
         on_exit sock.close();
-        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
-        sock.setSslVerifyMode(SSL_VERIFY_NONE);
-        AbstractPollOperation op = sock.startPollQuicConnect("127.0.0.1", (url =~ x/:([0-9]+)$/)[0].toInt());
-        while (op.getState() != "reading") {
-            assertTrue(drive(op), "the client connects");
-        }
+        AbstractPollOperation op = connectSocket(sock);
         int session_id = sock.getQuicSessionId();
         int stream_id = sock.submitQuicRequest("GET", "/action", suppress_wake: True);
         while (drive(op)) {
@@ -1157,9 +1210,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         sock.registerQuicDatagramQueue(session_id, stream_id, q);
         # they can arrive after the response, and only this thread reads the client's socket
         while (q.size() < 3) {
-            if (!drive(op)) {
-                op.getOutput();
-            }
+            driveOrTake(op);
         }
         assertEq((0, 1, 2), (map getNumber(q.get(HangGuard)), xrange(3)), "the client gets the datagrams");
         # a reader of another stream, without a timeout
@@ -1185,6 +1236,24 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         assertEq(0, stopped.waitForZero(HangGuard), "the server has stopped");
         op.abort();
         assertEq(0, q.size(), "no other end");
+    }
+
+    #! Connects a client that uses only the socket and its poll operation, which it returns
+    private AbstractPollOperation connectSocket(Socket sock) {
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation op = sock.startPollQuicConnect("127.0.0.1", (url =~ x/:([0-9]+)$/)[0].toInt());
+        while (op.getState() != "reading") {
+            assertTrue(drive(op), "the client connects");
+        }
+        return op;
+    }
+
+    #! Runs one step of a client's operation; an operation that has a result goes on when it is taken
+    private static driveOrTake(AbstractPollOperation op) {
+        if (!drive(op)) {
+            op.getOutput();
+        }
     }
 
     #! Runs one step of a client's operation and waits for its socket; returns False if the operation has ended
@@ -1611,6 +1680,9 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram(3 + $1, 100)), xrange(3);
         requestAfterEnd(req.session);
         checkKept(client, 3, 300, 0);
+        # the records of its cancel and of the server's reset go although the application holds the stream
+        hash<auto> r = call_function("dbg_socket_stream_records", client.socket, client.session);
+        assertEq((0, 0), (r.locally_cancelled_streams, r.peer_reset_streams), "no record of the cancel is left");
         handler.go.push(True);
         checkResult(True);
         assertEq((0, 1, 2), (map getNumber(s.readDatagram(HangGuard)), xrange(3)), "the earlier ones");

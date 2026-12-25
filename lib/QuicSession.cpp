@@ -6497,7 +6497,7 @@ int QuicSession::resetStream(int64_t stream_id) {
         // taken until its dispatch returns, which ends its Queue (cleanupStream())
         noteCancelledRequestLocked(stream_id);
         endDatagramQueue(stream_id, ended);
-        notifyDatagramData();
+        // the caller wakes the socket's I/O thread, which also runs the reads that wait for its datagrams again
     }
     return result;
 }
@@ -6976,7 +6976,8 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         noteCancelledRequestLocked(stream_id);
     }
     endDatagramQueue(stream_id, ended);
-    // a thread that waits for the datagrams of the stream (datagramsEnded())
+    // a thread that waits for the datagrams of the stream (datagramsEnded()): a poll operation on the I/O thread that
+    // cancels its stream wakes nothing itself
     notifyDatagramData();
 
     return 0;
@@ -7500,7 +7501,8 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
 
         // Wake controller-backed waitForStreamDrain() poll operations for this stream.
         session->notifyStreamDrain();
-        // and those that wait for its datagrams (datagramsEnded())
+        // and those that wait for its datagrams (datagramsEnded()): one that ran before the packet that closes the stream
+        // was processed would otherwise wait for the peer's next packet
         session->notifyDatagramData();
 
         // a stream that a fast route answered was never reported to Qore: nothing waits for it, and it is erased
