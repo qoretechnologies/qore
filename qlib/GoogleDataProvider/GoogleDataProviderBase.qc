@@ -314,7 +314,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Check the given path for resources
     static checkResource(string api, list<string> resource_path) {
         GoogleDataProviderBase::getRequestInfo(api);
-        hash<auto> h = GoogleDataProviderBase::getSchemaInfo(api).resources;
+        hash<auto> h = info_map{api}.resources;
         foreach string seg in (resource_path) {
             if (!h{seg}) {
                 throw "GOOGLE-API-ERROR", sprintf("API %y resource %y is invalid at %y; known resources at "
@@ -328,9 +328,9 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns a hash of all non-subscription methods for the given resource
     static *hash<string, bool> getMethodsForResource(string api, list<string> resource_path, *hash<auto> path_args) {
-        # make sure that the types of the API can be built
+        # make sure API is cached
         GoogleDataProviderBase::getRequestInfo(api);
-        hash<auto> h = GoogleDataProviderBase::getSchemaInfo(api).resources;
+        hash<auto> h = info_map{api}.resources;
         int size = resource_path.size();
         if (size > 1) {
             map h = h{$1}.resources, resource_path[0..(size - 2)];
@@ -388,10 +388,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     static hash<auto> getRequestInfo(string api) {
         # Resolve metadata before taking the type-cache lock: runtime discovery for another API
         # must never hold this lock while waiting for the network.
-        hash<auto> doc = GoogleDataProviderBase::readSchemaInfo(api);
-        if (!doc.kept) {
-            return GoogleDataProviderBase::makeRequestInfo(api, doc.info);
-        }
+        GoogleDataProviderBase::getSchemaInfo(api);
         *hash<auto> rv;
         if (rv = request_map{api}) {
             return rv;
@@ -422,20 +419,6 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         hash<string, AbstractDataProviderType> output_schema = output_schema_map{api}
             ?? GoogleDataProviderBase::getOutputSchemaMap(api, api_info);
 
-        hash<auto> requests = GoogleDataProviderBase::makeRequestTypes(api, api_info, {api: input_schema},
-            {api: output_schema});
-
-        # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
-        GoogleDataProviderBase::freezeTypes(requests);
-
-        # save the schema info
-        return request_map{api} = requests;
-    }
-
-    #! Creates the request types of an API from the types of its schemas
-    private:internal static hash<auto> makeRequestTypes(string api, hash<auto> api_info,
-            hash<string, hash<string, AbstractDataProviderType>> input_schemas,
-            hash<string, hash<string, AbstractDataProviderType>> output_schemas) {
         # create types from the schema
         TypeResolverHelper unresolved();
         hash<auto> requests = foldl $1 + $2, (
@@ -443,16 +426,13 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 api_info.resources.pairIterator()
         );
         # resolve all unresolved types
-        return unresolved.resolveRequests(api, requests, input_schemas, output_schemas);
-    }
+        requests = unresolved.resolveRequests(api, requests, input_schema_map, output_schema_map);
 
-    #! Creates the request types of an API from a Discovery document that is not kept
-    /** The types are the caller's own: they are neither cached nor shared with other callers
-    */
-    private:internal static hash<auto> makeRequestInfo(string api, hash<auto> api_info) {
-        return GoogleDataProviderBase::makeRequestTypes(api, api_info,
-            {api: GoogleDataProviderBase::makeSchemaTypes(api_info, True)},
-            {api: GoogleDataProviderBase::makeSchemaTypes(api_info)});
+        # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
+        GoogleDataProviderBase::freezeTypes(requests);
+
+        # save the schema info
+        return request_map{api} = requests;
     }
 
     #! Returns the Discovery document of an API that is in the cache; a build of the type caches reads its input here
@@ -525,10 +505,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns all output schemas for the given API
     static hash<string, AbstractDataProviderType> getApi(string api) {
-        hash<auto> doc = GoogleDataProviderBase::readSchemaInfo(api);
-        if (!doc.kept) {
-            return GoogleDataProviderBase::makeSchemaTypes(doc.info);
-        }
+        GoogleDataProviderBase::getSchemaInfo(api);
         *hash<string, AbstractDataProviderType> rv;
         if (rv = output_schema_map{api}) {
             return rv;
@@ -553,10 +530,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns all input schemas for the given API
     static hash<string, AbstractDataProviderType> getInputSchemasForApi(string api) {
-        hash<auto> doc = GoogleDataProviderBase::readSchemaInfo(api);
-        if (!doc.kept) {
-            return GoogleDataProviderBase::makeSchemaTypes(doc.info, True);
-        }
+        GoogleDataProviderBase::getSchemaInfo(api);
         *hash<string, AbstractDataProviderType> rv;
         if (rv = input_schema_map{api}) {
             return rv;
@@ -579,24 +553,17 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         return GoogleDataProviderBase::getInputSchemaMap(api, api_info);
     }
 
-    #! Creates the types of the schemas of a Discovery document
-    private:internal static hash<string, AbstractDataProviderType> makeSchemaTypes(hash<auto> api_info,
-            *bool for_input) {
+    #! Creates the input schema map for the given API (process-wide: only this class's code changes it, issue #6838)
+    private:internal static hash<string, AbstractDataProviderType> getInputSchemaMap(string api,
+            hash<auto> api_info) {
         # create types from the schema
         TypeResolverHelper unresolved();
         hash<string, AbstractDataProviderType> schema = map {
-            $1.key: GoogleDataProviderBase::makeTypeFromSchemaInfo($1.key, $1.value, unresolved, for_input)
+            $1.key: GoogleDataProviderBase::makeTypeFromSchemaInfo($1.key, $1.value, unresolved, True)
         }, api_info.schemas.pairIterator();
 
         # resolve all unresolved types
         unresolved.resolve(schema);
-        return schema;
-    }
-
-    #! Creates the input schema map for the given API (process-wide: only this class's code changes it, issue #6838)
-    private:internal static hash<string, AbstractDataProviderType> getInputSchemaMap(string api,
-            hash<auto> api_info) {
-        hash<string, AbstractDataProviderType> schema = GoogleDataProviderBase::makeSchemaTypes(api_info, True);
 
         # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
         GoogleDataProviderBase::freezeTypes(schema);
@@ -608,7 +575,14 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Creates the output schema map for the given API (process-wide: only this class's code changes it, issue #6838)
     private:internal static hash<string, AbstractDataProviderType> getOutputSchemaMap(string api,
             hash<auto> api_info) {
-        hash<string, AbstractDataProviderType> schema = GoogleDataProviderBase::makeSchemaTypes(api_info);
+        # create types from the schema
+        TypeResolverHelper unresolved();
+        hash<string, AbstractDataProviderType> schema = map {
+            $1.key: GoogleDataProviderBase::makeTypeFromSchemaInfo($1.key, $1.value, unresolved)
+        }, api_info.schemas.pairIterator();
+
+        # resolve all unresolved types
+        unresolved.resolve(schema);
 
         # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
         GoogleDataProviderBase::freezeTypes(schema);
@@ -621,47 +595,38 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     /** Calendar and Gmail use the versioned documents shipped with this module. Other APIs use live discovery
         only outside static metadata collection; unversioned runtime cache entries cannot qualify an index.
 
-        A document is kept for the process, for every caller, if every server on the way to it was reached over HTTPS:
-        those of the list of APIs, of the document, and of each redirect.  Any other document is given to the caller
-        and requested again by each later call that needs it, and the list of APIs too if it did not come over HTTPS all
-        the way; a data provider needs the document more than once.  Such an API is slower, and two calls can get
-        different documents if the server's answer changes.
+        Live discovery uses HTTPS only, as a document decides which requests are made with the login of a connection:
+        an HTTP address of a document, and an answer that came through a redirect to an HTTP address, are refused, also
+        if a later redirect leads to an HTTPS address again.
 
         @param api Google API name
         @return the complete Discovery document
         @throw GOOGLE-SCHEMA-UNAVAILABLE no pinned document exists during static metadata collection
+        @throw GOOGLE-SCHEMA-INSECURE the document, or the list of APIs with its address, did not come over HTTPS all the
+        way; the error does not give the address
         @par Example
         @code{.py}
 hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         @endcode
     */
     static hash<auto> getSchemaInfo(string api) {
-        return GoogleDataProviderBase::readSchemaInfo(api).info;
-    }
-
-    #! Returns the Discovery document of an API and tells if it is kept
-    /** @return a hash with the keys \c info, the document, and \c kept, @ref True if the document is in the cache
-
-        @throw GOOGLE-SCHEMA-UNAVAILABLE no pinned document exists during static metadata collection
-    */
-    private:internal static hash<auto> readSchemaInfo(string api) {
         if (DataProviderStaticMetadataHelper::get() && !Priv::ShippedGoogleSchemas.hasKey(api)) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("no pinned Discovery document for Google API %y; "
                 "live discovery is disabled during static metadata collection", api);
         }
         if (*hash<auto> info = info_map{api}) {
-            return {"info": info, "kept": True};
+            return info;
         }
         if (*hash<auto> info = Priv::ShippedGoogleSchemas{api}) {
             AutoLock al(m);
-            return {"info": info_map{api} ?? (info_map{api} = info), "kept": True};
+            return info_map{api} ?? (info_map{api} = info);
         }
 
-        hash<auto> location = GoogleDataProviderBase::readUrlForApi(api);
-        string disc_url = location.url;
+        string disc_url = GoogleDataProviderBase::getUrlForApi(api);
+        GoogleDataProviderBase::checkHttps(api, disc_url);
         hash<UrlInfo> url_info = parse_url(disc_url);
-        # the TLS certificate and host name of a server are verified with the system's CA certificates in every
-        # process-wide TLS verification mode; an answer that did not come over HTTPS all the way is not kept
+        # the Discovery service's TLS certificate and host name are verified with the system's CA certificates in every
+        # process-wide TLS verification mode, as the answer is kept for the process
         # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
@@ -677,20 +642,13 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             on_error rethrow $1.err, sprintf("%s (url: %y)", $1.desc, disc_url);
             response = rest.restGet(url_info.path);
         }
+        GoogleDataProviderBase::checkHttps(api, response.effective_url, response.redirects);
         hash<auto> api_info = response.body;
-        bool keep = location.kept && FileLocationHandler::isHttpsOnly(response.effective_url,
-            response.redirects);
 
         # Another caller may have completed discovery while this request was in flight. Keep the first
         # published document, so its already-resolved types and request paths retain the same revision.
         AutoLock al(m);
-        if (*hash<auto> info = info_map{api}) {
-            return {"info": info, "kept": True};
-        }
-        if (keep) {
-            info_map{api} = api_info;
-        }
-        return {"info": api_info, "kept": keep};
+        return info_map{api} ?? (info_map{api} = api_info);
     }
 
     #! Publishes the Discovery document of an API in the process-wide cache
@@ -889,27 +847,42 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         }
     }
 
-    #! Returns the URL for the given API
-    static string getUrlForApi(string api) {
-        return GoogleDataProviderBase::readUrlForApi(api).url;
+    #! Refuses an answer of the Discovery service that did not come over HTTPS all the way
+    /** @param api the Google API name
+        @param url the last address of the answer, or the address of a request
+        @param redirects the redirects followed
+
+        @throw GOOGLE-SCHEMA-INSECURE an address on the way is not an HTTPS URL
+    */
+    private:internal static checkHttps(string api, *string url, *list<auto> redirects) {
+        if (!FileLocationHandler::isHttpsOnly(url, redirects)) {
+            # the error does not give the address: a server on the way chose it, and it can have a login or a token
+            throw "GOOGLE-SCHEMA-INSECURE", sprintf("the Discovery document of Google API %y is refused: an address on "
+                "the way to it is not an HTTPS URL", api);
+        }
     }
 
-    #! Returns the URL of the Discovery document of an API and tells if it is kept
-    /** @return a hash with the keys \c url and \c kept, @ref True if the URL is in the cache
+    #! Returns the URL for the given API
+    /** @param api the Google API name
+
+        @return the URL of the Discovery document
+
+        @throw GOOGLE-SCHEMA-UNAVAILABLE live discovery is disabled during static metadata collection
+        @throw GOOGLE-SCHEMA-INSECURE the list of APIs did not come over HTTPS all the way
     */
-    private:internal static hash<auto> readUrlForApi(string api) {
+    static string getUrlForApi(string api) {
         if (DataProviderStaticMetadataHelper::get()) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("live Discovery URL lookup for Google API %y is disabled "
                 "during static metadata collection", api);
         }
         *string url;
         if (url = api_map{api}) {
-            return {"url": url, "kept": True};
+            return url;
         }
 
         hash<UrlInfo> url_info = parse_url(DiscoveryUrlBase);
-        # the TLS certificate and host name of a server are verified with the system's CA certificates in every
-        # process-wide TLS verification mode; an answer that did not come over HTTPS all the way is not kept
+        # the Discovery service's TLS certificate and host name are verified with the system's CA certificates in every
+        # process-wide TLS verification mode, as the answer is kept for the process
         # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
@@ -920,16 +893,10 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         }, NOTHING, True));
         # the API name is a query parameter value (qore#6863)
         hash<auto> response = rest.restGet(url_info.path + sprintf("?name=%s", encode_url(api, True)));
+        GoogleDataProviderBase::checkHttps(api, response.effective_url, response.redirects);
         string discovered_url = response.body.items[0].discoveryRestUrl;
         AutoLock al(m);
-        if (url = api_map{api}) {
-            return {"url": url, "kept": True};
-        }
-        bool keep = FileLocationHandler::isHttpsOnly(response.effective_url, response.redirects);
-        if (keep) {
-            api_map{api} = discovered_url;
-        }
-        return {"url": discovered_url, "kept": keep};
+        return api_map{api} ?? (api_map{api} = discovered_url);
     }
 }
 }

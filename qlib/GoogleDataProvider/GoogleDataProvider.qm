@@ -84,7 +84,7 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
 
     @subsection googledataprovider_v2_5 GoogleDataProvider v2.5
     - the requests for Discovery documents set the verification of the server explicitly and use the port of a URL that has one
-    - a Discovery document is kept for the process only if it came over HTTPS all the way (see
+    - a Discovery document that did not come over HTTPS all the way is refused with \c GOOGLE-SCHEMA-INSECURE (see
       @ref GoogleDataProvider::GoogleDataProviderBase::getSchemaInfo() "GoogleDataProviderBase::getSchemaInfo()")
 
     @subsection googledataprovider_v2_4 GoogleDataProvider v2.4
