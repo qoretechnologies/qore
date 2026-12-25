@@ -3802,6 +3802,16 @@ public:
         return vlist.size();
     }
 
+    //! returns true if  v belongs to this function's variant list
+    DLLLOCAL bool hasVariant(const AbstractQoreFunctionVariant* v) const {
+        for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+            if (*i == v) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! Returns true if a call of this method can resolve to a variant inherited from a base class
     /** numVariants() counts only the variants declared in this function; a method that a derived class overrides
         with a single variant still has every non-abstract variant of its base classes' methods of the same name
@@ -4943,6 +4953,9 @@ public:
     DLLLOCAL bool isStatic() const {
         return is_static;
     }
+
+    //! returns the concrete method type based on the function subclass
+    DLLLOCAL virtual method_type_e getMethodType() const = 0;
 
     DLLLOCAL bool hasPrivateInternalVariants() const {
         return has_private_internal_variants;

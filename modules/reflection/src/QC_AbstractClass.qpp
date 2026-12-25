@@ -142,6 +142,9 @@ QoreObject* find_variant(const QoreReflectionClass* c, const char* name, unsigne
                         m = nullptr;
                     }
                     break;
+                case MT_Static:
+                    m = nullptr;
+                    break;
                 default:
                     assert(false);
                     break;
@@ -151,7 +154,10 @@ QoreObject* find_variant(const QoreReflectionClass* c, const char* name, unsigne
     if (!m && (which & FV_STATIC)) {
         m = c->cls->findLocalStaticMethod(name);
         if (m) {
-            mtype = MT_Static;
+            mtype = m->getMethodType();
+            if (mtype != MT_Static) {
+                m = nullptr;
+            }
         }
     }
     if (!m) {

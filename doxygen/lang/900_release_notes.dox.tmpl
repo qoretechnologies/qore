@@ -4638,6 +4638,9 @@
       - enum reflection (@ref Qore::Reflection::Enum "Reflection::Enum")
       - @ref Qore::Reflection::Class::getAllMethods() "Class::getAllMethods()" and related methods return every
         method accessible in a class, inherited methods included
+      - reflection method lookups classify by function type and refuse constructors, destructors, and copy methods;
+        explicit method-pointer calls raise \c ILLEGAL-EXPLICIT-METHOD-CALL (or \c METHOD-ERROR on non-static or
+        mismatched calls), and \c static \c copy() raises \c ILLEGAL-STATIC-METHOD (see @ref reflection_3_0)
       - @ref Qore::Reflection::TypedHash "TypedHash" objects can be serialized
       - see @ref reflection_3_0 for all changes
 

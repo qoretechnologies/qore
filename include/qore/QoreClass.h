@@ -369,7 +369,9 @@ public:
     DLLEXPORT const QoreTypeInfo* getUniqueReturnTypeInfo() const;
 
     //! evaluates the method and returns the value, does not reference the object for the call
-    /** @note this method should only be used when the caller can guarantee that the object will not go out of scope during the call
+    /** @note this method should only be used when the caller can guarantee that the object will not go out of scope during the call;
+        explicit calls to constructors, destructors, or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL;
+        pseudo-methods raise \c METHOD-ERROR
 
         @since %Qore 0.8.12
     */
@@ -1007,8 +1009,8 @@ static void child_constructor(QoreObject* self, const QoreListNode* args, Runtim
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed.
 
-        @param mv the constructor variant to use; must belong to a constructor method of the current class; if nullptr,
-        the call selects the variant for the arguments, as execConstructor() does
+        @param mv the constructor variant to use; must belong to a constructor method of the current class (otherwise
+        \c METHOD-ERROR is raised); if nullptr, the call selects the variant for the arguments, as execConstructor() does
         @param args the arguments for the method
         @param xsink Qore-language exception information is added here
 
@@ -1166,7 +1168,8 @@ static void child_constructor(QoreObject* self, const QoreListNode* args, Runtim
         @param variant may be nullptr meanin that the variant is matched in the call
         @param n the value to use for the call
         @param args call arguments, if any (may be nullptr)
-        @param xsink Qore-language exception info is stored here
+        @param xsink Qore-language exception info is stored here; \c METHOD-ERROR is raised if this class or \a m is not
+        a pseudo-method or if \a variant does not belong to \a m
 
         @return the return value of the call
 

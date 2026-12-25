@@ -140,7 +140,8 @@ ConstructorMethod::constructor(Class[QoreReflectionClass] cls) {
     }
 
     // the class pointer must be valid here
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(cls->cls, "constructor", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(cls->cls, "constructor", xsink, MT_Constructor),
+        xsink);
     if (*xsink) {
         return;
     }
@@ -171,7 +172,8 @@ ConstructorMethod::constructor(string class_name) {
         return;
     }
 
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(npath->c_str(), "constructor", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(npath->c_str(), "constructor", xsink,
+        MT_Constructor), xsink);
     if (*xsink) {
         return;
     }
