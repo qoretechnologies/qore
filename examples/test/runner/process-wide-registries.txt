@@ -379,6 +379,7 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearGenericApiCallActionBuilder generic-api-call-builder
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearSchemeLookupCallback scheme-lookup-callback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
+entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::commitDiscoveryCatalogMutation discovery-revisions
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetDeliveryMarkHook delivery-mark-hook
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationHooks publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationOwnerHook publication-test-hooks
@@ -405,6 +406,7 @@ getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppActionEx
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppEx
 getter handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppFileApi app-file-apis
+reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getCatalogChangeListenerFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getCatalogRevision
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDataProviderForAction
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
@@ -430,7 +432,7 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::mayPublishBuiltValue
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
-unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
+entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions
 gate - qlib/DataProvider/DataProvider.qc DataProviderIndexDiagnostics::reporters
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::mayResolveOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
@@ -441,7 +443,7 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDynamicOptions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishForCatalog
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishOutputType
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
+entry never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerAction
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActionHash
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActions
@@ -469,6 +471,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runJob
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runOutsideOwnerLock
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runStaticInitOnWorker
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runUnlocked
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithRegistrationOwner
 entry never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller; the report has no details for code that a sandbox governs

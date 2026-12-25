@@ -571,6 +571,23 @@ hash<auto> sub readListenerFailures(int id) {
         return {"failures": all};
     }
 
+    #! returns the failures of a listener as the host reads them, which hold plain data only
+    /** A sandboxed caller gets as many failures with a general error
+    */
+    private hash<auto> listenerFailures(int id) {
+        list<auto> all = DataProviderActionCatalog::getCatalogChangeListenerFailures(id);
+        checkPlain(sb.callFunction("report", all), "the listener's failures");
+        hash<auto> r = sb.callFunction("readListenerFailures", id);
+        checkPlain(r, "the listener's failures of the sandboxed reader");
+        assertEq(all.size(), r.failures.size(), "the sandboxed reader gets every failure");
+        foreach hash<auto> failure in (r.failures) {
+            assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failure.error.err,
+                "the sandboxed reader: a general error");
+            assertNothing(failure.error.arg, "the sandboxed reader: no argument");
+        }
+        return {"failures": all};
+    }
+
     optionsSandboxFirstTest() {
         string app = newApp();
         DataProviderActionCatalog::registerAction(action(app, "opts", {
@@ -761,8 +778,7 @@ hash<auto> sub readListenerFailures(int id) {
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         # a change of the catalog calls the listener
         newApp();
-        hash<auto> f = sb.callFunction("readListenerFailures", id);
-        checkPlain(f, "the listener's failures");
+        hash<auto> f = listenerFailures(id);
         assertTrue(f.failures.size() > 0);
         foreach hash<auto> failure in (f.failures) {
             assertEq("LISTENER-ERROR", failure.error.err);
@@ -1734,8 +1750,7 @@ printf(\"next: %s\\n\", sb.callFunction(\"read\", app));
         int id = DataProviderActionCatalog::addCatalogChangeListener(l);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         newApp();
-        hash<auto> f = sb.callFunction("readListenerFailures", id);
-        checkPlain(f, "the listener's failures");
+        hash<auto> f = listenerFailures(id);
         assertTrue(f.failures.size() > 0);
         foreach hash<auto> failure in (f.failures) {
             assertEq("LISTENER-ERROR", failure.error.err);
@@ -2825,8 +2840,7 @@ code sub make_inner_reader(string a) {
         int id = DataProviderActionCatalog::addCatalogChangeListener(l);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         newApp();
-        hash<auto> f = sb.callFunction("readListenerFailures", id);
-        checkPlain(f, "the listener's failures");
+        hash<auto> f = listenerFailures(id);
         assertTrue(f.failures.size() > 0, "the failure is recorded");
         foreach hash<auto> failure in (f.failures) {
             assertEq("LISTENER-ERROR", failure.error.err);

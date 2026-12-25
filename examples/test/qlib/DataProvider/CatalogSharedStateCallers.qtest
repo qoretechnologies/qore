@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class CatalogSharedStateCallersTest
+
+#! Who may change the state that the data provider catalog keeps for the process, and what runs with its lock held
+/** The revision of the catalog is changed by the host and by modules, also on the thread of a sandboxed caller that
+    uses a module, and not by the code of a sandboxed Program.  A callback that such code gives runs without the lock of
+    the catalog, so that the other threads of the process can use the catalog meanwhile, and such code reads no error
+    texts of listeners and inventory sources.
+
+    Each case runs a child process with one kind of caller; the module that makes the changes is library code (its
+    directory is in \c QORE_MODULE_DIR) or a module that the host loads by a path.
+*/
+class CatalogSharedStateCallersTest inherits QUnit::Test {
+    private {
+        string dir;
+        string qlib_dir;
+        string exec_mode_flag;
+
+        #! the results of the child for each kind of caller and of module
+        hash<string, hash<string, string>> results;
+    }
+
+    constructor() : Test("CatalogSharedStateCallersTest", "1.0", \ARGV) {
+        dir = get_script_dir() + "/CatalogSharedStateCallers";
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        exec_mode_flag = exists mode ? "--exec-mode=" + shellQuote(mode) : "";
+
+        foreach string load_mode in (("library", "path")) {
+            foreach string kind in (("default", "uncontrolled", "options")) {
+                string name = sprintf("%s module, caller %s: ", load_mode, kind);
+                addTestCase(name + "the caller's own changes", \ownChangeTest(), (load_mode, kind));
+                addTestCase(name + "a module's changes for the caller", \moduleChangeTest(), (load_mode, kind));
+                addTestCase(name + "the lock while a callback runs", \lockTest(), (load_mode, kind));
+                addTestCase(name + "what the caller reads", \readTest(), (load_mode, kind));
+            }
+        }
+        set_return_value(main());
+    }
+
+    #! The code of a sandboxed Program does not change the revision
+    ownChangeTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        foreach string way in ("direct", "by_name", "closure", "thread") {
+            # a closure called by a module returns nothing here
+            assertEq(kind == "options" ? (way == "closure" ? "ok  +1" : "ok 1 +1") : "PERMISSION-DENIED +0",
+                r{"commit_" + way}, "a change: " + way);
+        }
+        foreach string way in ("direct", "by_name", "closure") {
+            assertEq(kind == "options" ? "ok  +1" : "PERMISSION-DENIED +0", r{"mark_" + way}, "a mark: " + way);
+        }
+        assertEq(kind == "options" ? "ok  +1" : "ok  +0", r."mark_reference",
+            "a mark through a reference that a module calls has no effect");
+    }
+
+    #! The code of a module on the caller's thread changes the catalog
+    moduleChangeTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        assertEq("ok 1 +1", r."module_change", "a change");
+        assertEq("ok 0 +0", r."module_no_change", "a mutation that changes nothing");
+        if (kind != "options") {
+            assertEq("PROGRAM-INTERRUPTED +1", r."module_change_stop",
+                "a change whose caller is stopped before the catalog counts it");
+        }
+        assertEq("ok  +1", r."module_change_closure", "a change in a closure that the module makes");
+        assertEq("ok  +1", r."module_mark", "a mark");
+        if (load_mode == "library") {
+            if (kind != "options") {
+                assertEq("ok  +1", r.load, "a module that registers a factory is loaded");
+                assertEq("present", r."load-factory", "the factory is registered");
+            }
+            assertEq("LOAD-FAILED: registered +2", r."failed-load", "the registration and its removal");
+            assertEq("absent", r."failed-load-factory", "a load of the host that fails leaves no factory");
+        }
+        assertEq("ok published", r."module_publish", "a publication as in an index build");
+    }
+
+    #! The lock of the catalog is not held while the caller's code runs
+    lockTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        # as for the publication of a connection scheme snapshot, only the code of a restricting sandbox is recognized
+        # when the host calls it itself
+        if (kind == "default") {
+            assertEq("free", r."lock-caller-change", "the caller's mutation, called by the host");
+            assertEq("ok free", r."lock-caller-publisher", "the caller's publisher, called by the host");
+        }
+        assertEq("ok free", r."lock-own-publish", "the caller's publication");
+        assertEq("DATA-PROVIDER-DISCOVERY-STALE", r."stale-own-publish",
+            "the catalog changed while the caller's publisher ran");
+        assertEq("ok once DATA-PROVIDER-DISCOVERY-TOKEN-ERROR", r."own_publish_twice", "a token is used once");
+        assertEq("held", r."lock-host-change", "a mutation of the host");
+        assertEq("held", r."lock-host-publisher", "a publisher of the host");
+    }
+
+    #! The code that a sandbox governs reads no error of others
+    readTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        assertEq("[SOURCE-ERROR: source text arg={arg: \"source\"} ctx=null]", r."inventory-host",
+            "the host reads the error of an inventory source");
+        assertEq("[LISTENER-ERROR: listener text arg={arg: \"listener\"} file=True stack=True]", r."listener-host",
+            "the host reads the error of a listener");
+        if (kind == "options") {
+            assertEq(r."inventory-host", r.inventory, "no sandbox: the error of an inventory source");
+            assertEq(r."listener-host", r.listener, "no sandbox: the error of a listener");
+        } else {
+            string code = "DATA-PROVIDER-INITIALIZATION-FAILED";
+            assertEq("[" + code + ": a source could not be initialized arg=null ctx=null]", r.inventory,
+                "an inventory source failed");
+            assertEq("[" + code + ": a catalog change listener raised an exception arg=null file=False stack=False]",
+                r.listener, "a listener failed");
+        }
+        assertEq("1", r."listener-all", "the failures of all listeners");
+        assertEq("1", r."listener-rest", "listener, revision, time and type of the entry");
+    }
+
+    #! Returns the results of the child, which runs once for each kind
+    private hash<string, string> getResults(string load_mode, string kind) {
+        string key = load_mode + "/" + kind;
+        if (!results{key}) {
+            results{key} = runChild(load_mode, kind);
+        }
+        return results{key};
+    }
+
+    private hash<string, string> runChild(string load_mode, string kind) {
+        TmpDir tmp("qore-catalog-shared-state-");
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"),
+            $1 && normalize_dir($1) != qlib_dir && normalize_dir($1) != dir;
+        unshift path, qlib_dir;
+        if (load_mode == "library") {
+            unshift path, dir;
+        }
+        string out_path = tmp.path + "/out.txt";
+        string err_path = tmp.path + "/err.txt";
+        int rc = system(sprintf("env QORE_MODULE_DIR=%s %s --enable-debug %s %s %s %s > %s 2> %s < /dev/null",
+            shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()), exec_mode_flag,
+            shellQuote(dir + "/CatalogSharedStateCallersChild.q"), kind, load_mode, shellQuote(out_path), shellQuote(err_path)));
+        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
+        assertEq(0, rc, "the child ends normally: " + err);
+        hash<string, string> rv;
+        foreach string line in ((ReadOnlyFile::readTextFile(out_path) ?? "").split("\n")) {
+            if (*list<*string> l = (line =~ x/^([^|]+)\|(.*)$/)) {
+                rv{l[0]} = l[1];
+            }
+        }
+        return rv;
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

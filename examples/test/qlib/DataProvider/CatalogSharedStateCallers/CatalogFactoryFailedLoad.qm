@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file CatalogFactoryFailedLoad.qm registers a data provider factory in an initialization that fails, for the tests
+
+/*  CatalogFactoryFailedLoad.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%requires DataProvider
+
+module CatalogFactoryFailedLoad {
+    version = "1.0";
+    desc = "registers a data provider factory in an initialization that fails, for tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProvider::registerFactory(new CatalogFactoryFailedLoad::ModuleFactory());
+        throw "LOAD-FAILED", DataProvider::getFactory("m-failed") ? "registered" : "not registered";
+    };
+}
+
+public namespace CatalogFactoryFailedLoad {
+    public class ModuleFactory inherits AbstractDataProviderFactory {
+        private hash<DataProviderFactoryInfo> getInfoImpl() {
+            return <DataProviderFactoryInfo>{
+                "name": "m-failed",
+                "desc": "test factory",
+            };
+        }
+
+        private hash<DataProviderInfo> getProviderInfoImpl() {
+            return <DataProviderInfo>{"type": "ModuleFactory"};
+        }
+
+        private Class getClassImpl() {
+            return Class::forName("ModuleFactory");
+        }
+    }
+}

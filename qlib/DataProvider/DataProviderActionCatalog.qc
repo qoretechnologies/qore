@@ -3177,16 +3177,29 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
 
         @param listener_id the handle of one listener; all listeners' failures when omitted
 
-        @return at most @ref MaxListenerFailures failures; reading them does not clear them
+        @return at most @ref MaxListenerFailures failures; reading them does not clear them; code that a sandbox
+        governs gets a general exception instead of the listener's (since %DataProvider 3.74)
 
         @since %DataProvider 3.11
     */
     static list<hash<DataProviderCatalogChangeListenerFailureInfo>> getCatalogChangeListenerFailures(
             *int listener_id) {
-        AutoLock al(listener_lck);
-        return exists listener_id
-            ? (select listener_failures, $1.listener_id == listener_id)
-            : listener_failures;
+        list<hash<DataProviderCatalogChangeListenerFailureInfo>> failures;
+        {
+            AutoLock al(listener_lck);
+            failures = exists listener_id
+                ? (select listener_failures, $1.listener_id == listener_id)
+                : listener_failures;
+        }
+        if (DataProviderActionCatalog::readsFailureDetails()) {
+            return failures;
+        }
+        return map cast<hash<DataProviderCatalogChangeListenerFailureInfo>>($1 + {
+            "error": <ExceptionInfo>{
+                "err": GeneralFailureError,
+                "desc": "a catalog change listener raised an exception",
+            },
+        }), failures;
     }
 
 %ifdef QoreDebug
@@ -3566,15 +3579,38 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         This API is for registry implementations whose state is serialized with the data-provider catalog. Ordinary
         action execution does not use it; application code should use the typed registration APIs instead.
 
+        The lock is not held while the code of a sandboxed Program runs: a mutation that such code gives, or that runs
+        for a restricted or sandboxed caller, runs without it, and the revision advances after it.
+
         @param mutation mutation callback returning whether registry state changed; the revision advances only after
             a successful callback returning @ref True
 
         @return the callback result
 
+        @throw PERMISSION-DENIED the calling code is the code of a sandboxed Program (since %DataProvider 3.74)
+
         @since %DataProvider 3.8
     */
     static bool commitDiscoveryCatalogMutation(
             code<bool()> mutation) {
+        if (!DataProviderSandboxState::mayRegisterShared()) {
+            # a call that a module makes in its own closure (the cleanup of a failed module load) is made
+            DataProviderActionCatalog::moduleCalls(SandboxManager::getImmediateCaller(), "change the revision");
+        }
+        if (!lck.lockOwner() && DataProviderActionCatalog::runUnlocked(mutation)) {
+            bool changed = mutation();
+            if (changed) {
+                bool counted;
+                # a stopped thread gets no lock, but the registry has changed
+                on_exit if (!counted) {
+                    ++catalog_revision;
+                }
+                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                ++catalog_revision;
+                counted = True;
+            }
+            return changed;
+        }
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3587,6 +3623,37 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             ++catalog_revision;
         }
         return changed;
+    }
+
+    #! Returns @ref True if a callback must run without the catalog lock
+    /** It must when the caller is restricted from process control or governed by a sandbox, and when the code of the
+        callback is of a Program that a restricting sandbox governs, also when trusted code relays it: the catalog's
+        other callers would wait for it (as in ConnectionSchemeCache::publishStableRegistrySnapshot(), qore#9320)
+    */
+    private:internal static bool runUnlocked(code callback) {
+        return SandboxManager::isSandboxed() || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)
+            || SandboxManager::isCodeFromRestrictedProgram(callback);
+    }
+
+    #! Returns @ref True if a module makes a call that is attributed to a sandboxed Program, @ref False if not
+    /** The code that a sandbox governs calls modules that change the catalog: a call of the code of a module is not
+        attributed to the sandboxed Program, unless it is made in a closure or with a reference that was created on the
+        thread of its code.
+
+        @param caller the immediate caller of the catalog's public method
+        @param action what the method does, for the exception
+
+        @throw PERMISSION-DENIED the calling code is the code of a sandboxed Program
+    */
+    private:internal static bool moduleCalls(*hash<ImmediateCallerInfo> caller, string action) {
+        if (caller && !caller.restricted) {
+            return False;
+        }
+        if (caller.module) {
+            return True;
+        }
+        throw "PERMISSION-DENIED", sprintf("the code of a sandboxed Program cannot %s of the process-wide data provider "
+            "catalog", action);
     }
 
     #! Registers a lazy expected-inventory provider for discovery qualification
@@ -3655,13 +3722,22 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     /** Producers call this only when an exact app/action identity is added or removed. It invalidates inventory
         snapshots and qualified publication tokens without adding work to provider action execution.
 
+        A call that a module makes with a reference or in a closure that belongs to the code of a sandboxed Program has
+        no effect.
+
         @param name stable technical name passed to @ref registerDiscoveryInventoryProvider()
 
         @throw INVALID-ARGUMENT-ERROR if the inventory provider is not registered
+        @throw PERMISSION-DENIED the calling code is the code of a sandboxed Program (since %DataProvider 3.74)
 
         @since %DataProvider 3.8
     */
     static markDiscoveryInventoryChanged(string name) {
+        if (!DataProviderSandboxState::mayRegisterShared()
+                && DataProviderActionCatalog::moduleCalls(SandboxManager::getImmediateCaller(),
+                    "change the revision")) {
+            return;
+        }
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         if (!exists discovery_inventory_provider_map{name}) {
             throw "INVALID-ARGUMENT-ERROR", sprintf(
@@ -3822,7 +3898,9 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         \c generation 0, \c kind \c "source", \c phase \c "inventory", the provider name in \c identity, and in
         \c module_context the path of the module that registered the provider while it was loaded, or @ref nothing
         if it was registered outside a module load; the exception's error, description and argument are kept as
-        plain data, for every caller, the host included (code and objects are replaced by strings that name them)
+        plain data, for every caller, the host included (code and objects are replaced by strings that name them);
+        code that a sandbox governs gets a general error and description instead, and no \c module_context (since
+        %DataProvider 3.74)
 
         @par Example
         @code{.py}
@@ -3844,7 +3922,8 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
         list<hash<DataProviderDiscoveryFailureInfo>> failures;
         # a failure belongs to the module that registered its provider
         DataProviderActionCatalog::runDiscoveryInventoryProviders(providers, 0, NOTHING, \failures, module_paths);
-        return failures;
+        bool details = DataProviderActionCatalog::readsFailureDetails();
+        return map DataProviderActionCatalog::readerDiscoveryFailure($1, details), failures;
     }
 
     #! Calls the given discovery inventory providers; must be called without the catalog lock held
@@ -4409,36 +4488,69 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     /** The qualification token is single-use. The publisher runs while registration is excluded, closing the
         revision-check/publication race without adding work to ordinary provider execution.
 
+        For restricted or sandboxed code, and for a publisher whose code is of a sandboxed Program, the publisher runs
+        without the catalog lock, so that it does not stop the other users of the catalog: the revision is checked
+        before the publisher runs and again after it returns.  If the catalog changed in the meantime,
+        \c DATA-PROVIDER-DISCOVERY-STALE is raised and the publisher's result is discarded; what the publisher did is
+        not undone.
+
         @param qualification token returned by @ref sealDiscovery()
         @param publisher zero-argument publication callback
 
         @return the publisher's result
 
         @throw DATA-PROVIDER-DISCOVERY-TOKEN-ERROR if the token is forged, discarded, or already used
-        @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing
+        @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing, or, for restricted or
+        sandboxed code, while the publisher ran
 
         @since %DataProvider 3.8
     */
     static auto publishQualifiedDiscovery(
             DataProviderQualifiedDiscovery qualification,
             code<auto()> publisher) {
+        if (!lck.lockOwner() && DataProviderActionCatalog::runUnlocked(publisher)) {
+            {
+                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                DataProviderActionCatalog::useQualification(qualification);
+            }
+            auto rv = publisher();
+            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+            DataProviderActionCatalog::checkQualifiedRevision(qualification);
+            return rv;
+        }
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        DataProviderActionCatalog::useQualification(qualification);
+        return publisher();
+    }
+
+    #! Takes a qualification token out of the catalog for its one publication; the catalog lock must be held
+    /** @throw DATA-PROVIDER-DISCOVERY-TOKEN-ERROR if the token is forged, discarded, or already used
+        @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing
+    */
+    private:internal static useQualification(DataProviderQualifiedDiscovery qualification) {
+        @assert(lck.lockOwner());
         string generation_key = qualification.getGeneration().toString();
         if (qualified_discovery_map{generation_key} !== qualification) {
             throw "DATA-PROVIDER-DISCOVERY-TOKEN-ERROR", sprintf(
                 "data provider discovery generation %d has no active qualification token",
                 qualification.getGeneration());
         }
+        remove qualified_discovery_map{generation_key};
+        DataProviderActionCatalog::checkQualifiedRevision(qualification);
+    }
+
+    #! Raises an exception if the catalog is not at the revision of a qualification token; the lock must be held
+    /** @throw DATA-PROVIDER-DISCOVERY-STALE the catalog has another revision
+    */
+    private:internal static checkQualifiedRevision(DataProviderQualifiedDiscovery qualification) {
+        @assert(lck.lockOwner());
         if (qualification.getRevision() != catalog_revision) {
-            remove qualified_discovery_map{generation_key};
             throw "DATA-PROVIDER-DISCOVERY-STALE", sprintf(
                 "qualified data provider discovery generation %d describes revision %d, but the catalog is now at "
                     "revision %d", qualification.getGeneration(),
                 qualification.getRevision(), catalog_revision),
                 qualification.getReport();
         }
-        remove qualified_discovery_map{generation_key};
-        return publisher();
     }
 
     #! Registers a data provider application
