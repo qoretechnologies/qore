@@ -38,9 +38,12 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
+
+class qore_program_private_base;
 
 //! the hashdecls of Program thread lifecycle events; see design/program-thread-lifecycle-events.md
 DLLLOCAL extern const TypedHashDecl* hashdeclProgramThreadEventOptions;
@@ -336,8 +339,16 @@ private:
 
     std::atomic<int> refs{1};
 
-    //! the leaf lock
+    //! the lock of the hub; with it held, only the lock of the records is acquired (see recordLock())
     mutable QoreThreadLock lck;
+
+#ifdef DEBUG
+public:
+    //! the Program for the test hooks of the changes of the records, or null; only compared, never dereferenced
+    const qore_program_private_base* dbg_pgm = nullptr;
+
+private:
+#endif
 
     //! the sequence number of the last event published
     int64 seq = 0;
@@ -354,7 +365,7 @@ private:
     //! true once the Program is being destroyed
     bool closed = false;
 
-    //! true once CLOSED has been published
+    //! true once CLOSED has been published and the subscriptions have been removed
     bool close_published = false;
 
     //! the number of subscriptions that take ACTIVITY events, including ones being created
@@ -370,6 +381,15 @@ private:
     bool activity_idle = true;
 
     DLLLOCAL ~ProgramThreadHub();
+
+    //! returns the lock under which the records of the threads and the subscriptions are changed
+    /** A child created with fork() only initializes the hub's own lock again, so each change of the structure of a
+        record (threads with their names and cancel requests, and subs) is also made with this lock held, a stripe
+        lock that fork() waits for: the child then never gets a record in the middle of a change (see
+        qore_program_private_base::recordLock()).  It is a leaf lock, acquired after the hub's lock and held only
+        around the change itself.
+    */
+    DLLLOCAL std::mutex& recordLock() const;
 
     //! returns a new event hash with the common keys of a thread event set
     DLLLOCAL QoreHashNode* makeThreadEvent(const char* event, const ThreadRecord& rec) const;

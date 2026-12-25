@@ -511,9 +511,13 @@ Besides the locks:
   variables, which lazily loaded AOT code adds, where the locations have no lock of their own: the stripe lock alone
   protects them, so that a lookup that adds one takes a single lock; the list of its user variants; its IR and plugin
   fallback records; its external data and saved objects; the statement IDs and the debug blocks that the debugger
-  adds); its breakpoints and their statements and thread IDs.  A record and the references that go with it are one
-  change (a thread's entry into a Program and its references to the Program and to the thread's data, a breakpoint and
-  the Program's reference to it, a saved object and its reference), and a record leaves its container before what it
+  adds); its breakpoints and their statements and thread IDs; the records of its thread events (`ProgramThreadHub`:
+  the background threads with their names and cancel requests, and the subscriptions, where the child drops the
+  entries of the other threads and counts the interest in `ACTIVITY` events anew from the subscriptions;
+  `thread-hub-fork.qtest`; the queue of a subscription is the user's object with a lock of its own, for which the rule
+  for queue objects applies, see "What is not covered").  A record and the references that go with it are one change
+  (a thread's entry into a Program and its references to the Program and to the thread's data, a breakpoint and the
+  Program's reference to it, a saved object and its reference), and a record leaves its container before what it
   refers to is deleted or released (the data of a thread in a Program being cleared, which runs destructors; the
   breakpoints of a Program; the value of a define), so that neither the child nor another thread finds a record
   without its reference or one that refers to deleted data.  The entry of a thread in a Program being cleared stays,
