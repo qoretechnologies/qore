@@ -288,8 +288,8 @@ private:
     (std::bad_alloc) only when the array grows, before anything is changed, and removing one cannot fail; a
     hardening that cannot allocate its array changes nothing, and the next insert that would make a chain longer than
     MaxChain tries it again.  The map reads the hash of the members of a bucket when it searches it, so a member is
-    removed from the map before it is deleted while code can search the map; when no code can (the release of a
-    hash), the map is cleared after the members are deleted, without reading them (qore#7194, qore#7265).
+    removed from the map before it is deleted; the release of a hash clears the map before it deletes the members,
+    without reading them (qore#7194, qore#7265).
 */
 class DLLLOCAL qore_hash_member_map {
 public:
@@ -690,10 +690,10 @@ public:
     bool is_obj = false;
     //! true while the members are freed (freeMembers(), and the release of the hash from QoreHashNode::derefImpl()
     //! until finishFreeMembers()): no code can look up, change or iterate the members then (qore#7569)
-    /** In freeMembers() the members are deleted while the key map and the member list still link them, until both
-        are emptied at its end; a read through a weak reference gets an empty stand-in during the release
-        (lockWeak()), so no access path reaches the members then.  A new access path that did not would read freed
-        members: assertNotReleasing() makes it fail in debug builds; release builds have no flag.  It is asserted by
+    /** freeMembers() empties the key map and the member list before it deletes the members; a read through a weak
+        reference gets an empty stand-in during the release (lockWeak()), so no access path reaches the hash then.  A
+        new access path that did not would read a hash that loses its members: assertNotReleasing() makes it fail in
+        debug builds; release builds have no flag.  It is asserted by
         the member lookups (findMember(), and so the lvalue helpers, hash_assignment_priv, findCreateMember()), the
         hash iterators, the copies (copy(), copyIntern(), evalImpl()), membersEqual(), getKeys(), getValues(), the
         first and last key and value accessors, and the JIT's hashdecl slot access.
@@ -1544,9 +1544,10 @@ public:
     }
 
     //! Frees all members; the hash itself stays valid (see clear())
-    /** Only for a hash that no code can reach any more, or whose values' release runs no code (see clear()): no code
-        searches the key map while the members are deleted, so it is cleared after them, in one pass.  In debug builds
-        \c releasing is set meanwhile, so that an access to the members fails (qore#7569)
+    /** Only for a hash that no code can reach any more, or whose values' release runs no code (see clear()).  The
+        member list and the key map are emptied before the members are deleted, in one pass that reads no member, so
+        that the hash never links a deleted member.  In debug builds \c releasing is set meanwhile, so that an access
+        to the members fails (qore#7569)
     */
     // always inline, as before qore#7265, in the release of a hash and of an object's members
 #if defined(__GNUC__) || defined(__clang__)
@@ -1570,15 +1571,18 @@ public:
         } releasing_helper(*this);
         dbgReleaseStep();
 #endif
+        HashMember* first = reverse ? member_list.back() : member_list.front();
+        member_list.reset();
+        hm.clear();
         if (reverse) {
-            for (HashMember* m = member_list.back(); m;) {
+            for (HashMember* m = first; m;) {
                 HashMember* p = m->prev;
                 m->val.discard(xsink);
                 delete m;
                 m = p;
             }
         } else {
-            for (HashMember* m = member_list.front(); m;) {
+            for (HashMember* m = first; m;) {
                 HashMember* n = m->next;
                 m->val.discard(xsink);
                 delete m;
@@ -1586,8 +1590,6 @@ public:
             }
         }
 
-        member_list.reset();
-        hm.clear();
         obj_count = 0;
         sbClear();
     }
@@ -1739,8 +1741,7 @@ public:
     */
     DLLLOCAL void takeFreeMemberForClear(ExceptionSink* xsink);
 
-    //! the number of members: the members in the key map, which are those of the member list (except in
-    //! freeMembers(), which empties both at its end)
+    //! the number of members: the members in the key map, which are those of the member list
     DLLLOCAL size_t size() const {
         assert(hm.empty() == member_list.empty());
         return hm.size();
