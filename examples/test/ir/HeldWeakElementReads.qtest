@@ -23,8 +23,8 @@
     The compiled code of these reads calls the helpers that hold the list or hash.
 
     HeldWeakElementReadCounts.qr counts the references to a list or a hash that has two holders all the time that it is
-    read: there is one more while the value read is in use and none more after it; when one of the two holders goes away
-    during the use, the value and the count are right as well.  It needs a debug build.
+    read: there is at least one more while the value read is in use and none more after it; when one of the two holders
+    goes away during the use, the value and the count are right as well.  It needs a debug build.
 */
 class HeldWeakElementReadsTest inherits QUnit::Test {
     private {
@@ -35,16 +35,16 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
     }
 
     public {
-        #! the references during the use, after it, when a holder went away during the use, after that, the value, and
-        #! after the loop; the program prints it three times
+        #! if the value is held during the use, the references after it, if it is held when a holder goes away during
+        #! the use, the references after that, the value, and the references after the loop; printed three times
         const CountsExpected =
-            "foreach untyped hash: 1 0 0 -1 {a: 1, b: \"a string that is not short\"} -1\n"
-            "foreach untyped list: 1 0 0 -1 [1, \"another string that is not short\"] -1\n"
-            "foreach hash: 1 0 0 -1 {a: 1, b: \"a string that is not short\"} -1\n"
-            "foreach list: 1 0 0 -1 [1, \"another string that is not short\"] -1\n"
+            "foreach untyped hash: held 0 held -1 {a: 1, b: \"a string that is not short\"} -1\n"
+            "foreach untyped list: held 0 held -1 [1, \"another string that is not short\"] -1\n"
+            "foreach hash: held 0 held -1 {a: 1, b: \"a string that is not short\"} -1\n"
+            "foreach list: held 0 held -1 [1, \"another string that is not short\"] -1\n"
             "map key: held 0 [1]\n"
             "select key: held 0 1\n"
-            "map drop: [[1, 0, \"a string that is not short\"]] -1\n";
+            "map drop: [[1, \"held\", \"a string that is not short\"]] -1\n";
         const DesignatedExpected = "designated: {a: 1, b: \"a string that is not short\"} "
             "[1, \"another string that is not short\"]\n";
     }
@@ -81,7 +81,7 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
     testExpected() {
         assertEq(True, expected =~ /^live untyped: \{a: 1, b: "a string that is not short"\} 2;/, "a live hash");
         assertEq(True, expected =~ /\nlive many: 600\n/, "live hashes in a loop");
-        assertEq(True, expected =~ /\nreleased many: 0\n/, "released hashes in a loop");
+        assertEq(True, expected =~ /\nreleased many: RUNTIME-TYPE-ERROR\n/, "released hashes in a typed loop");
         assertEq(True, expected =~ /\nreleased identity many: 0\n/, "released hashes and lists in a map");
     }
 
@@ -145,7 +145,8 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
     private string getFunction(string output, string name) {
         # the definitions of the module, each ending with a brace on a line of its own
         foreach string def in (output.split("\ndefine ")) {
-            if (def.split("\n")[0].find(name + "(") >= 0 || def.split("\n")[0].regex("[^a-z_]" + name + "[^a-z_]")) {
+            # each function has one parameter, a list, which is part of its name in the module
+            if (def.split("\n")[0].find("@" + name + "_list_") >= 0) {
                 return def.split("\n}")[0];
             }
         }

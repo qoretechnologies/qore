@@ -7,21 +7,23 @@
 %modern
 %allow-weak-references
 
-list<auto> sub weak_list(auto a, auto b) {
-    list<auto> l = (NOTHING, NOTHING);
+# the parameters are references, so that the elements designate the variables of the caller
+
+list<auto> sub weak_list(reference<auto> a, reference<auto> b) {
+    list<auto> l();
     l[0] := a;
     l[1] := b;
     return l;
 }
 
-list<hash<auto>> sub weak_hashes(hash<auto> a, hash<auto> b) {
+list<hash<auto>> sub weak_hashes(reference<hash<auto>> a, reference<hash<auto>> b) {
     list<hash<auto>> l = ({}, {});
     l[0] := a;
     l[1] := b;
     return l;
 }
 
-list<list<auto>> sub weak_lists(list<auto> a, list<auto> b) {
+list<list<auto>> sub weak_lists(reference<list<auto>> a, reference<list<auto>> b) {
     list<list<auto>> l = ((), ());
     l[0] := a;
     l[1] := b;
@@ -85,7 +87,7 @@ string sub foreach_change(list<hash<auto>> l) {
     string rv;
     foreach hash<auto> v in (l) {
         hash<auto> kept = v;
-        kept.a = "changed";
+        kept.a = (3, 4);
         rv += sprintf("%y;", kept);
     }
     return rv;
@@ -118,23 +120,32 @@ int sub identity_many(list<auto> l) {
     return n;
 }
 
+#! an element of a declared type whose list or hash was released has no value of this type: the assignment raises
+string sub error(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 sub main() {
     hash<auto> h1 = {"a": 1, "b": "a string that is not short"};
     hash<auto> h2 = {"a": (1, 2)};
     list<auto> l1 = (1, "another string that is not short");
     list<auto> l2 = ({"a": 1},);
 
-    printf("live untyped: %s\n", foreach_untyped(weak_list(h1, l1)));
-    printf("live hash: %s\n", foreach_hash(weak_hashes(h1, h2)));
-    printf("live list: %s\n", foreach_list(weak_lists(l1, l2)));
-    printf("live call: %s\n", foreach_call(weak_list(h1, l1)));
-    printf("live many: %d\n", foreach_many(weak_hashes(h1, h2)));
-    printf("live change: %s\n", foreach_change(weak_hashes(h1, h2)));
-    printf("live identity: %y\n", identity(weak_list(h1, l1)));
-    printf("live identity hash: %y\n", identity_hash(weak_hashes(h1, h2)));
-    printf("live values: %y\n", values(weak_hashes(h1, h2)));
-    printf("live selected: %y\n", selected(weak_hashes(h1, h2)));
-    printf("live identity many: %d\n", identity_many(weak_list(h1, l1)));
+    printf("live untyped: %s\n", foreach_untyped(weak_list(\h1, \l1)));
+    printf("live hash: %s\n", foreach_hash(weak_hashes(\h1, \h2)));
+    printf("live list: %s\n", foreach_list(weak_lists(\l1, \l2)));
+    printf("live call: %s\n", foreach_call(weak_list(\h1, \l1)));
+    printf("live many: %d\n", foreach_many(weak_hashes(\h1, \h2)));
+    printf("live change: %s\n", foreach_change(weak_hashes(\h1, \h2)));
+    printf("live identity: %y\n", identity(weak_list(\h1, \l1)));
+    printf("live identity hash: %y\n", identity_hash(weak_hashes(\h1, \h2)));
+    printf("live values: %y\n", values(weak_hashes(\h1, \h2)));
+    printf("live selected: %y\n", selected(weak_hashes(\h1, \h2)));
+    printf("live identity many: %d\n", identity_many(weak_list(\h1, \l1)));
     # what was designated is as it was
     printf("designated: %y %y %y %y\n", h1, h2, l1, l2);
 
@@ -147,23 +158,23 @@ sub main() {
         hash<auto> t2 = {"a": (1, 2)};
         list<auto> t3 = (1, "another string that is not short");
         list<auto> t4 = ({"a": 1},);
-        r1 = weak_list(t1, t3);
-        r2 = weak_hashes(t1, t2);
-        r3 = weak_lists(t3, t4);
+        r1 = weak_list(\t1, \t3);
+        r2 = weak_hashes(\t1, \t2);
+        r3 = weak_lists(\t3, \t4);
         remove t1;
         remove t2;
         remove t3;
         remove t4;
     }
     printf("released untyped: %s\n", foreach_untyped(r1));
-    printf("released hash: %s\n", foreach_hash(r2));
-    printf("released list: %s\n", foreach_list(r3));
+    printf("released hash: %s\n", error(string sub () { return foreach_hash(r2); }));
+    printf("released list: %s\n", error(string sub () { return foreach_list(r3); }));
     printf("released call: %s\n", foreach_call(r1));
-    printf("released many: %d\n", foreach_many(r2));
+    printf("released many: %s\n", error(int sub () { return foreach_many(r2); }));
     printf("released identity: %y\n", identity(r1));
-    printf("released identity hash: %y\n", identity_hash(r2));
-    printf("released values: %y\n", values(r2));
-    printf("released selected: %y\n", selected(r2));
+    printf("released identity hash: %s\n", error(list<hash<auto>> sub () { return identity_hash(r2); }));
+    printf("released values: %s\n", error(list<auto> sub () { return values(r2); }));
+    printf("released selected: %s\n", error(list<hash<auto>> sub () { return selected(r2); }));
     printf("released identity many: %d\n", identity_many(r1));
 }
 
