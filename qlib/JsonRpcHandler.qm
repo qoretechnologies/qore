@@ -40,10 +40,13 @@
 # need HttpServerUtil definitions
 %requires HttpServerUtil >= 1.7
 
+# to see if the class of a handler logs by itself
+%requires reflection
+
 %modern
 
 module JsonRpcHandler {
-    version = "2.2";
+    version = "2.3";
     desc = "JsonRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -92,6 +95,12 @@ http.waitStop();
     @endcode
 
     @section jsonrpchandler_relnotes JsonRpcHandler Release Notes
+
+    @subsection jsonrpchandler_2_3 JsonRpcHandler v2.3
+    - the log text of a request is made only when it is logged: a handler with no logger whose class does not
+      reimplement \c debug() no longer makes it (see
+      @ref JsonRpcHandler::JsonRpcHandler::isLogDebugEnabled() "JsonRpcHandler::isLogDebugEnabled()").  A subclass that
+      has no logger and asks this method for messages of its own must reimplement it, or \c debug()
 
     @subsection jsonrpchandler_2_2 JsonRpcHandler v2.2
     - the error log text that the handler gives to the server is masked with maskData() and the masking functions of
@@ -232,6 +241,9 @@ public class JsonRpcHandler inherits public AbstractHttpRequestHandler, Logger::
 
         # a closure/call reference for logging (when set this is used instead of the HTTP server's logfunc for logging)
         *code log_code;
+
+        # whether the class of the handler reimplements debug(); see debugsByItself()
+        *bool debugs_by_itself;
     }
     #! @endcond
 
@@ -389,16 +401,35 @@ public class JsonRpcHandler inherits public AbstractHttpRequestHandler, Logger::
     #! Returns @ref True if the arguments of debug log messages should be prepared
     /** Reimplement in a subclass that reimplements \c debug() and can tell that the message will not be logged.
 
-        This implementation returns @ref True if a logger allowing debug messages is set, or if no logger is set, as a
-        subclass can reimplement \c debug() without one.
+        This implementation returns @ref True if a logger allowing debug messages is set, or if no logger is set and
+        the class of the handler reimplements \c debug(), as it can log without one.
 
-        @note a handler with no logger that does not reimplement this method pays for masking and formatting every
-        request, although nothing is logged; set a logger or reimplement this method
+        @note a handler with no logger that reimplements \c debug() but not this method pays for masking and
+        formatting every request, also if it does not log the message
 
         @since JsonRpcHandler 2.0.2
     */
     bool isLogDebugEnabled() {
-        return !getLogger() || isDebugEnabled();
+        return isDebugEnabled() || (!getLogger() && debugsByItself());
+    }
+
+    #! Returns @ref True if the class of the handler reimplements \c debug(); decided once for the handler and kept
+    private:internal bool debugsByItself() {
+        if (!exists debugs_by_itself) {
+            debugs_by_itself = decideDebugsByItself();
+        }
+        return debugs_by_itself;
+    }
+
+    #! Decides whether the class of the handler reimplements \c debug(); @ref True if it cannot be decided
+    private:internal bool decideDebugsByItself() {
+        try {
+            # the class that defines the method, not a class with the same name
+            return !Reflection::Class::getClass(self).findNormalMethod("debug").method.getClass().isEqual(
+                Reflection::Class::forName("Logger::LoggerWrapper"));
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
     }
 
     #! returns the description of a JSON-RPC request for the debug log: its metadata only, none of its parameters

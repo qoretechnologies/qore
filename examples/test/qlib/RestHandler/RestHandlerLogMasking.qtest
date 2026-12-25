@@ -207,6 +207,32 @@ class CountingJsonRpcHandler inherits JsonRpcHandler {
     }
 }
 
+#! Counts the texts made of requests; does not log by itself
+class TextJsonRpcHandler inherits JsonRpcHandler {
+    public {
+        Counter texts();
+    }
+
+    constructor() : JsonRpcHandler(new PermissiveAuthenticator(), ()) {
+    }
+
+    string getRequestLogSummary(auto req, int size) {
+        texts.inc();
+        return JsonRpcHandler::getRequestLogSummary(req, size);
+    }
+}
+
+#! As TextJsonRpcHandler, but logs debug messages by itself
+class OwnDebugJsonRpcHandler inherits TextJsonRpcHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    debug(string message, ...) {
+        push messages, vsprintf(message, argv);
+    }
+}
+
 #! Logs by itself, with no logger, so the default must prepare messages
 class NoLoggerRestHandler inherits RestHandler {
     public {
@@ -518,6 +544,37 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     testJsonRpc() {
         assertEq(0, jsonRpcCalls(LoggerLevel::INFO));
         assertGt(0, jsonRpcCalls(LoggerLevel::DEBUG));
+
+        code request = sub (HTTPClient client) {
+            hash<auto> info;
+            auto rv = client.send(make_json({"jsonrpc": "2.0", "method": "system.describe", "id": 1}), "POST",
+                "/JSON", {"Content-Type": "application/json"}, False, \info).body;
+            assertEq(1, parse_json(rv).id);
+        };
+        # nothing logs: no text
+        TextJsonRpcHandler none();
+        assertFalse(none.isLogDebugEnabled());
+        serve(none, "^JSON", request);
+        assertEq(0, none.texts.getCount(), "no logger");
+        # a logger that logs debug messages: one text
+        CapturingAppender appender();
+        Logger debug("debug", LoggerLevel::getLevel(LoggerLevel::DEBUG));
+        debug.addAppender(appender);
+        none.setLogger(debug);
+        serve(none, "^JSON", request);
+        assertEq(1, none.texts.getCount(), "DEBUG");
+        assertEq(1, (select appender.messages, $1 =~ /JSON-RPC REQ: .*system\.describe/).size());
+        # a handler that logs by itself gets the message with no logger
+        OwnDebugJsonRpcHandler own();
+        assertTrue(own.isLogDebugEnabled());
+        serve(own, "^JSON", request);
+        assertEq(1, own.texts.getCount(), "logs by itself");
+        assertEq(1, (select own.messages, $1 =~ /JSON-RPC REQ: .*system\.describe/).size());
+        # with a logger, the logger decides
+        own.setLogger(new Logger("info", LoggerLevel::getLevel(LoggerLevel::INFO)));
+        assertFalse(own.isLogDebugEnabled());
+        serve(own, "^JSON", request);
+        assertEq(1, own.texts.getCount(), "INFO");
     }
 
     testServerInfoOff() {
