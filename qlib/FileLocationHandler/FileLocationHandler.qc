@@ -2500,6 +2500,15 @@ hash<FileResourceResult> res = op.getOutput();
     }
 
     #! Returns a hash of options from the location string
+    /** @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is
+        given
+        @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+        OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the options;
+        raised unchanged
+
+        @note any other error keeps its code, and its description gives no part of the options
+    */
     private static *hash<auto> getOptions(reference<string> location) {
         *string opt_str = (location =~ x/((?:{).*(?:}))$/)[0];
         if (!opt_str) {
@@ -2515,6 +2524,9 @@ hash<FileResourceResult> res = op.getOutput();
         try {
             v = read_location_options(opt_str);
         } catch (hash<ExceptionInfo> ex) {
+            if (LocationOptionStopErrors{ex.err}) {
+                rethrow;
+            }
             throw ex.err, sprintf("the option string of file location %y cannot be parsed%s",
                 get_masked_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
         }
@@ -2687,8 +2699,30 @@ list<string> sub get_denied_domain_names(int dom, bool lent) {
         && (lent ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
 }
 
+#! The errors of parse_to_qore_literal_value() that are about the text; each of them is \c PARSE-ERROR for a location
+const LocationOptionTextErrors = {
+    "LITERAL-VALUE-ERROR": True,
+    "PARSE-ERROR": True,
+    "INVALID-DATE": True,
+    "PARSE-HEX-ERROR": True,
+    "BASE64-PARSE-ERROR": True,
+};
+
+#! The errors that stop the thread or report a limit; they are not about the options and are raised unchanged
+const LocationOptionStopErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "STACK-LIMIT-EXCEEDED": True,
+    "OUT-OF-MEMORY": True,
+    "MEMORY-ALLOCATION-ERROR": True,
+};
+
 #! Reads the options of a location, without the location
 /** The options are read as literal values only, in any depth, for every caller
+
+    A caller that adds its own text to an error raises the errors in @ref LocationOptionStopErrors unchanged.
 
     @param text the options with their braces
 
@@ -2698,14 +2732,23 @@ list<string> sub get_denied_domain_names(int dom, bool lent) {
     @throw PARSE-ERROR the text cannot be read or has a form that is not a literal value; the description is empty or
     has \c ": " and the reason, which gives no part of the text
     @throw LOCATION-ERROR the text is neither a hash nor a single word; the description is empty
+    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+    OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the text; raised
+    unchanged
+
+    @note any other error keeps its code and has an empty description, as its own could quote the text
 */
 hash<auto> sub read_location_options(string text) {
     auto v;
     try {
         v = parse_to_qore_literal_value(text);
     } catch (hash<ExceptionInfo> ex) {
-        # the description of a LITERAL-VALUE-ERROR is fixed text; any other error of the parser can quote the options
-        throw "PARSE-ERROR", ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "";
+        if (LocationOptionStopErrors{ex.err}) {
+            rethrow;
+        }
+        # the description of a LITERAL-VALUE-ERROR is fixed text; that of any other error can quote the options
+        throw LocationOptionTextErrors{ex.err} ? "PARSE-ERROR" : ex.err,
+            ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "";
     }
     if (v.typeCode() == NT_HASH) {
         # strip types before returning
@@ -2733,6 +2776,12 @@ hash<auto> sub read_location_options(string text) {
 
     @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is given
     @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
+    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+    OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the options, which
+    can be valid
+
+    @note Code that checks a location must not use it after any error of this function: the check has not seen the
+    options.  An error that is not listed here keeps its code, and its description gives no part of the options.
 
     @see @ref filelocationhandler_options
 
@@ -2746,6 +2795,9 @@ public *hash<auto> sub get_location_options(string location) {
     try {
         return read_location_options(text).opts;
     } catch (hash<ExceptionInfo> ex) {
+        if (LocationOptionStopErrors{ex.err}) {
+            rethrow;
+        }
         throw ex.err, "the options of the location cannot be parsed" + ex.desc;
     }
 }

@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.12";
+    version = "3.13";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -702,6 +702,11 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_13 FileLocationHandler v3.13
+    - a thread that is stopped, or that reaches a limit, while the options of a location are read gets the error of the
+      stop or the limit instead of \c PARSE-ERROR; an error in the text of the options is \c PARSE-ERROR as before, and any
+      other error keeps its code; no error gives a part of the options (see @ref filelocationhandler_options)
 
     @section filelocationhandler_v3_12 FileLocationHandler v3.12
     - the options of a location are literal values only, for every caller; any error of options that cannot be read is
