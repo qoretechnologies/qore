@@ -789,6 +789,9 @@ const FieldDescriptor* ProtobufHelper::findExtension(const Descriptor* desc, con
     if (name.size() > 2 && name.front() == '[' && name.back() == ']') {
         name = name.substr(1, name.size() - 2);
     }
+    if (isNoSymbol(name)) {
+        return nullptr;
+    }
     const FieldDescriptor* field = desc->file()->pool()->FindExtensionByName(name);
     return field && field->containing_type() == desc ? field : nullptr;
 }
