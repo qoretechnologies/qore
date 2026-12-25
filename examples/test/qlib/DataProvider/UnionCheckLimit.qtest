@@ -1,0 +1,325 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%exec-class UnionCheckLimitTest
+
+#! The checks of one value in the alternatives of unions are limited; the limit changes no other result
+class UnionCheckLimitTest inherits QUnit::Test {
+    private {
+        const Limit = "SCHEMA-CHECK-LIMIT-ERROR";
+
+        #! The first matching alternative is taken
+        QoreUnionDataType any_match = makeUnion(False);
+
+        #! Exactly one alternative can match
+        QoreUnionDataType one_match = makeUnion(True);
+    }
+
+    constructor() : Test("union check limit", "1.0", \ARGV) {
+        addTestCase("small values have the same results as before", \smallTest());
+        addTestCase("large flat values are accepted", \flatTest());
+        addTestCase("a small deep value ends with the error of the limit", \deepTest());
+        addTestCase("the error keeps its code in other types", \codeTest());
+        addTestCase("a list or a hash without declared fields has one limit", \oneLimitTest());
+        addTestCase("a part is counted when it is checked", \countTest());
+        addTestCase("a check of a long list or a wide hash counts as more than one", \wideTest());
+        addTestCase("a check leaves no budget behind", \budgetTest());
+        addTestCase("a type that is restored from its description has the limit", \restoredTest());
+        set_return_value(main());
+    }
+
+    #! Returns a union with two kinds of node that have the same field for their children, and a leaf
+    private static QoreUnionDataType makeUnion(bool exclusive) {
+        code kind = AbstractDataProviderType sub (string name) {
+            return AbstractDataProviderTypeMap."*string".copyWithConstraints(<DataTypeConstraintInfo>{
+                "enum_values": (name,),
+            });
+        };
+        HashDataType all("all");
+        HashDataType any("any");
+        HashDataType leaf("leaf");
+        QoreUnionDataType rv((all, any, leaf));
+        if (exclusive) {
+            rv = cast<QoreUnionDataType>(rv.copyWithConstraints(<DataTypeConstraintInfo>{"exclusive_union": True}));
+        }
+        leaf.addField(new QoreDataField("kind", "the kind", kind("leaf")));
+        leaf.addField(new QoreDataField("name", "the name", StringType));
+        foreach HashDataType node in ((all, any)) {
+            node.addField(new QoreDataField("kind", "the kind", kind(node.getName())));
+            node.addField(new QoreDataField("nodes", "the children", new ListDataType("list<node>", rv)));
+        }
+        return rv;
+    }
+
+    #! Skips the test case if the module does not limit the checks
+    /** The checks of a value with many levels would then take very long; the module that is loaded is asked, as it can
+        be another one than that of this source tree
+    */
+    private requireLimit() {
+        if (!AbstractDataProviderType::isAlternativeCheckFailure(Limit)) {
+            testSkip(sprintf("%y has no limit of the checks", get_module_hash().DataProvider.filename));
+        }
+    }
+
+    #! Returns nested nodes, whose leaf is not valid if \a name is not a string
+    private static hash<auto> makeNode(int levels, *string kind, auto name = "n") {
+        hash<auto!> rv = {};
+        rv.name = name;
+        for (int i = 0; i < levels; ++i) {
+            hash<auto!> node = {};
+            node.nodes = (rv,);
+            if (kind) {
+                node.kind = kind;
+            }
+            rv = node;
+        }
+        return rv;
+    }
+
+    private string check(AbstractDataProviderType type, auto value) {
+        try {
+            type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    private smallTest() {
+        foreach int levels in (1, 2, 3) {
+            foreach string kind in ("all", "any") {
+                foreach QoreUnionDataType type in ((any_match, one_match)) {
+                    string label = sprintf("%d levels, %s, %y", levels, kind, type.getConstraints());
+                    assertEq("ok", check(type, makeNode(levels, kind)), label);
+                    assertEq("TYPE-VALUE-ERROR", check(type, makeNode(levels, kind, {})), label + ", bad leaf");
+                    assertEq("TYPE-VALUE-ERROR", check(type, makeNode(levels, "other")), label + ", unknown kind");
+                    assertEq("TYPE-VALUE-ERROR", check(type, makeNode(levels, "leaf")), label + ", other kind");
+                }
+            }
+            assertEq("ok", check(any_match, makeNode(levels)), "no kind: the first alternative is taken");
+            assertEq("TYPE-VALUE-ERROR", check(any_match, makeNode(levels, NOTHING, {})), "no kind, bad leaf");
+            assertEq("TYPE-VALUE-ERROR", check(one_match, makeNode(levels)), "no kind: two alternatives match");
+        }
+    }
+
+    private flatTest() {
+        list<auto!> l = ();
+        for (int i = 0; i < 10000; ++i) {
+            hash<auto> leaf = {"name": "n" + i};
+            push l, leaf;
+        }
+        foreach QoreUnionDataType type in ((any_match, one_match)) {
+            assertEq("ok", check(new ListDataType("list<node>", type), l), "a list of nodes");
+            hash<auto!> node = {};
+            node.kind = "any";
+            node.nodes = l;
+            assertEq("ok", check(type, node), "the list is in an alternative");
+        }
+    }
+
+    private deepTest() {
+        requireLimit();
+        assertEq("ok", check(one_match, makeNode(40, "any")), "many levels with their kinds");
+        try {
+            one_match.acceptsValue(makeNode(40, NOTHING, "a text of the value"));
+            fail("the check was not ended");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Limit, ex.err);
+            assertRegex("check of the value was ended", ex.desc);
+            assertFalse(ex.desc =~ /a text of the value/, "the value is not given");
+        }
+        assertEq(Limit, check(any_match, makeNode(40, NOTHING, {})), "each alternative refuses the leaf");
+        # the next check starts again
+        assertEq("ok", check(one_match, makeNode(3, "any")));
+        assertEq("TYPE-VALUE-ERROR", check(one_match, makeNode(3)));
+    }
+
+    private codeTest() {
+        requireLimit();
+        hash<auto> deep = makeNode(40);
+        HashDataType record("record");
+        record.addField(new QoreDataField("node", "a node", one_match));
+        assertEq(Limit, check(record, {"node": deep}), "field");
+        assertEq(Limit, check(new ListDataType("records", record), ({"node": deep},)), "list of hashes");
+        assertEq(Limit, check(new SoftListDataType(record), {"node": deep}), "soft list");
+        HashDataType map_type("map");
+        map_type.setDefaultOtherFieldType(one_match);
+        assertEq(Limit, check(map_type, {"a": deep}), "undeclared field");
+        # the second alternative accepts the value if the error is taken as a refusal
+        assertEq(Limit, check(new QoreUnionDataType((record, AbstractDataProviderTypeMap."hash")),
+            {"node": deep}), "alternative");
+        assertEq(Limit, check(new QoreUnionDataType((record, AbstractDataProviderTypeMap."hash"))
+            .copyWithConstraints(<DataTypeConstraintInfo>{"exclusive_union": True}), {"node": deep}),
+            "exclusive alternative");
+    }
+
+    private oneLimitTest() {
+        requireLimit();
+        # each element needs less than the limit of one value, and all together more than that of the list
+        hash<auto> part = makeNode(8);
+        assertEq("TYPE-VALUE-ERROR", check(one_match, part), "one part");
+        # the first match ends the check of each element of this union, so its elements are accepted
+        assertEq("ok", check(any_match, part));
+        HashDataType fallback("fallback");
+        fallback.addField(new QoreDataField("nodes", "any nodes", AbstractDataProviderTypeMap."auto"));
+        QoreUnionDataType type((one_match, fallback));
+        assertEq("ok", check(type, part), "the second alternative accepts the part");
+        list<auto!> l = ();
+        hash<auto!> h = {};
+        for (int i = 0; i < 20; ++i) {
+            push l, part;
+            h{"k" + i} = part;
+        }
+        assertEq(Limit, check(new ListDataType("parts", type), l), "list");
+        assertEq(Limit, check(new SoftListDataType(type), l), "soft list");
+        HashDataType map_type("map");
+        map_type.setDefaultOtherFieldType(type);
+        assertEq(Limit, check(map_type, h), "hash");
+    }
+
+    #! Returns hash types that each have a mandatory field of their own as the first of their fields
+    private static list<HashDataType> makeRecordTypes(int count, int members) {
+        list<HashDataType> rv = ();
+        for (int i = 0; i < count; ++i) {
+            HashDataType type("record" + i);
+            type.addField(new QoreDataField("id" + i, "the ID", IntType));
+            for (int f = 1; f < members; ++f) {
+                type.addField(new QoreDataField("f" + f, "a field", AbstractDataProviderTypeMap."*int"));
+            }
+            push rv, type;
+        }
+        return rv;
+    }
+
+    private countTest() {
+        # an alternative that refuses a record at its first field does not check the others; the last one matches
+        foreach list<int> n in (((10, 20, 10000), (150, 5, 1000))) {
+            (int count, int members, int records) = (n[0], n[1], n[2]);
+            hash<auto!> record = {};
+            record{"id" + (count - 1)} = 1;
+            for (int f = 1; f < members; ++f) {
+                record{"f" + f} = f;
+            }
+            list<auto!> l = ();
+            for (int i = 0; i < records; ++i) {
+                push l, record;
+            }
+            assertEq("ok", check(new ListDataType("records", new QoreUnionDataType(makeRecordTypes(count, members))),
+                l), sprintf("%d records of %d members with %d alternatives", records, members, count));
+        }
+
+        requireLimit();
+        AbstractDataProviderType int_type = AbstractDataProviderTypeMap."int";
+        # each alternative checks each element of a list and each undeclared field of a hash
+        list<auto!> l = ();
+        hash<auto!> h = {};
+        for (int i = 0; i < 1000; ++i) {
+            push l, i;
+            h{"k" + i} = i;
+        }
+        HashDataType map_type("map");
+        map_type.setDefaultOtherFieldType(int_type);
+        hash<string, hash<auto>> types = {
+            "list": {"type": new ListDataType("ints", int_type), "value": l},
+            "soft list": {"type": new SoftListDataType(int_type), "value": l},
+            "hash": {"type": map_type, "value": h},
+        };
+        foreach hash<auto> i in (types.pairIterator()) {
+            foreach hash<auto> c in (({"n": 10, "exp": "TYPE-VALUE-ERROR"}, {"n": 150, "exp": Limit})) {
+                list<AbstractDataProviderType> alternatives = ();
+                for (int j = 0; j < c.n; ++j) {
+                    push alternatives, i.value.type;
+                }
+                assertEq(c.exp, check(new QoreUnionDataType(alternatives)
+                    .copyWithConstraints(<DataTypeConstraintInfo>{"exclusive_union": True}), i.value.value),
+                    sprintf("%s, %d alternatives", i.key, c.n));
+            }
+        }
+    }
+
+    private wideTest() {
+        requireLimit();
+        # nested alternatives that all refuse the value at the last level: the lists at the first element, and the hash
+        # at its only declared field
+        AbstractDataProviderType int_type = AbstractDataProviderTypeMap."int";
+        HashDataType record("record");
+        record.addField(new QoreDataField("id", "the ID", int_type));
+        hash<string, AbstractDataProviderType> types = {
+            "list": new ListDataType("ints", int_type),
+            "soft list": new SoftListDataType(int_type),
+            "hash": record,
+        };
+        foreach hash<auto> i in (types.pairIterator()) {
+            AbstractDataProviderType type = i.value;
+            for (int level = 0; level < 5; ++level) {
+                if (level) {
+                    HashDataType holder("holder");
+                    holder.addField(new QoreDataField("n", "the next level", type));
+                    type = holder;
+                }
+                list<AbstractDataProviderType> alternatives = (type, type, type, type);
+                if (!level) {
+                    alternatives += (type, type);
+                }
+                type = new QoreUnionDataType(alternatives)
+                    .copyWithConstraints(<DataTypeConstraintInfo>{"exclusive_union": True});
+            }
+            foreach int parts in (3, 1000) {
+                list<auto!> l = ("not a number",);
+                hash<auto!> h = {"id": "not a number"};
+                for (int j = 1; j < parts; ++j) {
+                    push l, j;
+                    h{"k" + j} = j;
+                }
+                auto value = i.key == "hash" ? h : l;
+                for (int level = 1; level < 5; ++level) {
+                    value = {"n": value};
+                }
+                assertEq(parts == 3 ? "TYPE-VALUE-ERROR" : Limit, check(type, value),
+                    sprintf("%s, %d parts", i.key, parts));
+            }
+        }
+    }
+
+    private budgetTest() {
+        requireLimit();
+        # the class is not known at parse time in a module without the limit
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires DataProvider\n"
+            "bool sub active() { return exists ValueCheckBudget::getCurrent(); }\n"
+            "auto sub run(code c) { return ValueCheckBudget::run(1, c); }\n"
+            "bool sub same() { return ValueCheckBudget::run(1, bool sub () {\n"
+            "    *ValueCheckBudget b = ValueCheckBudget::getCurrent();\n"
+            "    return ValueCheckBudget::run(2, bool sub () { return b == ValueCheckBudget::getCurrent(); })\n"
+            "        && b == ValueCheckBudget::getCurrent(); }); }\n", "budget");
+        assertFalse(p.callFunction("active"));
+        assertTrue(p.callFunction("run", bool sub () { return p.callFunction("active"); }), "in the check");
+        assertFalse(p.callFunction("active"), "after a check");
+        assertTrue(p.callFunction("same"), "a check in a check uses its budget");
+        assertThrows("TEST-ERROR", sub () { p.callFunction("run", sub () { throw "TEST-ERROR"; }); });
+        assertFalse(p.callFunction("active"), "after an exception");
+        list<auto> values = (
+            (one_match, makeNode(40)), (one_match, makeNode(1)),
+            (new ListDataType("l", one_match), (makeNode(40),)),
+            (new SoftListDataType(one_match), makeNode(40)),
+        );
+        foreach list<auto> i in (values) {
+            assertNeq("ok", check(i[0], i[1]));
+            assertFalse(p.callFunction("active"), "after a refused value: " + i[0].getName());
+        }
+    }
+
+    private restoredTest() {
+        requireLimit();
+        AbstractDataProviderType type = AbstractDataProviderType::getFromGraph(one_match.getInfoGraph());
+        assertEq("ok", check(type, makeNode(3, "any")));
+        assertEq("TYPE-VALUE-ERROR", check(type, makeNode(3)));
+        assertEq(Limit, check(type, makeNode(40)));
+    }
+}

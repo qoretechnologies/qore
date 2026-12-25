@@ -1,0 +1,287 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Qore ValueCheckBudget class definition
+
+
+/** ValueCheckBudget.qc Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+#! Contains all public definitions in the DataProvider module
+public namespace DataProvider {
+#! Bounds the work of checking one value against the alternatives of union types
+/** Each alternative of a union checks the parts of the value again, and an alternative that has a union of its own
+    multiplies this at each level, so that the work can grow much faster than the value.  The checks that are made in
+    alternatives are therefore counted for the whole value, with a limit that depends on the size of the value.  Checks
+    outside of alternatives are not counted: their number is the number of parts of the value.
+
+    A type that tries alternatives, or that checks a number of values that depends on the value, uses the budget of
+    the check in progress in the thread, or starts one if there is none.
+
+    @note This class is public only for the other modules of this library with types that try alternatives; it can
+    change in any release
+
+    @see @ref dataprovider_check_limit
+
+    @since DataProvider 3.32.2
+*/
+public class ValueCheckBudget {
+    private:internal {
+        #! The number of checks that every value can use
+        const BaseChecks = 5000;
+
+        #! The number of checks for each part (list element or hash member) of a value that needs more
+        const ChecksPerPart = 100;
+
+        #! The number of elements or members of a list or hash that count as one more check of it
+        /** A check looks at all of them, also if it does not check them one by one */
+        const PartsPerCheck = 20;
+
+        #! The number of parts that count at most
+        /** This also ends the count of a value that has the same list or hash in many places */
+        const MaxParts = 10000;
+
+        #! The number of nested unions after which an alternative counts as one more check
+        /** An error of a deeper union takes longer to make, as it has the errors of the unions in it */
+        const LevelsPerCheck = 8;
+
+        #! The value that is checked
+        auto value;
+
+        #! The number of unions whose alternatives are being checked, one in the other
+        int alternatives = 0;
+
+        #! The checks made in alternatives
+        int checks = 0;
+
+        #! The current limit
+        int limit = BaseChecks;
+
+        #! Set when the limit depends on the size of the value
+        bool counted = False;
+
+        #! The limits of the unions being checked that needed more than the base number, by their nesting
+        hash<string, int> part_limits;
+
+        #! Set when the limit was reached; the check of the value then fails, whatever caught the error
+        bool used_up = False;
+    }
+
+    #! Creates the budget for the check of a value
+    /** @param value the value to check
+    */
+    private:internal constructor(auto value) {
+        self.value = value;
+    }
+
+    #! Returns the budget of the check that is in progress in this thread, if any
+    /** @return the budget of the outermost check, or @ref nothing if no check is in progress
+    */
+    static *ValueCheckBudget getCurrent() {
+        return Priv::check_budget;
+    }
+
+    #! Runs a check of a value with the budget of the check in progress in this thread, or with a new one
+    /** @param value the value to check
+        @param check the check to run; it finds the budget with getCurrent()
+
+        @return the value that \a check returns
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached, also if the check has reported it as another error or
+        has gone on
+
+        @note A new budget is removed when the check ends, however it ends
+    */
+    static auto run(auto value, code check) {
+        if (Priv::check_budget) {
+            return check();
+        }
+        ValueCheckBudget budget = Priv::check_budget = new ValueCheckBudget(value);
+        on_exit remove Priv::check_budget;
+        auto rv;
+        try {
+            rv = check();
+        } catch (hash<ExceptionInfo> ex) {
+            # an error caused by the end of the check is reported as that
+            budget.finish();
+            rethrow;
+        }
+        budget.finish();
+        return rv;
+    }
+
+    #! Counts checks of parts of the value, if they are made in an alternative
+    /** @param n the number of parts
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    use(int n = 1) {
+        if (!alternatives) {
+            return;
+        }
+        if (used_up) {
+            throwUsedUp();
+        }
+        if ((checks += n) <= limit) {
+            return;
+        }
+        if (!counted) {
+            # the parts are counted only for the few values that need more than the base number of checks
+            counted = True;
+            limit += ChecksPerPart * ValueCheckBudget::countParts(value, MaxParts);
+            if (checks <= limit) {
+                return;
+            }
+        }
+        throwUsedUp();
+    }
+
+    #! Counts one check of a part of the value, or more for a long list or hash, if it is made in an alternative
+    /** @param part the part of the value
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    useCheck(auto part) {
+        if (alternatives) {
+            use(1 + ValueCheckBudget::getSize(part) / PartsPerCheck);
+        }
+    }
+
+    #! Counts the elements or members of a list or hash that is copied or looked at before they are checked
+    /** @param part the list or hash
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    useSize(auto part) {
+        if (alternatives) {
+            use(ValueCheckBudget::getSize(part) / PartsPerCheck);
+        }
+    }
+
+    #! Returns @ref True if the checks that are made now are counted, as they are made in an alternative
+    bool isCounting() {
+        return alternatives > 0;
+    }
+
+    #! Starts the check of the alternatives of a union
+    /** @return the number of checks made so far, for useAlternative()
+    */
+    int enter() {
+        ++alternatives;
+        return checks;
+    }
+
+    #! Ends the check of the alternatives of a union
+    leave() {
+        if (part_limits) {
+            remove part_limits{alternatives};
+        }
+        --alternatives;
+    }
+
+    #! Counts the check of one alternative of a union
+    /** The limit also applies to each union with the part of the value that it checks, so that the check of a
+        small part that needs too many checks is ended early in a large value, too
+
+        @param start the number returned by enter()
+        @param part the part of the value that the union checks
+
+        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    useAlternative(int start, auto part) {
+        use(1 + alternatives / LevelsPerCheck + ValueCheckBudget::getSize(part) / PartsPerCheck);
+        int used = checks - start;
+        if (used > BaseChecks) {
+            # the parts are counted once for all alternatives
+            int part_limit = part_limits{alternatives}
+                ?? (part_limits{alternatives} = BaseChecks
+                    + ChecksPerPart * ValueCheckBudget::countParts(part, MaxParts));
+            if (used > part_limit) {
+                limit = part_limit;
+                throwUsedUp();
+            }
+        }
+    }
+
+    #! Returns @ref True if the limit was reached
+    /** An error that was caught while the alternatives of a union are checked must then be raised again instead of
+        being taken as a refusal
+
+        @return @ref True if the limit was reached
+    */
+    bool isUsedUp() {
+        return used_up;
+    }
+
+    #! Raises the error if the limit was reached, also if the error raised then was taken as a refusal
+    /** @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
+    */
+    finish() {
+        if (used_up) {
+            throwUsedUp();
+        }
+    }
+
+    #! Returns the number of elements or members of a list or hash, and 0 for another value
+    private:internal static int getSize(auto part) {
+        return part.typeCode() == NT_LIST || part.typeCode() == NT_HASH ? part.size() : 0;
+    }
+
+    #! Returns the number of list elements and hash members in a value, at most \a max
+    /** @param value the value
+        @param max the highest number to return, which also ends the count
+
+        @return the number of parts
+    */
+    private:internal static int countParts(auto value, int max) {
+        int rv = 0;
+        list<auto!> todo = ();
+        if (value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
+            push todo, value;
+        }
+        while (todo) {
+            auto v = pop todo;
+            rv += v.size();
+            if (rv >= max) {
+                return max;
+            }
+            # only the lists and hashes are kept, as the other values have no parts
+            foreach auto part in (v.typeCode() == NT_HASH ? v.values() : v) {
+                if (part.typeCode() == NT_LIST || part.typeCode() == NT_HASH) {
+                    push todo, part;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Raises the error that tells that the check was ended
+    private:internal throwUsedUp() {
+        used_up = True;
+        throw "SCHEMA-CHECK-LIMIT-ERROR", sprintf("the check of the value was ended before it was known if the value "
+            "is valid, as it needs more than %d checks in the alternatives of its type", limit);
+    }
+}
+
+# private namespace for internal definitions
+namespace Priv {
+#! The budget of the check of a value that is in progress in this thread, if any
+thread_local *ValueCheckBudget check_budget;
+}
+}

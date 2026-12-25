@@ -93,6 +93,11 @@ public class SoftListDataType inherits ListDataType {
         # this method intentionally left blank
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return SoftListDataType::acceptsValue(value); });
+    }
+
     #! returns the value if the value can be assigned to the type
     /** @param value the value to assign to the type
 
@@ -112,6 +117,11 @@ public class SoftListDataType inherits ListDataType {
         @endcode
     */
     auto acceptsValue(auto value) {
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        if (!budget) {
+            return acceptsOutermostValue(value);
+        }
+
         on_error rethrow $1.err, sprintf("%s (while accepting a value of type %y for type %y (%s)", $1.desc,
             value.fullType(), name, type.getName());
 
@@ -125,10 +135,14 @@ public class SoftListDataType inherits ListDataType {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value", name);
             }
         }
+        budget.useSize(value);
+        bool counting = budget.isCounting();
         string typename = value.type();
         auto rv = typename == Type::List
-            ? (map element_type.acceptsValue($1), value)
-            : (element_type.acceptsValue(value),);
+            ? (counting
+                ? (map acceptsCountedElement(budget, $1), value)
+                : (map element_type.acceptsValue($1), value))
+            : ((counting ? acceptsCountedElement(budget, value) : element_type.acceptsValue(value)),);
         checkConstraints(rv);
         return rv;
     }

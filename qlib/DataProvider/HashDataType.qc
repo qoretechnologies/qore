@@ -428,6 +428,33 @@ auto v = t.getDefaultValue();
         return err == "STACK-LIMIT-EXCEEDED" || err == "THREAD-CANCELLED";
     }
 
+    #! Checks the fields that are not declared; see @ref ValueCheckBudget::run()
+    private:internal hash<auto> acceptsOutermostOtherFields(hash<auto> others) {
+        return ValueCheckBudget::run(others, hash<auto> sub () { return acceptsOtherFields(others); });
+    }
+
+    #! Checks the fields that are not declared with the type for them
+    /** @param others the fields
+        @param budget the budget, if the checks are counted
+
+        @return the fields with the accepted values
+    */
+    private:internal hash<auto> acceptsOtherFields(hash<auto> others, *ValueCheckBudget budget) {
+        hash<auto> rv = {};
+        foreach hash<auto> i in (others.pairIterator()) {
+            if (budget) {
+                budget.use();
+            }
+            try {
+                rv{i.key} = default_other_field_type.acceptsValue(i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
+                    sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err, ex.desc);
+            }
+        }
+        return rv;
+    }
+
     #! Returns the value if the value can be assigned to the type
     /** @param input_value the value to assign to the type
 
@@ -457,6 +484,13 @@ auto v = t.getDefaultValue();
             return;
         }
         *hash<auto> value_copy = value;
+        # the fields are counted when they are checked, if this is the check of an alternative of a union: an
+        # alternative that refuses the value at its first field does not check the others
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        bool counting = budget && budget.isCounting();
+        if (counting) {
+            budget.useSize(value);
+        }
         # check fields if any are defined
         foreach AbstractDataField field in (fields.iterator()) {
             string key = field.getName();
@@ -474,6 +508,9 @@ auto v = t.getDefaultValue();
                         getName(), key);
                 }
             }
+            if (counting) {
+                budget.use();
+            }
             try {
                 value{key} = field.acceptsValue(val);
             } catch (hash<ExceptionInfo> ex) {
@@ -488,15 +525,10 @@ auto v = t.getDefaultValue();
         if (value_copy) {
             if (default_other_field_type) {
                 if (has_default_other_field_type) {
-                    foreach hash<auto> i in (value_copy.pairIterator()) {
-                        try {
-                            value{i.key} = default_other_field_type.acceptsValue(i.value);
-                        } catch (hash<ExceptionInfo> ex) {
-                            rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
-                                sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err,
-                                ex.desc);
-                        }
-                    }
+                    # the number of these fields depends on the value, so they have one budget
+                    value += budget
+                        ? acceptsOtherFields(value_copy, counting ? budget : NOTHING)
+                        : acceptsOutermostOtherFields(value_copy);
                 } else {
                     value += value_copy;
                 }

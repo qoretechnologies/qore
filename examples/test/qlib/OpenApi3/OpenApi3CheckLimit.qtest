@@ -32,6 +32,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         addTestCase("an alternative beside null does not multiply the checks", \nullTest());
         addTestCase("the checks of the members of allOf are counted", \allOfTest());
         addTestCase("no content type is taken or left out when the check was ended", \contentTypeTest());
+        addTestCase("types of the DataProvider module have the same limit", \typesTest());
         addTestCase("a check after the error starts again", \againTest());
         addTestCase("a value that has a list in more than one place is counted", \sharedTest());
         set_return_value(main());
@@ -255,13 +256,6 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
                 assertFalse(ex.desc =~ /a text of the value/, "the value is not given");
             }
         }
-        # the hash type is not one of this module, and reports the error of its field with its own code
-        try {
-            doc.getSchemaObjectAt("#/components/schemas/Holder").getDataType(True).acceptsValue({"node": value});
-            fail("the check was not ended");
-        } catch (hash<ExceptionInfo> ex) {
-            assertRegex(Limit, ex.err + ex.desc);
-        }
         # a small part is ended early in a large value, too
         list<auto!> l = ();
         for (int i = 0; i < 10000; ++i) {
@@ -346,6 +340,43 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
     private string getContentType(hash<auto> value) {
         hash<HttpResponseInfo> info = doc.processResponse("GET", "/node", 200, value);
         return info.hdr."Content-Type".toString();
+    }
+
+    private typesTest() {
+        requireLimit();
+        if (!AbstractDataProviderType::isAlternativeCheckFailure(Limit)) {
+            testSkip(sprintf("%y has no limit of the checks", get_module_hash().DataProvider.filename));
+        }
+        AbstractDataProviderType node = doc.getSchemaObjectAt("#/components/schemas/Node").getDataType(True);
+        hash<auto> deep = makeNode(40, "none");
+        HashDataType record("record");
+        record.addField(new QoreDataField("node", "a node", node));
+        list<AbstractDataProviderType> types = (record, AbstractDataProviderTypeMap."hash");
+        QoreUnionDataType either(types);
+        assertEq("ok", accept(either, {"node": makeNode(3, "last")}), "valid");
+        assertEq("ok", accept(either, {"node": makeNode(3, "none")}), "the second alternative accepts it");
+        assertEq(Limit, accept(record, {"node": deep}), "field");
+        assertEq(Limit, accept(either, {"node": deep}), "alternative");
+        assertEq(Limit, check("Holder", {"node": deep}, True), "field of a schema");
+        # each element needs less than the limit of one value, and all together more than that of the list
+        types = (node, AbstractDataProviderTypeMap."hash");
+        either = new QoreUnionDataType(types);
+        hash<auto> part = makeNode(7, "none");
+        assertEq("ok", accept(either, part), "one element");
+        list<auto!> l = ();
+        for (int i = 0; i < 40; ++i) {
+            push l, part;
+        }
+        assertEq(Limit, accept(new ListDataType("list", either), l), "all elements");
+    }
+
+    private string accept(AbstractDataProviderType type, auto value) {
+        try {
+            type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
     }
 
     private againTest() {

@@ -152,6 +152,19 @@ public class ListDataType inherits QoreDataType {
         # this method intentionally left blank
     }
 
+    #! Counts and checks an element, if this is the check of an alternative of a union
+    /** An alternative that refuses the list at its first element does not check the others
+    */
+    private auto acceptsCountedElement(ValueCheckBudget budget, auto value) {
+        budget.use();
+        return element_type.acceptsValue(value);
+    }
+
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return ListDataType::acceptsValue(value); });
+    }
+
     #! returns the value if the value can be assigned to the type
     /** @param value the value to assign to the type
 
@@ -160,9 +173,17 @@ public class ListDataType inherits QoreDataType {
         @throw TYPE-VALUE-ERROR value cannot be assigned to type
     */
     auto acceptsValue(auto value) {
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        if (!budget) {
+            return acceptsOutermostValue(value);
+        }
+        # the elements are converted as a whole before they are checked one by one
+        budget.useSize(value);
         value = QoreDataType::acceptsValue(value);
         if (element_type.hasType()) {
-            value = map element_type.acceptsValue($1), value;
+            value = budget.isCounting()
+                ? (map acceptsCountedElement(budget, $1), value)
+                : (map element_type.acceptsValue($1), value);
             # element conversion can make distinct elements equal
             checkConstraints(value);
         }

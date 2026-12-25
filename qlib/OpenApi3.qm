@@ -386,9 +386,8 @@ or a date, and a \c date-time string property of an object alternative a date
     most, or fewer if several members check them.
 
     When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the value,
-    only that its check would take too long, so no other alternative is tried.  A data type of another module that
-    contains the type that raised the error, such as a hash with a field of the type, can report it with its own code
-    and the text of this error.
+    only that its check would take too long, so no other alternative is tried.  The limit is the one of the DataProvider
+    module (@ref dataprovider_check_limit), whose types report the error with this code, too.
 
     @section openapi3_security Security Requirements
 
@@ -524,195 +523,6 @@ auto sub update_shared_cache(object obj, code update) {
     and cached; a build in progress on another thread says nothing about a cycle in this one.
 */
 thread_local list<object> CompositionStack;
-
-#! The budget of the check of a value against its schema that is in progress in this thread, if any
-/** Set by the outermost check and removed when it ends, however it ends; a check that is made inside another one uses
-    the budget of the outer one.
-*/
-thread_local *CheckBudget CurrentCheckBudget;
-
-#! Bounds the work of checking one value against the alternatives of \c oneOf, \c anyOf and \c not
-/** Each alternative of a composition checks the parts of the value again, and an alternative that has a composition
-    of its own multiplies this at each level, so that the work can grow much faster than the value.  The checks that
-    are made in alternatives are therefore counted for the whole value, with a limit that depends on the size of the
-    value.  Checks outside of alternatives are not counted: their number is the number of parts of the value.
-
-    @since OpenApi3 1.9
-*/
-class CheckBudget {
-    public {
-        #! The number of checks that every value can use
-        const BaseChecks = 5000;
-
-        #! The number of checks for each part (list element or hash member) of a value that needs more
-        const ChecksPerPart = 100;
-
-        #! The number of parts that count at most
-        /** This also ends the count of a value that has the same list or hash in many places */
-        const MaxParts = 10000;
-
-        #! The number of elements or members of a list or hash that count as one more check of it
-        /** A check looks at all of them, also if it does not check them one by one */
-        const PartsPerCheck = 20;
-
-        #! Set when the limit was reached; the check of the value then fails, whatever caught the error
-        bool used_up = False;
-    }
-
-    private {
-        #! The value that is checked
-        auto value;
-
-        #! The number of compositions whose alternatives are being checked, one in the other
-        int alternatives = 0;
-
-        #! The checks made in alternatives
-        int checks = 0;
-
-        #! The current limit
-        int limit = BaseChecks;
-
-        #! Set when the limit depends on the size of the value
-        bool counted = False;
-
-        #! The limits of the compositions being checked that needed more than the base number, by their nesting
-        hash<string, int> part_limits;
-    }
-
-    #! Creates the budget for the check of a value
-    constructor(auto value) {
-        self.value = value;
-    }
-
-    #! Counts one check of a part of the value, or more for a long list or hash, if it is made in an alternative
-    /** @param part the part of the value
-
-        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
-    */
-    useCheck(auto part) {
-        if (alternatives) {
-            use(1 + CheckBudget::getSize(part) / PartsPerCheck);
-        }
-    }
-
-    #! Counts the elements of a list that are looked at but not checked
-    /** @param part the list
-
-        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
-    */
-    useSize(auto part) {
-        if (alternatives) {
-            use(CheckBudget::getSize(part) / PartsPerCheck);
-        }
-    }
-
-    #! Returns the number of elements or members of a list or hash, and 0 for another value
-    private static int getSize(auto part) {
-        return part.typeCode() == NT_LIST || part.typeCode() == NT_HASH ? part.size() : 0;
-    }
-
-    #! Counts checks
-    private use(int n) {
-        if (used_up) {
-            throwUsedUp();
-        }
-        if ((checks += n) <= limit) {
-            return;
-        }
-        if (!counted) {
-            # the parts are counted only for the few values that need more than the base number of checks
-            counted = True;
-            limit += ChecksPerPart * CheckBudget::countParts(value, MaxParts);
-            if (checks <= limit) {
-                return;
-            }
-        }
-        throwUsedUp();
-    }
-
-    #! Returns @ref True if the checks that are made now are counted, as they are made in an alternative
-    bool isCounting() {
-        return alternatives > 0;
-    }
-
-    #! Starts the check of the alternatives of a composition
-    /** @return the number of checks made so far, for useAlternative()
-    */
-    int enter() {
-        ++alternatives;
-        return checks;
-    }
-
-    #! Ends the check of the alternatives of a composition
-    leave() {
-        if (part_limits) {
-            remove part_limits{alternatives};
-        }
-        --alternatives;
-    }
-
-    #! Counts the check of one alternative of a composition
-    /** The limit also applies to each composition with the part of the value that it checks, so that the check of a
-        small part that needs too many checks is ended early in a large value, too
-
-        @param start the number returned by enter()
-        @param part the part of the value that the composition checks
-
-        @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
-    */
-    useAlternative(int start, auto part) {
-        useCheck(part);
-        int used = checks - start;
-        if (used > BaseChecks) {
-            # the parts are counted once for all alternatives
-            int part_limit = part_limits{alternatives}
-                ?? (part_limits{alternatives} = BaseChecks + ChecksPerPart * CheckBudget::countParts(part, MaxParts));
-            if (used > part_limit) {
-                limit = part_limit;
-                throwUsedUp();
-            }
-        }
-    }
-
-    #! Raises the error if the limit was reached, also if the error raised then was taken as a refusal
-    /** @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
-    */
-    finish() {
-        if (used_up) {
-            throwUsedUp();
-        }
-    }
-
-    #! Returns the number of list elements and hash members in a value, at most \a max
-    static int countParts(auto value, int max) {
-        int rv = 0;
-        list<auto!> todo = ();
-        if (value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
-            push todo, value;
-        }
-        while (todo) {
-            auto v = pop todo;
-            rv += v.size();
-            if (rv >= max) {
-                return max;
-            }
-            # only the lists and hashes are kept, as the other values have no parts
-            foreach auto part in (v.typeCode() == NT_HASH ? v.values() : v) {
-                if (part.typeCode() == NT_LIST || part.typeCode() == NT_HASH) {
-                    push todo, part;
-                }
-            }
-        }
-        return rv;
-    }
-
-    #! Raises the error that tells that the check was ended
-    private throwUsedUp() {
-        used_up = True;
-        throw "SCHEMA-CHECK-LIMIT-ERROR", sprintf("the check of the value was ended before it was known if the value "
-            "is valid, as it needs more than %d checks in the alternatives of the schema's compositions", limit);
-    }
-}
 
 /** @defgroup ParseOptionFlags Parse Option Flags
     Options that determine which common errors are acceptable when parsing OpenApi3 schemas
@@ -4312,6 +4122,14 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         value = files ? checked + files : checked;
     }
 
+    #! Runs getMultipartWireValue() for a value that is not a part of another value
+    private:internal static auto getOutermostMultipartWireValue(string name, auto value,
+            AbstractDataProviderType type) {
+        return ValueCheckBudget::run(value, auto sub () {
+            return OperationObject::getMultipartWireValue(name, value, type);
+        });
+    }
+
     #! Decodes named files only at declared binary positions
     /** @param name field name used in validation errors
         @param value the multipart input, including optional upload metadata
@@ -4323,20 +4141,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     */
     static auto getMultipartWireValue(string name, auto value, AbstractDataProviderType type) {
         if (type instanceof QoreUnionDataType) {
-            *CheckBudget budget = CurrentCheckBudget;
+            *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
             if (!budget) {
-                budget = CurrentCheckBudget = new CheckBudget(value);
-                on_exit remove CurrentCheckBudget;
-                auto rv;
-                try {
-                    rv = OperationObject::getMultipartWireValue(name, value, type);
-                } catch (hash<ExceptionInfo> ex) {
-                    # an error caused by the end of the check is reported as that
-                    budget.finish();
-                    rethrow;
-                }
-                budget.finish();
-                return rv;
+                return OperationObject::getOutermostMultipartWireValue(name, value, type);
             }
             int start = budget.enter();
             on_exit budget.leave();
@@ -4347,7 +4154,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     branch.acceptsValue(wire);
                     return wire;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.used_up) {
+                    if (budget.isUsedUp()) {
                         rethrow;
                     }
                     # The full union validation reports a mismatch if no alternative accepts the value.
@@ -6014,6 +5821,11 @@ public class OpenApi3HashDataType inherits HashDataType {
         return result;
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return OpenApi3HashDataType::acceptsValue(value); });
+    }
+
     #! Validates the value against the schema including composition rules
     /**
         @param input_value the value to validate
@@ -6022,22 +5834,10 @@ public class OpenApi3HashDataType inherits HashDataType {
         @throw TYPE-VALUE-ERROR if the value does not match the schema
     */
     auto acceptsValue(auto input_value) {
-        *CheckBudget budget = CurrentCheckBudget;
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
         if (!budget) {
-            budget = CurrentCheckBudget = new CheckBudget(input_value);
-            on_exit remove CurrentCheckBudget;
-            auto rv;
-            try {
-                rv = OpenApi3HashDataType::acceptsValue(input_value);
-            } catch (hash<ExceptionInfo> ex) {
-                # an error caused by the end of the check is reported as that
-                budget.finish();
-                rethrow;
-            }
-            budget.finish();
-            return rv;
+            return acceptsOutermostValue(input_value);
         }
-        budget.useSize(input_value);
 
         # a request type has no field for a read-only property, which a request cannot give a value for, and a
         # response type none for a write-only property, which a response cannot have
@@ -6513,6 +6313,11 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
             (map $1.getName(), getUnionTypes()).join(", "));
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return OpenApi3UnionDataType::acceptsValue(value); });
+    }
+
     #! Returns the value if the value can be assigned according to the OpenAPI composition keyword
     /** @param value value to validate
         @return the value accepted by the first matching alternative
@@ -6522,20 +6327,9 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         if (!exists value && isOrNothingType()) {
             return;
         }
-        *CheckBudget budget = CurrentCheckBudget;
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
         if (!budget) {
-            budget = CurrentCheckBudget = new CheckBudget(value);
-            on_exit remove CurrentCheckBudget;
-            auto rv;
-            try {
-                rv = OpenApi3UnionDataType::acceptsValue(value);
-            } catch (hash<ExceptionInfo> ex) {
-                # an error caused by the end of the check is reported as that
-                budget.finish();
-                rethrow;
-            }
-            budget.finish();
-            return rv;
+            return acceptsOutermostValue(value);
         }
 
         int matches = 0;
@@ -6560,7 +6354,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     have_first = True;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (budget.used_up || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 last_exception = ex;
@@ -6671,7 +6465,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     return False;
                 }
                 if (s.items) {
-                    if (*CheckBudget budget = CurrentCheckBudget) {
+                    if (*ValueCheckBudget budget = ValueCheckBudget::getCurrent()) {
                         budget.useSize(value);
                     }
                     foreach auto element in (value) {
@@ -8465,6 +8259,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return getField(name, desc).getExampleValue();
     }
 
+    #! Runs check() for a value that is not a part of another value and returns the normalized value
+    private:internal auto getCheckedOutermostValue(bool serialize, bool request, string path, string method,
+            string name, auto value) {
+        return ValueCheckBudget::run(value, auto sub () {
+            SchemaObject::check(serialize, request, path, method, name, \value);
+            return value;
+        });
+    }
+
     #! Validates the value against the schema definition
     /** @param serialize whether to serialize the value for transport
         @param request whether this is request data
@@ -8477,18 +8280,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref openapi3_check_limit
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
-        *CheckBudget budget = CurrentCheckBudget;
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
         if (!budget) {
-            budget = CurrentCheckBudget = new CheckBudget(value);
-            on_exit remove CurrentCheckBudget;
-            try {
-                SchemaObject::check(serialize, request, path, method, name, \value);
-            } catch (hash<ExceptionInfo> ex) {
-                # an error caused by the end of the check is reported as that
-                budget.finish();
-                rethrow;
-            }
-            budget.finish();
+            value = getCheckedOutermostValue(serialize, request, path, method, name, value);
             return;
         }
         budget.useCheck(value);
@@ -8559,7 +8353,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         ++matches;
                     } catch (hash<ExceptionInfo> ex) {
                         # this alternative does not accept the value, unless its check failed or was ended
-                        if (budget.used_up || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             rethrow;
                         }
                     }
@@ -8799,7 +8593,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         checkEnumValueList(path, method, name, v);
 
-        CheckBudget budget = cast<CheckBudget>(CurrentCheckBudget);
+        ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
 
         if (discriminatorMapping && !oneOf && !anyOf && !no_check_others) {
             if (value{discriminator}.typeCode() != NT_STRING || !discriminatorMapping.hasKey(value{discriminator})) {
@@ -8844,7 +8638,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     ++matches;
                     matched_schemas += schema.name;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.used_up) {
+                    if (budget.isUsedUp()) {
                         rethrow;
                     }
                     # schema didn't match, continue
@@ -8883,7 +8677,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.used_up) {
+                    if (budget.isUsedUp()) {
                         rethrow;
                     }
                     # schema didn't match, continue
@@ -8908,7 +8702,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema",
                     method.upr(), path, name);
             } catch (hash<ExceptionInfo> ex) {
-                if (!budget.used_up && ex.err == "SCHEMA-VALIDATION-ERROR" && ex.desc !~ /must not match/) {
+                if (!budget.isUsedUp() && ex.err == "SCHEMA-VALIDATION-ERROR" && ex.desc !~ /must not match/) {
                     # good - the value didn't match the "not" schema
                 } else {
                     rethrow;

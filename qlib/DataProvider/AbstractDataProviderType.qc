@@ -614,13 +614,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         the %Qore language errors (a type error in the code, a call that no variant accepts, or an exhausted stack),
         with \c THREAD-CANCELLED (the thread checking the value was cancelled), nor with
         \c SCHEMA-DOCUMENT-DESTROYED, which a schema type raises when the document it needs to check the value no
-        longer exists: they mean that the check itself failed, so they keep their code, to be told apart from a value
-        that was refused.
+        longer exists, or with \c SCHEMA-CHECK-LIMIT-ERROR (see @ref dataprovider_check_limit): they mean that the check
+        itself failed, so they keep their code, to be told apart from a value that was refused.
 
         @param err the code of the error raised when the part of the value was checked
 
-        @return the error code to report: \a err if it is a language error, \c THREAD-CANCELLED or
-        \c SCHEMA-DOCUMENT-DESTROYED, otherwise \c TYPE-VALUE-ERROR
+        @return the error code to report: \a err if it is a language error, \c THREAD-CANCELLED,
+        \c SCHEMA-DOCUMENT-DESTROYED or \c SCHEMA-CHECK-LIMIT-ERROR, otherwise \c TYPE-VALUE-ERROR
 
         @since DataProvider 3.11
     */
@@ -634,6 +634,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             # a schema whose document has been destroyed cannot check the value (see the OpenApi3 and Swagger
             # modules); this is a condition of the lifetime of the type, not a refused value
             case "SCHEMA-DOCUMENT-DESTROYED":
+            # the check was ended before it was known if the value is valid; see ValueCheckBudget
+            case "SCHEMA-CHECK-LIMIT-ERROR":
                 return err;
         }
         return "TYPE-VALUE-ERROR";

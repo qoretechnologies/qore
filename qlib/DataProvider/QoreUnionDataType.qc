@@ -366,13 +366,24 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         return False;
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return QoreUnionDataType::acceptsValue(value); });
+    }
+
     #! Returns the value if the value can be assigned to any alternative type
     /** @param value value to validate
         @return the value accepted by the first matching alternative
         @throw TYPE-VALUE-ERROR no alternative accepts \a value
+        @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended, as it needs too many checks in the alternatives of unions;
+        see @ref dataprovider_check_limit
         @since DataProvider 3.5.1
     */
     auto acceptsValue(auto value) {
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        if (!budget) {
+            return acceptsOutermostValue(value);
+        }
         if (constraints.discriminator) {
             if (!exists value && isOrNothingType()) {
                 return;
@@ -396,13 +407,16 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             return acceptsValueExclusive(value);
         }
         *hash<ExceptionInfo> last_exception;
+        int start = budget.enter();
+        on_exit budget.leave();
         foreach AbstractDataProviderType type in (types) {
+            budget.useAlternative(start, value);
             try {
                 auto rv = type.acceptsValue(value);
                 checkConstraints(rv);
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
-                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 last_exception = ex;
@@ -456,7 +470,11 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         *hash<ExceptionInfo> last_exception;
         list<string> matched = ();
         auto rv;
+        ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+        int start = budget.enter();
+        on_exit budget.leave();
         foreach AbstractDataProviderType type in (candidates) {
+            budget.useAlternative(start, value);
             try {
                 auto accepted = type.acceptsValue(value);
                 if (!matched) {
@@ -464,7 +482,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
                 }
                 push matched, type.getName();
             } catch (hash<ExceptionInfo> ex) {
-                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 last_exception = ex;
