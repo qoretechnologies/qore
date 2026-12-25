@@ -933,6 +933,10 @@ class HttpStreamClientTest inherits QUnit::Test {
         {
             HTTPClient client({"url": url});
             HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            while (exists stream.readChunk(5s)) {
+            }
+            assertTrue(stream.isEof());
+            assertTrue(client.isConnected());
             stream.close();
             assertTrue(stream.isClosed());
             assertFalse(client.isConnected());
@@ -958,6 +962,10 @@ class HttpStreamClientTest inherits QUnit::Test {
             SameUniqueHashClient c2({"url": url});
             HTTPResponseStream s1 = HttpStreamClient::sendAndStream(c1, "GET", "/json-chunked");
             HTTPResponseStream s2 = HttpStreamClient::sendAndStream(c2, "GET", "/json-chunked");
+            while (exists s1.readChunk(5s)) {
+            }
+            assertTrue(s1.isEof());
+            assertTrue(c1.isConnected());
             s1.close();
             assertTrue(s1.isClosed());
             assertFalse(c1.isConnected());
@@ -968,8 +976,59 @@ class HttpStreamClientTest inherits QUnit::Test {
             }
             assertTrue(s2.isEof());
             assertEq(expected_json, b2.toString());
+            assertTrue(c2.isConnected());
             s2.close();
             assertFalse(c2.isConnected());
+        }
+
+        # 9. close() in a cancelled thread (e.g. on_exit stream.close()) still marks the stream closed and closes
+        #    the client connection (qore#9948)
+        {
+            HTTPClient client({"url": url});
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/json-chunked");
+            while (exists stream.readChunk(5s)) {
+            }
+            assertTrue(stream.isEof());
+            assertTrue(client.isConnected());
+
+            Queue q();
+            Counter ready(1);
+            Counter done(1);
+            *string worker_err;
+            int tid = background sub () {
+                on_exit done.dec();
+                try {
+                    on_exit stream.close();
+                    ready.dec();
+                    q.get();
+                } catch (hash<ExceptionInfo> ex) {
+                    worker_err = ex.err;
+                }
+            }();
+
+            ready.waitForZero(5s);
+            cancel_thread(tid);
+            done.waitForZero(5s);
+
+            assertEq("THREAD-CANCELLED", worker_err);
+            assertTrue(stream.isClosed(), "close() in cancelled thread must mark stream closed");
+            assertFalse(client.isConnected(), "close() in cancelled thread must close client connection");
+        }
+
+        # 10. HttpStreamClient loads and close() works under PO_NO_THREAD_CONTROL (domains = "THREAD_CONTROL")
+        {
+            Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+            p.loadModule("HttpStreamClient");
+            p.parse(sprintf("
+bool sub run() {
+    HTTPClient client({\"url\": %y});
+    HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, \"GET\", \"/json-chunked\");
+    while (exists stream.readChunk(5s)) {}
+    stream.close();
+    return stream.isClosed() && !client.isConnected();
+}
+", url), "po_no_thread_control_test");
+            assertTrue(p.callFunction("run"));
         }
     }
 }
