@@ -254,8 +254,16 @@ public:
         return true;
     }
 
+    //! Closes the cache of the concrete declarations: one made from now on belongs to what references it
     DLLLOCAL void retireTypeOwner() {
-        releaseCaches();
+        closeCaches();
+    }
+
+    //! Returns the type owner of the generic hashdecl of a concrete declaration; a copy keeps its source, which keeps it
+    DLLLOCAL QoreTypeOwner* getTypeOwnerGeneric() const {
+        return parameterized_base && !copy_source
+            ? &const_cast<typed_hash_decl_private*>(get(*parameterized_base))->type_owner
+            : nullptr;
     }
 
     DLLLOCAL void freeTypeOwner() {
@@ -318,6 +326,10 @@ public:
         return thd;
     }
 
+    //! Returns true if \a other is the same declaration, or a declaration with the same name, path and members
+    /** The members are the same if they have the same names in the same order and the same types, as far as the types
+        can be told apart: a hashdecl can refer to itself through the types of its members
+    */
     DLLLOCAL bool equal(const typed_hash_decl_private& other) const {
         // Imported/copied hashdecls keep the same original declaration pointer.
         // Treat that as identity before structural comparison so AOT/module load
@@ -325,28 +337,7 @@ public:
         if (orig == other.orig) {
             return true;
         }
-        // a runtime hashdecl is a declaration of its own (qore#2152): the same label and the same members do not make
-        // another one the same type, nor the same as a hashdecl that was declared in source
-        if (runtime_decl || other.runtime_decl) {
-            return false;
-        }
-        if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size())
-            return false;
-
-        for (HashDeclMemberMap::const_iterator ti = members.member_list.begin(),
-            oi = other.members.member_list.begin(),
-            te = members.member_list.end(); ti != te; ++ti, ++oi) {
-            // if the member's name is different, return false
-            if (strcmp(oi->first, ti->first)) {
-               return false;
-            }
-            // if the member's type is different, return false
-            if (!ti->second->equal(*oi->second)) {
-               return false;
-            }
-        }
-
-        return true;
+        return equalDeclaration(other);
     }
 
     DLLLOCAL bool parseEqual(const typed_hash_decl_private& other) const {
@@ -1156,15 +1147,23 @@ public:
     }
 
     //! Sets the parent hashdecl directly (for system hashdecls)
+    /** The parent is exchanged in one step, so the hashdecl is not without one meanwhile; the parent that it had is
+        released last.  If there is no memory for the name, std::bad_alloc is thrown and the hashdecl is not changed
+    */
     DLLLOCAL void setParentHashDecl(const TypedHashDecl* parent) {
+        std::string parent_name = parent ? get(*parent)->getPath() : "";
+        // nothing is thrown from here on
         if (parent) {
             get(*parent)->ref();
         }
-        releaseParentHashDecl();
-        parentHashDecl = parent;
-        parentHashDeclName = parent ? get(*parent)->getPath() : "";
+        std::swap(parentHashDecl, parent);
+        parentHashDeclName.swap(parent_name);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
+        if (parent) {
+            // see releaseParentHashDecl()
+            qore_release_parent_hashdecl(const_cast<typed_hash_decl_private*>(get(*parent)));
+        }
     }
 
     //! Exchanges the parent hashdecl and the reference to it with \a parent, which has the same path (qore#9292)
@@ -1263,6 +1262,9 @@ public:
         parameterized_hashdecl_cache.clear();
     }
 
+    //! Releases the caches of a retired hashdecl for good; other threads can use the hashdecl meanwhile
+    DLLLOCAL void closeCaches();
+
     DLLLOCAL void releaseParentHashDecl() {
         if (parentHashDecl) {
             // the release of the parent can release its own parent in turn: a long chain of inheritance is released
@@ -1297,6 +1299,15 @@ public:
     }
 
 protected:
+    //! compares two different declarations: the part of equal() for declarations that are not copies of the same one
+    DLLLOCAL bool equalDeclaration(const typed_hash_decl_private& other) const;
+
+    //! returns false if the declarations differ without a comparison of the types of their members
+    DLLLOCAL bool equalHead(const typed_hash_decl_private& other) const;
+
+    //! compares the names and the types of the members of two declarations with the same number of members
+    DLLLOCAL bool equalMembers(const typed_hash_decl_private& other) const;
+
     // references
     mutable QoreReferenceCounter refs;
     //! the identity of this private hashdecl instance for the lifetime of the process
@@ -1477,6 +1488,8 @@ protected:
     //! created with the first concrete declaration, under cacheLock(); unregistered by the
     //! destructor
     mutable std::unique_ptr<ParameterizedHashDeclCache> parameterized_hashdecl_registration;
+    //! true once the hashdecl is retired: its cache takes no concrete declaration anymore; guarded by cacheLock()
+    bool parameterized_hashdecl_cache_closed = false;
     const TypedHashDecl* parameterized_base = nullptr;
     //! true once a concrete declaration has been subtracted from the live count (releaseDependencies())
     bool parameterized_released = false;

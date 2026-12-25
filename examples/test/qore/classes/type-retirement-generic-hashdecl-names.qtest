@@ -1,0 +1,603 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ./TypeRetirementGenericNamesModule.qm
+
+%no-child-restrictions
+
+%exec-class TypeRetirementGenericHashdeclNamesTest
+
+#! Tests that a concrete declaration of a generic hashdecl keeps the declarations that its members name
+/** Each value is used in the same way while its Program exists and after it was deleted: the results are the same
+*/
+class TypeRetirementGenericHashdeclNamesTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE;
+
+        const Common = "class Arg { public { int x = 1; } }
+hashdecl Plain { %s q; }
+enum Color { RED = 1, BLUE = 2 }
+hashdecl Inner<T> { *T v; int i = 1; }
+";
+
+        #! the forms: the declarations with the type and the member that the functions use
+        /** The member "part" of a value of "type" is assigned with a value of the type "part_type"; "%s" in the
+            declarations is a type that differs in a Program with other declarations
+        */
+        const Forms = {
+            "a member names another generic hashdecl": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Inner<int>",
+            },
+            "a list of another generic hashdecl": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<list<T>>> o; *list<hash<Inner<T>>> l; %s other; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Inner<list<int>>",
+            },
+            "a member names a plain hashdecl": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Plain> o; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Plain",
+            },
+            "a class as type argument": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }",
+                "type": "Outer<Arg>", "part": "o", "part_type": "Inner<Arg>",
+            },
+            "an enum as type argument": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }",
+                "type": "Outer<Color>", "part": "o", "part_type": "Inner<Color>",
+            },
+            "a hashdecl that differs as type argument": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<int>> o; }",
+                "type": "Outer<hash<Plain>>", "part": "o", "part_type": "Inner<int>",
+            },
+            "a hashdecl that inherits it": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }
+hashdecl Child inherits Outer<int> { int c = 1; }",
+                "type": "Child", "part": "o", "part_type": "Inner<int>",
+            },
+            "a generic hashdecl that inherits it": {
+                "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }
+hashdecl Child<T> inherits Outer<list<T>> { *T c; }
+hashdecl Last inherits Child<int> { int d = 1; }",
+                "type": "Last", "part": "o", "part_type": "Inner<list<int>>",
+            },
+            "three generic hashdecls": {
+                "src": "hashdecl Middle<T> { *hash<Inner<T>> m; %s other; }
+hashdecl Outer<T> { *T v; *hash<Middle<T>> o; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Middle<int>",
+            },
+            "two generic hashdecls that name each other": {
+                "src": "hashdecl Middle<T> { *hash<Outer<string>> m; %s other; }
+hashdecl Outer<T> { *T v; *hash<Middle<int>> o; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Middle<int>",
+            },
+            "a generic class with a bound": {
+                "src": "class Bound { public { int b; } } class Limited<U: Bound = Bound> { public { *U u; } }
+hashdecl Outer<T> { *T v; *Limited<Bound> c; *hash<Inner<T>> o; %s other; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Inner<int>",
+            },
+            "a hashdecl that names a generic class with a bound": {
+                "src": "class Bound { public { int b; } } class Limited<U: Bound = Bound> { public { *U u; } }
+hashdecl Holder { *Limited<Bound> c; } hashdecl Middle<T> { *hash<Holder> h; *T m; %s other; }
+hashdecl Outer<T> { *T v; *hash<Middle<T>> o; }",
+                "type": "Outer<int>", "part": "o", "part_type": "Middle<int>",
+            },
+            "generic hashdecls of a module": {
+                "src": "", "module": True,
+                "type": "ModOuter<hash<Plain>>", "part": "o", "part_type": "ModInner<hash<Plain>>",
+            },
+        };
+
+        const Functions = "
+auto sub make() { return new hash<%type%>(); }
+auto sub part() { return new hash<%part%>(); }
+auto sub makeList() { list<hash<%type%>> l = (); return l; }
+auto sub makeHash() { hash<string, hash<%type%>> h(); return h; }
+string sub take(auto v) { return typed(v); }
+string sub typed(hash<%type%> v) { return v.fullType(); }
+";
+
+        #! the declarations whose values records of builtin generic hashdecls are made for
+        const Records = "
+class Arg { public { int x = 1; } }
+hashdecl Plain { int q = 1; }
+enum Color { RED = 1, BLUE = 2 }
+hash<auto> sub values() { return {\"class\": new Arg(), \"hashdecl\": new hash<Plain>(), \"enum\": Color::RED}; }
+";
+
+        #! the declarations of a Program that is not deleted
+        const Living = "hashdecl Own<A, B> { *A a; *B b; }
+list<auto> sub make() { list<hash<Own<int, string>>> l = (new hash<Own<int, string>>(),); return l; }
+hash<auto> sub use() {
+    auto l = map $1, {\"x\": 1, \"y\": 2}.pairIterator();
+    Queue<string> q(); q.push(\"a\");
+    auto t = q.tryGet();
+    list<auto> o = make();
+    o += cast<hash<Own<int, string>>>({\"a\": 3});
+    list<hash<KeyValueInfo<int>>> d = (cast<hash<KeyValueInfo<int>>>({\"key\": \"x\", \"value\": 1}),);
+    d += l[1];
+    return {\"pair\": l[0].fullType(), \"pairs\": l.fullType(), \"queue\": t.fullType(), \"own\": o[1].fullType(),
+        \"values\": (l[0].value, l[1].value, t.value, o[1].a), \"equal\": d[0] == l[0], \"added\": d.size()};
+}
+";
+
+        # the hold points (see dbg_type_retirement_hold_arm())
+        const P_INSTANCE_KEPT = 8;
+        const P_INSTANCE_ADDED = 9;
+
+        const WaitTimeout = 15000;
+        const Loads = 25;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementGenericHashdeclNamesTest", "1.0", \ARGV) {
+        addTestCase("the same declarations of another Program", \sameDeclarations());
+        addTestCase("other declarations of another Program", \otherDeclarations());
+        addTestCase("records of builtin generic hashdecls", \records());
+        addTestCase("empty containers of records", \emptyRecords());
+        addTestCase("records made after the deletion", \lateRecords());
+        addTestCase("the Program is deleted while a record is made", \deletedWhileMade());
+        addTestCase("declarations that a module makes", \madeByModule());
+        addTestCase("the declarations of other Programs are not affected", \livingProgram());
+        addTestCase("the declarations of other Programs in use in another thread", \livingProgramThreads());
+        addTestCase("records of types that no Program declares", \builtinRecords());
+        addTestCase("nothing is kept once the values are gone", \nothingKept());
+        set_return_value(main());
+    }
+
+    sameDeclarations() {
+        foreach hash<auto> i in (Forms.pairIterator()) {
+            hash<auto> before = useForm(i.value, "int", False);
+            assertEq({
+                "assign": "ok", "list": "ok", "list in": "ok", "hash": "ok", "two lists": "ok",
+            }, before{"assign", "list", "list in", "hash", "two lists"}, i.key + ": the Program exists");
+            assertEq(before, useForm(i.value, "int", True), i.key + ": the Program is deleted");
+        }
+    }
+
+    otherDeclarations() {
+        foreach hash<auto> i in (Forms.pairIterator()) {
+            hash<auto> before = useForm(i.value, "string", False);
+            assertEq({
+                "assign": i.value.part_type =~ /^Inner/ ? "ok" : "RUNTIME-TYPE-ERROR",
+                "list": "RUNTIME-TYPE-ERROR", "list in": "RUNTIME-TYPE-ERROR", "hash": "RUNTIME-TYPE-ERROR",
+            }, before{"assign", "list", "list in", "hash"}, i.key + ": the Program exists");
+            assertEq(before, useForm(i.value, "string", True), i.key + ": the Program is deleted");
+        }
+    }
+
+    records() {
+        foreach string kind in ("class", "hashdecl", "enum") {
+            hash<auto> before = useRecords(kind, False);
+            assertEq(before, useRecords(kind, True), kind);
+        }
+    }
+
+    emptyRecords() {
+        foreach string kind in ("class", "hashdecl", "enum") {
+            foreach bool deleted in (False, True) {
+                *Program p = program(Records);
+                hash<auto> v = p.callFunction("values");
+                list<auto> l = recordList(remove v{kind});
+                string type = l.fullType();
+                hash<auto> h = map {$1.key: $1}, l;
+                splice l, 0;
+                remove h.x;
+                if (deleted) {
+                    delete p;
+                    p = NOTHING;
+                    v = {};
+                    free();
+                }
+                string msg = kind + (deleted ? ", deleted" : "");
+                assertEq((), l, msg);
+                assertEq(type, l.fullType(), msg);
+                assertEq({}, h, msg);
+                # a record of the same declaration of another Program, and one of another type
+                Program p2 = program(Records);
+                auto same = recordList(p2.callFunction("values"){kind})[0];
+                # an enum of another Program is not the same type argument
+                assertEq(kind == "enum" ? "RUNTIME-TYPE-ERROR" : "ok", tryAdd(l, same), msg);
+                assertEq(kind == "enum" ? "RUNTIME-TYPE-ERROR" : "ok", attempt(sub () { h.a = same; }), msg);
+                assertEq(kind == "enum" ? 0 : 1, h.size(), msg);
+                assertEq("RUNTIME-TYPE-ERROR", tryAdd(l, recordList(1.5)[0]), msg);
+            }
+        }
+    }
+
+    #! records of values of a deleted Program, made after its deletion and used after the values are gone
+    lateRecords() {
+        foreach string kind in ("class", "hashdecl", "enum") {
+            foreach bool nested in (False, True) {
+                hash<auto> before = useLateRecords(kind, nested, False);
+                assertEq(before, useLateRecords(kind, nested, True), kind + (nested ? ", in a list" : ""));
+            }
+        }
+    }
+
+    #! another thread has made a record, and has not used it yet, when the Program is deleted
+    deletedWhileMade() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+            return;
+        }
+        foreach int point in (P_INSTANCE_KEPT, P_INSTANCE_ADDED) {
+            foreach string kind in ("class", "hashdecl", "enum") {
+                code<auto ()> run = sub () {
+                    *Program p = program(Records);
+                    hash<auto> h = {"x": p.callFunction("values"){kind}};
+                    Queue go();
+                    Queue res();
+                    int tid = background sub () {
+                        go.get();
+                        try {
+                            list<auto> l = map $1, h.pairIterator();
+                            remove h.x;
+                            res.push({"type": l[0].fullType(), "list": l.fullType(), "key": l[0].key});
+                        } catch (hash<ExceptionInfo> ex) {
+                            res.push({"err": ex.err});
+                        }
+                    }();
+                    string type = sprintf("hash<KeyValueInfo<%s>>", h.x.fullType());
+                    assertTrue(call_function("dbg_type_retirement_hold_arm", point, tid));
+                    {
+                        on_exit call_function("dbg_type_retirement_hold_release", point, 0);
+                        go.push(True);
+                        assertTrue(call_function("dbg_type_retirement_hold_wait", point, WaitTimeout),
+                            "the thread is held");
+                        delete p;
+                        p = NOTHING;
+                        free();
+                    }
+                    hash<auto> rv = res.get(WaitTimeout);
+                    thread_join(tid);
+                    assertEq({"type": type, "list": "list<" + type + ">", "key": "x"}, rv);
+                };
+                if (point == P_INSTANCE_ADDED) {
+                    assertNoGrowth(run, kind);
+                } else {
+                    # the cache keeps a record that is added to it after the deletion
+                    run();
+                }
+            }
+        }
+    }
+
+    #! the concrete declarations of a module's generic hashdecls that the code of the module makes first
+    madeByModule() {
+        code<auto ()> run = sub () {
+            foreach string kind in ("class", "hashdecl", "enum") {
+                foreach bool deleted in (False, True) {
+                    *Program p = program("%requires TypeRetirementGenericNamesModule\n" + Records
+                        + "auto sub make(auto v) { return makeOuter(v); }");
+                    auto v = p.callFunction("values"){kind};
+                    hash<auto> h = p.callFunction("make", v);
+                    list<auto> l = (h, h);
+                    string type = sprintf("hash<ModOuter<%s>>", v.fullType());
+                    if (deleted) {
+                        delete p;
+                        p = NOTHING;
+                        free();
+                    }
+                    assertEq(type, h.fullType());
+                    assertEq("list<" + type + ">", l.fullType());
+                    h.v = v;
+                    assertEq("ok", tryAdd(l, h));
+                    assertEq("RUNTIME-TYPE-ERROR", attempt(sub () { h.o = 1; }));
+                }
+            }
+        };
+        run();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertNoGrowth(run, "made by a module");
+        }
+    }
+
+    #! a Program that exists uses records and concrete declarations with the same builtin type arguments
+    livingProgram() {
+        Program p = program(Living);
+        hash<auto> before = p.callFunction("use");
+        assertEq({
+            "pair": "hash<KeyValueInfo<int>>", "pairs": "list<hash<KeyValueInfo<int>>>",
+            "queue": "hash<QueueTryResult<string>>", "own": "hash<Own<int, string>>", "values": (1, 2, "a", 3),
+            "equal": True, "added": 2,
+        }, before);
+        auto kept = p.callFunction("make");
+        for (int i = 0; i < Loads; ++i) {
+            foreach string kind in ("class", "hashdecl", "enum") {
+                deletedPair(kind);
+                assertEq(before, p.callFunction("use"), kind);
+                assertEq("hash<Own<int, string>>", kept[0].fullType(), kind);
+                assertEq("ok", tryAdd(kept, p.callFunction("make")[0]), kind);
+            }
+        }
+    }
+
+    livingProgramThreads() {
+        Program p = program(Living);
+        hash<auto> before = p.callFunction("use");
+        Counter started(2);
+        bool stop = False;
+        Queue res();
+        code run = sub () {
+            started.dec();
+            int uses = 0;
+            try {
+                do {
+                    hash<auto> h = p.callFunction("use");
+                    ++uses;
+                    if (h != before) {
+                        res.push({"different": h});
+                        return;
+                    }
+                } while (!stop);
+                res.push({"used": uses > 0});
+            } catch (hash<ExceptionInfo> ex) {
+                res.push({"err": ex.err, "desc": ex.desc});
+            }
+        };
+        list<int> tids = (background run(), background run());
+        {
+            on_exit {
+                stop = True;
+                map thread_join($1), tids;
+            }
+            assertEq(0, started.waitForZero(WaitTimeout), "the threads run");
+            for (int i = 0; i < Loads; ++i) {
+                map deletedPair($1), ("class", "hashdecl", "enum");
+            }
+        }
+        assertEq(({"used": True}, {"used": True}), (res.get(WaitTimeout), res.get(WaitTimeout)));
+    }
+
+    #! makes declarations with two type arguments, a builtin one and one of a Program, after its deletion
+    private deletedPair(string kind) {
+        Program p = program(Records + "hashdecl Two<A, B> { *A a; *B b; }
+auto sub two(auto v) { return makeTwo(v); } auto sub makeTwo<T>(T v) { return new hash<Two<int, T>>(); }");
+        auto v = p.callFunction("values"){kind};
+        hash<auto> two = p.callFunction("two", v);
+        string type = v.fullType();
+        assertEq(sprintf("hash<Two<int, %s>>", type), two.fullType());
+        hash<auto> h = {"x": v, "y": v};
+        delete p;
+        free();
+        list<auto> l = map $1, h.pairIterator();
+        list<auto> l2 = recordList(two);
+        assertEq(sprintf("hash<KeyValueInfo<%s>>", type), l[1].fullType());
+        assertEq(sprintf("hash<KeyValueInfo<%s>>", two.fullType()), l2[0].fullType());
+        h = {};
+        free();
+        assertEq(2, l.size());
+    }
+
+    #! records whose types name no declaration of a Program, and declared ones, in Programs that are deleted or not
+    builtinRecords() {
+        foreach hash<auto> i in (({"int": 1}, {"string": "str"}, {"list<int>": (1, 2)}, {"hash<string, int>": {"a": 1}},
+                {"date": now_us()}, {"object<Queue>": new Queue()})) {
+            auto v = i.firstValue();
+            list<auto> l = recordList(v);
+            string type = l[0].fullType();
+            assertEq(sprintf("hash<KeyValueInfo<%s>>", i.firstKey()), type);
+            assertEq(sprintf("list<%s>", type), l.fullType());
+            hash<auto> r2 = recordList(l[0])[0];
+            assertEq(sprintf("hash<KeyValueInfo<%s>>", type), r2.fullType());
+            Program p(Opts);
+            p.parse(sprintf("auto sub make() { %s r(); return r; } string sub take(auto v) { return typed(v); }
+string sub typed(%s v) { return v.fullType(); }", type, type), "src");
+            assertEq(type, p.callFunction("take", l[0]));
+            auto made = p.callFunction("make");
+            delete p;
+            free();
+            assertEq("ok", tryAdd(l, made), type);
+            if (v.typeCode() != NT_OBJECT) {
+                assertEq("ok", attempt(sub () { Serializable::serialize(r2); }), type);
+            }
+        }
+        # a declared record of a declaration of a Program is a value of the run-time type and the reverse
+        Program p = program(Records + "
+hash<KeyValueInfo<Arg>> sub declared() { return cast<hash<KeyValueInfo<Arg>>>({\"key\": \"x\", \"value\": new Arg()}); }
+string sub take(auto v) { return typed(v); }
+string sub typed(hash<KeyValueInfo<Arg>> v) { return v.fullType(); }
+");
+        auto declared = p.callFunction("declared");
+        auto made = recordList(p.callFunction("values")."class")[0];
+        assertEq(declared.fullType(), made.fullType());
+        assertEq(declared.fullType(), p.callFunction("take", made));
+        list<auto> l = recordList(declared.value);
+        assertEq("ok", tryAdd(l, declared));
+    }
+
+    nothingKept() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+            return;
+        }
+        foreach hash<auto> i in (Forms.pairIterator()) {
+            assertNoGrowth(sub () { useForm(i.value, "int", True); }, i.key);
+            assertNoGrowth(sub () { useForm(i.value, "string", True); }, i.key + ", other declarations");
+            assertNoGrowth(sub () { useForm(i.value, "int", False); }, i.key + ", the Program exists");
+        }
+        foreach string kind in ("class", "hashdecl", "enum") {
+            assertNoGrowth(sub () { useRecords(kind, True); }, "records: " + kind);
+            assertNoGrowth(sub () { useRecords(kind, False); }, "records: " + kind + ", the Program exists");
+        }
+    }
+
+    #! uses the values of a Program, which is deleted before if \a deleted, with those of another one
+    /** \param form the form (see Forms)
+        \param type the type for "%s" in the declarations of the other Program: "int" for the same declarations
+        \param deleted if the Program is deleted before its values are used
+    */
+    private hash<auto> useForm(hash<auto> form, string type, bool deleted) {
+        *Program p = formProgram(form, "int");
+        hash<auto> v = p.callFunction("make");
+        hash<auto> v2 = p.callFunction("make");
+        list<auto> l = p.callFunction("makeList");
+        list<auto> l2 = p.callFunction("makeList");
+        hash<auto> h = p.callFunction("makeHash");
+        if (deleted) {
+            delete p;
+            p = NOTHING;
+            free();
+        }
+        Program other = formProgram(form, type);
+        hash<auto!> rv = {"type": v.fullType(), "list type": l.fullType(), "hash type": h.fullType()};
+        auto n = other.callFunction("make");
+        auto part = other.callFunction("part");
+        rv.assign = attempt(sub () { v{form.part} = part; });
+        rv.list = tryAdd(l, n);
+        rv."list in" = tryAdd(other.callFunction("makeList"), v2);
+        rv.hash = attempt(sub () { h.x = n; });
+        rv."two lists" = attempt(sub () { l2 += other.callFunction("makeList"); l2 += (n,); });
+        rv.call = attempt(sub () { rv."called with" = other.callFunction("take", v2); });
+        rv.equal = v2 == n;
+        rv.copy = attempt(sub () { hash<auto> c = v2; c.v = c.v; rv."copy type" = c.fullType(); });
+        rv.serialized = attempt(sub () { Serializable::serialize(v2); });
+        rv.value = exists(v{form.part}) ? v{form.part}.fullType() : "none";
+        rv.sizes = (l.size(), l2.size(), h.size());
+        return rv;
+    }
+
+    #! makes records in records of a value of a declaration of a Program, which is deleted before they are used
+    private hash<auto> useRecords(string kind, bool deleted) {
+        *Program p = program(Records);
+        auto v = (p.callFunction("values")){kind};
+        list<auto> l = recordList(v);
+        # a record in a record in a record
+        list<auto> l2 = recordList(l[0]);
+        list<auto> l3 = recordList(l2[0]);
+        Queue q();
+        q.push(l2[0]);
+        auto t = q.tryGet();
+        auto t2 = recordList(t)[0];
+        l = ();
+        v = NOTHING;
+        if (deleted) {
+            delete p;
+            p = NOTHING;
+            free();
+        }
+        Program other = program(Records);
+        auto v2 = (other.callFunction("values")){kind};
+        list<auto> o = recordList(v2);
+        list<auto> o2 = recordList(o[0]);
+        list<auto> o3 = recordList(o2[0]);
+        hash<auto> rv = {
+            "types": (l2.fullType(), l3.fullType(), l3[0].fullType(), l3[0].value.fullType(), t.fullType(),
+                t2.fullType()),
+            "add": (tryAdd(l2, o2[0]), tryAdd(l3, o3[0]), tryAdd(o3, l3[0]), tryAdd(l3, o2[0]),
+                tryAdd(l2, recordList(1.5)[0])),
+            "assign": (
+                attempt(sub () { l3[0].value = o2[0]; }), attempt(sub () { l3[0].value.value = o[0]; }),
+                attempt(sub () { l3[0].value.value = recordList(1.5)[0]; }),
+                attempt(sub () { t2.value = t; }), attempt(sub () { l2[0].value.value = v2; }),
+            ),
+            "equal": l2[0] == o2[0],
+            "sizes": (l2.size(), l3.size(), o3.size()),
+        };
+        return rv;
+    }
+
+    #! makes records of a value of a Program, or of a list of it, which is deleted before if \a deleted
+    private hash<auto> useLateRecords(string kind, bool nested, bool deleted) {
+        *Program p = program(Records);
+        auto v = p.callFunction("values"){kind};
+        hash<auto> h = {"x": nested ? (v, v) : v, "y": nested ? (v,) : v};
+        v = NOTHING;
+        if (deleted) {
+            delete p;
+            p = NOTHING;
+            free();
+        }
+        list<auto> l = map $1, h.pairIterator();
+        list<auto> l2 = recordList(l[0]);
+        Queue q();
+        q.push(l[1]);
+        auto t = q.tryGet();
+        h = {};
+        free();
+        free();
+        Program other = program(Records);
+        auto v2 = other.callFunction("values"){kind};
+        auto same = recordList(nested ? (v2, v2) : v2)[0];
+        return {
+            "types": (l.fullType(), l2.fullType(), t.fullType(), type(l2[0].value.value)),
+            "add": (tryAdd(l, same), tryAdd(l2, recordList(same)[0]), tryAdd(l, recordList(1.5)[0])),
+            "assign": (
+                attempt(sub () { l[0].value = nested ? (v2,) : v2; }), attempt(sub () { l2[0].value = same; }),
+                attempt(sub () { l[1].value = 1.5; }),
+            ),
+            "equal": l2[0] == recordList(same)[0],
+            "size": l.size(),
+        };
+    }
+
+    #! returns a list with a run-time record of the value; its type is that of the record
+    private list<auto> recordList(auto v) {
+        return map $1, {"x": v}.pairIterator();
+    }
+
+    private string tryAdd(list<auto> l, auto v) {
+        return attempt(sub () { l += v; });
+    }
+
+    private string attempt(code<auto ()> c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    private Program formProgram(hash<auto> form, string type) {
+        # the declarations of the form differ, or the one that all forms have
+        bool own = form.src =~ /%s/;
+        return program((form.module ? "%requires TypeRetirementGenericNamesModule\n" : "")
+            + sprintf(Common, own ? "int" : type) + (own ? sprintf(form.src, type) : form.src) + replace(replace(Functions, "%type%", form.type), "%part%", form.part_type));
+    }
+
+    private Program program(string src) {
+        Program p(Opts);
+        p.parse(src, "src");
+        return p;
+    }
+
+    private free() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_wait_bg_compile_idle");
+            for (int i = 0; i < 4; ++i) {
+                call_function("dbg_type_retirement_free");
+            }
+        }
+    }
+
+    #! what is left of the declarations of deleted Programs
+    private hash<auto> counts() {
+        free();
+        hash<auto> h = call_function("dbg_type_retirement_info");
+        return {
+            "retired": h."pending declarations" + h."freeable declarations",
+            "kept": h."unfreeable declarations",
+            "retired types": h."pending derived types" + h."freeable derived types",
+            "types": h."live mortal derived types",
+            "stand-ins": h."tombstone classes" + h."tombstone hashdecls" + h."tombstone enums",
+            "concrete": call_function("dbg_generic_cache_counts").hashdecls,
+        };
+    }
+
+    private assertNoGrowth(code<auto ()> run, string msg) {
+        # the first runs can make the stand-ins of the names and the types of this test
+        for (int i = 0; i < 3; ++i) {
+            run();
+        }
+        hash<auto> before = counts();
+        for (int i = 0; i < Loads; ++i) {
+            run();
+        }
+        assertEq(before, counts(), msg);
+    }
+}

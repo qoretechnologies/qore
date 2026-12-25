@@ -325,7 +325,7 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
 | Kind | Equality the type checks use | The tombstone keeps |
 |---|---|---|
 | class | `qore_class_private::equal()`: class ID, or name and signature hash | the name, path and signature hash; the tombstones of the base classes (with their access and virtual flags, and the parameterized parent types); the type parameters with the tombstones of their bounds and defaults; the raw-acceptance flags |
-| hashdecl | `typed_hash_decl_private::equal()`: name and members, member types compared with `QoreTypeInfo::equal()` | the name, path and type parameters; the members, with the tombstones of their types and their defaults when they are simple values; the parent's tombstone; a concrete declaration of a generic hashdecl is that of the generic hashdecl's tombstone with the tombstones of its type arguments |
+| hashdecl | `typed_hash_decl_private::equal()`: name, path and members, also the inherited ones (the parents are compared in the same way), member types compared with `QoreTypeInfo::equal()` | the name, path and type parameters; the members, with the tombstones of their types and their defaults when they are simple values; the parent's tombstone; a concrete declaration of a generic hashdecl is that of the generic hashdecl's tombstone with the tombstones of its type arguments |
 | enum | `qore_enum_decl_private::parseEqual()`: name, base type and members | the name, path, base type and members |
 
 - A tombstone is a real, empty, builtin (`sys`) declaration, so it is never retired, and the existing type check code
@@ -429,11 +429,38 @@ load, which then reads the retirement's epoch and synchronizes with its orphanin
 A retired declaration is freed when:
 
 1. its epoch is recorded (its derived types are orphaned) and every thread's epoch is 0 or at least it;
-2. it is not unfreeable, and no declaration keeps it (`type_owner_kept_by`): a retired hashdecl that names it in its
-   members (the former "forever named" marks, now counted per keeper and released when the keeper is freed), or a
-   concrete declaration of a generic hashdecl whose type arguments name it (`HD<Foo>`, whose members name `Foo`'s types
-   without references; `qore_type_owner_keep_type_args()`);
+2. it is not unfreeable, and no declaration keeps it (`type_owner_kept_by`).  A retired hashdecl keeps what is recorded
+   as named by its members (`type_owner_names`, taken for the declarations of a Program when it is deleted); a retired
+   class keeps only the declarations of the bounds and defaults of its type parameters and of the types of its generic
+   base classes (`Box<Foo>`), which its tombstone and the type checks read (`type_owner_get_kept_names()`); and so does
+   each declaration that they reach through these names, through parents and base classes and through the source of a
+   copy (`type_owner_walk_names()`; see below).  What a declaration keeps is counted per keeper and released when the keeper
+   is freed.  A concrete declaration of a generic hashdecl (`HD<Foo>`) keeps its generic hashdecl and the declarations
+   that own its type arguments and the types of its own members, or that those types are built on, from before it is
+   published (`qore_type_owner_keep_names()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).
+
+The declarations that a declaration names must exist when it is retired and as long as it is retired.  Two rules give
+that:
+
+- **Each declaration keeps what it names itself.**  The walk from a declaration makes every declaration that it reaches
+  keep its own names, once (`type_owner_names_kept`), so what a declaration names is kept as long as that declaration
+  exists, whichever of the declarations that keep it is freed first.  The total cost is proportional to the number of
+  names, however many declarations keep each other.  That a declaration is kept is no proof that it was walked: a
+  concrete declaration of a generic hashdecl keeps what it is compared by without a walk.
+- **Keep first, then release.**  The declarations of a Program, and the members that leave a group of survivors, name
+  each other without references and are released one after the other, in no particular order.  Those that will be
+  retired (something keeps them, or a derived type is built on them) are walked before the first one is released, under
+  the same lock: in `~QoreTypeOwnerBatch()`, `type_owner_group_sweep()` and `type_owner_collect_group()`.  A member of a
+  group can be one of them without being retired yet: a derived type can be built on it while the group keeps it.  The
+  last live member of a group is decided again after the group was collected (`qore_type_owner_released()`), as a member
+  that leaves can keep it.
+
+A concrete declaration of a generic hashdecl belongs to the cache of the generic one.  When the generic one is retired,
+its cache is closed: a concrete declaration that a cache gives up, or that is made afterwards, is retired when its last
+reference is released (`type_owner_retire_always`), so it stays valid for a thread that got it from the cache or made
+it.  One of a builtin generic hashdecl whose type arguments name declarations of Programs has a lifetime as they do;
+those of the generic hashdecls of binary modules stay module declarations.
 
 The scan runs at the outermost exit of a thread from Qore code
 (`ProgramThreadCountContextHelper::restoreContext()`, `~QoreProgramContextHelper()`), at the end of each quiescent wait
@@ -705,6 +732,10 @@ compiler's inlining in the unity chunks (see above).
   and never makes them unsafe.
 - A declaration destroyed rather than retired (a class deleted with its class object, builtin declarations of an
   unloaded module) leaves the pointers that retired derived types have to it, as before.
+- A type that a Program makes only of declarations copied into it (a declared `list<hash<ExceptionInfo>>`, for example)
+  is immortal, as the copies do not make a type mortal: it is orphaned when the Program is deleted and is kept until
+  library cleanup, as before stage 2, about one type for each such type and Program.  A type made of such a copy after
+  the deletion is freed.
 - Out-of-tree modules that type-check values in threads of their own must enter a Program (debug builds assert it for
   derived types that name user declarations).
 - The three stack-limit tests of `qore/threads` (`frame-check-stack`, `parse-stack-boundary`, `small-thread-stack`)
@@ -714,12 +745,21 @@ compiler's inlining in the unity chunks (see above).
 
 ### Mortal derived types
 
-A derived type is **mortal** when its base set is not empty: the user declarations (classes, hashdecls, enums) that
-it is built on, directly or through the derived types it is made of, of Programs that can be deleted before library
-cleanup (made with `Program::constructor()`, not module Programs).  The base set is computed when the type is made,
-as the union of the base sets of its components (`qore_set_derived_type_base_owners()`), so no type is walked.  Every
-other derived type (`list<int>`, a type built on a builtin or module declaration) is immortal as before, and costs only
-a predictable branch on its holders' paths.
+A derived type is **mortal** when it is built, directly or through the derived types it is made of, on a user
+declaration (class, hashdecl, enum) of a Program that can be deleted before library cleanup (made with
+`Program::constructor()`, not a module Program), or on a declaration that is already retired.  Its base set has all
+the declarations that it names, itself or through mortal types, except the original ones of the system and of binary
+modules, also those that do not make a type mortal themselves (see below): a mortal type is not orphaned from a
+declaration, so each of them must be kept while it lives.  A declaration that it reaches only through an immortal type
+is not among them: that type is orphaned from it itself.  The base set is computed when the type is made
+(`qore_set_derived_type_base_owners()`), as the union of the base sets of its components and of the declarations that
+the type itself names: it can have copies of the pointers of an immortal component, which has no base set (a union has
+the specs of its members).  They are read in the new type, not in its components, as a retirement can orphan a
+component meanwhile without the type lock.  The base sets of the mortal types that the new type names besides its
+components belong to it, too: the value types of the members of a union are taken before the type lock is, and one of
+them can be made on a declaration that another thread retires, while the member, which was made before, is immortal
+and is orphaned from it before the union is made.  Every other derived type (`list<int>`, a type built on a builtin or
+module declaration) is immortal as before, and costs only a predictable branch on its holders' paths.
 
 - A mortal type is linked into a derived list of each of its bases (one link per base, allocated with the type, so
   linking never fails half way) and gets a nonzero identity serial from the never-reused counter, so the (address,
@@ -727,9 +767,19 @@ a predictable branch on its holders' paths.
 - A class's or hashdecl's own type parameter types are mortal with the declaration as their only base; the type
   parameter types of a signature stay immortal.
 - A type built on a type whose base set is not known (an AOT placeholder whose resolved type is not known yet) or on
-  an immortal type is immortal, and so are the mortal types it is built on.
+  a type that was mortal and was made immortal is immortal, and so are the mortal types it is built on.
 - Declarations copied into a Program while it is constructed (the root namespace copy of a child Program) are not
-  read as deletable: the Program's state that says so is not set yet (`QoreTypeOwnerProgramCopyScope`).
+  read as deletable: the Program's state that says so is not set yet (`QoreTypeOwnerProgramCopyScope`).  A type built on
+  such copies only is immortal and is orphaned from them when they are retired; a mortal type that is also built on one
+  has it in its base set.
+- A type can be made of the types of a retired declaration that another type keeps (by the inference of a type
+  argument from a value that outlives its Program, for example).  The retirement does not orphan it, so it keeps the
+  declaration: it is mortal, linked and retired from its creation, also if the declaration does not make a type mortal
+  otherwise.  If it is immortal because of another component, it is linked all the same, to the declarations that it
+  names, and a scan hands it to the stage 1 orphaning, as a type that was made immortal later.
+- An immortal type that is not linked is found in the caches by its components when a declaration that it names is
+  retired.  A derived component can have left the caches before that, so what such a type names is also recorded in
+  `retired_derived_naming` when it is made.
 
 ### References
 
@@ -753,7 +803,8 @@ A mortal type has a count of the holders that outlive their Program, in shards, 
   its Program keeps them) and the types that a JIT code unit embeds (released when the unit is freed).
 - Members and the other parts of a declaration hold their types without a count: they are freed with the declarations
   of the same group, before the types.
-- A type made immortal keeps the mortal types that it is built on and the types that it caches for lock-free reads (its
+- A type made immortal keeps the mortal types that it is built on, those that it names besides them (the value types of
+  the optional members of a union, for example) and the types that it caches for lock-free reads (its
   or-nothing list type and its reference type); a type cached later in an immortal type is made immortal when it is
   stored, under the type lock (`qore_make_derived_type_immortal()`, `qore_set_or_nothing_list_type_cache()`).
 - The release of a reference reads the type before the count is decremented: once it is 0, another thread can free the
