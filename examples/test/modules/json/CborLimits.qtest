@@ -497,6 +497,10 @@ class CborLimitsTest inherits QUnit::Test {
     private multiDimensionalArraysTest() {
         checkMultiDimensionalArraysRefused("^CBOR tag %d: multi-dimensional arrays are not accepted$");
 
+        # a tag number written in more bytes than it needs is the same tag
+        map assertEq((1, 2), parse_cbor(parse_hex_string($1 + "420102")), $1),
+            ("d840", "d90040", "da00000040", "db0000000000000040");
+
         # one-dimensional typed arrays (tags 64 to 87) are lists, also as a reference; maps still accept arrays and maps
         # as keys
         assertEq((1, 2), parse_cbor(parse_hex_string("d840420102")));
@@ -536,6 +540,13 @@ class CborLimitsTest inherits QUnit::Test {
                 };
                 map assertThrows("CBOR-PARSE-ERROR", desc, \parse_cbor(), (parse_hex_string($1.value),),
                     sprintf("tag %d %s", mdtag, $1.key)), docs.pairIterator();
+            }
+            # the tag number written in more bytes than it needs
+            foreach string head in (mdtag == 40
+                ? ("d90028", "da00000028", "db0000000000000028")
+                : ("da00000410", "db0000000000000410")) {
+                map assertThrows("CBOR-PARSE-ERROR", desc, \parse_cbor(), (parse_hex_string(head + $1),),
+                    sprintf("tag %d as %s", mdtag, head)), ("828102d840420102", "828102820102");
             }
             # the tag is refused where it is read: there is nothing after it
             assertThrows("CBOR-PARSE-ERROR", desc, \parse_cbor(), (cborHdr(6, mdtag),), sprintf("tag %d alone", mdtag));
