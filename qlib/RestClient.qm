@@ -271,7 +271,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     \c oauth2_alt_token_url, the server in \c oauth2_token_url must be an \c https server as well.
 
     A server on this host (\c localhost, \c 127.x.x.x, \c ::1 or a UNIX domain socket) is accepted without encryption,
-    for development and tests, unless the request goes through a proxy on another host.
+    for development and tests, unless the request goes through a proxy on another host.  Other spellings of these
+    addresses and names that only the hosts file of this host maps to them are not accepted.
+
+    The requests of the \c custom_token_auth option are not OAuth2 token requests and are not covered.
 
     @subsection restclient_token_state Token Requests and the State of the Client
 
@@ -10089,13 +10092,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sealed_creds) {
             return sealed_creds.startPollRequestToken(login, getProxyURL());
         }
-        # before the state of the client is changed
-        checkOwnTokenRequest();
         # the request does not follow redirects, and the changes of the client's state below are serialized with the
         # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts;
         # the non-blocking request does not wait for another thread's token request
         int max_redirects = enterNonBlockingTokenRequest();
         on_exit exitTokenRequest(max_redirects);
+        # before the rest of the client's state is changed
+        checkOwnTokenRequest(login);
         # do not send a basic auth header with the username and password in the request
         clearUserPassword();
         hash<auto> auth_hdr = getOAuth2AuthHeaders() + {
@@ -10194,23 +10197,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Refuses an OAuth2 token request that would be sent without encryption
     /** The request has the client secret, the refresh token, the authorization code or the password of the user, and its
         answer has the tokens (RFC 6749 section 3.2 requires TLS for it).  An address on this host is accepted without
-        encryption, unless the request goes through a proxy on another host.
+        encryption, unless the request goes through a proxy on another host.  The requests of the \c custom_token_auth
+        option are not OAuth2 token requests and are not checked.
 
         @param client_url the URL of the client, which has the token endpoint if \a token_url is a path
         @param token_url the token URL that the request is sent to: a URL, or a path on the server of the client
         @param option the name of the option with \a token_url, for the error
-        @param proxy the URL of the proxy of the request, if any
+        @param remote_proxy if the request goes through a proxy on another host (see @ref isRemoteProxy())
 
         @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the request would be sent without encryption
 
         @since %RestClient 2.33
     */
-    static nothing checkTokenRequestEncryption(string client_url, string token_url, string option, *string proxy) {
+    static nothing checkTokenRequestEncryption(string client_url, string token_url, string option,
+            bool remote_proxy = False) {
         bool is_path = token_url !~ /^https?:\/\//i;
         hash<UrlInfo> info = HttpRedirectFollower::parseOrigin(is_path ? client_url : token_url);
         if (HttpRedirectFollower::TlsSchemes{info.protocol}
-            || (RestClient::isThisHost(info)
-                && (!proxy.val() || RestClient::isThisHost(HttpRedirectFollower::parseOrigin(proxy))))) {
+            || (RestClient::isThisHost(info) && !remote_proxy)) {
             return;
         }
         throw "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", sprintf("the OAuth2 token request to %y was not sent because the "
@@ -10218,6 +10222,37 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 ? sprintf("the %y option is a path on the server of the \"url\" option: use a URL that starts with "
                     "\"https://\" in one of them", option)
                 : sprintf("use a URL that starts with \"https://\" in the %y option", option));
+    }
+
+    #! Returns @ref True if a proxy is on another host than this one
+    /** @param proxy the URL of the proxy, if any
+
+        @since %RestClient 2.33
+    */
+    static bool isRemoteProxy(*string proxy) {
+        return proxy.val() && !RestClient::isThisHost(HttpRedirectFollower::parseOrigin(proxy)) ? True : False;
+    }
+
+    #! Returns the server that an alternate token server sends a request on to, as a URL or as a path
+    /** @param login the arguments of the request as they are sent.  The token URL in them can have parts such as
+        \c "{{server}}", which the alternate server fills in from the other arguments: one that is a URL has the server
+
+        @return @ref nothing if the arguments have no token URL: the alternate server has one itself
+
+        @since %RestClient 2.33
+    */
+    static *string getAlternateTokenTarget(hash<auto> login) {
+        *string rv = login.oauth2_token_url;
+        if (!rv.val()) {
+            return;
+        }
+        foreach string name in (rv =~ x/{{([^{}]+)}}/g) {
+            auto value = login{name};
+            if (value.typeCode() == NT_STRING && value =~ /^https?:\/\//i) {
+                rv = value;
+            }
+        }
+        return rv;
     }
 
     #! Returns @ref True if a URL parsed by @ref HttpRedirectFollower::parseOrigin() names this host
@@ -10230,19 +10265,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** With an alternate token URL, the server of the token URL is checked as well: the alternate server sends the
         request on to it
 
+        @param login the arguments of the request as they are sent
+
         @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see checkTokenRequestEncryption()
     */
-    private:internal checkOwnTokenRequest() {
+    private:internal checkOwnTokenRequest(hash<auto> login) {
         string client_url = getURL();
+        bool remote_proxy = RestClient::isRemoteProxy(getProxyURL());
         if (oauth2_alt_token_url) {
             RestClient::checkTokenRequestEncryption(client_url, oauth2_alt_token_url, "oauth2_alt_token_url",
-                getProxyURL());
-            if (oauth2_token_url =~ /^https?:\/\//i) {
-                RestClient::checkTokenRequestEncryption(client_url, oauth2_token_url, "oauth2_token_url");
+                remote_proxy);
+            if (*string target = RestClient::getAlternateTokenTarget(login)) {
+                RestClient::checkTokenRequestEncryption(client_url, target, "oauth2_token_url");
             }
             return;
         }
-        RestClient::checkTokenRequestEncryption(client_url, oauth2_token_url, "oauth2_token_url", getProxyURL());
+        RestClient::checkTokenRequestEncryption(client_url, oauth2_token_url, "oauth2_token_url", remote_proxy);
     }
 
     #! Returns a client for a token request to another origin
@@ -11096,12 +11134,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
-        # before the state of the client is changed
-        checkOwnTokenRequest();
         # the token request does not follow redirects, and the changes of the client's state are serialized with the
         # other token requests (see @ref restclient_token_redirects)
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
+        # after any wait for another thread's request, and before the rest of the client's state is changed
+        checkOwnTokenRequest(login);
 
         # the state of the client is restored with thread cancellation deferred, so that it is restored also when the
         # thread is cancelled or its Program is interrupted during the request (a cancellation is raised again at each

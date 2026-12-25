@@ -13,6 +13,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires AzureAuth
+%requires HttpClientIo
 %requires json
 
 %exec-class TokenRequestEncryptionTest
@@ -42,6 +43,22 @@ class TokenServer inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client that gets another URL while its token request waits for its turn
+class MovedClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+
+    private int enterTokenRequest() {
+        on_exit setURL("http://token.example.invalid");
+        return RestClient::RestClient::enterTokenRequest();
+    }
+
+    private int enterNonBlockingTokenRequest() {
+        on_exit setURL("http://token.example.invalid");
+        return RestClient::RestClient::enterNonBlockingTokenRequest();
+    }
+}
+
 #! An OAuth2 token request has credentials in it: it is sent only over an encrypted connection, or to this host
 class TokenRequestEncryptionTest inherits QUnit::Test {
     private {
@@ -66,6 +83,8 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         addTestCase("a path is on the server of the client", \pathTest());
         addTestCase("the server behind an alternate token server", \alternateTest());
         addTestCase("a proxy on another host", \proxyTest());
+        addTestCase("a proxy of a shared connection manager", \sharedManagerTest());
+        addTestCase("a request while another thread's is running", \waitTest());
         addTestCase("which addresses are accepted", \addressTest());
         addTestCase("the Entra token request with the client secret", \entraTest());
         set_return_value(main());
@@ -232,6 +251,82 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                     "oauth2_alt_token_url": base + "/alt",
                 })), way.key);
             handler.take();
+            # a path is on the server of the client, and a part that is a URL has the server
+            foreach hash<auto> opts in (
+                {"url": Remote, "oauth2_token_url": "/path/token"},
+                {"url": Remote, "oauth2_token_url": "path/token"},
+                {"url": base, "oauth2_token_url": "{{server}}/path/token", "oauth2_token_args": {"server": Remote}},
+            ) {
+                checkRefused(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                    "client_credentials", opts + {"oauth2_alt_token_url": base + "/alt"})), Remote, "oauth2_token_url",
+                    sprintf("%s: %y", way.key, opts));
+            }
+            foreach hash<auto> opts in (
+                {"oauth2_token_url": "/path/token"},
+                {"oauth2_token_url": "{{server}}/path/token",
+                    "oauth2_token_args": {"server": "https://token.example.invalid"}},
+                {"oauth2_token_url": "https://{{account}}.example.invalid/token", "oauth2_token_args": {"account": "a"}},
+                # the arguments do not replace the address
+                {"oauth2_token_url": "https://token.example.invalid/token", "oauth2_token_args":
+                    {"oauth2_token_url": Remote}},
+            ) {
+                assertNothing(TokenRequestEncryptionTest::error(way.value, TokenRequestEncryptionTest::options(
+                    "client_credentials", {"url": base} + opts + {"oauth2_alt_token_url": base + "/alt"})),
+                    sprintf("%s: %y", way.key, opts));
+                handler.take();
+            }
+        }
+    }
+
+    #! The connection manager that a client is given can have a proxy of its own
+    private sharedManagerTest() {
+        hash<auto> opts = TokenRequestEncryptionTest::options("client_credentials", {
+            "url": base,
+            "oauth2_token_url": base + "/path/token",
+            "skip_login": True,
+        });
+        foreach string way in (("getNewToken", "startOAuth2PollRefreshToken")) {
+            {
+                HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "proxy_url": "http://proxy.example.invalid:3128"});
+                on_exit mgr.closeAll();
+                foreach *string proxy in ((NOTHING, "http://127.0.0.1:3128")) {
+                    RestClientIo::RestClientIo c(opts + (proxy ? {"proxy": proxy} : {}), mgr);
+                    on_exit c.close();
+                    *hash<ExceptionInfo> ex;
+                    try {
+                        call_object_method(c, way);
+                    } catch (hash<ExceptionInfo> e) {
+                        ex = e;
+                    }
+                    checkRefused(ex, base, "oauth2_token_url", sprintf("%s, %y", way, proxy));
+                }
+            }
+            HttpClientIo::HttpClientConnectionManager mgr();
+            on_exit mgr.closeAll();
+            RestClientIo::RestClientIo c(opts, mgr);
+            on_exit c.close();
+            call_object_method(c, way);
+            handler.take();
+        }
+    }
+
+    #! The URL of a client can change while its token request waits for the one of another thread
+    private waitTest() {
+        foreach string way in (("getNewToken", "startOAuth2PollSendRecv")) {
+            MovedClient c(TokenRequestEncryptionTest::options("client_credentials", {
+                "url": base,
+                "oauth2_token_url": "/path/token",
+            }));
+            int redirects = c.getMaxRedirects();
+            *hash<ExceptionInfo> ex;
+            try {
+                call_object_method(c, way);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            checkRefused(ex, Remote, "oauth2_token_url", way);
+            assertEq(redirects, c.getMaxRedirects(), way);
         }
     }
 
@@ -296,7 +391,8 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
     #! Returns the code of the error for an address, if any
     private static *string checkAddress(string client_url, string token_url, *string proxy) {
         try {
-            RestClient::checkTokenRequestEncryption(client_url, token_url, "oauth2_token_url", proxy);
+            RestClient::checkTokenRequestEncryption(client_url, token_url, "oauth2_token_url",
+                RestClient::isRemoteProxy(proxy));
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }
