@@ -34,8 +34,10 @@
 
 %requires yaml
 
+%requires Util
+
 module QoreApiMetadata {
-    version = "1.0";
+    version = "1.0.1";
     desc = "structured API metadata extraction for Qore";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -83,6 +85,12 @@ module QoreApiMetadata {
     main entry points for metadata extraction, merging, search, and serialization.
 
     @section qoreapimetadata_relnotes Release Notes
+
+    @subsection qoreapimetadata_v1_0_1 v1.0.1
+    - \c * and \c ? in the pattern of
+      @ref QoreApiMetadata::QoreApiMetadata::searchSymbols() "QoreApiMetadata::searchSymbols()" match line breaks, and a
+      pattern matches only a whole symbol name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10056">issue 10056</a>)
 
     @subsection qoreapimetadata_v1_0 v1.0
     - initial release

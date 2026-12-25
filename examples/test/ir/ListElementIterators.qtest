@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class ListElementIteratorsTest
+
+#! qore#9904: an iterator that is an element of a list is iterated, as one read from any other source
+/** The script evaluates each form with each source and each kind of value; the result depends only on the form and the
+    kind, never on the source.  foldr iterates only bidirectional iterators, and takes any other for one value.
+*/
+class ListElementIteratorsTest inherits QUnit::Test {
+    private {
+        #! the declarations of the script
+        const Declarations = '%modern
+%disable-all-warnings
+
+class Plain { public { int a = 1; } }
+class Forward inherits AbstractIterator {
+    private { int i = 0; int n; }
+    constructor(int n) { self.n = n; }
+    bool next() { i = i < n ? i + 1 : 0; return i > 0; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0; }
+}
+class Both inherits AbstractBidirectionalIterator {
+    private { int i = 0; int n; }
+    constructor(int n) { self.n = n; }
+    bool next() { i = i < n ? i + 1 : 0; return i > 0; }
+    bool prev() { i = i ? i - 1 : n; return i > 0; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0; }
+}
+class Holder { public { auto m; } constructor(auto m) { self.m = m; } }
+
+# the kinds of values: an iterator class with its number of values, and an object that is no iterator
+list<string> kinds = ("forward 0", "forward 1", "forward 3", "both 0", "both 1", "both 3", "list 0", "list 3",
+    "range 3", "plain");
+auto sub mk(string k) {
+    int n = int(k.split(" ")[1] ?? "0");
+    switch (k.split(" ")[0]) {
+        case "forward": return new Forward(n);
+        case "both": return new Both(n);
+        case "list": return (n ? (1, 2, 3) : ()).iterator();
+        case "range": return xrange(1, n);
+    }
+    return new Plain();
+}
+AbstractIterator sub iter(string k) { return mk(k); }
+list<auto> sub wrap(string k) { return (mk(k),); }
+string sub str(auto v) {
+    switch (v.typeCode()) {
+        case NT_OBJECT: return "<" + v.className() + ">";
+        case NT_LIST: {
+            string r = "[";
+            for (int i = 0; i < v.size(); ++i) { r += (i ? " " : "") + str(v[i]); }
+            return r + "]";
+        }
+        case NT_HASH: {
+            string r = "{";
+            list<string> l = keys v;
+            for (int i = 0; i < l.size(); ++i) { r += (i ? " " : "") + l[i] + "=" + str(v{l[i]}); }
+            return r + "}";
+        }
+        case NT_NOTHING: return "none";
+    }
+    return string(v);
+}
+auto sub act(auto v) { return v.typeCode() == NT_INT ? v + 1 : v; }
+';
+
+        #! where the value is read from: declarations with the value of kind k, and the source expression
+        const Sources = (
+            {"name": 'list element', "decl": 'list<auto> l = (mk(k),);', "expr": 'l[0]'},
+            {"name": 'last element', "decl": 'list<auto> l = (1, mk(k));', "expr": 'l[-1]'},
+            {"name": 'element with a variable index', "decl": 'list<auto> l = (1, mk(k)); int i = 1;',
+                "expr": 'l[i]'},
+            {"name": 'element of an element', "decl": 'list<auto> l = ((mk(k),),);', "expr": 'l[0][0]'},
+            {"name": 'element of a hash value', "decl": 'hash<auto> h = {"a": (mk(k),)};', "expr": 'h.a[0]'},
+            {"name": 'element of a member', "decl": 'Holder o((mk(k),));', "expr": 'o.m[0]'},
+            {"name": 'element of a function result', "decl": '', "expr": 'wrap(k)[0]'},
+            {"name": 'element of a list literal', "decl": '', "expr": '(mk(k), 1)[0]'},
+            {"name": 'element through a reference', "decl": 'list<auto> l = (mk(k),); reference<list<auto>> r = \l;',
+                "expr": 'r[0]'},
+            {"name": 'hash value', "decl": 'hash<auto> h = {"a": mk(k)};', "expr": 'h.a'},
+            {"name": 'value of a hash element', "decl": 'list<auto> l = ({"a": mk(k)},);', "expr": 'l[0].a'},
+            {"name": 'member', "decl": 'Holder o(mk(k));', "expr": 'o.m'},
+            {"name": 'function result', "decl": '', "expr": 'mk(k)'},
+            {"name": 'reference to an element', "decl": 'list<auto> l = (mk(k),); reference<auto> r = \l[0];',
+                "expr": 'r'},
+            {"name": 'untyped variable', "decl": 'auto x = mk(k);', "expr": 'x'},
+        );
+
+        #! sources with a declared type
+        const DeclaredSources = (
+            {"name": 'element of a list of objects', "decl": 'list<object> l = (mk(k),);',
+                "expr": 'l[0]', "declared": True},
+            {"name": 'element of a list of iterators', "decl": 'list<AbstractIterator> l = (iter(k),);',
+                "expr": 'l[0]', "declared": True},
+            {"name": 'object variable', "decl": 'object x = mk(k);', "expr": 'x', "declared": True},
+            {"name": 'variable of the iterator class', "decl": 'AbstractIterator x = iter(k);',
+                "expr": 'x', "declared": True},
+        );
+
+        #! the form for each source; SRC is the source expression, and foreach has a statement of its own
+        const Forms = (
+            {"name": 'map', "expr": 'map act($1), SRC'},
+            {"name": 'map with a condition', "expr": 'map act($1), SRC, $# < 2'},
+            {"name": 'select', "expr": 'select SRC, $# < 2'},
+            {"name": 'hash map', "expr": 'map {$#: act($1)}, SRC'},
+            {"name": 'hash map with a condition', "expr": 'map {$#: act($1)}, SRC, $# < 2'},
+            {"name": 'foldl', "expr": 'foldl str($1) + str($2), SRC'},
+            {"name": 'foldr', "expr": 'foldr str($1) + str($2), SRC'},
+            {"name": 'map of map', "expr": 'map act($1), (map act($1), SRC)'},
+            {"name": 'map of select', "expr": 'map act($1), (select SRC, True)'},
+            {"name": 'foldl of map', "expr": 'foldl str($1) + str($2), (map act($1), SRC)'},
+            {"name": 'count', "expr": 'count SRC'},
+            {"name": 'first', "expr": 'first SRC'},
+            {"name": 'take', "expr": 'take 2, SRC'},
+            {"name": 'foreach', "expr": ''},
+        );
+
+        #! the forms for the sources with a declared type
+        const DeclaredForms = ("select", "hash map", "hash map with a condition", "foldl", "foldr", "count", "first",
+            "take", "foreach");
+
+        #! the results for each kind of value, in the order of the kinds in the script
+        const Expected = {
+            "map": '[]; [2]; [2 3 4]; []; [2]; [2 3 4]; []; [2 3 4]; [2 3]; <Plain>',
+            "map with a condition": '[]; [2]; [2 3]; []; [2]; [2 3]; []; [2 3]; [2 3]; <Plain>',
+            "select": '[]; [1]; [1 2]; []; [1]; [1 2]; []; [1 2]; [1 2]; <Plain>',
+            "hash map": '{}; {0=2}; {0=2 1=3 2=4}; {}; {0=2}; {0=2 1=3 2=4}; {}; {0=2 1=3 2=4}; {0=2 1=3}; {0=<Plain>}',
+            "hash map with a condition":
+                '{}; {0=2}; {0=2 1=3}; {}; {0=2}; {0=2 1=3}; {}; {0=2 1=3}; {0=2 1=3}; {0=<Plain>}',
+            "foldl": 'none; 1; 123; none; 1; 123; none; 123; 12; <Plain>',
+            "foldr": '<Forward>; <Forward>; <Forward>; none; 1; 321; none; 321; <RangeIterator>; <Plain>',
+            "map of map": '[]; [3]; [3 4 5]; []; [3]; [3 4 5]; []; [3 4 5]; [3 4]; <Plain>',
+            "map of select": '[]; [2]; [2 3 4]; []; [2]; [2 3 4]; []; [2 3 4]; [2 3]; <Plain>',
+            "foldl of map": 'none; 2; 234; none; 2; 234; none; 234; 23; <Plain>',
+            "count": '0; 1; 3; 0; 1; 3; 0; 3; 2; 1',
+            "first": 'none; 1; 1; none; 1; 1; none; 1; 1; <Plain>',
+            "take": '[]; [1]; [1 2]; []; [1]; [1 2]; []; [1 2]; [1 2]; [<Plain>]',
+            "foreach": 'none; 1; 1 2 3; none; 1; 1 2 3; none; 1 2 3; 1 2; <Plain>',
+        };
+
+        #! prints the results; each function is called more than once, so that it can be compiled before the last call
+        const Main = 'foreach list<auto> row in (rows) {
+    list<string> l;
+    foreach string k in (kinds) {
+        # a value that is no iterator cannot be stored in a variable or list declared for iterators
+        if (k == "plain" && row[0] =~ /iterator/) {
+            continue;
+        }
+        code f = row[1];
+        string v;
+        for (int i = 0; i < 3; ++i) {
+            try {
+                v = f(k);
+            } catch (hash<ExceptionInfo> ex) {
+                v = ex.err;
+            }
+        }
+        l += v;
+    }
+    printf("%s: %s\n", row[0], l.join("; "));
+}
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("list-element-iterators-");
+        string script;
+        #! the expected results by the name of the form and the source
+        hash<string, string> expected;
+    }
+
+    constructor() : QUnit::Test("ListElementIteratorsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/list-element-iterators.q";
+        writeScript();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("IR from the first call", \modeTest(), ("ir", "QORE_IR_THRESHOLD=1 QORE_JIT_TIMING=1"));
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    private writeScript() {
+        string functions;
+        string rows;
+        foreach hash<auto> source in (Sources + DeclaredSources) {
+            foreach hash<auto> form in (Forms) {
+                if (source.declared && !inlist(form.name, DeclaredForms)) {
+                    continue;
+                }
+                string func = sprintf("f%d_%d", $#, expected.size());
+                string body = form.name == "foreach"
+                    ? sprintf('string rv; foreach auto v in (%s) { rv += (exists rv ? " " : "") + str(v); } '
+                        'return rv ?? "none";', source.expr)
+                    : sprintf("return str(%s);", replace(form.expr, "SRC", source.expr));
+                functions += sprintf("string sub %s(string k) { %s %s }\n", func, source.decl, body);
+                string name = form.name + ", " + source.name;
+                rows += sprintf("    (\"%s\", \\%s()),\n", name, func);
+                # the last kind is no iterator: a variable or list declared for iterators cannot hold it
+                expected{name} = Expected{form.name};
+                if (source.name =~ /iterator/) {
+                    expected{name} =~ s/; [^;]*$//;
+                }
+            }
+        }
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Declarations + functions + "list<auto> rows = (\n" + rows + ");\n" + Main);
+        f.close();
+    }
+
+    private check(string output, string label) {
+        hash<string, string> results = map {$1[0]: $1[1]}, (map $1.split(": "), output.split("\n"), $1.val());
+        assertEq(keys expected, keys results, label + ": every row is there");
+        foreach string name in (keys expected) {
+            assertEq(expected{name}, results{name}, label + ": " + name);
+        }
+    }
+
+    modeTest(string mode, string run_env) {
+        check(ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script), NOTHING,
+            run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/list-element-iterators-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            check(ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

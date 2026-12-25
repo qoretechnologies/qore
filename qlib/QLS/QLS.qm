@@ -40,7 +40,7 @@ module QLS {
     # EMBEDDED_LOGIC: the Program that the module creates to find the module path (find_std_modules()); never a
     # Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.0";
+    version = "1.0.1";
     desc = "Qore Language Server (LSP) implementation";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -345,6 +345,12 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 */
 /** @page qlsrelnotes Release Notes
 
+
+    @section qls_v1_0_1 v1.0.1
+    - \c * and \c ? in the patterns of
+      @ref QLS::Files::FileScanOptions::excludeDirs "FileScanOptions.excludeDirs" match line breaks, and a pattern matches
+      only a whole directory name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10056">issue 10056</a>)
 
     @section qls_v1_0 v1.0
     - initial release

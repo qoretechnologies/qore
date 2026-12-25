@@ -488,43 +488,15 @@ public class QoreApiMetadata {
     }
 
     #! Convert a glob pattern to a regex string
-    /** Supports \c * (matches any sequence) and <tt>?</tt> (matches single char).
+    /** Supports \c * (matches any sequence) and <tt>?</tt> (matches single char), including line breaks; every other
+        character, including <tt>[</tt>, is literal.
         The returned string is suitable for the Regex class constructor.
         @param pattern the glob pattern
         @return anchored regex string
     */
     private static string globToRegex(string pattern) {
-        string re = "^";
-        for (int i = 0; i < pattern.length(); ++i) {
-            string ch = pattern[i];
-            switch (ch) {
-                case "*":
-                    re += ".*";
-                    break;
-                case "?":
-                    re += ".";
-                    break;
-                case ".":
-                case "(":
-                case ")":
-                case "[":
-                case "]":
-                case "{":
-                case "}":
-                case "+":
-                case "^":
-                case "$":
-                case "|":
-                case "\\":
-                    re += "\\" + ch;
-                    break;
-                default:
-                    re += ch;
-                    break;
-            }
-        }
-        re += "$";
-        return re;
+        # "[" is an ordinary character in these patterns: "[[]" is the bracket expression that matches it
+        return Util::filename_glob_to_regex(replace(pattern, "[", "[[]"));
     }
 }
 

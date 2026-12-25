@@ -921,6 +921,16 @@ void qore_ns_private::runtimeImportSystemConstants(const qore_ns_private& source
     if (*xsink)
         return;
 
+    // the enum types come with their members, which are constants, unless the Program has no enums (PO_NO_ENUM)
+    if (!(getProgram()->getParseOptions64() & PO_NO_ENUM)) {
+        if (enumList.importSystemEnums(source.enumList, this, xsink)) {
+            rns.runtimeRebuildEnumIndexes(this);
+        }
+        if (*xsink) {
+            return;
+        }
+    }
+
     // add sub namespaces
     for (nsmap_t::const_iterator i = source.nsl.nsmap.begin(), e = source.nsl.nsmap.end(); i != e; ++i) {
         QoreNamespace* nns = nsl.find(i->first);

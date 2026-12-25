@@ -175,19 +175,25 @@ void EnumList::takeMerged(EnumList& merged) noexcept {
 int EnumList::importSystemEnums(const EnumList& source, qore_ns_private* ns, ExceptionSink* xsink) {
     int cnt = 0;
     for (auto& i : source.hm) {
-        if (i.second->isSystem()) {
-            hm_qen_t::const_iterator ci = hm.find(i.second->getName());
-            if (ci != hm.end()) {
-                xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system enum %s::%s due to the " \
-                    "presence of an existing enum with the same name in the target namespace", ns->name.c_str(),
-                    ci->second->getName());
-                break;
-            }
-            QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
-            qore_enum_decl_private::get(*ed)->setNamespace(ns);
-            addCopy(ed);
-            ++cnt;
+        if (!i.second->isSystem()) {
+            continue;
         }
+        hm_qen_t::const_iterator ci = hm.find(i.second->getName());
+        if (ci != hm.end()) {
+            // a Program can have the system enums already: no inheritance option keeps only them out of a Program, so
+            // they are missing only if the Program was created without the whole tree of system namespaces
+            if (ci->second->isSystem()) {
+                continue;
+            }
+            xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system enum %s::%s due to the " \
+                "presence of an existing enum with the same name in the target namespace", ns->name.c_str(),
+                ci->second->getName());
+            break;
+        }
+        QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
+        qore_enum_decl_private::get(*ed)->setNamespaceCopy(ns, *qore_enum_decl_private::get(*i.second));
+        addCopy(ed);
+        ++cnt;
     }
     return cnt;
 }

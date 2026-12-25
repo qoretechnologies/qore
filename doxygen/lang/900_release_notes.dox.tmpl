@@ -102,6 +102,10 @@
     removed connection-level options remain accepted and are ignored with a warning (see @ref restclientdataprovider_v2_9
     and @ref restclientio_v1_15; <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>).
 
+    @par A \%try-module Block Ends in the File That Opens It
+    An included file's \c %%endtry no longer closes a block of the including file; it is an error (see @ref endtry,
+    <a href="https://github.com/qoretechnologies/qore/issues/9990">issue 9990</a>).
+
     @par FTP and SMTP Connections Drop Ignored HTTP-Only Options
     @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref SmtpClient::SmtpConnection "SmtpConnection" now
     enforce \c timeout (and \c connect_timeout on SMTP) and drop ignored HTTP-only options with a warning on stored
@@ -1362,6 +1366,12 @@
     it the @ref implicit_index "implicit index" (<tt>$#</tt>) \c 0, as for a list of one element, instead of leaving
     the enclosing index.
 
+    @par An Iterator That Is an Element of a List Is Iterated
+    A @ref map "map", @ref select "select", @ref foldl "foldl" or @ref foreach "foreach" whose source is a list element
+    that is an iterator (<tt>map $1, l[0], True</tt>) iterates it, as an iterator from any other source, instead of
+    processing the object as a single value; see @ref op_functional, also for a @ref map "map" without a condition
+    over a source known as @ref object "object" or as a class.
+
     @par Accepted Sockets Do Not Resolve the Peer's Hostname by Default
     Socket::accept() and Socket::acceptSSL() no longer look up the peer's hostname, so the accepted Socket's
     \c source_host member is @ref nothing unless the listening socket was set with Socket::setSourceHostLookup(); the
@@ -1586,7 +1596,8 @@
     @par Deserialized Time Zones Never Open Files
     The time zone of a deserialized date or @ref Qore::TimeZone "TimeZone" is a region, the local zone or a UTC
     offset, so one loaded from a zoneinfo file given as a path does not round-trip unless the receiver loads it by
-    path itself.  See @ref serializable_time_zones.
+    path itself; the name <tt>/etc/localtime</tt> that %Qore 2.2 wrote is the reader's local zone.  See
+    @ref serializable_time_zones.
 
     @par Local Times Follow All of the Data in Zoneinfo Files
     Time zones use all of the data in zoneinfo files, so local times before 1901 and after 2037 and with "slim" files
@@ -4027,6 +4038,7 @@
       - see @ref file_poller_2_1 for all changes
 
     - @ref fixedlengthutilintro "FixedLengthUtil" module
+      - the read provider reopens its input file for each search (see @ref fixedlengthutil_v1_9)
       - the write provider opens its output with the first record (see @ref fixedlengthutil_v1_8)
       - the iterators and the read data provider take the \c "encoding_errors" option (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
@@ -4954,6 +4966,7 @@
     - @ref easypostdataproviderintro "EasyPostDataProvider": data provider for EasyPost multi-carrier shipping
     - @ref easypostrestclientintro "EasyPostRestClient": REST client for the EasyPost API
     - @ref edifactutilintro "EdifactUtil": parsing and generation of UN/EDIFACT messages
+      - the read provider starts each file or data search at the beginning (see @ref edifactutil_v1_3)
     - @ref elasticsearchloggerappenderintro "ElasticSearchLoggerAppender" (@ref elasticsearchloggerappenderv14 "v1.4"): logger appender for ElasticSearch
     - @ref elevenlabsdataproviderintro "ElevenLabsDataProvider": data provider for ElevenLabs services
     - @ref elevenlabsrestclientintro "ElevenLabsRestClient": REST client for the ElevenLabs API
@@ -5216,6 +5229,11 @@
     - deleting a @ref Qore::DebugProgram "DebugProgram" while a thread in a debugged @ref Qore::Program "Program" is
       about to enter a debugger callback (such as thread-exit detachment) no longer races with the callback and crashes
       the process (<a href="https://github.com/qoretechnologies/qore/issues/9831">issue 9831</a>)
+    - @ref include "%include" in a @ref try-module "%try-module" block no longer ends the block, which refused the
+      block's own @ref endtry "%endtry" when the module was not available
+      (<a href="https://github.com/qoretechnologies/qore/issues/9990">issue 9990</a>)
+    - a @ref try-reexport-module "%try-reexport-module" block in a @ref try-module "%try-module" block that is skipped
+      no longer ends that block (<a href="https://github.com/qoretechnologies/qore/issues/10063">issue 10063</a>)
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)

@@ -27737,6 +27737,14 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
 
     // Fallback: iterator-based loop for untyped lists
 
+    // a list or an iterator gives a hash also if no element is selected, but a single value that the condition drops
+    // gives no value (QoreHashMapSelectOperatorNode::evalImpl(), qore#9870)
+    bool can_be_single = !qore_ir_type_is_collection(list_type);
+    QoreIRValue is_collection;
+    if (can_be_single) {
+        is_collection = builder.createUnaryOp(QoreIROpcode::IsCollectionType, input_list, hms->loc)->result;
+    }
+
     // Create iterator from input
     auto* iter_inst = withExceptionTarget(builder.createIteratorCreate(input_list, nullptr, hms->loc));
     QoreIRValue iter_val = iter_inst->result;
@@ -27758,10 +27766,16 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
     QoreIRBasicBlock* cont_block = createBlock("hashmapselect.cont");
     QoreIRBasicBlock* exit_block = createBlock("hashmapselect.exit");
     QoreIRBasicBlock* nothing_block = createBlock("hashmapselect.nothing");
-    // the loop leaves through this block, which sets the type of the result hash, when it tracks the value type
-    QoreIRBasicBlock* loop_exit_block = track_value_type ? createBlock("hashmapselect.loop_exit") : header_block;
+    // the loop leaves through this block when it tracks the value type, to set the type of the result hash, or when the
+    // source can be a single value
+    QoreIRBasicBlock* loop_exit_block = track_value_type || can_be_single
+        ? createBlock("hashmapselect.loop_exit") : header_block;
+    QoreIRBasicBlock* single_block = can_be_single ? createBlock("hashmapselect.single") : nullptr;
+    // the hash comes to the exit block from here only: a value that is an incoming value of a Phi twice is not handed
+    // over to it, and would live until the end of the statement
+    QoreIRBasicBlock* hash_block = can_be_single ? createBlock("hashmapselect.hash") : loop_exit_block;
     if (!preheader_block || !header_block || !body_block || !insert_block || !cont_block || !exit_block
-            || !nothing_block || !loop_exit_block) {
+            || !nothing_block || !loop_exit_block || !hash_block || (can_be_single && !single_block)) {
         error = "IR builder failed to create blocks for hash map+select";
         return QoreIRValue();
     }
@@ -27792,7 +27806,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
 
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val,
-        track_value_type ? loop_exit_block : exit_block, body_block, hms->loc));
+        loop_exit_block != header_block ? loop_exit_block : exit_block, body_block, hms->loc));
     QoreIRValue element_val = next_inst->result;
     // an exception that next() raises releases the iterator and the source before the hash
     if (!loop_cleanup.routeNext(next_inst, error)) {
@@ -27970,22 +27984,39 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), key_gives_element, element_val, element_val,
             predicate_phis),
         {}, predicate_phis);
-    // the blocks that the body created come before the blocks after the loop, as the code runs; without the type
-    // of the values to track, the loop exits from its header, which stays before the body
+    // the blocks that the body created come before the blocks after the loop, as the code runs; without a loop exit
+    // block of its own, the loop exits from its header, which stays before the body
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count,
-        {loop_exit_block != header_block ? loop_exit_block : nullptr, exit_block, nothing_block});
+        {loop_exit_block != header_block ? loop_exit_block : nullptr, single_block,
+            can_be_single ? hash_block : nullptr, exit_block, nothing_block});
     if (type_state_phi) {
         type_state_phi->incoming.push_back({type_state_init, preheader_block});
         type_state_phi->incoming.push_back({next_type_state, cont_exit_block});
         type_state_phi->operands.push_back(type_state_init);
         type_state_phi->operands.push_back(next_type_state);
-
+    }
+    if (loop_exit_block != header_block) {
         builder.setBlock(loop_exit_block);
-        builder.createHashSetCommonType(result_hash, type_state_phi->result, hms->loc);
-        builder.createBranch(exit_block, hms->loc);
+        if (type_state_phi) {
+            builder.createHashSetCommonType(result_hash, type_state_phi->result, hms->loc);
+        }
+        if (can_be_single) {
+            builder.createBranchIf(is_collection, hash_block, single_block, hms->loc);
+
+            // a single value: the hash is empty if the condition dropped it
+            builder.setBlock(single_block);
+            QoreIRValue size = builder.createExprOp(QoreIROpcode::ElementsInt, expr, {result_hash},
+                hms->loc)->result;
+            builder.createBranchIf(size, hash_block, nothing_block, hms->loc);
+
+            builder.setBlock(hash_block);
+            builder.createBranch(exit_block, hms->loc);
+        } else {
+            builder.createBranch(exit_block, hms->loc);
+        }
     }
 
-    // Nothing block: input was NOTHING → return NOTHING
+    // Nothing block: input was NOTHING, or a single value that the condition dropped → return NOTHING
     builder.setBlock(nothing_block);
     QoreIRValue nothing_val = builder.createConstNothing(hms->loc)->result;
     builder.createBranch(exit_block, hms->loc);
@@ -27994,7 +28025,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
     builder.setBlock(exit_block);
 
     std::vector<QoreIRPhiIncoming> result_incoming;
-    result_incoming.push_back({result_hash, loop_exit_block});    // Normal loop exit
+    result_incoming.push_back({result_hash, hash_block});      // Normal loop exit
     result_incoming.push_back({nothing_val, nothing_block});   // NOTHING input
     auto* result_phi = builder.createPhi(result_incoming, hms->loc);
 

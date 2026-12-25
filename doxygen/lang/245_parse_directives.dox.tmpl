@@ -1530,7 +1530,9 @@ sub validate_input(int value, int max_value) {
     n/a
 
     @par Description:
-    Closes a @ref try-module "%try-module" or @ref try-reexport-module "%try-reexport-module" block
+    Closes a @ref try-module "%try-module" or @ref try-reexport-module "%try-reexport-module" block.  The block must be
+    closed in the file that opens it: a \c %%endtry in a file included with @ref include "%include" does not close a
+    block of the including file, and is an error if the included file has no open block, as with @ref endif "%endif".
 
     @since %Qore 0.8.6
 
@@ -3278,6 +3280,22 @@ if (str)
     debugging is not enabled (see @ref enable-debug "%enable-debug"), so a function accepts the same arguments with
     and without debugging enabled.
 
+    @anchor implicit_arguments_in_operators
+    An implicit argument reference such as <tt>$1</tt> or <tt>$$</tt> that stands only in the expression of a
+    list-processing operator (@ref map "map", @ref select "select", @ref foldl "foldl", @ref foldr "foldr",
+    @ref streaming_iterate_operator "iterate", @ref streaming_first "first", @ref streaming_any "any",
+    @ref streaming_all "all", @ref streaming_count "count", @ref streaming_take "take", @ref streaming_drop "drop",
+    @ref streaming_takewhile "takewhile" or @ref streaming_takeuntil "takeuntil"), however deeply nested, does not make
+    the function accept excess arguments: in the code and the condition of the operator it is the current element.  This
+    applies to the whole expression, so also to the operator's source, although <tt>$1</tt> is the function's argument
+    there, and to a @ref closure "closure" in it with respect to the closure's own excess arguments.  A reference to
+    <tt>argv</tt> counts everywhere:
+    @code{.py}
+auto sub f1() { return map $1 + 1, (1, 2); }    # f1(5) is an error: $1 is the element
+auto sub f2() { return map $1 + 1, $1; }        # f2((1, 2)) is an error: $1 is only in the expression of map
+auto sub f3() { return map $1 + 1, argv[0]; }   # f3((1, 2)) returns (2, 3)
+    @endcode
+
     @see @ref loose-args "%loose-args"
 
     <hr>
@@ -3497,6 +3515,8 @@ module SalesforceRestDataProvider {
 %endtry
     @endcode \n
     @note
+    - The block must be closed with @ref endtry "%endtry" in the same file; it can contain
+      @ref include "%include" directives.
     - There is one special feature name: \c "qore". This pseudo-feature can be used to check the minimum %Qore version; if this feature is requested with version information, then the %Qore library's version information is used for the version number comparison.
     - No type can be given with the \c %%try-module variable declaration; the value assigned to the variable will be a @ref hash_type "hash".
     - A module that cannot be parsed within the stack of the parsing thread, or that loads such a module, is not handled
@@ -3549,6 +3569,8 @@ module SalesforceRestDataProvider {
 %endtry
     @endcode \n
     @note
+    - The block must be closed with @ref endtry "%endtry" in the same file; it can contain
+      @ref include "%include" directives.
     - There is one special feature name: \c "qore". This pseudo-feature can be used to check the minimum %Qore version; if this feature is requested with version information, then the %Qore library's version information is used for the version number comparison.
     - No type can be given with the \c %%try-module variable declaration; the value assigned to the variable will be a @ref hash_type "hash".
 

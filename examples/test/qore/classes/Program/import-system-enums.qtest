@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ImportSystemEnumsTest
+
+#! Tests that the runtime imports of the system API import the system enum types with their members (qore#10062)
+/** A Program that is created without the system API has none of its namespaces; the import copied the members of the
+    enums, which are constants, but not the enums, so that the name of a system enum was no type there.
+*/
+class ImportSystemEnumsTest inherits QUnit::Test {
+    private {
+        #! code that uses a system enum as a type and by its members
+        const EnumCode = "
+UrlParseMode sub get_mode() { UrlParseMode mode = UrlParseMode::Strict; return mode; }
+Qore::UrlParseMode sub get_mode_scoped() { return Qore::UrlParseMode::Warn; }
+auto sub wrong_mode() { auto val = \"x\"; UrlParseMode mode = val; return mode; }
+";
+
+        const EnumModule = "
+%modern
+module ImportedEnumUser {
+    version = \"1.0\";
+    desc = \"uses a system enum as a type\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace ImportedEnumUser {
+    public UrlParseMode sub get_mode() {
+        UrlParseMode mode = UrlParseMode::Strict;
+        return mode;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("ImportSystemEnumsTest", "1.0", \ARGV) {
+        addTestCase("the enum types are imported with their members", \enumTypes());
+        addTestCase("a user module loaded into a Program with the imported API can use enum types", \enumModule());
+        set_return_value(main());
+    }
+
+    enumTypes() {
+        foreach hash<auto> h in ((
+            {"label": "whole API", "options": PO_NO_SYSTEM_API, "method": "importSystemApi"},
+            {"label": "whole API, no user API", "options": PO_NO_API, "method": "importSystemApi"},
+            {"label": "constants of the whole API", "options": PO_NO_SYSTEM_API, "method": "importSystemConstants"},
+            # the Program has the enum types already
+            {"label": "constants only", "options": PO_NO_INHERIT_SYSTEM_CONSTANTS, "method": "importSystemConstants"},
+        )) {
+            Program p(PO_NEW_STYLE | h.options | PO_NO_CHILD_PO_RESTRICTIONS);
+            call_object_method(p, h.method);
+            p.parse(EnumCode, h.label);
+            assertEq(UrlParseMode::Strict, p.callFunction("get_mode"), h.label + ": the type in its short form");
+            assertEq(UrlParseMode::Warn, p.callFunction("get_mode_scoped"), h.label + ": the type with its namespace");
+            assertThrows("RUNTIME-TYPE-ERROR", \p.callFunction(), "wrong_mode", h.label + ": the type is checked");
+        }
+
+        # a Program without enums gets the values only, as a Program that inherits the API
+        foreach int options in ((0, PO_NO_SYSTEM_API)) {
+            Program p(PO_NEW_STYLE | PO_NO_ENUM | options | PO_NO_CHILD_PO_RESTRICTIONS);
+            if (options) {
+                p.importSystemApi();
+            }
+            assertThrows("PARSE-EXCEPTION", "undefined type 'UrlParseMode'", sub () { p.parse(EnumCode, "enum"); });
+        }
+    }
+
+    enumModule() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "ImportedEnumUser.qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(EnumModule);
+        f.close();
+        Program p(PO_NO_API | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importSystemApi();
+        # the module takes the Program over
+        p.loadApplyToUserModule(path, True);
+        Program user(PO_NEW_STYLE);
+        user.parse("%requires ImportedEnumUser\nauto sub t() { return ImportedEnumUser::get_mode(); }\n", "user");
+        assertEq(UrlParseMode::Strict, user.callFunction("t"));
+    }
+}

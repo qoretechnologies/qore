@@ -1,0 +1,13 @@
+#!/usr/bin/env qore
+# Reads a serialized date given as hex in ARGV[0] and prints its instant and whether its zone is the local zone of this
+# process, as a date in the local zone is today; used by Qore22LocalZoneDates.qtest with different TZ values
+
+
+try {
+    date d = Serializable::deserialize(parse_hex_string(ARGV[0]));
+    date local = localtime(get_epoch_seconds(d), get_microseconds(d));
+    printf("epoch=%d us=%d zone=%s local_zone=%s offset=%s local_offset=%s\n", get_epoch_seconds(d), get_microseconds(d),
+        d.info().zone.region(), local.info().zone.region(), d.format("Z"), local.format("Z"));
+} catch (hash<ExceptionInfo> ex) {
+    printf("error=%s: %s\n", ex.err, ex.desc);
+}

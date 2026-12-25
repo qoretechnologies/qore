@@ -25,7 +25,12 @@
 #! The FixedLengthUtil namespace contains all the definitions in the FixedLengthUtil module
 public namespace FixedLengthUtil {
 #! Provides a data provider for reading fixed-length files
-/** Supports generic record search operators and options
+/** Supports generic record search operators and options. A path is opened at construction and reopened for
+    each search in the searching thread. A stream can be searched only once. A second search raises
+    \c FIXEDLENGTHREADDATAPROVIDER-ERROR.
+
+    A search of a supplied stream from another thread raises \c ITERATOR-THREAD-ERROR and leaves the
+    stream available for the thread that created the provider.
 */
 public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -124,8 +129,11 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     }
 
     private {
-        #! The iterator object
-        FixedLengthAbstractIterator i;
+        *code new_iterator;
+        *FixedLengthAbstractIterator stream_iterator;
+        int stream_tid;
+        *string object_name;
+        *hash<string, AbstractDataField> record_type;
     }
 
     #! Creates the FixedLengthReadDataProvider with the input data path, the record specifications, and optionally an option hash
@@ -138,7 +146,11 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     constructor(string path, hash<auto> spec, *hash<auto> opts) {
         # the path is the creator's input (qore#7806)
         check_creator_file_access("the path of a fixed-length read data provider");
-        i = new FixedLengthFileIterator(path, spec, opts);
+        object_name = path;
+        new_iterator = FixedLengthAbstractIterator sub () {
+            return new FixedLengthFileIterator(path, spec, opts);
+        };
+        setInputInfo(new_iterator());
     }
 
     #! Creates the FixedLengthReadDataProvider with the string input data stream, the record specifications, and optionally an option hash
@@ -149,7 +161,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
         @throw FIXED-LENGTH-UTIL-INVALID-SPEC invalid record specification; invalid type or missing field length
     */
     constructor(StringInputStream stream, hash<auto> spec, *hash<auto> opts) {
-        i = new FixedLengthIterator(stream, spec, opts);
+        setInputInfo(new FixedLengthIterator(stream, spec, opts));
     }
 
     #! Creates the FixedLengthReadDataProvider from a binary input data stream, the record specifications, and optionally an option hash
@@ -161,7 +173,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
         @throw FIXED-LENGTH-UTIL-INVALID-SPEC invalid record specification; invalid type or missing field length
     */
     constructor(InputStream stream, *string encoding, hash<auto> spec, *hash<auto> opts) {
-        i = new FixedLengthIterator(stream, encoding, spec, opts);
+        setInputInfo(new FixedLengthIterator(stream, encoding, spec, opts));
     }
 
     #! Creates the object from constructor options
@@ -171,24 +183,60 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
             if (copts.stream) {
                 error("CONSTRUCTOR-ERROR", "cannot provide both \"stream\" and \"path\" options; use either one or the other");
             }
-            i = new FixedLengthIterator(FileLocationHandler::getBinaryStreamFromLocation(copts.path), copts.encoding,
-                copts.spec, copts{FixedLengthReadOptionList} - "encoding");
+            UrlParseMode creator_url_mode = get_url_parse_mode();
+            new_iterator = FixedLengthAbstractIterator sub () {
+                InputStream input = call_with_url_parse_mode_floor(creator_url_mode, InputStream sub () {
+                    return FileLocationHandler::getBinaryStreamFromLocation(copts.path);
+                });
+                return new FixedLengthIterator(input, copts.encoding, copts.spec,
+                    copts{FixedLengthReadOptionList} - "encoding");
+            };
+            setInputInfo(new_iterator());
             return;
         }
         if (copts.stream) {
-            i = new FixedLengthIterator(copts.stream, copts.encoding, copts.spec,
-                copts{FixedLengthReadOptionList} - "encoding");
+            setInputInfo(new FixedLengthIterator(copts.stream, copts.encoding, copts.spec,
+                copts{FixedLengthReadOptionList} - "encoding"));
             return;
         }
-        # create a dummy interator with no input
-        i = new FixedLengthIterator(new StringInputStream(source: ""), copts.spec, copts{FixedLengthReadOptionList});
+        new_iterator = FixedLengthAbstractIterator sub () {
+            return new FixedLengthIterator(new StringInputStream(source: ""), copts.spec, copts{FixedLengthReadOptionList});
+        };
+        setInputInfo(new_iterator());
+    }
+
+    # The specification determines the type. Only a supplied stream needs its initial iterator kept.
+    private setInputInfo(FixedLengthAbstractIterator input) {
+        record_type = input.getRecordType();
+        if (!new_iterator) {
+            stream_tid = gettid();
+            stream_iterator = input;
+        }
+    }
+
+    private synchronized FixedLengthAbstractIterator takeStreamIterator() {
+        if (!stream_iterator) {
+            throw "FIXEDLENGTHREADDATAPROVIDER-ERROR", sprintf("%s was made from a stream, which can be searched only once",
+                getName());
+        }
+        # Refuse a foreign thread before handing out the owner's only iterator.
+        if (gettid() != stream_tid) {
+            throw "ITERATOR-THREAD-ERROR", "the stream must be searched in the thread that created the provider";
+        }
+        FixedLengthAbstractIterator input = stream_iterator;
+        remove stream_iterator;
+        return input;
+    }
+
+    private DefaultRecordIterator<hash<auto>> getSearchRecordIterator(auto where_cond, *hash<auto> search_options,
+            *string subrecord) {
+        FixedLengthAbstractIterator input = new_iterator ? new_iterator() : takeStreamIterator();
+        return new DefaultRecordIterator<hash<auto>>(input, where_cond, search_options, input.getRecordType(), subrecord);
     }
 
     #! Returns the object name
     string getName() {
-        return i instanceof FixedLengthFileIterator
-            ? cast<FixedLengthFileIterator>(i).getFileName()
-            : sprintf("stream %s", self.uniqueHash());
+        return object_name ?? sprintf("stream %s", self.uniqueHash());
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -197,7 +245,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        return new DefaultRecordIterator<hash<auto>>(i, where_cond, search_options, i.getRecordType(), "record");
+        return getSearchRecordIterator(where_cond, search_options, "record");
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -206,12 +254,12 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<DataProviderExpression> where_cond,
             *hash<auto> search_options) {
-        return new DefaultRecordIterator<hash<auto>>(i, where_cond, search_options, getRecordType());
+        return getSearchRecordIterator(where_cond, search_options);
     }
 
     #! Returns the description of the record type, if any
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
-        return i.getRecordType();
+        return record_type;
     }
 
     #! Returns data provider static info

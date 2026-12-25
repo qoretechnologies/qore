@@ -151,8 +151,14 @@ int QoreHashMapSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContex
         }
     }
 
+    // a list or an iterator gives a hash also if no element is selected; a single value that is not gives no value
+    bool can_drop = !QoreTypeInfo::isType(iteratorTypeInfo, NT_LIST);
+    if (can_drop) {
+        const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(iteratorTypeInfo);
+        can_drop = !qc || !qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
+    }
     parse_context.typeInfo = QoreHashMapOperatorNode::setReturnTypeInfo(returnTypeInfo, expTypeInfo2,
-        iteratorTypeInfo, expected_hint);
+        iteratorTypeInfo, expected_hint, can_drop);
     parse_context.analysis.clear();
     if (parse_context.typeInfo) {
         parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);

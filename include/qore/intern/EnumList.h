@@ -79,7 +79,7 @@ public:
     //! Moves the enums of \a merged, none of which the list has, to the list; reserveMerged() must have been called
     DLLLOCAL void takeMerged(EnumList& merged) noexcept;
 
-    // returns the number of enums imported
+    //! Copies the system enums of \a source that the list does not have; returns the number of enums imported
     DLLLOCAL int importSystemEnums(const EnumList& source, qore_ns_private* ns, ExceptionSink* xsink);
 
     DLLLOCAL int add(QoreEnumDecl* ed);

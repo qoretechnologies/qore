@@ -1,0 +1,150 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class TryModuleIncludeTest
+
+#! qore#9990: a file included by %include has its own open %try-module blocks, as it has its own conditional blocks
+/** The end of the included file cleared the count of the including file's blocks, so that the %endtry of a right source
+    was refused.  The code of a block is parsed only if the module is not available.
+*/
+class TryModuleIncludeTest inherits QUnit::Test {
+    private {
+        #! right sources; each defines ok(); the names of the files in them stand for their paths
+        const Sources = {
+            "in the block of a missing module":
+                "%try-module Missing9990\n%include plain.q\n%endtry\nint sub ok() { return plain; }",
+            "twice in the block of a missing module":
+                "%try-module Missing9990\n%include plain.q\n%include block.q\n%endtry\n"
+                "int sub ok() { return plain + block; }",
+            "nested, each file with a block":
+                "%try-module Missing9990\n%include outer.q\n%endtry\nint sub ok() { return outer + plain; }",
+            "in two nested blocks":
+                "%try-module Missing9990\n%try-module Missing9990b\n%include outer.q\n%endtry\n%endtry\n"
+                "int sub ok() { return outer + plain; }",
+            "in the block of a present module, which is skipped":
+                "%try-module Util\n%include not-there.q\n%endtry\nint sub ok() { return 1; }",
+            "a file with the block of a present module":
+                "%try-module Missing9990\n%include present.q\n%endtry\nint sub ok() { return present; }",
+            "in a conditional block in the block":
+                "%try-module Missing9990\n%ifndef Undefined9990\n%include block.q\n%endif\n%endtry\n"
+                "int sub ok() { return block; }",
+            "in the block of a missing module with a variable for the exception":
+                "%try-module(ex) Missing9990\n%include plain.q\n%endtry\nint sub ok() { return plain; }",
+            "a module that includes a file":
+                "%try-module Missing9990\n%requires modfile.qm\n%endtry\nint sub ok() { return 1; }",
+        };
+
+        #! wrong sources and all of their errors in the order in which they are found
+        const Errors = {
+            "the block of the including file is left open": (
+                "%try-module Missing9990\n%include plain.q\n",
+                ("^1 %try-module block left open",),
+            ),
+            "two blocks of the including file are left open": (
+                "%try-module Missing9990\n%try-module Missing9990b\n%include plain.q\n",
+                ("^2 %try-module blocks left open",),
+            ),
+            "the included file leaves its own block open": (
+                "%try-module Missing9990\n%include open.q\n%endtry\n",
+                ("^1 %try-module block left open",),
+            ),
+            "the included file leaves its own block of a present module open": (
+                "%try-module Missing9990\n%include open-present.q\n%endtry\n",
+                ("^1 %try-module block left open",),
+            ),
+            "the included file ends the block of the including file": (
+                "%try-module Missing9990\n%include end.q\n",
+                ("^unmatched %endtry", "^1 %try-module block left open"),
+            ),
+            "one %endtry too many after the included file": (
+                "%try-module Missing9990\n%include plain.q\n%endtry\n%endtry\n",
+                ("^unmatched %endtry",),
+            ),
+            "a syntax error in the included file": (
+                "%try-module Missing9990\n%include syntax.q\n%endtry\n",
+                ("^syntax error",),
+            ),
+            "a syntax error in the block after the included file": (
+                "%try-module Missing9990\n%include plain.q\nint int int;\n%endtry\n",
+                ("^syntax error",),
+            ),
+        };
+
+        #! the files
+        const Files = {
+            "plain.q": "const plain = 1;\n",
+            "block.q": "%try-module Missing9990c\nconst block = 2;\n%endtry\n",
+            "outer.q": "%try-module Missing9990d\n%include plain.q\nconst outer = 3;\n%endtry\n",
+            "present.q": "%try-module Util\nconst present = 0;\n%endtry\nconst present = 4;\n",
+            "open.q": "%try-module Missing9990e\nconst open = 5;\n",
+            "open-present.q": "%try-module Util\nconst open = 6;\n",
+            "end.q": "const end9990 = 7;\n%endtry\n",
+            "syntax.q": "%try-module Missing9990f\nint int int;\n%endtry\n",
+            "modfile.qm": "%modern\nmodule modfile {\n    version = \"1.0\"; desc = \"test\"; author = \"test\"; "
+                "url = \"http://localhost\";\n}\n%include block.q\n",
+        };
+
+        TmpDir dir("try-module-include-");
+    }
+
+    constructor() : Test("TryModuleInclude", "1.0", \ARGV) {
+        map writeFile($1.key, $1.value), Files.pairIterator();
+        map addTestCase($1.key, \sourceTest(), ($1.value,)), Sources.pairIterator();
+        map addTestCase($1.key, \errorTest(), ($1.value[0], $1.value[1])), Errors.pairIterator();
+        set_return_value(main());
+    }
+
+    private writeFile(string name, string text) {
+        File f();
+        f.open2(dir.path + "/" + name, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(paths(text));
+    }
+
+    #! returns the source with the paths of the files
+    private string paths(string source) {
+        return regex_subst(source, "^(%include|%requires) ([a-z.-]+)$", "$1 " + dir.path + "/$2",
+            RE_MultiLine | RE_Global);
+    }
+
+    private Program parse(string source) {
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\n" + paths(source), "try-module-include");
+        return p;
+    }
+
+    #! the thread's next sources are parsed as if nothing had been parsed before
+    private checkNext() {
+        assertEq(1, parse("int sub ok() { return 1; }").callFunction("ok"), "the next source");
+        assertThrows("PARSE-EXCEPTION", "unmatched %endtry", \parse(), ("%endtry\n",), "%endtry in the next source");
+    }
+
+    sourceTest(string source) {
+        assertGt(0, parse(source).callFunction("ok"));
+        checkNext();
+    }
+
+    errorTest(string source, list<string> expected) {
+        list<string> errors = ();
+        try {
+            parse(source);
+        } catch (hash<ExceptionInfo> ex) {
+            # the error found first is the first one in the chain
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                push errors, e.desc;
+            }
+        }
+        assertEq(expected.size(), errors.size(), errors.join("; "));
+        foreach string error in (expected) {
+            assertRegex(error, errors[$#] ?? "");
+        }
+        checkNext();
+    }
+}

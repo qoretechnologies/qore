@@ -26,7 +26,8 @@
 #! The EdifactUtil namespace contains all the definitions in the EdifactUtil module
 public namespace EdifactUtil {
     #! EDIFACT read data provider
-    /** Provides a data provider interface for reading EDIFACT messages.
+    /** Each search reads the file or data from the beginning. An input stream supports one search.
+        A second search of a stream raises EDIFACT-READ-ERROR.
     */
     public class EdifactReadDataProvider inherits DataProvider::AbstractDataProvider {
         public {
@@ -88,31 +89,47 @@ public namespace EdifactUtil {
         }
 
         private {
-            #! The iterator
-            EdifactAbstractIterator m_iterator;
-
-            #! Options
-            *hash<auto> m_opts;
+            *code new_iterator;
+            *EdifactAbstractIterator stream_iterator;
         }
 
         #! Creates the data provider
         constructor(string path, *hash<auto> opts) {
-            m_opts = opts;
-            m_iterator = new EdifactFileIterator(path, opts);
+            setPath(path, opts);
         }
 
         #! Creates the data provider from a hash
         constructor(*hash<auto> opts) {
-            m_opts = opts;
             if (opts.path) {
-                m_iterator = new EdifactFileIterator(opts.path, opts);
+                setPath(opts.path, opts);
             } else if (opts.data) {
-                m_iterator = new EdifactDataIterator(opts.data, opts);
+                new_iterator = EdifactAbstractIterator sub () {
+                    return new EdifactDataIterator(opts.data, opts);
+                };
+                new_iterator();
             } else if (opts.stream) {
-                m_iterator = new EdifactIterator(opts.stream, opts);
+                stream_iterator = new EdifactIterator(opts.stream, opts);
             } else {
                 throw "EDIFACT-READ-ERROR", "one of 'path', 'data', or 'stream' must be provided";
             }
+        }
+
+        private setPath(string path, *hash<auto> opts) {
+            UrlParseMode creator_url_mode = get_url_parse_mode();
+            new_iterator = EdifactAbstractIterator sub () {
+                return call_with_url_parse_mode_floor(creator_url_mode, EdifactAbstractIterator sub () {
+                    return new EdifactFileIterator(path, opts);
+                });
+            };
+            # Preserve file access and parsing errors at construction.
+            new_iterator();
+        }
+
+        private synchronized EdifactAbstractIterator takeStreamIterator() {
+            if (!stream_iterator) {
+                throw "EDIFACT-READ-ERROR", "an EDIFACT input stream can be searched only once";
+            }
+            return remove stream_iterator;
         }
 
         #! Returns the data provider name
@@ -127,7 +144,7 @@ public namespace EdifactUtil {
 
         #! Returns an iterator for the data
         AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-            return new EdifactReadDataProviderRecordIterator(m_iterator);
+            return new EdifactReadDataProviderRecordIterator(new_iterator ? new_iterator() : takeStreamIterator());
         }
     }
 

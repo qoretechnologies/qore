@@ -268,21 +268,17 @@ static int scanner_debug_token(QoreParseState* state, YYSTYPE* yylval, int tok) 
 // Brace depth for brace-delimited regex states
 static thread_local int regex_brace_depth = 0;
 
-// Helps resolve the legacy `any` type vs streaming `any` operator ambiguity in contexts
-// where the lexer can see that an expression must follow.
-static thread_local bool streaming_any_expression_context = false;
-
 static bool scanner_streaming_any_enabled() {
    return parse_check_parse_option(QoreParseOptions::STREAMING_ANY)
       && !parse_check_parse_option(QoreParseOptions::NO_ANY_OPERATOR);
 }
 
-static bool scanner_should_return_streaming_any() {
-   return streaming_any_expression_context && scanner_streaming_any_enabled();
+static bool scanner_should_return_streaming_any(const QoreParseState* state) {
+   return state->streaming_any_expression_context && scanner_streaming_any_enabled();
 }
 
-static int scanner_return_char_token(char c) {
-   streaming_any_expression_context = c == '=';
+static int scanner_return_char_token(QoreParseState* state, char c) {
+   state->streaming_any_expression_context = c == '=';
    return c;
 }
 
@@ -2372,7 +2368,9 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
 #endif
                                         }
    ^.*                                  {
-                                           if (!strncmp("%try-module", yytext, 11)) {
+                                           // both directives open a block with its own %endtry (qore#10063)
+                                           if (!strncmp("%try-module", yytext, 11)
+                                              || !strncmp("%try-reexport-module", yytext, 20)) {
                                               //printd(5, "p_skip_to_endtry: found %%try-module (%s); skipping\n", yytext);
                                               parse_try_module_inc();
                                            }
@@ -3558,7 +3556,7 @@ elements                                return TOK_ELEMENTS;
 keys                                    return TOK_KEYS;
 sub                                     { new_argv_ref(); return TOK_SUB; }
 const                                   return TOK_CONST;
-return                                  { streaming_any_expression_context = true; return TOK_RETURN; }
+return                                  { yyextra->streaming_any_expression_context = true; return TOK_RETURN; }
 returns                                 return TOK_RETURNS;
 thread_local                            return TOK_THREAD_LOCAL;
 my                                      return TOK_MY;
@@ -3704,8 +3702,8 @@ any/{WS}+{WORD}{WSNL}*\(               {
 any/{WS}+{WORD}{WSNL}*[=,]             { yylval->string = strdup("any"); return IDENTIFIER; }
 any/{WS}+{WORD}{WSNL}*(:=|@=)          { yylval->string = strdup("any"); return IDENTIFIER; }
 any/{WS}+{WORD}{WSNL}*[;\)]            {
-                                            if (scanner_should_return_streaming_any()) {
-                                                streaming_any_expression_context = false;
+                                            if (scanner_should_return_streaming_any(yyextra)) {
+                                                yyextra->streaming_any_expression_context = false;
                                                 push_ignore_numeric_argv_ref();
                                                 return TOK_ANY_OP;
                                             }
@@ -4179,8 +4177,8 @@ hash\<{WORD}\>\{                        {
 ===                                     return ABSOLUTE_EQ;
 \!==                                    return ABSOLUTE_NE;
 ==                                      return LOGICAL_EQ;
-:=                                      { streaming_any_expression_context = true; return WEAK_ASSIGNMENT; }
-@=                                      { streaming_any_expression_context = true; return OPAQUE_ASSIGNMENT; }
+:=                                      { yyextra->streaming_any_expression_context = true; return WEAK_ASSIGNMENT; }
+@=                                      { yyextra->streaming_any_expression_context = true; return OPAQUE_ASSIGNMENT; }
 \<=\>                                   return LOGICAL_CMP;
 &&                                      return LOGICAL_AND;
 \|\|                                    return (getProgram()->getParseOptions() & PO_BROKEN_LOGIC_PRECEDENCE) ? BROKEN_LOGICAL_OR : LOGICAL_OR;
@@ -4190,16 +4188,16 @@ hash\<{WORD}\>\{                        {
 \<\<                                    return SHIFT_LEFT;
 \+\+                                    return P_INCREMENT;
 --                                      return P_DECREMENT;
-\+=                                     { streaming_any_expression_context = true; return PLUS_EQUALS; }
--=                                      { streaming_any_expression_context = true; return MINUS_EQUALS; }
-&=                                      { streaming_any_expression_context = true; return AND_EQUALS; }
-\|=                                     { streaming_any_expression_context = true; return OR_EQUALS; }
-\%=                                     { streaming_any_expression_context = true; return MODULA_EQUALS; }
-\*=                                     { streaming_any_expression_context = true; return MULTIPLY_EQUALS; }
-\/=                                     { streaming_any_expression_context = true; return DIVIDE_EQUALS; }
-\^=                                     { streaming_any_expression_context = true; return XOR_EQUALS; }
-\>\>=                                   { streaming_any_expression_context = true; return SHIFT_RIGHT_EQUALS; }
-\<\<=                                   { streaming_any_expression_context = true; return SHIFT_LEFT_EQUALS; }
+\+=                                     { yyextra->streaming_any_expression_context = true; return PLUS_EQUALS; }
+-=                                      { yyextra->streaming_any_expression_context = true; return MINUS_EQUALS; }
+&=                                      { yyextra->streaming_any_expression_context = true; return AND_EQUALS; }
+\|=                                     { yyextra->streaming_any_expression_context = true; return OR_EQUALS; }
+\%=                                     { yyextra->streaming_any_expression_context = true; return MODULA_EQUALS; }
+\*=                                     { yyextra->streaming_any_expression_context = true; return MULTIPLY_EQUALS; }
+\/=                                     { yyextra->streaming_any_expression_context = true; return DIVIDE_EQUALS; }
+\^=                                     { yyextra->streaming_any_expression_context = true; return XOR_EQUALS; }
+\>\>=                                   { yyextra->streaming_any_expression_context = true; return SHIFT_RIGHT_EQUALS; }
+\<\<=                                   { yyextra->streaming_any_expression_context = true; return SHIFT_LEFT_EQUALS; }
 \.\.                                    return RANGE;
 \.\.\.                                  return ELLIPSES;
 
@@ -4220,18 +4218,18 @@ hash\<{WORD}\>\{                        {
 \|{WS}+\|                               check_broken_op(yylloc, yytext, "||"); return (getProgram()->getParseOptions() & PO_BROKEN_LOGIC_PRECEDENCE) ? BROKEN_LOGICAL_OR : LOGICAL_OR;
 \>{WS}+\>                               check_broken_op(yylloc, yytext, ">>"); return SHIFT_RIGHT;
 \<{WS}+\<                               check_broken_op(yylloc, yytext, "<<"); return SHIFT_LEFT;
-\+{WS}+=                                { check_broken_op(yylloc, yytext, "+="); streaming_any_expression_context = true; return PLUS_EQUALS; }
--{WS}+=                                 { check_broken_op(yylloc, yytext, "-="); streaming_any_expression_context = true; return MINUS_EQUALS; }
-&{WS}+=                                 { check_broken_op(yylloc, yytext, "&="); streaming_any_expression_context = true; return AND_EQUALS; }
-\|{WS}+=                                { check_broken_op(yylloc, yytext, "|="); streaming_any_expression_context = true; return OR_EQUALS; }
-\%{WS}+=                                { check_broken_op(yylloc, yytext, "%="); streaming_any_expression_context = true; return MODULA_EQUALS; }
-\*{WS}+=                                { check_broken_op(yylloc, yytext, "*="); streaming_any_expression_context = true; return MULTIPLY_EQUALS; }
-\/{WS}+=                                { check_broken_op(yylloc, yytext, "/="); streaming_any_expression_context = true; return DIVIDE_EQUALS; }
-\^{WS}+=                                { check_broken_op(yylloc, yytext, "^="); streaming_any_expression_context = true; return XOR_EQUALS; }
-\>{WS}+\>{WS}*=                         { check_broken_op(yylloc, yytext, ">>="); streaming_any_expression_context = true; return SHIFT_RIGHT_EQUALS; }
-\>{WS}*\>{WS}+=                         { check_broken_op(yylloc, yytext, ">>="); streaming_any_expression_context = true; return SHIFT_RIGHT_EQUALS; }
-\<{WS}+\<{WS}*=                         { check_broken_op(yylloc, yytext, "<<="); streaming_any_expression_context = true; return SHIFT_LEFT_EQUALS; }
-\<{WS}*\<{WS}+=                         { check_broken_op(yylloc, yytext, "<<="); streaming_any_expression_context = true; return SHIFT_LEFT_EQUALS; }
+\+{WS}+=                                { check_broken_op(yylloc, yytext, "+="); yyextra->streaming_any_expression_context = true; return PLUS_EQUALS; }
+-{WS}+=                                 { check_broken_op(yylloc, yytext, "-="); yyextra->streaming_any_expression_context = true; return MINUS_EQUALS; }
+&{WS}+=                                 { check_broken_op(yylloc, yytext, "&="); yyextra->streaming_any_expression_context = true; return AND_EQUALS; }
+\|{WS}+=                                { check_broken_op(yylloc, yytext, "|="); yyextra->streaming_any_expression_context = true; return OR_EQUALS; }
+\%{WS}+=                                { check_broken_op(yylloc, yytext, "%="); yyextra->streaming_any_expression_context = true; return MODULA_EQUALS; }
+\*{WS}+=                                { check_broken_op(yylloc, yytext, "*="); yyextra->streaming_any_expression_context = true; return MULTIPLY_EQUALS; }
+\/{WS}+=                                { check_broken_op(yylloc, yytext, "/="); yyextra->streaming_any_expression_context = true; return DIVIDE_EQUALS; }
+\^{WS}+=                                { check_broken_op(yylloc, yytext, "^="); yyextra->streaming_any_expression_context = true; return XOR_EQUALS; }
+\>{WS}+\>{WS}*=                         { check_broken_op(yylloc, yytext, ">>="); yyextra->streaming_any_expression_context = true; return SHIFT_RIGHT_EQUALS; }
+\>{WS}*\>{WS}+=                         { check_broken_op(yylloc, yytext, ">>="); yyextra->streaming_any_expression_context = true; return SHIFT_RIGHT_EQUALS; }
+\<{WS}+\<{WS}*=                         { check_broken_op(yylloc, yytext, "<<="); yyextra->streaming_any_expression_context = true; return SHIFT_LEFT_EQUALS; }
+\<{WS}*\<{WS}+=                         { check_broken_op(yylloc, yytext, "<<="); yyextra->streaming_any_expression_context = true; return SHIFT_LEFT_EQUALS; }
 
 \/\*                                    BEGIN(block_comment1);
 <block_comment1>{
@@ -4289,14 +4287,14 @@ hash\<{WORD}\>\{                        {
 =\~                                     BEGIN(regex_googleplex); return REGEX_MATCH;
 \!\~                                    BEGIN(regex_negative_universe); return REGEX_NMATCH;
 \{                                      {
-                                           streaming_any_expression_context = false;
+                                           yyextra->streaming_any_expression_context = false;
 #ifdef AST_SCANNER
                                            brace_depth++;
 #endif
                                            return yytext[0];
                                         }
 \}                                      {
-                                           streaming_any_expression_context = false;
+                                           yyextra->streaming_any_expression_context = false;
 #ifdef AST_SCANNER
                                            if (brace_depth > 0) {
                                               brace_depth--;
@@ -4314,10 +4312,10 @@ hash\<{WORD}\>\{                        {
                                            // a known key and '=' (not '==' or '=~'); a distinct token so that
                                            // the list does not conflict with an index expression after a call
                                            // (ex: Cls::m(x)[i])
-                                           streaming_any_expression_context = false;
+                                           yyextra->streaming_any_expression_context = false;
                                            return TOK_ATTR_OPEN;
                                         }
-.                                       { return scanner_return_char_token(yytext[0]); }
+.                                       { return scanner_return_char_token(yyextra, yytext[0]); }
 %%
 
 void qore_scanner_scan_bytes(const char* bytes, int len, yyscan_t yyscanner) {

@@ -1,0 +1,241 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class HashMapConditionSingleValueTest
+
+#! qore#9870: a hash map with a condition over one value that does not meet it gives no value
+/** The IR interpreter and native code gave an empty hash, as for a list or an iterator without a match.  The script has
+    single values, lists and iterators as sources of several declared types, and expressions that use the result.
+*/
+class HashMapConditionSingleValueTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class Item {
+    public { int a = 5; string b = "k"; }
+}
+class CountingIterator inherits AbstractIterator {
+    private { int i = 0; int n; }
+    constructor(int count) { n = count; }
+    bool next() { if (++i > n) { i = 0; } return i > 0; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0; }
+}
+typedef ListOrInt = union<list<int>, int>;
+
+auto sub untyped(auto x) { return map {string($1): 1}, x, $1 > 9; }
+auto sub typed(int x) { return map {string($1): $1}, x, $1 > 9; }
+auto sub optional(*int x) { return map {string($1): $1}, x, $1 > 9; }
+auto sub text(string x) { return map {$1: 1}, x, $1 == "z"; }
+auto sub list_or_int(ListOrInt x) { return map {string($1): $1}, x, $1 > 9; }
+auto sub object_source(object x) { return map {$1.b: $1.a}, x, $1.a > 9; }
+auto sub class_source(Item x) { return map {$1.b: $1.a}, x, $1.a < 9; }
+auto sub iterator_source(AbstractIterator x) { return map {string($1): $1}, x, $1 > 9; }
+auto sub list_source(list<auto> x) { return map {string($1): $1}, x, $1 > 9; }
+auto sub int_list(*list<int> x) { return map {string($1): $1}, x, $1 > 9; }
+auto sub no_condition(auto x) { return map {string($1): 1}, x; }
+# the declared type of the result: only a source that can be a single value can give no value
+auto sub type_int(int x) { return {"a": (map {string($1): int($1)}, x, True)}.fullType(); }
+auto sub type_no_condition(int x) { return {"a": (map {string($1): int($1)}, x)}.fullType(); }
+auto sub type_iterator(AbstractIterator x) { return {"a": (map {string($1): int($1)}, x, True)}.fullType(); }
+auto sub type_iterator_class(CountingIterator x) { return {"a": (map {string($1): int($1)}, x, True)}.fullType(); }
+auto sub type_list(list<int> x) { return {"a": (map {string($1): int($1)}, x, True)}.fullType(); }
+# the result in an expression
+auto sub coalesced(int x) { return (map {string($1): $1}, x, $1 > 9) ?? "none"; }
+auto sub size(int x) { return (map {string($1): $1}, x, $1 > 9).size(); }
+auto sub member(int x) { return (map {string($1): $1}, x, $1 > 9)."50"; }
+auto sub all_keys(int x) { return keys (map {string($1): $1}, x, $1 > 9); }
+auto sub added(int x) { return (map {string($1): $1}, x, $1 > 9) + {"z": 1}; }
+auto sub declared(int x) { hash<string, int> h = map {string($1): $1}, x, $1 > 9; return h; }
+auto sub declared_optional(int x) { *hash<string, int> h = map {string($1): $1}, x, $1 > 9; return exists h; }
+auto sub in_hash(int x) { return {"a": (map {string($1): int($1)}, x, $1 > 9)}; }
+auto sub in_list(int x) { return (1, (map {string($1): $1}, x, $1 > 9)); }
+auto sub statement(int x) { int c = 0; map {string(++c): $1}, x, ++c > 9; return c; }
+auto sub changed_source(auto x) { return map {string($1): 1}, x, (x = (1, 2)) && $1 > 9; }
+auto sub error(auto x) { return map {string($1): 1}, x, $1 / int(x == 77) > 9; }
+
+sub show(string label, code c, auto arg) {
+    # more than one call: a function that is not native yet can be so in the next call
+    string rv;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            auto v = c(arg);
+            rv = sprintf("%y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    printf("%s: %s\n", label, rv);
+}
+
+show("untyped 5", \untyped(), 5);
+show("untyped 50", \untyped(), 50);
+show("untyped no value", \untyped(), NOTHING);
+show("untyped empty list", \untyped(), ());
+show("untyped list", \untyped(), (1, 2));
+show("untyped list with a match", \untyped(), (1, 20));
+show("untyped iterator", \untyped(), new CountingIterator(2));
+show("untyped iterator with a match", \untyped(), new CountingIterator(10));
+show("untyped empty iterator", \untyped(), new CountingIterator(0));
+show("typed 5", \typed(), 5);
+show("typed 50", \typed(), 50);
+show("optional 5", \optional(), 5);
+show("optional 50", \optional(), 50);
+show("optional no value", \optional(), NOTHING);
+show("text a", \text(), "a");
+show("text z", \text(), "z");
+show("list or int 5", \list_or_int(), 5);
+show("list or int 50", \list_or_int(), 50);
+show("list or int list", \list_or_int(), (1, 2));
+show("object", \object_source(), new Item());
+show("object iterator", \untyped(), new CountingIterator(3));
+show("class", \class_source(), new Item());
+show("iterator", \iterator_source(), new CountingIterator(3));
+show("list", \list_source(), (1, 2));
+show("list with no value", \list_source(), (NOTHING,));
+show("int list", \int_list(), (1, 2));
+show("int list no value", \int_list(), NOTHING);
+show("no condition 5", \no_condition(), 5);
+show("no condition empty list", \no_condition(), ());
+show("type int", \type_int(), 5);
+show("type int without a condition", \type_no_condition(), 5);
+show("type iterator", \type_iterator(), new CountingIterator(3));
+show("type iterator class", \type_iterator_class(), new CountingIterator(3));
+show("type list", \type_list(), (1, 2));
+foreach int x in ((5, 50)) {
+    show("coalesced " + x, \coalesced(), x);
+    show("size " + x, \size(), x);
+    show("member " + x, \member(), x);
+    show("keys " + x, \all_keys(), x);
+    show("added " + x, \added(), x);
+    show("declared " + x, \declared(), x);
+    show("declared optional " + x, \declared_optional(), x);
+    show("in a list " + x, \in_list(), x);
+    show("in a hash " + x, \in_hash(), x);
+    show("statement " + x, \statement(), x);
+    show("changed source " + x, \changed_source(), x);
+    show("error " + x, \error(), x);
+}
+';
+
+        const Expected = 'untyped 5: null
+untyped 50: {50: 1}
+untyped no value: null
+untyped empty list: {}
+untyped list: {}
+untyped list with a match: {20: 1}
+untyped iterator: {}
+untyped iterator with a match: {10: 1}
+untyped empty iterator: {}
+typed 5: null
+typed 50: {50: 50}
+optional 5: null
+optional 50: {50: 50}
+optional no value: null
+text a: null
+text z: {z: 1}
+list or int 5: null
+list or int 50: {50: 50}
+list or int list: {}
+object: null
+object iterator: {}
+class: {k: 5}
+iterator: {}
+list: {}
+list with no value: {}
+int list: {}
+int list no value: null
+no condition 5: {5: 1}
+no condition empty list: {}
+type int: "hash<string, *hash<string, int>>"
+type int without a condition: "hash<string, hash<string, int>>"
+type iterator: "hash<string, hash<string, int>>"
+type iterator class: "hash<string, hash<string, int>>"
+type list: "hash<string, hash<string, int>>"
+coalesced 5: "none"
+size 5: 0
+member 5: null
+keys 5: null
+added 5: {z: 1}
+declared 5: RUNTIME-TYPE-ERROR
+declared optional 5: False
+in a list 5: [1, null]
+in a hash 5: {a: null}
+statement 5: 1
+changed source 5: null
+error 5: DIVISION-BY-ZERO
+coalesced 50: {50: 50}
+size 50: 1
+member 50: 50
+keys 50: ["50"]
+added 50: {50: 50, z: 1}
+declared 50: {50: 50}
+declared optional 50: True
+in a list 50: [1, {50: 50}]
+in a hash 50: {a: {50: 50}}
+statement 50: 1
+changed source 50: {50: 1}
+error 50: DIVISION-BY-ZERO
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("hash-map-condition-single-value-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("HashMapConditionSingleValueTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/hash-map-condition-single-value.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/hash-map-condition-single-value-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

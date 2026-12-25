@@ -75,11 +75,11 @@ int QoreHashMapOperatorNode::getAsString(QoreString& str, int foff, ExceptionSin
 
 const QoreTypeInfo* QoreHashMapOperatorNode::setReturnTypeInfo(const QoreTypeInfo*& returnTypeInfo,
         const QoreTypeInfo* expTypeInfo2, const QoreTypeInfo* iteratorTypeInfo,
-        const QoreTypeInfo* expectedTypeInfo) {
+        const QoreTypeInfo* expectedTypeInfo, bool can_drop) {
     const QoreTypeInfo* typeInfo;
 
     // this operator returns no value if the iterator expression has no value
-    bool or_nothing = QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_NOTHING);
+    bool or_nothing = can_drop || QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_NOTHING) != QTI_NOT_EQUAL;
     if (QoreTypeInfo::hasType(expTypeInfo2)) {
         returnTypeInfo = qore_get_complex_hash_type(expTypeInfo2);
 

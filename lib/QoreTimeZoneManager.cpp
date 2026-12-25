@@ -2355,6 +2355,13 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findDataRegion(const QoreString
         raiseUnknownRegion(region, xsink);
         return nullptr;
     }
+    // Qore 2.2 named the local zone of a host without a named zone by the path of its file: exactly this name, as
+    // Qore 2.2 wrote it, is the local zone of the reading process, without file access (qore#10039)
+    static constexpr char qore_2_2_local_zone_name[] = "/etc/localtime";
+    if (region.size() == sizeof(qore_2_2_local_zone_name) - 1
+            && !memcmp(region.c_str(), qore_2_2_local_zone_name, region.size())) {
+        return getLocalZoneInfo();
+    }
     // the local zone by its name, or a region by its canonical name; never a path
     return findLoadDataRegion(region.c_str(), xsink);
 }

@@ -965,7 +965,9 @@ public:
     //! finds or loads the zone of a region name from data, such as a deserialized date or TimeZone object
     /** Data never opens a path: the region name of the local zone returns the local zone without file access, a
         canonical region name is loaded with findLoadDataRegion(), and any other name, a path or one with a NUL
-        character raises the error of raiseUnknownRegion(); an empty name is UTC
+        character raises the error of raiseUnknownRegion(); an empty name is UTC.  Exactly the name
+        \c "/etc/localtime", which Qore 2.2 wrote for the local zone of a host without a named zone, is the local zone
+        of the reading process, also without file access (qore#10039)
 
         @param region the name from the data
         @param xsink an exception is raised here if the zone cannot be found or loaded

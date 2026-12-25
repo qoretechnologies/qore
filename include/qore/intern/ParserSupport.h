@@ -217,6 +217,12 @@ struct QoreParseState {
        which can only leave the explanation out
    */
    int deprecated_message_ends = -1;
+   //! true if the scanner can see that an expression must follow (after \c return, \c = or an assignment operator),
+   //! where \c any is the streaming operator and not the type
+   /** Each parse has its own: a source that ends there does not change the next source of the thread, nor does a module
+       that a directive loads there change the source that loads it
+   */
+   bool streaming_any_expression_context = false;
    //! Provenance of the current legacy options; tokens copy it before later directives can restore %modern.
    QoreNativeParseInfo native_parse_info;
    //! the line of the last text that no scanner rule matched, which is reported once per line (issue #6512)

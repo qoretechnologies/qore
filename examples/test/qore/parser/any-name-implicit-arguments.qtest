@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+# no %exec-class: the Programs of the test would inherit from it that they may have no top level code
+new AnyNameImplicitArgumentsTest();
+
+#! the name "any" before a line comment does not change which later functions use implicit arguments
+/** The scanner gives "any" there as the type and not as the streaming operator; the parser ended the context of an
+    operator that had not begun, so that the count of these contexts was wrong for the rest of the source, and less than
+    zero, which ends a debug build.
+*/
+class AnyNameImplicitArgumentsTest inherits QUnit::Test {
+    private {
+        #! right code with the name in the place of %n, and the name and a comment in the place of %s
+        const Sources = (
+            "enum E { %s = 1 }",
+            "hashdecl H { int %s ; }",
+            "hashdecl %s { int a; }",
+            "our int %s = 1;",
+            "const %s = 1;",
+            "typedef %s = int;",
+            "class %s { }",
+            "namespace %s { }",
+            "class C { const %s = 1; }",
+            "class C { public { int %s ; } }",
+            "class C { public { int %s = 1; } }",
+            "class C { public { static int %s = 1; } }",
+            "sub f(int %s ) { }",
+            "sub f(int %s , int b) { }",
+            "sub f(int %s = 1) { }",
+            "sub f() { int %s ; }",
+            "sub f() { int %s = 1; }",
+            "sub f() { my int %s ; }",
+            "sub f() { foreach auto %s in (1, 2) { } }",
+            "sub f(int %n) { } sub f2() { f(%s : 1); }",
+            "sub f(hash<auto> h) { auto a = h.%s ; }",
+            "sub f(hash<auto> h) { h.%s = 1; }",
+            "sub f(object o) { o.%s (); }",
+        );
+        #! places where "any" and a line comment are the start of an expression with the operator, or a syntax error
+        const BlockCommentSources = (
+            "class C { int %s () { return 1; } }",
+            "int sub %s () { return 1; }",
+            "int sub %n() { return 1; } sub f() { %s (); }",
+            "sub f() { int %n = 1; int b = %s ; }",
+        );
+        const LineComment = "# comment\n";
+        const BlockComment = "/* comment */";
+        #! syntax errors at or after the name
+        const Errors = (
+            "sub f() { auto y = f(any 0); }",
+            "sub f() { return any -1; }",
+            "class C { public { any 0 < f($1), x } }",
+            "enum E { any 0 < $1, x }",
+            "const any 0 < $1, x = 1;",
+            "sub f(any 1.5) { }",
+        );
+        #! a function that uses an implicit argument, and one that has it in the code of an operator only
+        const Functions = "\nint sub g() { return $1; }\nlist<int> sub m() { return map $1, (1, 2); }\n";
+    }
+
+    constructor() : QUnit::Test("AnyNameImplicitArgumentsTest", "1.0", \ARGV) {
+        # a test case ends with its first failure, so each source is a case of its own
+        foreach string mode in ("%modern\n", "%new-style\n%strict-args\n", "%modern\n%no-any-operator\n") {
+            map addTestCase(sprintf("%y %y", mode, $1), \nameTest(), (mode, $1, (LineComment, BlockComment))), Sources;
+            map addTestCase(sprintf("%y %y", mode, $1), \nameTest(), (mode, $1, (BlockComment,))), BlockCommentSources;
+        }
+        map addTestCase("error: " + $1, \errorTest(), ($1,)), Errors;
+        # without %exec-class, a return value cannot be set; exit() ends the process without the library's cleanup
+        int rc = main();
+        if (rc) {
+            exit(rc);
+        }
+    }
+
+    #! returns the exception code, or what h() returns
+    private static auto parse(string source) {
+        try {
+            Program p(PO_NEW_STYLE);
+            p.parse(source, "source");
+            return p.callFunction("h");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    nameTest(string mode, string source, list<string> comments) {
+        foreach string comment in (comments) {
+            # the name "other" shows that the source is right
+            foreach string name in ("other", "any") {
+                string desc = name + " " + trim(comment);
+                string code = mode + replace(replace(source, "%s", name + " " + comment), "%n", name) + Functions;
+                assertEq(5, parse(code + "int sub h() { return g(5); }"), desc + ": the function uses $1");
+                assertEq("PARSE-TYPE-ERROR", parse(code + "int sub h() { return m(5).size(); }"),
+                    desc + ": the function uses $1 in an operator only");
+            }
+        }
+    }
+
+    errorTest(string source) {
+        assertEq("PARSE-EXCEPTION", parse("%modern\n" + source + Functions + "int sub h() { return g(5); }"));
+    }
+}

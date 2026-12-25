@@ -95,6 +95,9 @@ public class StaticInitSandboxTest inherits QUnit::Test {
             "    } catch (hash<ExceptionInfo> ex) {\n"
             "        return ex.err;\n"
             "    }\n"
+            "}\n"
+            "list<string> sub readApp(string app) {\n"
+            "    return map $1.action, DataProviderActionCatalog::getActions(app, False);\n"
             "}\n";
     }
 
@@ -110,6 +113,10 @@ public class StaticInitSandboxTest inherits QUnit::Test {
         addTestCase("deregisterShutdownHandler() from sandboxes", \deregisterTest());
         addTestCase("a module that checks static initialization, loaded into a sandboxed container",
             \moduleLoadTest());
+        addTestCase("host-thread static initializer reaches a pending registration on a catalog worker",
+            \workerReadTest());
+        addTestCase("catalog worker clears static_init mark after a failing job",
+            \workerCleanupTest());
         set_return_value(main());
     }
 
@@ -300,6 +307,143 @@ public class StaticInitSandboxTest inherits QUnit::Test {
             assertEq(1, Init::runs.size(), sprintf("trusted %y: the host ran the initializer", trusted));
             assertEq(gettid(), Init::runs[0].tid);
         }
+    }
+
+    #! Runs body on a background thread and waits on a Queue up to limit (no sleep, no polling)
+    private runWithTimeout(string label, code body, timeout limit = 15s) {
+        Queue q();
+        background sub () {
+            try {
+                body();
+                q.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        hash<auto> res;
+        try {
+            res = q.get(limit);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUEUE-TIMEOUT") {
+                fail(sprintf("%s did not finish within %y (possible deadlock)", label, limit));
+            }
+            rethrow;
+        }
+        if (res.ex) {
+            throw res.ex.err, res.ex.desc, res.ex.arg;
+        }
+    }
+
+    private static string registerTestApp(string prefix) {
+        string app = prefix + "_" + get_random_string(8);
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "static init worker test",
+            "desc": "static init worker test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        return app;
+    }
+
+    private static registerTestAction(string app, string action) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": action,
+            "desc": action,
+            "action_code": DPAT_API,
+        });
+    }
+
+    #! A registration that host-thread static initializers reach through sandboxed code runs on the catalog worker
+    #! and leaves newly registered initializers for the next check instead of deadlocking (qore#10036)
+    workerReadTest() {
+        Init::reset();
+        Program tenant = getTenant(False);
+        string app = registerTestApp("StaticInitWorkerRead");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        int worker_seen = -1;
+        int deferred_runs = 0;
+        list<string> actions = ();
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            DataProvider::checkStaticInit();
+            worker_seen = deferred_runs;
+            StaticInitSandboxTest::registerTestAction(app, "a1");
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                ++deferred_runs;
+            });
+            actions = tenant.callFunction("readApp", app);
+        });
+
+        runWithTimeout("workerReadTest", sub () {
+            DataProvider::checkStaticInit();
+        });
+        assertEq(("a1",), actions, "worker registered and returned action without deadlocking");
+        assertEq(0, worker_seen, "deferred initializer did not run on the catalog worker");
+        assertEq(0, deferred_runs, "deferred initializer waited for the next check");
+
+        DataProvider::checkStaticInit();
+        assertEq(1, deferred_runs, "deferred initializer ran on the next check");
+    }
+
+    #! After a failing worker job with static_init_running set, subsequent worker jobs run pending static
+    #! initializers normally (qore#10036)
+    workerCleanupTest() {
+        Init::reset();
+        Program tenant = getTenant(False);
+        string failing = registerTestApp("StaticInitWorkerFail");
+        string after = registerTestApp("StaticInitWorkerAfter");
+        on_exit {
+            DataProviderActionCatalog::deregisterDynamicApp(after);
+            DataProviderActionCatalog::deregisterDynamicApp(failing);
+        }
+
+        int deferred_runs = 0;
+        int after_seen = -1;
+        list<string> fail_actions = ("sentinel",);
+        DataProviderActionCatalog::registerLazyAppActions(failing, sub () {
+            DataProvider::checkStaticInit();
+            throw "TEST-WORKER-FAIL", "simulated failure while static_init_running is set";
+        });
+        DataProviderActionCatalog::registerLazyAppActions(after, sub () {
+            DataProvider::checkStaticInit();
+            after_seen = deferred_runs;
+            StaticInitSandboxTest::registerTestAction(after, "after");
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                ++deferred_runs;
+            });
+            fail_actions = tenant.callFunction("readApp", failing);
+        });
+
+        runWithTimeout("workerCleanupTest", sub () {
+            DataProvider::checkStaticInit();
+        });
+        assertEq((), fail_actions, "failing worker job returned no actions without deadlocking");
+        list<auto> failures = DataProviderActionCatalog::getInitializationFailures((failing,));
+        assertEq(1, failures.size(), "failing worker job recorded initialization failure");
+        assertEq("TEST-WORKER-FAIL", failures[0].error, "failing worker job recorded expected error");
+        assertEq(0, deferred_runs, "deferred initializer did not run during failing worker job");
+
+        # Subsequent worker job outside checkStaticInit() runs pending static initializers
+        list<string> after_actions = ();
+        runWithTimeout("workerCleanupTest-after", sub () {
+            after_actions = tenant.callFunction("readApp", after);
+        });
+        assertEq(("after",), after_actions, "subsequent worker job registered action");
+        assertEq(1, after_seen, "subsequent worker job ran pending static initializers");
+        assertEq(1, deferred_runs, "deferred initializer ran once");
     }
 
     #! Checks that the initializer runs on the catalog worker for the first caller that a sandbox governs

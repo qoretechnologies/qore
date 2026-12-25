@@ -136,34 +136,18 @@ public hashdecl FileScanOptions {
 }
 
 #! Returns a regular expression matching any of the given shell-style glob patterns
-/** @param patterns glob patterns using @c * and <tt>?</tt>
+/** Each pattern matches a whole name, including any line breaks in it.
+
+    @param patterns glob patterns using @c * (any characters) and <tt>?</tt> (one character); every other character,
+    including <tt>[</tt>, is literal
 
     @return an anchored regular expression, or @ref nothing if there are no patterns
 */
 public *string sub glob_list_to_regex(list<string> patterns) {
-    list<string> alternatives = ();
-    foreach string pattern in (patterns) {
-        string re;
-        for (int i = 0; i < pattern.length(); ++i) {
-            string c = pattern[i];
-            switch (c) {
-                case "*":
-                    re += ".*";
-                    break;
-                case "?":
-                    re += ".";
-                    break;
-                default:
-                    if (c =~ /[\\^$.|+(){}\[\]]/) {
-                        re += "\\";
-                    }
-                    re += c;
-                    break;
-            }
-        }
-        push alternatives, re;
-    }
-    return alternatives ? "^(" + alternatives.join("|") + ")$" : NOTHING;
+    # "[" is an ordinary character in these patterns: "[[]" is the bracket expression that matches it
+    return patterns
+        ? (map Util::filename_glob_to_regex(replace($1, "[", "[[]")), patterns).join("|")
+        : NOTHING;
 }
 
 #! Returns @ref True if the given path is not indexed according to the options
