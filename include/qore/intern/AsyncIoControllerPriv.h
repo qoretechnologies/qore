@@ -269,6 +269,21 @@ public:
         return true;
     }
 
+    //! Notes that the operation has not run, as its I/O thread cannot be started: the result is the error of the start
+    DLLLOCAL void noteStartFailed() {
+        start_failed.store(true, std::memory_order_release);
+    }
+
+    //! The error could not be given to the caller, as memory ran out: a later failed start tries it again
+    DLLLOCAL void clearStartFailed() {
+        start_failed.store(false, std::memory_order_release);
+    }
+
+    //! Returns true if the caller gets the error of a start, and has to take its submission back
+    DLLLOCAL bool startFailed() const {
+        return start_failed.load(std::memory_order_acquire);
+    }
+
     //! Ends the caller's wait: releases the references taken on the calling thread; later ones are refused
     DLLLOCAL void finish(ExceptionSink* xsink) {
         std::vector<AsyncIoDeferredRelease> taken;
@@ -295,6 +310,8 @@ private:
     QoreThreadLock m;
     //! True once the caller's wait has ended
     bool done = false;
+    //! True once a start of the I/O thread that keeps the submission has failed
+    std::atomic<bool> start_failed{false};
     std::vector<AsyncIoDeferredRelease> refs;
 };
 
@@ -3534,7 +3551,13 @@ private:
 
     //! Notes that a start of the I/O threads failed: every thread that is not running is marked (see
     //! IoThreadContext::start_failed); the caller holds m (qore#8962)
-    DLLLOCAL void noteIoThreadStartFailed();
+    /** The callers of exec() whose submissions these threads keep are given the error: nothing else ends their waits
+        before a later start succeeds.  Each of them takes its submission back (see cancelSyncExec()); the other
+        submissions stay kept for the next start.
+
+        @param xsink the exception of the start
+    */
+    DLLLOCAL void noteIoThreadStartFailed(ExceptionSink* xsink);
 
     //! Returns true if the work of the snapshot has been processed; the caller holds m (qore#8962)
     /** A pending target of a running thread is processed once the thread's processed_seq reaches it; a thread that is
@@ -4686,6 +4709,10 @@ private:
     std::function<void()> dbg_cancel_by_program_queued;
     //! test hook: called by submit() after it has queued the operation, before it checks that the I/O thread still runs
     std::function<void()> dbg_submit_queued;
+    //! test hook: called by exec() after its operation has been submitted, before it waits for the result
+    std::function<void()> dbg_submit_returned;
+    //! test hook: called by exec() after it has taken the result, before it gives up an operation that has not run
+    std::function<void()> dbg_result_taken;
     //! test hook: the start of an I/O thread fails (qore#7225)
     bool dbg_fail_io_thread_start = false;
     //! test hook: called with \c m held by cancelSyncExec() each time before it waits for a stopping I/O thread

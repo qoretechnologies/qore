@@ -423,7 +423,9 @@ pending until it is decided:
 - **Pending on a thread that is not running**: work kept for a stopped thread is processed when the thread is started
   (a submission and the end of a run start it with the lock released in between), so the call waits; the result is
   final only if the start failed (`IoThreadContext::start_failed`, set for every thread that is not running when a
-  start fails, and cleared when the thread starts).
+  start fails, and cleared when the thread starts). The caller of `exec()` whose submission is kept there gets the
+  error of the start and takes its submission back, as nothing else would end its wait
+  (`noteIoThreadStartFailed()`); a submission of `submit()` stays kept for the next start.
 
 An abandoned target is decided per thread: work of the call that was processed stays processed, but a target that was
 not reached when the run ended with work abandoned is abandoned even if the work abandoned was submitted by another
