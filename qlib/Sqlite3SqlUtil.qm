@@ -277,6 +277,11 @@ hash<auto> desc = {
       \c interval literals, and @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" routes predicates
       containing them to client-side evaluation when \c allow_client_side_filter is enabled
 
+    - fixed @ref SqlUtil::cop_substr() "cop_substr()" and @ref SqlUtil::uop_substr() "uop_substr()", which generated
+      the ANSI <tt>substring(... from ... for ...)</tt> syntax that SQLite does not have, so the query failed with
+      a SQLite syntax error; SQLite's \c substr() function is now used with the same 1-based
+      start
+
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
       as SQLite does not support row-level locks (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
@@ -1528,6 +1533,15 @@ string sql = pk.getTableConstraintSql();
                     "sqlvalue": True,
                     "code": string sub (string cve, string arg) {
                         return sprintf("%s || %s", cve, arg);
+                    },
+                ),
+                # SQLite has no ANSI substring(... from ... for ...) syntax; its substr() takes the same 1-based start
+                COP_SUBSTR: (
+                    "code": string sub (string cve, list<auto> args) {
+                        if (!exists args[1]) {
+                            return sprintf("substr(%s, %d)", cve, args[0]);
+                        }
+                        return sprintf("substr(%s, %d, %d)", cve, args[0], args[1]);
                     },
                 ),
             );

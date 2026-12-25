@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the SQLite driver's own substr() function, which the generated SQL of SqlUtil column operators must be valid for
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class Sqlite3SubstrTest
+
+#! the substring operators of SqlUtil on SQLite take a 1-based start, as SQLite's own substr() does
+/** @ref SqlUtil::cop_substr() and @ref SqlUtil::uop_substr() wrote the ANSI \c substring(... from ... for ...) form
+    that SQLite does not accept (a syntax error); @ref SqlUtil::op_substr() already used SQLite's \c substr()
+*/
+class Sqlite3SubstrTest inherits QUnit::Test {
+    constructor() : Test("Sqlite3Substr", "1.0", \ARGV) {
+        addTestCase("column operator cop_substr()", \copSubstrTest());
+        addTestCase("update operator uop_substr()", \uopSubstrTest());
+        addTestCase("where operator op_substr()", \opSubstrTest());
+        addTestCase("generated SQL", \sqlTest());
+        addTestCase("start and count corner cases", \cornerCaseTest());
+        set_return_value(main());
+    }
+
+    private AbstractTable getTable(Datasource ds) {
+        ds.exec("create table x (id integer primary key, s text)");
+        AbstractTable t = new Table(ds, "x").getTable();
+        t.insert({"id": 1, "s": "abcdef"});
+        t.insert({"id": 2, "s": "xbcdyz"});
+        t.insert({"id": 3, "s": "\u00e9\u00e8abc"});
+        t.insert({"id": 4, "s": ""});
+        t.insert({"id": 5, "s": NULL});
+        return t;
+    }
+
+    copSubstrTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.rollback();
+        AbstractTable t = getTable(ds);
+
+        # a 1-based start with a count
+        assertEq(("abc", "xbc", "\u00e9\u00e8a", "", NULL),
+            (map $1.sub, t.selectRows({"columns": (cop_as(cop_substr("s", 1, 3), "sub"),), "orderby": "id"})));
+        # a start in the middle with a count
+        assertEq(("bcd", "bcd", "\u00e8ab", "", NULL),
+            (map $1.sub, t.selectRows({"columns": (cop_as(cop_substr("s", 2, 3), "sub"),), "orderby": "id"})));
+        # no count: the rest of the string
+        assertEq(("def", "dyz", "bc", "", NULL),
+            (map $1.sub, t.selectRows({"columns": (cop_as(cop_substr("s", 4), "sub"),), "orderby": "id"})));
+    }
+
+    uopSubstrTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.rollback();
+        AbstractTable t = getTable(ds);
+
+        assertEq(5, t.update({"s": uop_substr(2, 3)}));
+        assertEq(("bcd", "bcd", "\u00e8ab", "", NULL),
+            (map $1.s, t.selectRows({"columns": ("s",), "orderby": "id"})));
+        # with the count left out: the rest of the string
+        assertEq(1, t.update({"s": uop_substr(2)}, {"id": 1}));
+        assertEq("cd", t.selectRow({"columns": ("s",), "where": {"id": 1}}).s);
+    }
+
+    opSubstrTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.rollback();
+        AbstractTable t = getTable(ds);
+
+        # the where operator takes the same 1-based start
+        assertEq((1, 2), (map $1.id, t.selectRows({"columns": ("id",),
+            "where": {"s": op_substr(2, 3, "bcd")}, "orderby": "id"})));
+        assertEq((1,), (map $1.id, t.selectRows({"columns": ("id",), "where": {"s": op_substr(2, "bcdef")}})));
+        assertEq((1,), (map $1.id, t.selectRows({"columns": ("id",), "where": {"s": op_substr(1, 3, "abc")}})));
+        # a start that is a 0-based index of the same text matches nothing
+        assertEq((), (map $1.id, t.selectRows({"columns": ("id",), "where": {"s": op_substr(0, 3, "abc")}})));
+    }
+
+    sqlTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.rollback();
+        AbstractTable t = getTable(ds);
+
+        string sql = t.getSelectSql({"columns": (cop_as(cop_substr("s", 2, 3), "sub"),)});
+        assertRegex("substr\\(s, 2, 3\\)", sql);
+        assertFalse(sql.find(" from 2") >= 0, "no ANSI substring(... from ...) form: " + sql);
+        sql = t.getSelectSql({"columns": (cop_as(cop_substr("s", 4), "sub"),)});
+        assertRegex("substr\\(s, 4\\)", sql);
+    }
+
+    cornerCaseTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        on_exit ds.rollback();
+        AbstractTable t = getTable(ds);
+
+        # a count past the end of the string stops at the end
+        assertEq("bcdef", t.selectRow({"columns": (cop_as(cop_substr("s", 2, 50), "sub"),),
+            "where": {"id": 1}}).sub);
+        # a start past the end gives the empty string
+        assertEq("", t.selectRow({"columns": (cop_as(cop_substr("s", 50, 2), "sub"),),
+            "where": {"id": 1}}).sub);
+        # a count of zero gives the empty string
+        assertEq("", t.selectRow({"columns": (cop_as(cop_substr("s", 2, 0), "sub"),),
+            "where": {"id": 1}}).sub);
+        # a negative start counts from the end, as SQLite's substr() does
+        assertEq("ef", t.selectRow({"columns": (cop_as(cop_substr("s", -2), "sub"),), "where": {"id": 1}}).sub);
+    }
+}
