@@ -13600,26 +13600,9 @@ QoreValue UserClosureVariant::evalClosure(CodeEvaluationHelper& ceh, const QoreC
             }
         }
 #endif
-        // a closure created in a method runs whether or not its object has been deleted (issue #1303): the reference
-        // is taken here, if the object has not been deleted, in one step with the test, and not by the frame's
-        // helper, whose reference raises OBJECT-ALREADY-DELETED for a deleted object (qore#7555); a call on the
-        // current object takes none, as the helper takes none
-        struct ClosureObjectRef {
-            QoreObject* obj = nullptr;
-            ExceptionSink* xsink;
-            ClosureObjectRef(QoreObject* self, bool ref_obj, ExceptionSink* xsink) : xsink(xsink) {
-                if (self && ref_obj && self != runtime_get_stack_object()
-                        && qore_object_private::get(*self)->tryStartCall(xsink)) {
-                    obj = self;
-                }
-            }
-            // released after the frame's helper is destroyed, as the helper releases its reference
-            ~ClosureObjectRef() {
-                if (obj) {
-                    qore_object_private::get(*obj)->endCall(xsink);
-                }
-            }
-        } closure_obj_ref(self, ref_obj, xsink);
+        // the closure's object is held for the call; released after the frame's helper is destroyed, as the helper
+        // releases its reference
+        QoreClosureObjectRefHelper closure_obj_ref(ref_obj ? self : nullptr, xsink);
         CodeContextHelper cch(xsink, CT_USER, "<anonymous closure>", self, ceh.getClass(), false);
 
         // UserVariantExecHelper above selects the final program/TLPD used by evalIntern().

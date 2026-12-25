@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ClosureObjectLifetimeTest
+
+#! An object lives until a call of its closure has returned, in the first call of a call site as in the later ones
+/** A closure created in a method keeps its object through a weak reference, so a call of it must hold the object while
+    it runs.  The IR interpreter and native code run a closure whose call site is resolved on paths of their own, which
+    did not (qore#10050): the object was destroyed in the middle of the call when the last outside reference was dropped
+    there.  The worker makes each kind of call five times, each time with a new object whose last outside reference the
+    called code drops before it uses the object, and logs the events in order
+*/
+class ClosureObjectLifetimeTest inherits QUnit::Test {
+    private {
+        const Dir = get_script_dir();
+        const Worker = Dir + "/closure-object-lifetime-worker.q";
+
+        string qore = TestInterpreter::qore_interpreter();
+        string expected = ReadOnlyFile::readTextFile(Dir + "/closure-object-lifetime.expected");
+    }
+
+    constructor() : Test("ClosureObjectLifetimeTest", "1.0") {
+        addTestCase("every execution mode", \execModesTest());
+        addTestCase("default thresholds", \defaultThresholdsTest());
+        addTestCase("compiled code", \compiledTest());
+        set_return_value(main());
+    }
+
+    execModesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf("'%s' --exec-mode=%s '%s'", qore, mode, Worker)), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(sprintf("'%s' --exec-mode=tiered '%s'", qore, Worker)),
+            "ir tier");
+    }
+
+    # a call site becomes warm while the program runs
+    defaultThresholdsTest() {
+        assertEq(expected, ExecModeHarness::run_command(sprintf("'%s' '%s'", qore, Worker), NOTHING,
+            "QORE_JIT_TIMING=1").out);
+    }
+
+    compiledTest() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("no qcc for this qore");
+        }
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
+        TmpDir tmp("closure-object-lifetime-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = tmp.path + "/worker" + opt;
+            int rc;
+            string out = backquote(sprintf("LD_LIBRARY_PATH='%s' '%s' %s -o '%s' '%s' 2>&1", libdir, qcc, opt, exe,
+                Worker), \rc);
+            assertEq(0, rc, opt + " compiles: " + out);
+            assertEq(expected, ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH='%s' '%s'", libdir, exe), NOTHING,
+                "QORE_JIT_TIMING=1").out, opt);
+        }
+    }
+}
