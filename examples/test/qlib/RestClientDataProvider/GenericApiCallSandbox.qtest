@@ -228,6 +228,53 @@ class RecordingClient inherits RestClient {
     }
 }
 
+#! A client that keeps each of its copies with the options that the copy is made with
+class OptionsClient inherits RestClient {
+    public {
+        #! hashes with "opts" and "copy"
+        Queue copies;
+    }
+
+    constructor(hash<auto> opts, Queue copies) : RestClient(opts, True) {
+        self.copies = copies;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        OptionsClient rv(opts, copies);
+        copies.push({"opts": opts, "copy": rv});
+        return rv;
+    }
+}
+
+#! A client whose copySelf() uses only the URL of the options
+class UrlCopyClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new UrlCopyClient({"url": opts.url});
+    }
+}
+
+#! A client whose getLogger() returns another logger than the one that it has
+class OtherLoggerClient inherits RestClient {
+    public {
+        Logger other;
+    }
+
+    constructor(hash<auto> opts, Logger other) : RestClient(opts, True) {
+        self.other = other;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new OtherLoggerClient(opts, other);
+    }
+
+    *LoggerInterface getLogger() {
+        return other;
+    }
+}
+
 #! A data provider of the host that holds a client
 class HoldingProvider inherits AbstractDataProvider {
     private {
@@ -522,6 +569,7 @@ public class GenericApiCallSandboxTest inherits QUnit::Test {
 
         addTestCase("rows", \rowsTest());
         addTestCase("copy settings", \copySettingsTest());
+        addTestCase("logger, validator and options of a copy", \copyOptionsTest());
         addTestCase("foreign client", \foreignClientTest());
         addTestCase("copies of clients of tenant classes", \tenantClassCopyTest());
         addTestCase("clients of the host", \hostClientTest());
@@ -633,7 +681,8 @@ public class GenericApiCallSandboxTest inherits QUnit::Test {
         }
         assertEq((), failed);
         # a client that the tenant created itself
-        foreach hash<auto> req in ({"method": "GET", "path": "/x"}, {"method": "POST", "path": "/x", "body": {"b": 2}}) {
+        foreach hash<auto> req in ({"method": "GET", "path": "/x"},
+                {"method": "POST", "path": "/x", "body": {"b": 2}}) {
             hash<auto> resp = tenant.callFunction("tenant_own_client", url, getOptions(False) - "url", req);
             assertEq(200, resp.status, "tenant's own client " + req.method);
             handler.take();
@@ -757,6 +806,162 @@ public class GenericApiCallSandboxTest inherits QUnit::Test {
                 assertEq((), (select msgs, $1 =~ /s3cr3t/), row + ": log");
             }
         }
+    }
+
+    copyOptionsTest() {
+        # a copy with the settings of the client, and the copy of the provider, has the logger and the validator that
+        # the client has when the copy is made, both in the same copy; every copy has the logger, and every other
+        # option of the client once and unchanged
+        TmpDir tmp();
+        string path = tmp.path + "/swagger.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        }));
+        f.close();
+
+        MessageLog first_log();
+        Logger first("first", LoggerLevel::getLevelAll());
+        first.addAppender(first_log);
+        MessageLog second_log();
+        Logger second("second", LoggerLevel::getLevelAll());
+        second.addAppender(second_log);
+
+        hash<auto> base = getOptions(False) + {
+            "timeout": 12s,
+            "send_encoding": "gzip",
+            # the client keeps the names in lower case
+            "sensitive_headers": ("x-own",),
+        };
+        hash<string, hash<auto>> clients = {
+            "validator option": base + {"validator": new RecordingValidator()},
+            "swagger option": base + {"swagger": path},
+            "no schema": base,
+        };
+        hash<string, hash<auto>> loggers = {
+            "constructor's logger": {"constructor": True, "logger": first},
+            "replaced": {"constructor": True, "set": True, "logger": second},
+            "removed": {"constructor": True, "set": True},
+            "only set later": {"set": True, "logger": second},
+            "no logger": {},
+        };
+        # how the copy is made; "restrict": the code that makes it may not receive the logger itself; "settings": the
+        # client gives the copy its settings; "url": copyWithUrl() alone
+        hash<string, hash<auto>> ways = {
+            "copyWithUrl()": {
+                "code": sub (RestClient rest) { rest.copyWithUrl(rest.getUrl()); },
+                "url": True,
+            },
+            "copyWithSettings()": {"code": sub (RestClient rest) { copyOf(rest); }, "settings": True},
+            "copyWithSettings(), tenant": {
+                "code": sub (RestClient rest) { tenant.callFunction("copy_with_settings", rest); },
+                "settings": True,
+                "restrict": True,
+            },
+            "provider": {"code": sub (RestClient rest) { new GenericApiCallProvider(rest); }},
+            "provider, tenant": {
+                "code": sub (RestClient rest) { tenant.callFunction("tenant_provider", rest); },
+                "settings": True,
+                "restrict": True,
+            },
+        };
+        # code that is restricted from external information without a sandbox gets no logger of the host either
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        restricted.parse("object sub copy_with_settings(object rest) { return rest.copyWithSettings(); }
+object sub copy_with_url(object rest) { return rest.copyWithUrl(rest.getUrl()); }", "restricted");
+        ways += {
+            "copyWithUrl(), restricted code": {
+                "code": sub (RestClient rest) { restricted.callFunction("copy_with_url", rest); },
+                "restrict": True,
+                "url": True,
+            },
+            "copyWithSettings(), restricted code": {
+                "code": sub (RestClient rest) { restricted.callFunction("copy_with_settings", rest); },
+                "settings": True,
+                "restrict": True,
+            },
+        };
+        # the options that a copy can have besides those of the client: its token, and the validator beside the option
+        # that it was loaded for, so that it is not loaded again
+        list<string> token_opts = ("token", "token_type", "oauth2_token_expiry", "oauth2_refresh_token");
+        foreach hash<auto> c in (clients.pairIterator()) {
+            foreach hash<auto> l in (loggers.pairIterator()) {
+                hash<auto> opts = c.value + (l.value.constructor ? {"logger": first} : {});
+                OptionsClient rest(opts, new Queue());
+                if (l.value.set) {
+                    rest.setLogger(l.value.logger);
+                }
+                RecordingValidator v();
+                rest.setValidator(v);
+                rest.restDoRequest("GET", "/x");
+                handler.take();
+                foreach hash<auto> w in (ways.pairIterator()) {
+                    string row = sprintf("%s, %s, %s", c.key, l.key, w.key);
+                    call_function(w.value.code, rest);
+                    assertEq(1, rest.copies.size(), row + ": copies");
+                    hash<auto> made = rest.copies.get();
+                    RestClient copy = made.copy;
+
+                    *LoggerInterface logger = heldLogger(copy);
+                    if (!l.value.logger) {
+                        assertEq(NOTHING, logger, row + ": no logger");
+                        assertFalse(exists made.opts.logger, row + ": no logger option");
+                    } else if (w.value.restrict) {
+                        assertTrue(logger instanceof RestrictedLogger, row + ": restricted logger");
+                        assertTrue(made.opts.logger instanceof RestrictedLogger, row + ": restricted logger option");
+                    } else {
+                        assertTrue(logger === l.value.logger, row + ": the logger of the client");
+                        assertTrue(made.opts.logger === l.value.logger, row + ": logger option");
+                    }
+                    first_log.take();
+                    second_log.take();
+                    copy.info("message");
+                    assertEq(l.value.logger === first ? ("message",) : (), first_log.take(), row + ": first logger");
+                    assertEq(l.value.logger === second ? ("message",) : (), second_log.take(),
+                        row + ": second logger");
+
+                    if (w.value.url && opts.swagger) {
+                        # the copy loads the schema of its option and keeps that validator
+                        assertTrue(copy.getValidator() instanceof SwaggerSchema, row + ": the validator of the option");
+                    } else {
+                        assertTrue(copy.getValidator() === v, row + ": the validator of the client");
+                    }
+                    if (w.value.settings && opts.swagger) {
+                        assertTrue(made.opts.validator === v, row + ": validator option");
+                    } else {
+                        assertTrue(made.opts.validator === opts.validator, row + ": validator option");
+                    }
+
+                    list<string> kept = keys (opts - ("logger", "validator"));
+                    assertEq(opts{kept}, made.opts{kept}, row + ": the options of the client");
+                    assertEq((), keys (made.opts - kept - ("logger", "validator") - token_opts),
+                        row + ": other options");
+                    assertEq(rest.getUrl(), copy.getUrl(), row + ": URL");
+                }
+            }
+        }
+
+        # copyWithSettings() gives the copy both also if the class makes its copy without them
+        UrlCopyClient rest(getOptions(False) + {"logger": first});
+        rest.setLogger(second);
+        RecordingValidator v();
+        rest.setValidator(v);
+        assertEq(NOTHING, heldLogger(rest.copyWithUrl(url)));
+        object copy = copyOf(rest);
+        assertTrue(heldLogger(copy) === second, "copy without the logger option");
+        assertTrue(copy.getValidator() === v, "copy without the logger option: validator");
+        copy = tenant.callFunction("copy_with_settings", rest);
+        assertTrue(heldLogger(copy) instanceof RestrictedLogger, "copy without the logger option, tenant");
+        assertTrue(copy.getValidator() === v, "copy without the logger option, tenant: validator");
+
+        # the copy has the logger that the client has, also if getLogger() of the class returns another one
+        OtherLoggerClient own(getOptions(False) + {"logger": second}, first);
+        assertTrue(own.getLogger() === first);
+        assertTrue(heldLogger(own.copyWithUrl(url)) === second, "own getLogger(), copyWithUrl()");
+        assertTrue(heldLogger(copyOf(own)) === second, "own getLogger(), copyWithSettings()");
     }
 
     foreignClientTest() {
