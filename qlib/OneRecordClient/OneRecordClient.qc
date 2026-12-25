@@ -114,6 +114,9 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
 
         #! Protects \c other_mgr
         Mutex other_lck();
+
+        #! If the requests go through a proxy on another host
+        bool remote_proxy = False;
     }
 
     #! Creates the OneRecordClient with the given URL and options
@@ -171,6 +174,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
             } + ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts) + http_mgr_opts);
         if (opts.proxy.val()) {
             mgr_opts.proxy_url = opts.proxy;
+            remote_proxy = RestClient::RestClient::isRemoteProxy(opts.proxy);
         }
         mgr = new HttpClientIo::HttpClientConnectionManager(mgr_opts);
     }
@@ -657,15 +661,37 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
 
     #! Refreshes the OAuth 2.0 access token via client credentials grant
     /** The token request does not follow HTTP redirects, as a redirect would send the client secret again to its
-        target (see @ref restclient_token_redirects).
+        target (see @ref restclient_token_redirects), and it is sent only over an encrypted connection or to this host
+        (see @ref restclient_token_encryption).
 
         @note Must be called with \c lck held. The lock is released during the HTTP call
         to avoid blocking other threads, then re-acquired to store the result.
     */
     private refreshAccessTokenIntern() {
-        # Release lock during HTTP call to avoid blocking
-        lck.unlock();
-        on_error lck.lock();
+        hash<auto> token_response;
+        {
+            # Release lock during HTTP call to avoid blocking
+            lck.unlock();
+            on_exit lck.lock();
+            token_response = requestAccessToken();
+        }
+        bearer_token = token_response.access_token;
+        if (exists token_response.expires_in) {
+            # Set expiry with 30 second buffer
+            token_expiry = now_us() + seconds(token_response.expires_in - 30);
+        }
+    }
+
+    #! Requests an access token with the client credentials grant and returns the answer
+    /** @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the token endpoint is an address without TLS on another host
+        @throw ONE-RECORD-AUTH-ERROR the token endpoint gave no token
+    */
+    private:internal hash<auto> requestAccessToken() {
+        # an address without a scheme is reached over https
+        if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(token_endpoint)).lwr() != "https") {
+            RestClient::RestClient::checkTokenRequestEncryption(token_endpoint, token_endpoint, "tokenEndpoint",
+                remote_proxy);
+        }
 
         string auth_body = sprintf("grant_type=client_credentials&client_id=%s&client_secret=%s",
             encode_url(client_id, True), encode_url(client_secret, True));
@@ -681,7 +707,6 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
             <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
 
         if (resp.status_code < 200 || resp.status_code >= 300) {
-            lck.lock();
             throw "ONE-RECORD-AUTH-ERROR",
                 sprintf("OAuth token request failed: HTTP %d", resp.status_code);
         }
@@ -691,24 +716,15 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
             body_str = resp.body;
         }
         if (!exists body_str || !body_str.val()) {
-            lck.lock();
             throw "ONE-RECORD-AUTH-ERROR", "empty OAuth token response";
         }
 
         hash<auto> token_response = parse_json(body_str);
         if (!exists token_response.access_token || !token_response.access_token.val()) {
-            lck.lock();
             throw "ONE-RECORD-AUTH-ERROR",
                 "OAuth token response missing 'access_token' field";
         }
-
-        # Re-acquire lock to store the token
-        lck.lock();
-        bearer_token = token_response.access_token;
-        if (exists token_response.expires_in) {
-            # Set expiry with 30 second buffer
-            token_expiry = now_us() + seconds(token_response.expires_in - 30);
-        }
+        return token_response;
     }
 
     #! Builds a change request body in JSON-LD format

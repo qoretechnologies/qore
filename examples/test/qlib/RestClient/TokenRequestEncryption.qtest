@@ -13,6 +13,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires AzureAuth
+%requires OneRecordClient
 %requires HttpClientIo
 %requires json
 
@@ -22,13 +23,25 @@
 class TokenServer inherits AbstractHttpRequestHandler {
     private {
         list<string> targets = ();
+        *string answer;
         Mutex m();
     }
 
+    #! Sets the body of the answers, or the usual one
+    setAnswer(*string body) {
+        AutoLock al(m);
+        answer = body;
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string text;
         {
             AutoLock al(m);
             targets += cx.raw_path;
+            text = answer;
+        }
+        if (exists text) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, text);
         }
         return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
             "access_token": "issued", "token_type": "Bearer", "refresh_token": "refreshed", "expires_in": 3600,
@@ -87,6 +100,8 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
         addTestCase("a request while another thread's is running", \waitTest());
         addTestCase("which addresses are accepted", \addressTest());
         addTestCase("the Entra token request with the client secret", \entraTest());
+        addTestCase("the token request of OneRecordClient", \oneRecordTest());
+        addTestCase("the errors of the token request of OneRecordClient", \oneRecordErrorTest());
         set_return_value(main());
     }
 
@@ -327,6 +342,54 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
             }
             checkRefused(ex, Remote, "oauth2_token_url", way);
             assertEq(redirects, c.getMaxRedirects(), way);
+        }
+    }
+
+    private oneRecordTest() {
+        foreach string url in ((Remote + "/path/token", "HTTP://token.example.invalid/path/token")) {
+            checkRefused(oneRecordError(url), Remote, "tokenEndpoint", url);
+        }
+        checkRefused(oneRecordError(base + "/path/token", {"proxy": "http://proxy.example.invalid:3128"}), base,
+            "tokenEndpoint", "proxy");
+        # a server on this host is asked, and one that is encrypted is tried
+        assertNothing(oneRecordError(base + "/token"));
+        assertEq("/token", handler.take()[0]);
+        assertNeq(NotEncrypted, oneRecordError("https://token.example.invalid/token").err);
+    }
+
+    #! Every error of the token request is the caller's, and the client can be used again after it
+    private oneRecordErrorTest() {
+        OneRecordClient::OneRecordClient c(base, <OneRecordClient::OneRecordClientOptions>{
+            "tokenEndpoint": base + "/token", "clientId": "client", "clientSecret": "invented-secret",
+        });
+        foreach hash<auto> i in ({"{}": "missing 'access_token'", "": "empty OAuth token response"}.pairIterator()) {
+            handler.setAnswer(i.key);
+            on_exit handler.setAnswer();
+            for (int n = 0; n < 2; ++n) {
+                *hash<ExceptionInfo> ex;
+                try {
+                    c.getServerInfo();
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                assertEq("ONE-RECORD-AUTH-ERROR", ex.err, i.value + ": " + (ex.desc ?? ""));
+                assertRegex(i.value, ex.desc);
+                assertNothing(ex.next.err, "no second error");
+            }
+        }
+        handler.take();
+        c.getServerInfo();
+        assertEq("/token", handler.take()[0]);
+    }
+
+    private *hash<ExceptionInfo> oneRecordError(string token_url, *hash<auto> opts) {
+        OneRecordClient::OneRecordClient c(base, cast<hash<OneRecordClient::OneRecordClientOptions>>({
+            "tokenEndpoint": token_url, "clientId": "client", "clientSecret": "invented-secret",
+        } + opts));
+        try {
+            c.getServerInfo();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
         }
     }
 
