@@ -57,7 +57,7 @@ dataprovider.factory=PROVIDER-ERROR: the option string of data provider factory 
 dpql=DPQL-PARSE-ERROR: DPQL parse error at line 1, column 1: A hash holds only literal values and inline data: %EVAL= is not accepted. Write the text in quotes to use it as a value.
 lent.creator_headers={X-Q6954: \"creator\"}
 str=\"%EVAL=1+2\"
-location.option=PERMISSION-DENIED:EMBEDDED_LOGIC
+location.option=PARSE-ERROR: the option string of file location \"file://@FILE@\" cannot be parsed: %EVAL= is not accepted: the text is read as literal values only
 u.direct=3
 u.direct.hash={a: 3}
 ";
@@ -89,10 +89,11 @@ u.direct.hash={a: 3}
                 shellQuote(libqore_dir), shellQuote(qore_bin), shellQuote(child), mode, shellQuote(file),
                 shellQuote(err_path)));
             string label = mode;
-            if (out != Expected) {
+            string expected = replace(Expected, "@FILE@", file);
+            if (out != expected) {
                 label += "; stderr: " + (ReadOnlyFile::readTextFile(err_path) ?? "").substr(0, 4000);
             }
-            assertEq(Expected, out, label);
+            assertEq(expected, out, label);
         }
     }
 
