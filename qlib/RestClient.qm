@@ -9009,6 +9009,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         be sent through the matching per-request \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overload when
         @ref needsPreEncodedTargetSend() returns @ref True.
 
+        @note A legacy string-path request with the exact same path sent from inside @ref signRequest() on the same
+        client instance while an explicit-target request is in flight matches that active frame and is treated as the
+        explicit target.
+
         @param path the path argument passed to @ref sendAndDecodeResponse() or a signing hook
         @return the once-normalized wire target when an explicit target matching \a path is active on this client in
         the current thread, or @ref NOTHING otherwise

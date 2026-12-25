@@ -63,6 +63,9 @@ class RawCaptureHandler inherits AbstractHttpRequestHandler {
             AutoLock al(m);
             push reqs, rec;
         }
+        if (cx.raw_path =~ /^\/err/) {
+            return makeResponse(500, make_json({"raw_path": cx.raw_path}), {"Content-Type": "application/json"});
+        }
         return makeResponse(200, make_json({"raw_path": cx.raw_path}), {"Content-Type": "application/json"});
     }
 
@@ -232,6 +235,76 @@ class OverrideAwsGetCanonicalSignatureClient inherits AwsRestClient {
     }
 }
 
+# S1: Helpers protecting the thread-local pre-encoded target frame invariants
+class FrameNestRestClient inherits RestClient {
+    public {
+        string nested_path;
+        int how;
+        bool busy = False;
+    }
+
+    constructor(string url, string np, int how) : RestClient({"url": url, "data": "json"}, True) {
+        nested_path = np;
+        self.how = how;
+    }
+
+    private signRequest(string method, *string path, *data body, reference<hash<auto>> hdr) {
+        if (busy) {
+            return;
+        }
+        busy = True;
+        on_exit busy = False;
+        switch (how) {
+            case 1:
+                restDoRequestTarget("GET", <RestRequestTarget>{
+                    "mode": RestPathMode::OriginAbsolute, "path": nested_path}, NOTHING, NOTHING);
+                break;
+            case 2:
+                restDoRequest("GET", nested_path);
+                break;
+            case 3:
+                throw "SIGN-ERROR", "forced signRequest failure";
+            case 4:
+                try {
+                    restDoRequestTarget("GET", <RestRequestTarget>{
+                        "mode": RestPathMode::OriginAbsolute, "path": "/err%20x"}, NOTHING, NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                break;
+        }
+    }
+}
+
+class FrameSeenRestClient inherits RestClient {
+    public {
+        *string seen_path;
+        *RestClient other;
+        string other_path;
+    }
+
+    constructor(string url) : RestClient({"url": url, "data": "json"}, True) {
+    }
+
+    private signRequest(string method, *string path, *data body, reference<hash<auto>> hdr) {
+        seen_path = path;
+        if (other) {
+            other.restDoRequest("GET", other_path);
+        }
+    }
+}
+
+class FramePathChangingRestClient inherits RestClient {
+    constructor(string url) : RestClient({"url": url, "data": "json"}, True) {
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+        return RestClient::sendAndDecodeResponse(body, m, path + "/more", hdr, \info, decode_errors,
+            assume_content_type, shdr, signer, no_auth_retry, max_response_bytes);
+    }
+}
+
 class RestSchemaTargetEncodingTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -277,6 +350,8 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
             \dataStreamClientTargetTest());
         addTestCase("RestClient & AwsRestClient subclass opt-in and override signatures (F2, F3)",
             \subclassOptInAndOverridesTest());
+        addTestCase("thread-local pre-encoded target frame invariants (S1)",
+            \threadLocalFrameInvariantsTest());
         addTestCase("dot-segment path_vars/req.path refusal, label/matrix docs, and empty multi/exploded lists",
             \dotSegmentsAndEmptyListsTest());
         addTestCase("override client classes handle ordinary paths cleanly",
@@ -878,6 +953,83 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
             rec3.hdr."x-amz-date", "execute-api", empty_hash), m3[1]);
     }
 
+    private threadLocalFrameInvariantsTest() {
+        code tg = hash<RestRequestTarget> sub (string p) {
+            return <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": p};
+        };
+        code popAll = list<string> sub () {
+            list<string> rv = ();
+            while (handler.count() > 0) {
+                push rv, handler.popLast().raw_path;
+            }
+            return rv;
+        };
+
+        # 1. Nested target (other path, same path) and nested failing target
+        (new FrameNestRestClient(base_url, "/n%20m", 1)).restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        assertEq(("/n%20m", "/a%20b"), popAll(), "nested target, other path");
+
+        (new FrameNestRestClient(base_url, "/a%20b", 1)).restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        assertEq(("/a%20b", "/a%20b"), popAll(), "nested target, same path");
+
+        (new FrameNestRestClient(base_url, "", 4)).restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        assertEq(("/err%20x", "/a%20b"), popAll(), "nested target that fails");
+
+        # 2. Nested string-path request on different path must NOT inherit the active target frame
+        (new FrameNestRestClient(base_url, "/n%20m", 2)).restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        assertEq(("/n%2520m", "/a%20b"), popAll(), "nested string path, other path");
+
+        # 3. Exception in signRequest() and HTTP 500 error must pop the frame (on_exit, not on_success)
+        FrameNestRestClient r(base_url, "", 3);
+        assertThrows("SIGN-ERROR", sub () {
+            r.restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        });
+        assertEq((), popAll(), "exception in signRequest() sent nothing");
+        r.how = 0;
+        r.restDoRequest("GET", "/a%20b");
+        assertEq(("/a%2520b",), popAll(), "string path after signRequest() exception is not pre-encoded");
+        r.restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        assertEq(("/a%20b",), popAll(), "target after signRequest() exception still works");
+
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+            r.restDoRequestTarget("GET", tg("/err%20x"), NOTHING, NOTHING);
+        });
+        assertEq(("/err%20x",), popAll(), "HTTP 500 target request sent once");
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+            r.restDoRequest("GET", "/err%20x");
+        });
+        assertEq(("/err%2520x",), popAll(), "string path after HTTP 500 error is not pre-encoded");
+
+        # 4. signRequest() receives the normalized wire target, tilde stays unencoded, and another client
+        # sending a string-path request inside signRequest() must NOT inherit this client's frame
+        list<hash<string, string>> seen_cases = (
+            {"in": "/a%20b", "wire": "/a%20b", "other_wire": "/a%2520b"},
+            {"in": "/a b", "wire": "/a%20b", "other_wire": "/a%20b"},
+            {"in": "/a~b", "wire": "/a~b", "other_wire": "/a%7Eb"},
+            {"in": "/a%7Eb", "wire": "/a%7Eb", "other_wire": "/a%257Eb"},
+        );
+        foreach hash<string, string> tc in (seen_cases) {
+            FrameSeenRestClient x(base_url);
+            x.restDoRequestTarget("GET", tg(tc."in"), NOTHING, NOTHING);
+            assertEq((tc.wire,), popAll(), "signRequest() target wire " + tc."in");
+            assertEq(tc.wire, x.seen_path, "signRequest() target saw normalized path " + tc."in");
+
+            x.seen_path = NOTHING;
+            x.restDoRawRequestTarget("GET", tg(tc."in"), NOTHING, NOTHING);
+            assertEq((tc.wire,), popAll(), "signRequest() raw wire " + tc."in");
+            assertEq(tc.wire, x.seen_path, "signRequest() raw saw normalized path " + tc."in");
+
+            x.other = new RestClient({"url": base_url, "data": "json"}, True);
+            x.other_path = tc."in";
+            x.restDoRequestTarget("GET", tg(tc."in"), NOTHING, NOTHING);
+            assertEq((tc.other_wire, tc.wire), popAll(), "other client string path inside signRequest() " + tc."in");
+        }
+
+        # 5. Subclass that rewrites path in sendAndDecodeResponse() must NOT match the original target frame
+        (new FramePathChangingRestClient(base_url)).restDoRequestTarget("GET", tg("/a%20b"), NOTHING, NOTHING);
+        assertEq(("/a%2520b/more",), popAll(), "subclass that changes the path falls back to default encoding");
+    }
+
     private dotSegmentsAndEmptyListsTest() {
         # Schemas for dot-segment checks, OpenAPI3 label/matrix styles, and empty multi/exploded query lists
         hash<auto> sw_ok = {"200": {"description": "ok", "schema": {"type": "object"}}};
@@ -969,6 +1121,8 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
         AbstractDataProvider oa3_mtx = oa3_root.getChildProviderPath("mtx/{id}/details/GET");
         AbstractDataProvider rs_sw_item = rs_sw_root.getChildProviderPath("items/{id}/details/GET");
         AbstractDataProvider rs_oa3_item = rs_oa3_root.getChildProviderPath("items/{id}/details/GET");
+        AbstractDataProvider rs_oa3_lbl = rs_oa3_root.getChildProviderPath("lbl/{id}/details/GET");
+        AbstractDataProvider rs_oa3_mtx = rs_oa3_root.getChildProviderPath("mtx/{id}/details/GET");
 
         # (a) & (b): option descriptions document path_vars encoding and OpenAPI 3 label/matrix raw serialized form
         assertRegex("percent-encoded", sw_item.getInfo().request_options.path_vars.desc);
@@ -982,7 +1136,8 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
         oa3_mtx.doRequest(NOTHING, {"path_vars": {"id": ";color=blue"}});
         assertEq("/v1/mtx/;color=blue/details", handler.popLast().raw_path, "OpenApi3 matrix path_vars");
 
-        # (c): "." and ".." dot segments are refused across all 3 providers with ZERO HTTP sends
+        # (c) & S3: "." and ".." dot segments — and percent-encoded dot segments in raw label/matrix path_vars —
+        # are refused across all 3 providers with ZERO HTTP sends
         int before = handler.count();
         foreach string dot in ((".", "..")) {
             assertThrows("INVALID-REQUEST", "dot segment", sub () {
@@ -1004,15 +1159,35 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
                 rs_oa3_item.doRequest(NOTHING, {"path_vars": {"id": dot}});
             }, NOTHING, "RestSchemaDataProvider(OpenApi3) rejects " + dot);
         }
+        foreach string enc_dot in (("%2e", "%2E", "%2e%2e", "%2E%2E", ".%2e", "%2e.")) {
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                oa3_lbl.doRequest(NOTHING, {"path_vars": {"id": enc_dot}});
+            }, NOTHING, "OpenApi3DataProvider label rejects encoded dot " + enc_dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                oa3_mtx.doRequest(NOTHING, {"path_vars": {"id": enc_dot}});
+            }, NOTHING, "OpenApi3DataProvider matrix rejects encoded dot " + enc_dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                rs_oa3_lbl.doRequest(NOTHING, {"path_vars": {"id": enc_dot}});
+            }, NOTHING, "RestSchemaDataProvider(OpenApi3) label rejects encoded dot " + enc_dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                rs_oa3_mtx.doRequest(NOTHING, {"path_vars": {"id": enc_dot}});
+            }, NOTHING, "RestSchemaDataProvider(OpenApi3) matrix rejects encoded dot " + enc_dot);
+        }
         assertEq(before, handler.count(), "dot-segment rejections sent zero HTTP requests");
 
-        # "../x" stays inside its segment as "..%2Fx" and is allowed
+        # "../x" stays inside its segment as "..%2Fx", and literal "%2e%2e" in simple/Swagger encodes to "%252e%252e"
         sw_item.doRequest(NOTHING, {"path_vars": {"id": "../x"}});
         assertEq("/v1/items/..%2Fx/details", handler.popLast().raw_path);
+        sw_item.doRequest(NOTHING, {"path_vars": {"id": "%2e%2e"}});
+        assertEq("/v1/items/%252e%252e/details", handler.popLast().raw_path);
         oa3_item.doRequest({"path": {"id": "../x"}});
         assertEq("/v1/items/..%2Fx/details", handler.popLast().raw_path);
+        oa3_item.doRequest({"path": {"id": "%2e%2e"}});
+        assertEq("/v1/items/%252e%252e/details", handler.popLast().raw_path);
         rs_sw_item.doRequest(NOTHING, {"path_vars": {"id": "../x"}});
         assertEq("/v1/items/..%2Fx/details", handler.popLast().raw_path);
+        rs_oa3_item.doRequest(NOTHING, {"path_vars": {"id": "%2e%2e"}});
+        assertEq("/v1/items/%252e%252e/details", handler.popLast().raw_path);
 
         # (d): Swagger collectionFormat: multi and OpenAPI3 form+explode with empty list omit the parameter cleanly
         AbstractDataProvider sw_search = sw_root.getChildProviderPath("search/GET");

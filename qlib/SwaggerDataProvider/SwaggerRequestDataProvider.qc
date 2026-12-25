@@ -562,12 +562,13 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         return encode_url(v.toString(), True);
     }
 
-    #! Rejects dot segments ("." or "..") produced by path parameter substitution so values cannot leave their segment
+    #! Rejects dot segments ("." or "..", including percent-encoded forms) produced by path parameter substitution
     private checkPathDotSegments(string uri_path, string method) {
         int qpos = uri_path.find("?");
         string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
         foreach string seg in (path_only.split("/")) {
-            if (seg == "." || seg == "..") {
+            string decoded = decode_url(seg);
+            if (seg == "." || seg == ".." || decoded == "." || decoded == "..") {
                 throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
                     "would alter the request path", method.upr(), self.uri_path, seg);
             }
