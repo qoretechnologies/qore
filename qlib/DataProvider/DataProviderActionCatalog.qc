@@ -9666,6 +9666,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         loaded it.  As before, an initializer must not wait for another thread that checks static initialization:
         that thread waits until the initializers have run.
 
+        A catalog worker that runs a job for a thread that runs the initializers (see runOnWorker()) leaves those
+        registered meanwhile to the next check as well: that thread holds the lock of the initializers and waits for it.
+
         @return @ref False if the caller runs the initializers itself, @ref True if it may not
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the caller is loading a module, or there is no catalog worker
@@ -9675,6 +9678,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @since %DataProvider 3.21
     */
     static bool runStaticInitOnWorker() {
+        # this is a catalog worker, and the thread that waits for it runs the initializers (see runOnWorker())
+        if (Priv::_host_static_init) {
+            return True;
+        }
         if (DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::mayPublishBuiltValue()) {
             return False;
         }
@@ -9767,6 +9774,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             hash<auto> queued;
             queued.id = id;
             queued += job;
+            # tell the catalog worker if the waiting thread is already running static initializers (qore#10036)
+            queued.static_init_running = Priv::_static_init_running || Priv::_host_static_init;
             if (job.output_keys) {
                 map lazy_output_types{$1} = id, job.output_keys;
                 lazy_output_type_jobs{id} = job.output_keys;
@@ -10535,6 +10544,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # as every later reader of a retained failure does; its location, call stack and chained exception are
                 # not kept, and the original is released without ending the worker (see runForFailure()) (qore#9682)
                 if (*hash<ExceptionInfo> failure = DataProviderActionCatalog::runForFailure(sub () {
+                        *bool prev_static_init = Priv::_host_static_init;
+                        Priv::_host_static_init = job.static_init_running;
+                        on_exit Priv::_host_static_init = prev_static_init;
                         if (job.output_types) {
                             # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
                             DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True,
@@ -11221,6 +11233,10 @@ thread_local *int _lazy_reg_id;
 #! True while the current thread runs the static initializers of the data provider module (see
 #! DataProviderActionCatalog::runStaticInitOnWorker()); module-private
 thread_local *bool _static_init_running;
+
+#! True on a catalog worker if the thread that waits for it runs the static initializers of the data provider module
+#! (see DataProviderActionCatalog::runOnWorker()); module-private
+thread_local *bool _host_static_init;
 
 #! True while the current thread runs a deferred initialization that trusted code registered; module-private
 thread_local *bool _trusted_deferred_init;
