@@ -464,6 +464,7 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
 
     @subsection qdrantdataprovider_v1_3 QdrantDataProvider v1.3
     - updates and deletes of points accept a condition with the IDs of points only, and refuse any other condition
+    - updates and deletes of points return the number of points that exist, not the number of IDs given
 
     @subsection qdrantdataprovider_v1_2 QdrantDataProvider v1.2
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

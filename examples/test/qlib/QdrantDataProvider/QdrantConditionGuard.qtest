@@ -56,6 +56,17 @@ class StandInQdrantHandler inherits AbstractHttpRequestHandler {
             "body": doc,
         };
 
+        if (path_only == "collections/items/points" && hdr.method == "POST") {
+            # the lookup by ID answers each point that exists; a point is repeated as often as its ID is given
+            return makeJson(200, {
+                "result": (map points{$1} - "payload", (map string($1), doc.ids), points{$1}),
+                "status": "ok",
+            });
+        }
+        if (path_only == "collections/items/points/vectors" && hdr.method == "PUT"
+            || path_only == "collections/items/points/batch" && hdr.method == "POST") {
+            return makeJson(200, {"result": {"status": "completed"}, "status": "ok"});
+        }
         if (path_only == "collections/items/points/delete" && hdr.method == "POST") {
             foreach auto pid in (doc.points) {
                 remove points{string(pid)};
@@ -98,6 +109,7 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
         addTestCase("exact id conditions affect only the named point(s)", \testAcceptedIdMutations());
         addTestCase("non-id, compound AND/OR, second id, and unset id conditions are refused with 0 requests",
             \testRefusedConditions());
+        addTestCase("the count is the number of points that exist", \testPointCount());
         set_return_value(main());
     }
 
@@ -269,5 +281,56 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
         handler.reset(makeDataset());
         assertThrows("DELETE-RECORDS-ERROR", "QDRANT-DELETE-ERROR", \dp.deleteRecords(), (NOTHING,));
         assertEq(0, handler.requests.size(), "NOTHING where_cond sends 0 HTTP requests");
+    }
+
+    #! The points are looked up with one request for all IDs, and only points that exist are written and counted
+    testPointCount() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+        list<hash<auto>> rows = (
+            {"ids": 2, "found": (2,)},
+            {"ids": 999, "found": ()},
+            {"ids": (1, 3), "found": (1, 3)},
+            {"ids": (1, 999), "found": (1,)},
+            {"ids": (998, 999), "found": ()},
+            {"ids": (2, 2), "found": (2,)},
+            {"ids": (3, 999, 3, 1), "found": (3, 1)},
+        );
+        hash<string, hash<auto>> sets = {
+            "payload": {"payload": {"status": "x"}},
+            "vectors": {"vector": (0.1, 0.2)},
+            "batch": {"payload": {"status": "x"}, "vector": (0.1, 0.2)},
+        };
+        foreach hash<auto> row in (rows) {
+            foreach hash<auto> i in (sets.pairIterator()) {
+                handler.reset(makeDataset());
+                string label = sprintf("%s update of %y", i.key, row.ids);
+                assertEq(row.found.size(), dp.updateRecords(i.value, {"id": row.ids}), label);
+                checkRequests(row.found, "collections/items/points/" + i.key, label);
+            }
+            handler.reset(makeDataset());
+            string label = sprintf("delete of %y", row.ids);
+            assertEq(row.found.size(), dp.deleteRecords({"id": row.ids}), label);
+            checkRequests(row.found, "collections/items/points/delete", label);
+            assertEq(3 - row.found.size(), handler.points.size(), label);
+        }
+    }
+
+    #! Checks that there was one lookup, and one write of the given points if there are any
+    private checkRequests(list<auto> ids, string path, string label) {
+        assertEq(ids ? ("collections/items/points", path) : ("collections/items/points",),
+            (map $1.path, handler.requests), label);
+        if (!ids) {
+            return;
+        }
+        hash<auto> body = handler.requests[1].body;
+        if (body.operations) {
+            assertEq(ids, (map $1.id, body.operations[0].update_vectors.points), label);
+            assertEq(ids, body.operations[1].set_payload.points, label);
+        } else {
+            assertEq(ids, path =~ /vectors$/ ? (map $1.id, body.points) : body.points, label);
+        }
     }
 }

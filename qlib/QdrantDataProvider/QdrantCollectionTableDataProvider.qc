@@ -225,7 +225,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         @param where_cond a hash identifying the point(s) to update; must contain <tt>id</tt>
         @param search_options the search options after processing by validateSearchOptions()
 
-        @return the number of records updated
+        @return the number of points updated; points that do not exist are not counted
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         list<auto> id_list = getPointIds(where_cond, "update");
@@ -236,6 +236,11 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         if (!exists vector_data && !payload_data) {
             throw "QDRANT-UPDATE-ERROR", sprintf("nothing to update in collection %y; 'set' must contain "
                 "'payload' and/or 'vector' fields", collection_name);
+        }
+
+        id_list = getExistingPointIds(id_list);
+        if (!id_list) {
+            return 0;
         }
 
         if (exists vector_data && payload_data) {
@@ -269,10 +274,13 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     /** @param where_cond a hash identifying the point(s) to delete; must contain <tt>id</tt>
         @param search_options the search options after processing by validateSearchOptions()
 
-        @return the number of records deleted
+        @return the number of points deleted; points that do not exist are not counted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        list<auto> id_list = getPointIds(where_cond, "delete");
+        list<auto> id_list = getExistingPointIds(getPointIds(where_cond, "delete"));
+        if (!id_list) {
+            return 0;
+        }
         string uri = buildWriteUri("/points/delete", search_options);
         rest.restPost(uri, {"points": id_list});
         return id_list.size();
@@ -343,6 +351,33 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
                 "for %s in collection %y; got fields: %y", operation, collection_name, keys id_cond);
         }
         return validatePointIdList(id_cond.id, operation);
+    }
+
+    #! Returns the IDs of the points that exist in the collection, each one once
+    /** The service does not report how many points a write changes, so the points are looked up with one request before
+        the write.
+
+        @param ids the point IDs to look up
+
+        @return the IDs as the service writes them
+    */
+    private list<auto> getExistingPointIds(list<auto> ids) {
+        *list<auto> points = doQdrantPost(collectionPath(collection_name, "/points"), {
+            "ids": ids,
+            "with_payload": False,
+            "with_vector": False,
+        });
+        hash<string, bool> found = {};
+        list<auto!> rv = ();
+        foreach auto point in (points) {
+            # an integer ID and a string ID with the same digits are different IDs
+            string key = point.id.typeCode() + ":" + point.id;
+            if (!found{key}) {
+                found{key} = True;
+                push rv, point.id;
+            }
+        }
+        return rv;
     }
 
     #! Validates that a point ID or list of point IDs is non-empty and contains only valid Qdrant point IDs
