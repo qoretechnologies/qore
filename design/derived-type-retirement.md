@@ -325,7 +325,7 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
 | Kind | Equality the type checks use | The tombstone keeps |
 |---|---|---|
 | class | `qore_class_private::equal()`: class ID, or name and signature hash | the name, path and signature hash; the tombstones of the base classes (with their access and virtual flags, and the parameterized parent types); the type parameters with the tombstones of their bounds and defaults; the raw-acceptance flags |
-| hashdecl | `typed_hash_decl_private::equal()`: name and members, member types compared with `QoreTypeInfo::equal()` | the name, path and type parameters; the members, with the tombstones of their types and their defaults when they are simple values; the parent's tombstone; a concrete declaration of a generic hashdecl is that of the generic hashdecl's tombstone with the tombstones of its type arguments |
+| hashdecl | `typed_hash_decl_private::equal()`: name, path and members, also the inherited ones (the parents are compared in the same way), member types compared with `QoreTypeInfo::equal()` | the name, path and type parameters; the members, with the tombstones of their types and their defaults when they are simple values; the parent's tombstone; a concrete declaration of a generic hashdecl is that of the generic hashdecl's tombstone with the tombstones of its type arguments |
 | enum | `qore_enum_decl_private::parseEqual()`: name, base type and members | the name, path, base type and members |
 
 - A tombstone is a real, empty, builtin (`sys`) declaration, so it is never retired, and the existing type check code

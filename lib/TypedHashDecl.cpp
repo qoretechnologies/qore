@@ -230,11 +230,19 @@ bool typed_hash_decl_private::equalHead(const typed_hash_decl_private& other) co
     if (runtime_decl || other.runtime_decl) {
         return false;
     }
-    return name == other.name && !strcmp(getPath(), other.getPath()) && members.size() == other.members.size();
+    return name == other.name && !strcmp(getPath(), other.getPath()) && members.size() == other.members.size()
+        && !parentHashDecl == !other.parentHashDecl;
 }
 
 bool typed_hash_decl_private::equalMembers(const typed_hash_decl_private& other) const {
+    assert(HashDeclComparison::get());
     assert(members.size() == other.members.size());
+    assert(!parentHashDecl == !other.parentHashDecl);
+    // the inherited members are members, too: the parents are another pair of the comparison, as the hashdecls that
+    // the members name are, so a chain of parents is not followed here
+    if (parentHashDecl && !get(*parentHashDecl)->equal(*get(*other.parentHashDecl))) {
+        return false;
+    }
     for (HashDeclMemberMap::const_iterator ti = members.member_list.begin(),
         oi = other.members.member_list.begin(),
         te = members.member_list.end(); ti != te; ++ti, ++oi) {
