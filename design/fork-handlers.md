@@ -88,6 +88,8 @@ cannot deadlock with a thread that keeps to the order.
 | 1025 | the stripes of the locks of the caches of generics that belong to one object each (`qore_cache_stripe_lock()`): the cache of the concrete declarations of a generic hashdecl, the specialized IR of a user variant and the extended type counts of an IR type profile, taken with the generic cache registry's lock held | ACQUIRE | — |
 | 1030 | the registry of the epoch holds of type retirement (`QoreTypeEpochHold`), taken with the JIT's background queue lock held | ACQUIRE | — |
 | 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed; and the debug holds of the retirement and free of declarations (`type_retirement_hold`, debug builds only, taken with no type lock held; its condition is initialized again in the child) | ACQUIRE | — |
+| 1050 | the locks of the table of the objects that builtin methods pin while they store values (`registered_store_pins`, `QoreRegisteredStore` in `lib/QoreObject.cpp`), taken after every other lock; a pin is on the stack of its thread, so the child keeps only the pins of the forking thread, and an object that sandboxed code was changing by name is marked as if the change had ended (`registered-store-fork.qtest`) | ACQUIRE | the descriptions of the changes of governed code (1060) |
+| 1060 | the descriptions of the changes of governed code that marked objects (`governed_attach_records`), taken when an object is marked or destroyed | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
@@ -103,7 +105,8 @@ that creates processes or calls libraries that read the environment holds anothe
 acquire (see "The environment" below).
 
 The striped leaf lock arrays (the 64 constant value locks, the 64 class data locks, the 64 opaque target shard locks
-and the 64 stripe locks of the records of Programs) are acquired like other leaf locks, except with ThreadSanitizer:
+and the 64 stripe locks of the records of Programs, and the 16 locks of the table of the objects that builtin methods
+pin while they store values) are acquired like other leaf locks, except with ThreadSanitizer:
 its deadlock detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan
 builds only initialize them again in the child (`QFLM_STRIPED`). The child handler of the stripes of the records of
 Programs releases the locks that the forking thread acquired before `fork()`, and initializes them again in TSan

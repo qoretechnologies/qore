@@ -163,6 +163,13 @@ enum QoreForkLockRank : int {
     //! the debug registries of the live types and declarations (debug builds only): taken whenever a type or a
     //! declaration is created or destroyed, also with the locks above held; their holders take no other lock
     QFLR_TYPE_DEBUG_REGISTRIES = 1040,
+    //! the locks of the entries of the table of the objects that builtin methods pin while they store values (see
+    //! QoreRegisteredStore): taken after every other lock; their holders take only the lock below
+    QFLR_REGISTERED_STORE_PINS = 1050,
+    //! the descriptions of the changes of governed code that marked objects (qore_object_mark_governed_attach()): taken
+    //! when an object is marked, also with the lock of an entry of the pin table held, and when an object is
+    //! destroyed; its holders take no other lock
+    QFLR_GOVERNED_ATTACH_RECORDS = 1060,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,

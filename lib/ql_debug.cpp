@@ -64498,6 +64498,14 @@ static QoreValue f_dbg_registered_store_stripe(const QoreListNode* params, Runti
     return qore_dbg_registered_store_stripe(obj);
 }
 
+//! Returns the number of pins of an object in the pin table: the stores of builtin methods in it that have not ended
+//! (tests, qore#10083)
+static QoreValue f_dbg_registered_store_pins(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    return qore_dbg_registered_store_pins(obj);
+}
+
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
 //! until it is cleared (tests, qore#7882)
 static QoreValue f_dbg_registration_second_walk_hook(const QoreListNode* params, RuntimeConfig& rc,
@@ -66903,6 +66911,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook",
         boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "before_record");
     qns.addBuiltinVariant("dbg_registered_store_stripe", f_dbg_registered_store_stripe, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    qns.addBuiltinVariant("dbg_registered_store_pins", f_dbg_registered_store_pins, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");

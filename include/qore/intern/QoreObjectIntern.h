@@ -443,6 +443,9 @@ DLLLOCAL bool qore_object_has_governed_attach(const QoreObject* obj);
 #ifdef DEBUG
 //! Returns the index of the entry of the pin table of \a obj (tests, qore#9569)
 DLLLOCAL int qore_dbg_registered_store_stripe(const QoreObject* obj);
+
+//! Returns the number of pins of \a obj in the pin table (tests)
+DLLLOCAL int qore_dbg_registered_store_pins(const QoreObject* obj);
 #endif
 
 //! the IDs of the classes whose members trusted code vouched for when it shared an object (qore#8992); see
