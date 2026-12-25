@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ConnectionSchemeRestrictedPathLoad
+
+/** The initialization of a pending scheme that the host registered, run by a lookup under an isolation domain, when the
+    ConnectionProvider module could not make its capability (see ConnectionSchemeCache::runPendingInit()): sandboxed
+    code that parse options restrict from uncontrolled APIs was the first to load the module, by its path (qore#9620)
+
+    The test must not load the module itself, as the first %Program that loads it decides
+*/
+public class ConnectionSchemeRestrictedPathLoad inherits QUnit::Test {
+    private {
+        const ModulePath = get_script_dir() + "/../../../../qlib/ConnectionProvider/ConnectionProvider.qm";
+
+        const HostSource = "%modern
+%requires ConnectionProvider
+our hash<string, string> got;
+sub reg(string scheme, string path) {
+    hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+    ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+        try {
+            ReadOnlyFile f(path);
+            got{scheme} = 'read';
+        } catch (hash<ExceptionInfo> ex) {
+            got{scheme} = ex.err;
+        }
+        ConnectionSchemeCache::registerScheme(scheme, info);
+    });
+}
+*string sub result(string scheme) { return got{scheme}; }
+bool sub registered(string scheme) { return inlist(scheme, ConnectionSchemeCache::listSchemes()); }
+";
+
+        const TenantSource = "%modern
+bool sub look(string scheme) { return exists ConnectionSchemeCache::getScheme(scheme); }
+";
+    }
+
+    constructor() : Test("ConnectionSchemeRestrictedPathLoad", "1.0") {
+        addTestCase("without the capability, the sandbox of each caller governs the host's initialization",
+            \noCapabilityTest());
+        set_return_value(main());
+    }
+
+    noCapabilityTest() {
+        assertNothing(get_module_hash().ConnectionProvider, "premise: the module is not loaded yet");
+        Program restricted = makeTenant(PO_NO_UNCONTROLLED_APIS, ModulePath);
+        Program plain = makeTenant(0, "ConnectionProvider");
+        Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.parse(HostSource, "host");
+
+        string prefix = "path-load-";
+        foreach hash<auto> i in ({"restricted": restricted, "plain": plain}.pairIterator()) {
+            string scheme = prefix + i.key;
+            host.callFunction("reg", scheme, get_script_path());
+            assertTrue(i.value.callFunction("look", scheme), i.key);
+            assertEq("FILESYSTEM-ACCESS-DENIED", host.callFunction("result", scheme), i.key);
+            assertTrue(host.callFunction("registered", scheme), i.key + ": the scheme is registered for the host");
+        }
+    }
+
+    #! returns a Program with an isolation domain that loaded the module
+    private Program makeTenant(int po, string mod) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po);
+        SandboxManager sm();
+        sm.setIsolationDomain("path-load-tenant");
+        p.setSandboxManager(sm);
+        p.loadModule(mod);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+}
