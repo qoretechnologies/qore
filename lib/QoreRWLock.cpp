@@ -87,14 +87,23 @@ QoreVarRWLock::~QoreVarRWLock() {
 
 #ifdef DEBUG
 thread_local constinit int qore_lvalue_write_locks_held = 0;
+thread_local constinit int qore_lvalue_nested_locks = 0;
+
+//! called before the thread waits for the lock of an lvalue
+static void check_lvalue_lock() {
+    // the lock of a variable or an object is never taken while the lock of the changes through weak references is
+    // held: the lvalue helper releases it first (qore#9641)
+    assert(!qore_thread_holds_weak_write());
+    if (qore_lvalue_write_locks_held) {
+        ++qore_lvalue_nested_locks;
+    }
+}
 #endif
 
 //! grabs the write lock
 void qore_var_rwlock_ops::wrlockImpl(QoreVarRWLock* b) {
 #ifdef DEBUG
-    // the lock of a variable or an object is never taken while the lock of the changes through weak references is
-    // held: the lvalue helper releases it first (qore#9641)
-    assert(!qore_thread_holds_weak_write());
+    check_lvalue_lock();
 #endif
     b->priv->wrlock();
 }
@@ -118,7 +127,7 @@ void QoreVarRWLock::unlock() {
 //! grabs the read lock
 void qore_var_rwlock_ops::rdlockImpl(QoreVarRWLock* b) {
 #ifdef DEBUG
-    assert(!qore_thread_holds_weak_write());
+    check_lvalue_lock();
 #endif
     b->priv->rdlock();
 }

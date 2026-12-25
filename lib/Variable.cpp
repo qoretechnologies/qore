@@ -2660,7 +2660,7 @@ bool LValueHelper::removalKeptGraph() const {
                 == removal_scan_count;
         case NT_OBJECT:
         case NT_WEAKREF:
-            return removal_object_reported && !removal_object_scan;
+            return objectRemovalNeedsNoScan();
         default:
             break;
     }
@@ -3503,6 +3503,10 @@ void LValueHelper::releaseWeakWriteForObjectIntern(QoreObject* o) {
 #ifndef NDEBUG
     weak_object_view = true;
 #endif
+}
+
+bool LValueHelper::holdsAnyLock() const noexcept {
+    return holdsWeakWrite() || qore_auto_vlock_ops(&vl).getRWL();
 }
 
 void LValueHelper::releaseWeakWriteLocked() noexcept {
@@ -7652,7 +7656,7 @@ int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
 }
 
 QORE_INTERN_COLD void LValueHelper::deferOperandCopy(QoreObject* o) {
-    assert(holdsWeakWrite());
+    assert(holdsAnyLock());
     // the store site has a retry: it tests isBindPending() after the operation
     assert(cold_flags & (BindRetrySet | BindRetryEnabled));
     if (!(cold_flags & BindRetrySet)) {
@@ -7725,14 +7729,14 @@ QORE_INTERN_NOINLINE bool qore_list_push_nothing_may_bind(const LValueHelper& lv
     merge checks nothing; it is released after the locks of the helper.
 
     @return the copy, or nullptr if the members could not be read: the operation raises the error then; also nullptr if
-    the target is changed through a weak reference: the store is then made again with a copy that is made with no lock
-    held (LValueHelper::deferOperandCopy(), qore#9641)
+    the lvalue holds a lock: the store is then made again with a copy that is made with no lock held
+    (LValueHelper::deferOperandCopy(), qore#9641, qore#9672)
 */
 static QoreHashNode* qore_container_store_object_members(LValueHelper& lvh, const QoreValue& operand,
         ExceptionSink* xsink) {
     const qore_object_private* op = qore_object_private::get(*operand.get<const QoreObject>());
     const bool held = qore_auto_vlock_ops(&lvh.getAutoVLock()).getRWL() == &op->rml;
-    if (!held && lvh.holdsWeakWrite()) [[unlikely]] {
+    if (!held && lvh.holdsAnyLock()) [[unlikely]] {
         lvh.deferOperandCopy(const_cast<QoreObject*>(operand.get<const QoreObject>()));
         return nullptr;
     }

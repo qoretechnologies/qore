@@ -55,6 +55,12 @@ DLLLOCAL extern unsigned qore_fork_vanished_generation;
     the fork handlers hold and initialize again in the child are not counted.
 */
 DLLLOCAL extern thread_local constinit int qore_lvalue_write_locks_held;
+
+//! the number of locks of lvalues that the current thread waited for or took with the write lock of another one held
+/** Two threads that do this in a different order wait for each other for ever (qore#9672); a test reads and resets the
+    count with dbg_lvalue_nested_locks().  Locks taken with a try, which never wait, are not counted.
+*/
+DLLLOCAL extern thread_local constinit int qore_lvalue_nested_locks;
 #endif
 
 //! Read-write lock with a read path that takes no lock at all

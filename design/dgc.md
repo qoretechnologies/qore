@@ -446,6 +446,12 @@ dereference collect the set while its objects are still held from outside it.
 `qore_object_private::takeMember()` and `takeMembers()` therefore report the object with
 `LValueHelper::objectRemoved()`, which makes it the scan root when the path supplies none.
 
+An object's own lock is not taken while the lvalue that leads to the object holds another one (qore#9672): two
+threads that change two objects holding each other would wait for each other. If the lvalue holds a lock, the
+removal first finishes it (`LValueHelper::finishForCallback()`), which releases the lock and keeps the member
+notifications, and then takes the member out of the object with a helper that holds nothing else: the object is the
+scan root itself, as nothing on the path to it was changed.
+
 When the path does supply a root, its scan enters the object and repairs the set - unless that scan is deferred
 because the root has real references (see "The rrefs deferral"): `remove c.x.peer` in a method of the object holding
 `c`, or through a `\var` argument while the frame holds the variable. The deferred scan is made from the root only

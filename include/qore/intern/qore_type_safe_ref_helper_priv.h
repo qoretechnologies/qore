@@ -64,6 +64,22 @@ struct qore_type_safe_ref_helper_priv_t {
     //! the keys that the helper moved to (setObjKey(), moveToHashObjKey()), each with its for_remove argument
     std::vector<std::pair<std::string, bool>> bind_steps;
 
+    //! whether the helper holds the lvalue after the removal of an object member (qore#9672)
+    /** The member is taken with the locks of the helper released, as the lock of the object is not taken with another
+        one held.  The lvalue is resolved again only when the helper is used again: resolving it can raise an
+        exception, wait for a lock and create the entries that lead to it, which a caller that is finished with the
+        helper does not need.
+    */
+    enum class Removal : uint8_t {
+        //! no such removal since the lvalue was resolved
+        None,
+        //! the lvalue is resolved again when the helper is used the next time
+        Resolve,
+        //! the lvalue could not be resolved again: the helper is empty until it is given another reference
+        Lost,
+    };
+    Removal removal = Removal::None;
+
     DLLLOCAL qore_type_safe_ref_helper_priv_t(const ReferenceNode* ref, ExceptionSink* xsink)
             : lvalue(*ref, xsink), bind_base(BindBase::Reference), ref(ref) {
     }
@@ -74,7 +90,21 @@ struct qore_type_safe_ref_helper_priv_t {
     DLLLOCAL ~qore_type_safe_ref_helper_priv_t() {
     }
 
+    //! resolves the lvalue again if it was released to remove an object member; to be called before it is used
+    /** @return 0 if the lvalue can be used as before the removal, or -1 if it could not be resolved again: the helper
+        is empty
+    */
+    DLLLOCAL int checkRemoval() {
+        return removal == Removal::None ? 0 : resolveAfterRemoval();
+    }
+
+    //! see checkRemoval()
+    DLLLOCAL int resolveAfterRemoval();
+
     DLLLOCAL AbstractQoreNode* getUnique(ExceptionSink *xsink) {
+        if (checkRemoval()) [[unlikely]] {
+            return nullptr;
+        }
         // the caller can change the value in place without this helper knowing
         lvalue.disableRemovalScanSkip();
         // the caller modifies the value in place, which leaves a plain value of the base type of an enum value: an
@@ -87,6 +117,10 @@ struct qore_type_safe_ref_helper_priv_t {
     }
 
     DLLLOCAL int assign(QoreValue val) {
+        if (checkRemoval()) [[unlikely]] {
+            val.discard(lvalue.vl.xsink);
+            return -1;
+        }
         lvalue.disableRemovalScanSkip();
         // the lvalue of a reference whose type can bind a reference element is assigned out of line (qore#7391)
         if (bind_base != BindBase::None && QoreTypeInfo::mayBindReference(lvalue.getTypeInfo())) [[unlikely]] {
@@ -111,6 +145,7 @@ struct qore_type_safe_ref_helper_priv_t {
     //! records that the helper resolved the lvalue of \a r (qore#7391)
     DLLLOCAL void setReference(const ReferenceNode* r) {
         bind_base = BindBase::Reference;
+        removal = Removal::None;
         ref = r;
         base_obj = nullptr;
         bind_steps.clear();
@@ -119,6 +154,7 @@ struct qore_type_safe_ref_helper_priv_t {
     //! records that the helper resolved the member \a mem of \a obj (qore#7391)
     DLLLOCAL void setObjectBase(QoreObject* obj, const char* mem, bool for_remove) {
         bind_base = BindBase::Object;
+        removal = Removal::None;
         ref = nullptr;
         base_obj = obj;
         bind_steps.clear();
@@ -158,6 +194,7 @@ struct qore_type_safe_ref_helper_priv_t {
         // the caller can use the helper in any way, also to resolve another lvalue with it: the lvalue cannot be
         // resolved again, and a store through the helper that records reference elements to bind under its lock fails
         // closed (qore#7391)
+        ref.priv->checkRemoval();
         ref.priv->lvalue.disableRemovalScanSkip();
         ref.priv->bind_base = BindBase::None;
         return ref.priv->lvalue;

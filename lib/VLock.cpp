@@ -125,6 +125,27 @@ struct qore_avl_private {
         dropped.insert(dropped.end(), notify_list->begin() + handed_off, notify_list->end());
         notify_list->erase(notify_list->begin() + handed_off, notify_list->end());
     }
+
+    //! drops the notifications noted since the last lock handoff that repeat one noted before it; releases nothing
+    DLLLOCAL void dropRepeated() {
+        if (!notify_list) {
+            return;
+        }
+        for (size_t i = handed_off; i < notify_list->size();) {
+            const qore_obj_notification_s& n = (*notify_list)[i];
+            bool repeated = false;
+            for (size_t j = 0; j < handed_off && !repeated; ++j) {
+                const qore_obj_notification_s& p = (*notify_list)[j];
+                repeated = p.obj == n.obj && p.member == n.member;
+            }
+            if (!repeated) {
+                ++i;
+                continue;
+            }
+            dropped.push_back(n);
+            notify_list->erase(notify_list->begin() + i);
+        }
+    }
 };
 
 // AutoVLock owns notifications separately from its lock. Keep those for the original operation's scope while
@@ -280,6 +301,12 @@ void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const DataWatchPend
 void qore_auto_vlock_ops::dropMemberNotificationsImpl(AutoVLock* b) {
     if (b->priv) {
         b->priv->drop();
+    }
+}
+
+void qore_auto_vlock_ops::dropRepeatedMemberNotificationsImpl(AutoVLock* b) {
+    if (b->priv) {
+        b->priv->dropRepeated();
     }
 }
 

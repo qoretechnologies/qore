@@ -173,6 +173,15 @@ public:
         dropMemberNotificationsImpl(b);
     }
 
+    //! drops the member notifications added since the last lock handoff that repeat one noted before it (qore#9672)
+    /** For an lvalue that is resolved again after the handoff: its path adds the notifications of the change that was
+        made already a second time.  May throw std::bad_alloc, which leaves the rest of them.
+    */
+    DLLLOCAL static void dropRepeatedMemberNotificationsImpl(AutoVLock* b);
+    DLLLOCAL void dropRepeatedMemberNotifications() {
+        dropRepeatedMemberNotificationsImpl(b);
+    }
+
     //! leaves the lock locked and the object referenced and clears the object and lock pointers
     DLLLOCAL static void clearImpl(AutoVLock* b);
     DLLLOCAL void clear() {

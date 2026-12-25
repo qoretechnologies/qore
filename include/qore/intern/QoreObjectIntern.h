@@ -2765,6 +2765,11 @@ public:
 
     DLLLOCAL void takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, const QoreListNode* l, bool for_delete = false);
 
+    //! takes the members of takeMembers() together, with the object's lock; \a lvh holds no lock (qore#9672)
+    /** @param removal the result of checkSharedMemberRemoval()
+    */
+    DLLLOCAL void takeMembersIntern(QoreLValueGeneric& rv, LValueHelper& lvh, const QoreListNode* l, int removal);
+
     // Self member access can use external storage for undeclared members of proxy classes.
     DLLLOCAL QoreValue getReferencedMemberForSelf(const char* mem, ExceptionSink* xsink) const;
 

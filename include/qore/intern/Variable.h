@@ -2549,6 +2549,13 @@ public:
         no_object_scan = true;
     }
 
+    //! true if members were removed from an object and no removed value needs a recursive-reference scan
+    /** False if objectRemoved() was not called, as when an exception ended the removal: the object is scanned then
+    */
+    DLLLOCAL bool objectRemovalNeedsNoScan() const noexcept {
+        return removal_object_reported && !removal_object_scan;
+    }
+
     //! Starts removing values from the container held by the lvalue
     /** Call this after navigating to the container and before changing it, including with ensureUnique().
 
@@ -2923,6 +2930,13 @@ public:
     DLLLOCAL bool holdsWeakWrite() const noexcept {
         return cold_flags & ColdWeakWriteLocked;
     }
+
+    //! true if the helper holds a lock with which the lock of an object is not taken (qore#9641, qore#9672)
+    /** That is the lock of the changes through weak references, or the lock of the object or the variable that holds
+        the lvalue: a thread that waits for the lock of an object with one of them held can wait for a thread that
+        waits for that one.
+    */
+    DLLLOCAL bool holdsAnyLock() const noexcept;
 
     //! releases the locks of lockWeakWrite(), which the helper holds, and uses nothing in their containers any more
     /** The containers can then be changed by another thread, which can move or free the storage that the helper
