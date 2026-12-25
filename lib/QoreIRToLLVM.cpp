@@ -5085,8 +5085,12 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
         // native cache (see readsThroughReference()): loading it here would read the referenced lvalue when the
         // function is entered, outside the try block of the read, whose exception (the lvalue is gone, as a member
         // of a deleted object, or reading it raises) no check then sees (issue #5908)
+        // A local that can hold a weak reference in the function of a handler (enclosing_weak_locals: assigned weakly,
+        // or the variable of a foreach loop) is read there on every load too: loaded here, the target would be held
+        // until the handler ends, and an element assigned to the target's own local would copy it, away from the weak
+        // reference (qore#9848)
         bool skip_pre_inst_load = (aot_mode && (var->closureUse() || is_aot_body_local))
-            || readsThroughReference(var) || readsTopLevelFromRuntime(var);
+            || readsThroughReference(var) || readsTopLevelFromRuntime(var) || enclosing_weak_locals.count(key);
         if (pre_instantiated_locals && pre_instantiated_locals->count(key)
                 && !ir_only_body_locals.count(key) && !skip_pre_inst_load) {
             // Pre-instantiated and NOT IR-only: initialize from runtime stack
@@ -12790,6 +12794,36 @@ void QoreIRToLLVM::recordWeakOrElementStore(const QoreIRInstruction* inst) {
         const auto* local_inst = static_cast<const QoreIRLocalInstruction*>(inst);
         if (local_inst->local && local_inst->local->isWeakAssigned()) {
             weak_assigned_locals.insert(reinterpret_cast<const void*>(local_inst->local));
+        }
+    }
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::recordHandlerWeakStores(const QoreIRFunction& func) {
+    for (const void* key : enclosing_weak_locals) {
+        // not a local that the handler declares itself
+        if (func.pre_instantiated_locals.count(key)) {
+            weak_assigned_locals.insert(key);
+        }
+    }
+    std::vector<const QoreIRFunction*> pending{&func};
+    // each handler function once: they can be shared (#6087)
+    std::unordered_set<const QoreIRFunction*> visited;
+    while (!pending.empty()) {
+        const QoreIRFunction* f = pending.back();
+        pending.pop_back();
+        for (const auto& block : f->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (f != &func) {
+                    recordWeakOrElementStore(inst.get());
+                }
+                if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                    const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
+                    if (obe->handler_ir && visited.insert(obe->handler_ir.get()).second) {
+                        pending.push_back(obe->handler_ir.get());
+                    }
+                }
+            }
         }
     }
 }
@@ -21921,6 +21955,9 @@ llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, co
     nested_lowering.setSymbolName(name);
     // the body of a handler: the handlers of its own blocks forward the values that they hand over (#6074)
     nested_lowering.handler_function = handler;
+    if (handler) {
+        nested_lowering.enclosing_weak_locals = weak_assigned_locals;
+    }
     // the native functions of the handlers are shared with the nested function's handlers (#6087)
     nested_lowering.shared_obe_handler_fns = &getObeHandlerFns();
     if (aot_mode) {
@@ -24207,6 +24244,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 recordWeakOrElementStore(inst.get());
             }
         }
+        recordHandlerWeakStores(func);
         if (!emitStandardEntryWrapper(module, llvm_func, error)) {
             return false;
         }
@@ -25219,6 +25257,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             }
         }
     }
+    recordHandlerWeakStores(func);
     // a string constant that only names the method of a PinMemberCallTarget (directly or as an Invoke) is not made:
     // the pin gets the name and its length as constants (qore#8419, qore#8536).  Also record each pin's original
     // receiver for the borrowed no-pin protocol and pair each CheckCallTarget with its immediately following pin.

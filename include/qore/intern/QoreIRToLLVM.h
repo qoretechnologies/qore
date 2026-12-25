@@ -2433,6 +2433,17 @@ private:
     //! (usesReferenceFlag()); every lowering of a function's body, and a standard entry that calls the function's fast
     //! entry (qore#8304), which must load each parameter as the fast entry's body reads it, record them with this
     void recordWeakOrElementStore(const QoreIRInstruction* inst);
+    //! Records the locals that the block exit handlers of \a func, and theirs, give a weak reference (qore#9848)
+    /** A handler that runs out of line assigns the local where it is stored: the function and its other handlers then
+        read a local that holds a weak reference, as if they had assigned it.  For the function of a handler, the locals
+        that the function it belongs to and the other handlers give one are recorded too (enclosing_weak_locals)
+    */
+    void recordHandlerWeakStores(const QoreIRFunction& func);
+    //! The function of a handler: the locals that can hold a weak reference in the function that it belongs to
+    /** These are the weak_assigned_locals of that function, which are read from the runtime stack on every access; the
+        variables of foreach loops that are on the runtime stack are among them.
+    */
+    std::unordered_set<const void*> enclosing_weak_locals;
 
     //! The flags of the typed variables in ir_only_element_locals: whether the cache holds a weak reference
     /** Only a foreach store assigns a typed variable of a foreach loop a weak reference (any other store assigns its

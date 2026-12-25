@@ -129,6 +129,25 @@ A debug build checks at the end of the lowering of a function that every IR-only
 native storage (`finalizeHandlerSites()`), which a pass that removed the local's stores and loads without the question
 would leave it without.
 
+### Weak assignments
+
+A local that holds a weak or an opaque reference (`:=`, `@=`) has no native copy: it is read from the runtime stack on
+every access (`weak_assigned_locals`). Native code learns of such a store only from `recordWeakOrElementStore()`, which
+scans the instructions of the function, and is the only place that adds a local to that set: a new instruction that
+assigns a local weakly must be added there. With handlers (#9848):
+
+- a store in a handler counts for the function and for its other handlers, and a store in the function counts for its
+  handlers and theirs (`recordHandlerWeakStores()`, `enclosing_weak_locals`);
+- a handler does not load such a local when it starts: the loaded value would be a second holder of the container until
+  the handler ends, and a container that a weak reference designates is copied for a second holder (#7342), so that a
+  change through the source local would not be seen through the weak one;
+- for the same reason, a container that a weak reference designates is put on the runtime stack for the handlers as it
+  is, not as a copy (`qore_rt_sync_local()`): the variable is the same local, whose native storage gives up its
+  reference.
+
+Nothing checks that every weak store is recorded. `LocalVar::isWeakAssigned()`, which the parser sets for each variable
+that is assigned with `:=` or `@=`, could be asked by `recordHandlerWeakStores()` as well.
+
 ## History
 
 AOT-compiled code used to run these handlers with the IR interpreter: each function record carried a statement slot
@@ -148,4 +167,5 @@ with statement slots from an older version is refused.
 - `examples/test/ir/handler-local-changes`: changes of a handler to locals of its function (#9848).
 - `examples/test/ir/handler-literal-containers`, `handler-scalar-locals` and `handler-local-rows`: locals that the
   optimizer keeps out of their storage, and what handlers give back (a lock, a counter, a saved value) (#9875).
+- `examples/test/ir/handler-weak-locals`: weak assignments in handlers and in the functions that have them (#9848).
 - The many `examples/test/ir` tests with handlers in compiled code.

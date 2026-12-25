@@ -4052,6 +4052,20 @@ extern "C" DLLEXPORT void qore_rt_sync_local(LocalVar* var, uint64_t value) {
         return;
     }
 
+    // a list or hash that a weak reference designates: an assignment gives a new holder a copy of its own (qore#7342),
+    // but the variable here is the same local, whose native storage gives its reference up after this: with a copy in
+    // the variable, the weak reference would read as empty (qore#9848)
+    if (lvv && qore_weak_shared(val)) [[unlikely]] {
+        if (lvv->val.type == QV_Node && lvv->val.v.n == val.getInternalNode()) {
+            return;
+        }
+        lvv->syncValue(val.refSelf(), &xsink);
+        if (xsink) {
+            xsink.clear();
+        }
+        return;
+    }
+
     LValueHelper helper(&xsink);
     if (!var->getLValue(helper, false, true)) {
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
