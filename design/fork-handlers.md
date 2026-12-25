@@ -513,7 +513,9 @@ Besides the locks:
   fallback records; its external data and saved objects; the statement IDs and the debug blocks that the debugger
   adds); its breakpoints and their statements and thread IDs; the records of its thread events (`ProgramThreadHub`:
   the background threads with their names and cancel requests, and the subscriptions, where the child drops the
-  entries of the other threads; `thread-hub-fork.qtest`).  A record and the references that go with it are one change
+  entries of the other threads and counts the interest in `ACTIVITY` events anew from the subscriptions;
+  `thread-hub-fork.qtest`; the queue of a subscription is the user's object with a lock of its own, for which the rule
+  for queue objects applies, see "What is not covered").  A record and the references that go with it are one change
   (a thread's entry into a Program and its references to the Program and to the thread's data, a breakpoint and the
   Program's reference to it, a saved object and its reference), and a record leaves its container before what it
   refers to is deleted or released (the data of a thread in a Program being cleared, which runs destructors; the

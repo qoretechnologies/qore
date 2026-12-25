@@ -365,7 +365,7 @@ private:
     //! true once the Program is being destroyed
     bool closed = false;
 
-    //! true once CLOSED has been published
+    //! true once CLOSED has been published and the subscriptions have been removed
     bool close_published = false;
 
     //! the number of subscriptions that take ACTIVITY events, including ones being created

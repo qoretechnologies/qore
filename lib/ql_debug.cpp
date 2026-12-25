@@ -42136,7 +42136,9 @@ void program_record_hold_disarm(ProgramRecordHold& h) {
     of a thread in the Program has been cleared, 9: after the data of a thread in the Program has been deleted while
     the Program is cleared, 10: a call into the Program's debug program, before it is counted, 11 and 12: a background
     thread of the Program added to and removed from the records of its thread events, 13: a cancel request added to
-    such a record, 14 and 15: a subscription to the Program's thread events added and removed
+    such a record, 14 and 15: a subscription to the Program's thread events added and removed, 16: the
+    interest of a subscription in ACTIVITY events, removed before the subscription is, 17: the Program's thread events
+    being closed, before CLOSED is published
     @param pgm the Program
     @param tid the thread that the change concerns (sites 8 and 9), or NOTHING for any
 
@@ -42151,7 +42153,7 @@ static QoreValue f_dbg_hold_program_record_change(const QoreListNode* params, Ru
     if (!pgm) {
         return QoreValue();
     }
-    if (site < QPRS_THREAD_PROGRAMS || site > QPRS_HUB_UNSUBSCRIBED) {
+    if (site < QPRS_THREAD_PROGRAMS || site > QPRS_HUB_CLOSING) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid record change %d", site);
         return QoreValue();
     }

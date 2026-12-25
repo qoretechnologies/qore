@@ -32,6 +32,10 @@ class ThreadHubForkTest inherits QUnit::Test {
         const SiteSubscribed = 14;
         #! a subscription removed (QPRS_HUB_UNSUBSCRIBED)
         const SiteUnsubscribed = 15;
+        #! the interest in ACTIVITY events removed, before the subscription is (QPRS_HUB_INTEREST_REMOVED)
+        const SiteInterestRemoved = 16;
+        #! the thread events being closed, before CLOSED is published (QPRS_HUB_CLOSING)
+        const SiteClosing = 17;
 
         #! the number of background threads that run in the Program at the fork
         const Threads = 8;
@@ -74,6 +78,9 @@ int sub run_threads(int n) {
         addTestCase("a background thread is cancelled", \cancelledTest());
         addTestCase("a subscription is made", \subscribedTest());
         addTestCase("a subscription is removed", \unsubscribedTest());
+        addTestCase("the interest of a subscription is removed", \interestRemovedTest());
+        addTestCase("the thread events are closed", \closingTest());
+        addTestCase("subscriptions change at any time", \subscriptionLoopTest());
         set_return_value(main());
     }
 
@@ -109,18 +116,165 @@ int sub run_threads(int n) {
         }, Threads);
     }
 
-    #! forks while a thread is parked in the given change, and checks the child and then the parent
-    /** @param site the change
-        @param change makes the change; run in a thread of its own
-        @param running the number of background threads of the Program after the change
+    #! the child removes a subscription whose interest in ACTIVITY events a thread of the parent had removed already
+    interestRemovedTest() {
+        checkAvailable();
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramCode, "thread-hub");
+        Queue events();
+        hash<ProgramThreadSubscription> info = p.subscribeThreadEvents(events,
+            <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+
+        call_function("dbg_hold_program_record_change", SiteInterestRemoved, p);
+        on_exit call_function("dbg_hold_program_record_change_clear");
+        Counter done(1);
+        bool removed;
+        background sub () {
+            on_exit done.dec();
+            removed = p.unsubscribeThreadEvents(info.id);
+        }();
+
+        # the parked thread holds no lock that fork() waits for
+        hash<auto> r = call_function("dbg_fork_while_program_record_held", NOTHING, int sub () {
+            # the subscription still exists in the child, and gets its events
+            p.callFunction("run_threads", 1);
+            if (events.get(60s).event != "ACTIVITY") {
+                return 1;
+            }
+            if (!p.unsubscribeThreadEvents(info.id)) {
+                return 2;
+            }
+            # a new one can be made and removed
+            hash<ProgramThreadSubscription> info2 = p.subscribeThreadEvents(events,
+                <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+            if (!p.unsubscribeThreadEvents(info2.id)) {
+                return 3;
+            }
+            delete p;
+            return 0;
+        });
+        done.waitForZero();
+        assertEq(0, r.status, "the child used and removed the subscription");
+        assertTrue(removed);
+        assertFalse(p.unsubscribeThreadEvents(info.id), "the subscription was removed in the parent");
+    }
+
+    #! the child of a process that was closing the thread events of a Program closes them itself
+    closingTest() {
+        checkAvailable();
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramCode, "thread-hub");
+        Queue events();
+        p.subscribeThreadEvents(events, <ProgramThreadEventOptions>{"events": PTE_CLOSED});
+
+        call_function("dbg_hold_program_record_change", SiteClosing, p);
+        on_exit call_function("dbg_hold_program_record_change_clear");
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            delete p;
+        }();
+
+        hash<auto> r = call_function("dbg_fork_while_program_record_held", NOTHING, int sub () {
+            return events.get(60s).event == "CLOSED" ? 0 : 1;
+        });
+        done.waitForZero();
+        assertEq(0, r.status, "the queue got CLOSED in the child");
+        assertEq("CLOSED", events.get(60s).event);
+        assertEq(0, events.size());
+    }
+
+    #! children made while another thread makes and removes subscriptions get the events of one made before
+    /** A child neither reads a variable that the other thread assigns nor makes or removes a subscription itself: these
+        take locks that are not those of the records, and that the vanished thread can have held.
     */
-    private check(int site, code<nothing(Program, Queue, list<int>, int)> change, int running) {
+    subscriptionLoopTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramCode, "thread-hub");
+        Queue events();
+        hash<ProgramThreadSubscription> info = p.subscribeThreadEvents(events,
+            <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+        on_exit p.unsubscribeThreadEvents(info.id);
+        bool stop = False;
+        Counter started(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            Queue other();
+            bool first = True;
+            while (!stop) {
+                hash<ProgramThreadSubscription> i = p.subscribeThreadEvents(other,
+                    <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+                if (first) {
+                    started.dec();
+                    first = False;
+                }
+                p.unsubscribeThreadEvents(i.id);
+            }
+        }();
+        on_exit {
+            stop = True;
+            done.waitForZero();
+        }
+        started.waitForZero();
+        for (int i = 0; i < 100; ++i) {
+            hash<PipeInfo> pipe = File::getPipe();
+            int pid = fork();
+            if (!pid) {
+                pipe.read.close();
+                string result;
+                try {
+                    result = useSubscription(p, events);
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err + ": " + ex.desc;
+                }
+                pipe.write.write(result);
+                pipe.write.close();
+                exit(0);
+            }
+            assertGt(0, pid);
+            pipe.write.close();
+            string report;
+            try {
+                # ends when the child does; a child that waits forever is ended
+                while (*binary b = pipe.read.readBinary(4096, 60s)) {
+                    report += b.toString();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                kill(pid, SIGKILL);
+                rethrow;
+            }
+            assertEq("OK", report, "child " + i);
+        }
+    }
+
+    #! run in a child of subscriptionLoopTest(); returns "OK" or what is wrong
+    private string useSubscription(Program p, Queue events) {
+        p.callFunction("run_threads", 1);
+        hash<auto> event = events.get(20s);
+        return event.event == "ACTIVITY" ? "OK" : "got " + event.event;
+    }
+
+    #! skips the test case if the library cannot run it
+    private checkAvailable() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the test needs a debug build of the library");
         }
         if (!Option::HAVE_FORK) {
             testSkip("fork() is not available");
         }
+    }
+
+    #! forks while a thread is parked in the given change, and checks the child and then the parent
+    /** @param site the change
+        @param change makes the change; run in a thread of its own
+        @param running the number of background threads of the Program after the change
+    */
+    private check(int site, code<nothing(Program, Queue, list<int>, int)> change, int running) {
+        checkAvailable();
         Program p(PO_NEW_STYLE);
         p.parse(ProgramCode, "thread-hub");
         Queue q();

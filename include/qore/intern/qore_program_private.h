@@ -802,6 +802,11 @@ enum QoreProgramRecordSite {
     QPRS_HUB_SUBSCRIBED = 14,
     //! a subscription to the thread events of a Program, as it is removed
     QPRS_HUB_UNSUBSCRIBED = 15,
+    //! the interest of a subscription in ACTIVITY events, after it is removed and before the subscription is (no stripe
+    //! lock held)
+    QPRS_HUB_INTEREST_REMOVED = 16,
+    //! the thread events of a Program being closed, before CLOSED is published (no stripe lock held)
+    QPRS_HUB_CLOSING = 17,
 };
 
 #ifdef DEBUG

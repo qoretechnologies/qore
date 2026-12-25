@@ -263,7 +263,9 @@ void ProgramThreadHub::publishIntern(int64 event_bit, QoreHashNode* event, uint6
 
 void ProgramThreadHub::publishClosedIntern(sub_list_t& released) {
     assert(closed && !close_published && threads.empty());
-    close_published = true;
+    QORE_DBG_RECORD_CHANGE(QPRS_HUB_CLOSING, dbg_pgm);
+    // set only once the subscriptions have been removed: the child of a fork() made before closes the hub itself (see
+    // forkChild())
     // the hub is closed also when the event cannot be built (std::bad_alloc), which is rethrown then (qore#8772)
     try {
         if (!subs.empty()) {
@@ -276,9 +278,11 @@ void ProgramThreadHub::publishClosedIntern(sub_list_t& released) {
         }
     } catch (const std::bad_alloc&) {
         removeSubscriptionsIntern(released);
+        close_published = true;
         throw;
     }
     removeSubscriptionsIntern(released);
+    close_published = true;
 }
 
 void ProgramThreadHub::removeSubscriptionsIntern(sub_list_t& released) {
@@ -720,6 +724,7 @@ bool ProgramThreadHub::unsubscribe(int64 id, ExceptionSink* xsink) {
             if (i->id == id) {
                 if (i->events & QORE_PTE_ACTIVITY) {
                     removeActivityInterest();
+                    QORE_DBG_RECORD_CHANGE(QPRS_HUB_INTEREST_REMOVED, dbg_pgm);
                 }
                 released.push_back(*i);
                 std::lock_guard<std::mutex> rl(recordLock());
@@ -788,8 +793,18 @@ void ProgramThreadHub::forkChild(int tid, uint64_t gen, bool idle) {
     }
     activity_gen = gen;
     activity_idle = idle;
+    // a thread of the parent that was making or removing a subscription could have changed the interest without the
+    // subscriptions, or the other way round; the child has the interest of the subscriptions that it has
+    int activity = 0;
+    for (const Subscription& sub : subs) {
+        if (sub.events & QORE_PTE_ACTIVITY) {
+            ++activity;
+        }
+    }
+    activity_subs.store(activity, std::memory_order_seq_cst);
 
-    // a Program being destroyed whose remaining threads did not exist in the child is closed now
+    // a Program being destroyed whose remaining threads did not exist in the child is closed now, also if a thread of
+    // the parent was closing it and had not finished: a subscription can get CLOSED twice then, but never not at all
     sub_list_t released;
     bool event_failed = false;
     if (closed && !close_published && threads.empty()) {
