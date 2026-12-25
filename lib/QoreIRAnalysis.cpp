@@ -14618,6 +14618,93 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
     return removed;
 }
 
+//! Locals for which an element store cannot release an object (qore#10045).
+/** A declaration literal and every subsequent write must supply scalars. Check the entire function,
+    including writes before the loop and on other paths. Only the structured stores can reach the
+    container: reject references, retained AST access, handlers and any load that passes the value on.
+    A store to \c hash<auto> or \c list<auto> does not convert an element through a hashdecl initializer.
+*/
+static bool qore_ir_find_scalar_containers(const QoreIRFunction& func, const QoreIRScalarUses& uses,
+        const std::unordered_map<uint32_t, QoreIRInstruction*>& definitions,
+        std::unordered_set<const LocalVar*>& safe, size_t& check_count) {
+    if (func.reflective_frame || func.has_opaque_ast_local_access || func.cow_container_locals.empty()) {
+        return true;
+    }
+    auto scalar = [&](QoreIRValue v) {
+        const auto* facts = func.getValueFacts(v);
+        return facts && (facts->representation == QoreIRValueRepresentation::NativeInt
+            || facts->representation == QoreIRValueRepresentation::NativeFloat
+            || facts->representation == QoreIRValueRepresentation::NativeBool
+            || facts->type_info == stringTypeInfo);
+    };
+    std::unordered_set<const LocalVar*> rejected;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, "IR local container writes")) {
+                return false;
+            }
+            const auto* local = inst->opcode == QoreIROpcode::LoadLocal
+                ? static_cast<const QoreIRLocalInstruction&>(*inst).local : qore_ir_get_written_local(inst.get());
+            if (!local || !func.cow_container_locals.count(local) || rejected.count(local)) {
+                continue;
+            }
+            const bool hash = local->getTypeInfo() == autoHashTypeInfo;
+            if ((!hash && local->getTypeInfo() != autoListTypeInfo) || local->isTopLevel() || local->closureUse()
+                    || func.handler_ir_locals.count(local) || func.non_structured_ast_referenced_locals.count(local)
+                    || func.lvalue_path_locals.count(local) || func.reference_store_locals.count(local)) {
+                rejected.insert(local);
+                continue;
+            }
+            const auto store = hash ? QoreIROpcode::HashKeyStore : QoreIROpcode::ListIndexStore;
+            if (inst->opcode == QoreIROpcode::LoadLocal) {
+                auto it = uses.find(inst->result.id);
+                if (it != uses.end()) {
+                    for (const auto& use : it->second) {
+                        if (qore_ir_analysis_cancelled(check_count, "IR local container uses")) {
+                            return false;
+                        }
+                        if (use.inst->opcode != store || qore_ir_get_written_local(use.inst) != local
+                                || use.inst->operands.empty() || use.inst->operands[0].id != inst->result.id) {
+                            rejected.insert(local);
+                            break;
+                        }
+                    }
+                }
+            } else if (inst->opcode == QoreIROpcode::StoreLocal && inst->operands.size() == 1
+                    && static_cast<const QoreIRLocalInstruction&>(*inst).initial_assignment) {
+                auto def = definitions.find(inst->operands[0].id);
+                auto use = uses.find(inst->operands[0].id);
+                if (def == definitions.end() || use == uses.end() || use->second.size() != 1
+                        || !(hash ? def->second->opcode == QoreIROpcode::MakeHash
+                                || def->second->opcode == QoreIROpcode::MakeHashConstKeys
+                            : def->second->opcode == QoreIROpcode::MakeList)) {
+                    rejected.insert(local);
+                    continue;
+                }
+                for (auto v : def->second->operands) {
+                    if (qore_ir_analysis_cancelled(check_count, "IR local container literal")) {
+                        return false;
+                    }
+                    if (!scalar(v)) {
+                        rejected.insert(local);
+                        break;
+                    }
+                }
+                safe.insert(local);
+            } else if (inst->opcode != QoreIROpcode::InstantiateLocal
+                    && inst->opcode != QoreIROpcode::UninstantiateLocal
+                    && !(inst->opcode == store && inst->operands.size() == (hash ? 2u : 3u)
+                        && scalar(inst->operands[1]) && (hash || scalar(inst->operands[2])))) {
+                rejected.insert(local);
+            }
+        }
+    }
+    for (auto* local : rejected) {
+        safe.erase(local);
+    }
+    return true;
+}
+
 //! the passes of qore_ir_optimize(), which returns early when a pass is cancelled or disabled
 static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStats* stats,
         bool enable_licm, const QoreIRFoldContext& fold_context) {
@@ -14791,6 +14878,40 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
     }
 
+    // Only the loop guard needs this proof. The general release checks still use the declared type.
+    std::unordered_set<const LocalVar*> scalar_containers;
+    bool checked_containers = false;
+    auto runs_no_user_code = [&](const QoreIRInstruction& inst) {
+        if (qore_ir_runs_no_user_code(func, inst)) {
+            return true;
+        }
+        // Scalar replacement can already have replaced the hash read by a native integer.
+        // AddAny is specialized later, but adding two native ints cannot call user code.
+        if (inst.opcode == QoreIROpcode::AddAny && inst.operands.size() == 2) {
+            for (auto v : inst.operands) {
+                const auto* facts = func.getValueFacts(v);
+                if (!facts || facts->representation != QoreIRValueRepresentation::NativeInt) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (inst.opcode != QoreIROpcode::HashKeyStore && inst.opcode != QoreIROpcode::ListIndexStore) {
+            return false;
+        }
+        auto* local = qore_ir_get_written_local(&inst);
+        if (!local || (local->getTypeInfo() != autoHashTypeInfo && local->getTypeInfo() != autoListTypeInfo)) {
+            return false;
+        }
+        if (!checked_containers) {
+            checked_containers = true;
+            if (!qore_ir_find_scalar_containers(func, uses, definitions, scalar_containers, check_count)) {
+                scalar_containers.clear();
+            }
+        }
+        return scalar_containers.count(local) != 0;
+    };
+
     for (const QoreIRNaturalLoop& loop : loops) {
         if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
             break;
@@ -14814,7 +14935,7 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                     }
                     return;
                 }
-                if (!loop_may_run_user_code && !qore_ir_runs_no_user_code(func, *inst)) {
+                if (!loop_may_run_user_code && !runs_no_user_code(*inst)) {
                     loop_may_run_user_code = true;
                 }
                 if (qore_ir_may_mutate_unknown_local(*inst)
