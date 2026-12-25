@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - time zones: the local zone of the reading process and TZ in child processes
+
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%exec-class Qore22LocalZoneDatesTest
+
+/*  Absolute dates that Qore 2.2 wrote on a host without a named zone carry the region "/etc/localtime", the path of
+    the local zone's file; exactly that name is the local zone of the reading process (qore#10039)
+*/
+
+# streams that Qore 2.2.1 wrote on a host without a named zone (a container without a TZ setting): the region of each
+# date is "/etc/localtime"; the date 2020-01-01 is the instant Qore22StreamEpoch (the local zone of that host was +01:00
+# in January)
+const Qore22ListDate = parse_hex_string(
+    "515300312e3100010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e6465780007010307013001" +
+    "071b516f72653a3a4c69737453657269616c697a6174696f6e496e666f07020307055f6c697374030704646174650307095f656c" +
+    "656d656e74730407020e095e0bd2f0070003070e2f6574632f6c6f63616c74696d650f070231440307055f64617461010724516f" +
+    "72653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f07010307065f696e64657803070130");
+# hash<string, date> {"a": 2020-01-01, "b": 2h}
+const Qore22HashDate = parse_hex_string(
+    "515300312e3100010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e6465780007010307013001" +
+    "071b516f72653a3a4861736853657269616c697a6174696f6e496e666f07020307055f686173680307055e646174650307085f6d" +
+    "656d62657273000702030701610e095e0bd2f0070003070e2f6574632f6c6f63616c74696d65030701620f07035432480307055f" +
+    "64617461010724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f07010307065f696e64" +
+    "657803070130");
+# date_info(2020-01-01): its "zone" member is a TimeZone object with the region "/etc/localtime"
+const Qore22DateInfo = parse_hex_string(
+    "515300312e3100010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e6465780007020307013101" +
+    "071d516f72653a3a4f626a65637453657269616c697a6174696f6e496e666f07020307065f636c61737303070e516f72653a3a54" +
+    "696d655a6f6e6503070b5f636c6173735f6461746100070103070e516f72653a3a54696d655a6f6e65000701030706726567696f" +
+    "6e03070e2f6574632f6c6f63616c74696d650307013001071b516f72653a3a4861736853657269616c697a6174696f6e496e666f" +
+    "07020307055f68617368030712516f72653a3a4461746554696d65496e666f0307085f6d656d6265727300070e03070872656c61" +
+    "7469766506030704796561720807e40307056d6f6e746807010307036461790701030704686f757207000307066d696e75746507" +
+    "000307067365636f6e64070003070b6d6963726f7365636f6e640700030703646f770703030703646f79070103070d7574635f73" +
+    "6563735f65617374080e10030703647374060307097a6f6e655f6e616d650307034345540307047a6f6e65010724516f72653a3a" +
+    "496e64657865644f626a65637453657269616c697a6174696f6e496e666f07010307065f696e646578030701310307055f646174" +
+    "61010724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f07010307065f696e64657803" +
+    "070130");
+
+#! the instant that the dates of Qore 2.2's streams hold, as their bytes give it: 2020-01-01T00:00:00+01:00
+const Qore22StreamEpoch = 1577833200;
+
+#! an instant for the dates that the tests write
+const Qore22Epoch = 1577836800;
+
+#! the region of a date that today's version writes; it has as many bytes as "/etc/localtime"
+const ModelRegion = "America/Bogota";
+const Qore22Region = "/etc/localtime";
+
+#! an object with a date member
+class DateHolder inherits Serializable {
+    public {
+        date when;
+    }
+
+    constructor(date when) {
+        self.when = when;
+    }
+}
+
+class Qore22LocalZoneDatesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Qore22LocalZoneDatesTest", "1.0") {
+        addTestCase("Qore 2.2 streams", \qore22StreamTest());
+        addTestCase("a plain date", \plainDateTest());
+        addTestCase("dates in a hash, a list and an object", \containerTest());
+        addTestCase("the local zone of the reader (TZ)", \readerZoneTest());
+        addTestCase("other names stay refused", \refusedTest());
+        addTestCase("a restricted Program", \restrictedTest());
+        addTestCase("the value written again", \rewriteTest());
+        set_return_value(main());
+    }
+
+    #! the region of the local zone of this process, as a date in it has it
+    private static string localRegion() {
+        return localtime(Qore22Epoch).info().zone.region();
+    }
+
+    #! asserts that the date is the instant in the local zone of this process
+    private checkLocal(date d, int epoch, int us, string label) {
+        assertEq(epoch, get_epoch_seconds(d), label + ": seconds");
+        assertEq(us, get_microseconds(d), label + ": microseconds");
+        date local = localtime(epoch, us);
+        assertEq(local.info().zone.region(), d.info().zone.region(), label + ": zone");
+        assertEq(local.format("YYYY-MM-DD HH:mm:SS.xx Z"), d.format("YYYY-MM-DD HH:mm:SS.xx Z"), label + ": local time");
+    }
+
+    #! returns a stream of today's version of the value whose dates are in ModelRegion, with each of their regions
+    #! replaced by the given bytes
+    private static binary withRegion(auto value, binary region) {
+        string hex = Serializable::serialize(value).toHex();
+        # a region is a string: the code 03, the integer code 07 and its length in one byte, then its bytes
+        string model = "03070e" + binary(ModelRegion).toHex();
+        @assert(hex.find(model) >= 0);
+        @assert(region.size() < 0x80);
+        return parse_hex_string(replace(hex, model, "0307" + sprintf("%02x", region.size()) + region.toHex()));
+    }
+
+    #! a date in ModelRegion
+    private static date modelDate(int epoch, int us) {
+        TimeZone tz(ModelRegion);
+        return tz.date(localtime(epoch, us));
+    }
+
+    qore22StreamTest() {
+        list<auto> l = Serializable::deserialize(Qore22ListDate);
+        assertEq(2, l.size());
+        checkLocal(l[0], Qore22StreamEpoch, 0, "list");
+        assertEq(1D, l[1]);
+
+        hash<auto> h = Serializable::deserialize(Qore22HashDate);
+        checkLocal(h.a, Qore22StreamEpoch, 0, "hash");
+        assertEq(2h, h.b);
+
+        hash<auto> info = Serializable::deserialize(Qore22DateInfo);
+        assertEq(localRegion(), info.zone.region(), "date_info(): zone");
+        assertEq(2020, info.year);
+    }
+
+    plainDateTest() {
+        foreach int epoch in ((Qore22Epoch, 1782950400, -86400)) {
+            date d = Serializable::deserialize(withRegion(modelDate(epoch, 123456), binary(Qore22Region)));
+            checkLocal(d, epoch, 123456, sprintf("epoch %d", epoch));
+        }
+    }
+
+    containerTest() {
+        date m = modelDate(Qore22Epoch, 7);
+        hash<auto> h = Serializable::deserialize(withRegion({"a": m, "b": {"c": m}}, binary(Qore22Region)));
+        checkLocal(h.a, Qore22Epoch, 7, "hash");
+        checkLocal(h.b.c, Qore22Epoch, 7, "nested hash");
+
+        list<auto> l = Serializable::deserialize(withRegion((m, (m,)), binary(Qore22Region)));
+        checkLocal(l[0], Qore22Epoch, 7, "list");
+        checkLocal(l[1][0], Qore22Epoch, 7, "nested list");
+
+        DateHolder o = Serializable::deserialize(withRegion(new DateHolder(m), binary(Qore22Region)));
+        checkLocal(o.when, Qore22Epoch, 7, "object");
+
+        hash<string, date> th = Serializable::deserialize(withRegion(cast<hash<string, date>>({"a": m}),
+            binary(Qore22Region)));
+        checkLocal(th.a, Qore22Epoch, 7, "hash<string, date>");
+    }
+
+    readerZoneTest() {
+        string qore = TestInterpreter::qore_interpreter();
+        string child = get_script_dir() + "Qore22LocalZoneDatesChild.qr";
+        string hex = withRegion(modelDate(Qore22Epoch, 42), binary(Qore22Region)).toHex();
+        foreach string env in (("env -u TZ", "env TZ=UTC", "env TZ=Europe/Prague")) {
+            string out = trim(backquote(sprintf("%s %s %s %s 2>&1", env, qore, child, hex)));
+            *list<*string> m = (out =~ x/^epoch=(-?[0-9]+) us=([0-9]+) zone=(.*) local_zone=(.*) offset=(\S+) local_offset=(\S+)$/);
+            if (!m) {
+                fail(sprintf("%s: %s", env, out));
+                continue;
+            }
+            assertEq(Qore22Epoch, m[0].toInt(), env + ": seconds");
+            assertEq(42, m[1].toInt(), env + ": microseconds");
+            assertEq(m[3], m[2], env + ": the zone is the local zone");
+            assertEq(m[5], m[4], env + ": the offset is the local one");
+            if (env =~ /Prague/) {
+                assertEq("Europe/Prague", m[2], env + ": zone");
+                assertEq("+01:00", m[4], env + ": offset in January");
+            } else if (env =~ /UTC/) {
+                assertEq("+00:00", m[4], env + ": offset");
+            }
+        }
+    }
+
+    refusedTest() {
+        date m = modelDate(Qore22Epoch, 0);
+        foreach binary region in ((
+                binary("/etc/localtime/"),
+                binary("/ETC/LOCALTIME"),
+                binary("/etc//localtime"),
+                binary("/etc/./localtime"),
+                binary("etc/localtime"),
+                binary("/etc/localtim"),
+                binary("/etc/localtime ") ,
+                binary("/usr/share/zoneinfo/UTC"),
+                binary("/etc/timezone"),
+                parse_hex_string(binary("/etc/localtime").toHex() + "00"),
+                parse_hex_string(binary("/etc/local").toHex() + "00" + binary("time").toHex()),
+                parse_hex_string("00" + binary("/etc/localtime").toHex()),
+                )) {
+            string label = sprintf("%y", region);
+            assertThrows("TZINFO-ERROR", "unknown time zone region", \Serializable::deserialize(),
+                (withRegion(m, region),), label);
+        }
+        # the path that the local zone's file has, if it is a link
+        string location = realpath("/etc/localtime") ?? "";
+        if (location.val() && location != Qore22Region && location.size() < 0x80) {
+            assertThrows("TZINFO-ERROR", "unknown time zone region", \Serializable::deserialize(),
+                (withRegion(m, binary(location)),), location);
+        }
+    }
+
+    restrictedTest() {
+        binary b = withRegion(modelDate(Qore22Epoch, 5), binary(Qore22Region));
+        foreach int opts in ((PO_NEW_STYLE, PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_INFO)) {
+            Program p(opts);
+            p.parse("date sub read(binary b) { return Serializable::deserialize(b); }", "read");
+            date d = p.callFunction("read", b);
+            checkLocal(d, Qore22Epoch, 5, sprintf("parse options %d", opts));
+            assertThrows("TZINFO-ERROR", "unknown time zone region", \p.callFunction(),
+                ("read", withRegion(modelDate(Qore22Epoch, 5), binary("/etc/localtime/"))), "refused");
+        }
+    }
+
+    rewriteTest() {
+        date d = Serializable::deserialize(withRegion(modelDate(Qore22Epoch, 9), binary(Qore22Region)));
+        date again = Serializable::deserialize(Serializable::serialize(d));
+        checkLocal(again, Qore22Epoch, 9, "written again");
+
+        list<auto> l = Serializable::deserialize(Serializable::serialize(Serializable::deserialize(Qore22ListDate)));
+        checkLocal(l[0], Qore22StreamEpoch, 0, "Qore 2.2 list written again");
+    }
+}

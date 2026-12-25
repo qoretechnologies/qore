@@ -1596,7 +1596,8 @@
     @par Deserialized Time Zones Never Open Files
     The time zone of a deserialized date or @ref Qore::TimeZone "TimeZone" is a region, the local zone or a UTC
     offset, so one loaded from a zoneinfo file given as a path does not round-trip unless the receiver loads it by
-    path itself.  See @ref serializable_time_zones.
+    path itself; the name <tt>/etc/localtime</tt> that %Qore 2.2 wrote is the reader's local zone.  See
+    @ref serializable_time_zones.
 
     @par Local Times Follow All of the Data in Zoneinfo Files
     Time zones use all of the data in zoneinfo files, so local times before 1901 and after 2037 and with "slim" files

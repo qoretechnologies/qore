@@ -237,8 +237,11 @@ hashdecl ListSerializationInfo {
     The time zone of an absolute date and a @ref Qore::TimeZone "TimeZone" object are serialized by their region
     name or UTC offset.  When they are deserialized, the name is data and never opens a file: it is a time zone region
     (see @ref sandbox_fs_tz_regions), the name of the local time zone (the local zone, also when its name is a path)
-    or a UTC offset; any other name, such as the path of a zone that was loaded from a zoneinfo file given as a path,
-    raises \c TZINFO-ERROR <tt>unknown time zone region</tt>, as an unknown region does.  A date or a
+    or a UTC offset.  Exactly the name <tt>/etc/localtime</tt>, which %Qore 2.2 wrote for the local time zone of a host
+    without a named zone, is the local time zone of the reading process (without file access, whatever the local zone
+    is); any other name, such as the path of a zone that was loaded from a zoneinfo file given as a path or another
+    spelling of <tt>/etc/localtime</tt>, raises \c TZINFO-ERROR <tt>unknown time zone region</tt>, as an unknown region
+    does.  A date or a
     @ref Qore::TimeZone "TimeZone" whose zone was loaded from a path therefore does not round-trip through
     serialization unless the receiver loads that zone by its path itself.
 

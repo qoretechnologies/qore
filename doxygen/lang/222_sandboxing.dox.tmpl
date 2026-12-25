@@ -4955,7 +4955,8 @@ string text = ReadOnlyFile::readTextFile(path);  # raises FILE-OPEN2-ERROR
     \c find_create_timezone() gets (from database drivers and imported Arrow or Parquet data, for example) are a
     region, the name of the local zone or a UTC offset; any other name raises \c TZINFO-ERROR
     <tt>unknown time zone region</tt>.  The name of the local zone denotes the local zone in data, also when it is
-    a path (a local time file outside of a zoneinfo directory), without any file access.  The time zone of a date
+    a path (a local time file outside of a zoneinfo directory), without any file access; in serialized data the name
+    <tt>/etc/localtime</tt>, which %Qore 2.2 wrote, also denotes the local zone.  The time zone of a date
     literal in code is the time zone that the code had when it was parsed, also one loaded from a path.
 
     @since %Qore 3.0
