@@ -1,0 +1,377 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3CheckLimitTest
+
+#! The checks of one value in the alternatives of compositions are limited; the limit changes no other result
+class OpenApi3CheckLimitTest inherits QUnit::Test {
+    private {
+        const Limit = "SCHEMA-CHECK-LIMIT-ERROR";
+        const Refused = "SCHEMA-VALIDATION-ERROR";
+
+        OpenApi3Schema doc;
+    }
+
+    constructor() : Test("OpenApi3 check limit", "1.0", \ARGV) {
+        doc = makeDocument();
+        addTestCase("the naming property gives the same results as before", \namingTest());
+        addTestCase("an alternative that the naming property does not name can match", \otherAlternativeTest());
+        addTestCase("more than one matching alternative is an error", \multipleTest());
+        addTestCase("large flat values are accepted", \flatTest());
+        addTestCase("a check of a long list or a wide object counts as more than one", \wideTest());
+        addTestCase("a deep value that names its kinds is accepted", \kindsTest());
+        addTestCase("a small deep value ends with the error of the limit", \deepTest());
+        addTestCase("no composition takes the error of the limit as a refusal", \swallowTest());
+        addTestCase("an alternative beside null does not multiply the checks", \nullTest());
+        addTestCase("the checks of the members of allOf are counted", \allOfTest());
+        addTestCase("no content type is taken or left out when the check was ended", \contentTypeTest());
+        addTestCase("a check after the error starts again", \againTest());
+        addTestCase("a value that has a list in more than one place is counted", \sharedTest());
+        set_return_value(main());
+    }
+
+    private OpenApi3Schema makeDocument() {
+        hash<auto> ref = map {$1: {"\$ref": "#/components/schemas/" + $1}},
+            ("Node", "All", "Any", "Leaf", "Rec", "Str");
+        # two kinds of node with the same property for their children, as in filter expressions
+        code node = hash<auto> sub (string kind, bool as_enum) {
+            return {"type": "object", "required": ("nodes",), "properties": {
+                "kind": {"type": "string"} + (as_enum ? {"enum": (kind,)} : {"const": kind}),
+                "nodes": {"type": "array", "items": ref.Node},
+            }};
+        };
+        code list = hash<auto> sub (string name) {
+            return {"type": "array", "items": {"\$ref": "#/components/schemas/" + name}};
+        };
+        hash<auto> schemas = {
+            "Node": {"oneOf": (ref.All, ref.Any, ref.Leaf),
+                "discriminator": {"propertyName": "kind", "mapping": {"all": "All", "any": "Any", "leaf": "Leaf"}}},
+            "All": node("all", False),
+            "Any": node("any", True),
+            "Leaf": {"type": "object", "required": ("name",), "properties": {
+                "kind": {"type": "string", "const": "leaf"}, "name": {"type": "string"}}},
+            # the first alternative names its kind, and the second accepts every kind
+            "Open": {"oneOf": ({"type": "object", "required": ("name",), "properties": {
+                "kind": {"type": "string", "const": "leaf"}, "name": {"type": "string"}, "id": {"type": "integer"},
+            }}, {"type": "object", "required": ("id",), "properties": {
+                "kind": {"type": "string"}, "name": {"type": "string"}, "id": {"type": "integer"}}})},
+            "Rec": {"type": "object", "required": ("id",), "properties": {
+                "id": {"type": "integer"}, "name": {"type": "string"}}},
+            "Str": {"type": "object", "required": ("id",), "properties": {"id": {"type": "string"}}},
+            "FlatAlternatives": {"type": "array", "items": {"oneOf": (ref.Str, ref.Rec)}},
+            "InAlternative": {"anyOf": ({"type": "object", "properties": {
+                "list": {"type": "array", "items": ref.Rec}}},)},
+            "OneOf": {"type": "object", "oneOf": (ref.Holder, {"type": "object"})},
+            "Holder": {"type": "object", "required": ("node",), "properties": {"node": ref.Node}},
+            "AnyOf": {"type": "object", "anyOf": ({"type": "object", "properties": {"node": ref.Node}},
+                {"type": "object"})},
+            "Not": {"type": "object", "not": {"type": "object", "properties": {"node": ref.Node}}},
+            "Lists": {"anyOf": ({"type": "array", "items": ref.Node}, {"type": "array"})},
+            "Tuple": {"type": "array", "prefixItems": (ref.Node,)},
+            # one alternative beside null, and the same in the alternatives of others
+            "ListOrNull": {"anyOf": (list("ListOrNull"), {"type": "null"})},
+            "NullOrList": {"oneOf": ({"\$ref": "#/components/schemas/Null"}, list("NullOrList"))},
+            "Null": {"type": "null"},
+            "InnerOrNull": {"anyOf": ({"anyOf": (list("InnerOrNull"), {"type": "null"})}, {"type": "null"})},
+            "ListsOrNull": {"anyOf": (list("ListsOrNull"), list("ListsOrNull"), {"type": "null"})},
+            "Between": {"anyOf": ({"type": "array", "items": {"anyOf": (list("Between"), list("Between"))}},
+                {"type": "null"})},
+            # the elements are checked by the schema that is referred to and by the one that describes it
+            "Described": {"allOf": ({"\$ref": "#/components/schemas/List"},), "description": "a list of lists"},
+            "List": list("Described"),
+            "Kind": {"type": "string", "enum": ("a", "b")},
+            "Kinds": {"type": "array", "items": {"allOf": ({"\$ref": "#/components/schemas/Kind"},),
+                "description": "a kind"}},
+        };
+        schemas.OneOf.oneOf[0] = {"\$ref": "#/components/schemas/Holder"};
+        foreach string name in (("Inner", "Middle", "Wrapped")) {
+            string target = name == "Inner" ? "Kind" : name == "Middle" ? "Inner" : "Middle";
+            schemas{name} = {"allOf": (list(target),), "description": "arrays"};
+        }
+        # nested alternatives that all refuse the value at its last part, at the last level
+        foreach string name in (("WideObject", "WideArray")) {
+            for (int i = 1; i <= 6; ++i) {
+                string link = sprintf("#/components/schemas/%s%d", name, i + 1);
+                hash<auto> next = i < 6
+                    ? {"type": "object", "properties": {"n": {"\$ref": link}}}
+                    : name == "WideObject"
+                        ? {"type": "object", "properties": {"last": {"type": "string", "const": "x"}}}
+                        : {"type": "array", "items": {"type": "string"}};
+                schemas{sprintf("%s%d", name, i)} = {"anyOf": (next, next, next, next)};
+            }
+        }
+        return OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "Nodes", "version": "1"},
+            "paths": {"/node": {"get": {"responses": {"200": {"description": "a node", "content": {
+                "application/yaml": {"schema": {}},
+                "application/json": {"schema": ref.Node},
+            }}}}}}, "components": {"schemas": schemas}}), True);
+    }
+
+    #! Skips the test case if the module does not limit the checks
+    /** The checks of a value with many levels would then take very long; the module that is loaded is asked, as it can
+        be another one than that of this source tree
+    */
+    private requireLimit() {
+        if (!doc.getSchemaObjectAt("#/components/schemas/Node").hasCallableMethod("excludesObject")) {
+            testSkip(sprintf("%y has no limit of the checks", get_module_hash().OpenApi3.filename));
+        }
+    }
+
+    #! Returns nested nodes; \a naming is the place of the naming property: "first", "last" or "none"
+    private static hash<auto> makeNode(int levels, string naming, string kind = "all", *hash<auto> leaf) {
+        hash<auto!> rv = {};
+        rv += leaf ?? {"kind": "leaf", "name": "n"};
+        for (int i = 0; i < levels; ++i) {
+            hash<auto!> node = {};
+            if (naming == "first") {
+                node.kind = kind;
+            }
+            node.nodes = (rv,);
+            if (naming == "last") {
+                node.kind = kind;
+            }
+            rv = node;
+        }
+        return rv;
+    }
+
+    #! Returns "ok" or the error code of the check of a value by a schema or by its type
+    private string check(string name, auto value, bool by_type = False) {
+        SchemaObject schema = doc.getSchemaObjectAt("#/components/schemas/" + name);
+        try {
+            if (by_type) {
+                schema.getDataType(True).acceptsValue(value);
+            } else {
+                schema.check(True, True, "/", "POST", "value", \value);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    private checkBoth(string expected, string name, auto value, string label) {
+        assertEq(expected, check(name, value), label + " (schema)");
+        assertEq(expected == Refused ? "TYPE-VALUE-ERROR" : expected, check(name, value, True), label + " (type)");
+    }
+
+    private namingTest() {
+        foreach int levels in (1, 2, 3) {
+            foreach string kind in ("all", "any") {
+                foreach string naming in ("first", "last") {
+                    string label = sprintf("%d levels, %s, %s", levels, kind, naming);
+                    checkBoth("ok", "Node", makeNode(levels, naming, kind), label);
+                    checkBoth(Refused, "Node", makeNode(levels, naming, kind, {"kind": "leaf"}), label + ", bad leaf");
+                    checkBoth(Refused, "Node", makeNode(levels, naming, "other"), label + ", unknown kind");
+                    checkBoth(Refused, "Node", makeNode(levels, naming, "leaf"), label + ", kind of another object");
+                }
+            }
+            # without the naming property, both kinds of node match
+            checkBoth(Refused, "Node", makeNode(levels, "none"), sprintf("%d levels, no kind", levels));
+        }
+        checkBoth("ok", "Node", {"name": "n"}, "a leaf without a kind matches one alternative");
+        checkBoth(Refused, "Node", {"kind": 1, "name": "n"}, "a kind of another type");
+    }
+
+    private otherAlternativeTest() {
+        checkBoth("ok", "Open", {"kind": "leaf", "id": 1}, "the named alternative does not match, the other one does");
+        checkBoth("ok", "Open", {"kind": "other", "name": "n", "id": 1}, "a kind that no alternative names");
+        checkBoth(Refused, "Open", {"kind": "leaf"}, "no alternative matches");
+    }
+
+    private multipleTest() {
+        checkBoth(Refused, "Open", {"kind": "leaf", "name": "n", "id": 1}, "both alternatives match");
+        checkBoth(Refused, "Open", {"name": "n", "id": 1}, "both alternatives match without a kind");
+    }
+
+    private flatTest() {
+        list<auto> l = ();
+        for (int i = 0; i < 10000; ++i) {
+            hash<auto> element = {"id": i, "name": "n"};
+            push l, element;
+        }
+        checkBoth("ok", "FlatAlternatives", l, "each element has alternatives");
+        checkBoth("ok", "InAlternative", {"list": l}, "the list is in an alternative");
+    }
+
+    private wideTest() {
+        requireLimit();
+        foreach string name in (("WideObject", "WideArray")) {
+            foreach int parts in (18, 1000) {
+                hash<auto!> object = {};
+                list<auto!> array = ();
+                for (int i = 0; i < parts; ++i) {
+                    object{"p" + i} = i;
+                    push array, "a";
+                }
+                object.last = "y";
+                push array, {"a": 1};
+                auto value = name == "WideObject" ? object : array;
+                for (int i = 1; i < 6; ++i) {
+                    value = {"n": value};
+                }
+                string label = sprintf("%s, %d parts", name, parts);
+                if (name == "WideObject") {
+                    # with few parts, the alternatives need less than the number of checks for each value
+                    assertEq(parts == 18 ? Refused : Limit, check(name + "1", value), label);
+                    assertEq(parts == 18 ? "TYPE-VALUE-ERROR" : Limit, check(name + "1", value, True),
+                        label + " by type");
+                } else if (parts > 18) {
+                    # the type looks at all elements before it checks one of them
+                    assertEq(Limit, check(name + "1", value, True), label + " by type");
+                }
+            }
+        }
+    }
+
+    private kindsTest() {
+        requireLimit();
+        checkBoth("ok", "Node", makeNode(40, "last"), "many levels with their kinds");
+    }
+
+    private deepTest() {
+        requireLimit();
+        hash<auto> value = makeNode(40, "none", "all", {"name": "a text of the value"});
+        SchemaObject schema = doc.getSchemaObjectAt("#/components/schemas/Node");
+        foreach bool by_type in (False, True) {
+            try {
+                if (by_type) {
+                    schema.getDataType(True).acceptsValue(value);
+                } else {
+                    auto v = value;
+                    schema.check(True, True, "/", "POST", "value", \v);
+                }
+                fail("the check was not ended");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(Limit, ex.err);
+                assertRegex("check of the value was ended", ex.desc);
+                assertFalse(ex.desc =~ /a text of the value/, "the value is not given");
+            }
+        }
+        # the hash type is not one of this module, and reports the error of its field with its own code
+        try {
+            doc.getSchemaObjectAt("#/components/schemas/Holder").getDataType(True).acceptsValue({"node": value});
+            fail("the check was not ended");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex(Limit, ex.err + ex.desc);
+        }
+        # a small part is ended early in a large value, too
+        list<auto!> l = ();
+        for (int i = 0; i < 10000; ++i) {
+            hash<auto> element = {"name": "n"};
+            push l, element;
+        }
+        push l, value;
+        assertEq(Limit, check("Lists", l), "in a large value");
+    }
+
+    private swallowTest() {
+        requireLimit();
+        hash<auto> node = makeNode(40, "none");
+        # each of these schemas accepts the value if the error is taken as a refusal by the composition
+        foreach string name in ("OneOf", "AnyOf", "Not") {
+            assertEq(Limit, check(name, {"node": node}), name);
+        }
+        foreach bool by_type in (False, True) {
+            assertEq(Limit, check("Lists", (node,), by_type), "alternatives of lists");
+        }
+        checkBoth(Limit, "Tuple", (node,), "position of a list");
+        # the files of a multipart request are read with the type of the first alternative that accepts the value
+        AbstractDataProviderType lists = doc.getSchemaObjectAt("#/components/schemas/Lists").getDataType(True);
+        list<auto> small = (makeNode(2, "none"),);
+        assertEq(small, OperationObject::getMultipartWireValue("part", small, lists), "part of a multipart request");
+        assertThrows(Limit, \OperationObject::getMultipartWireValue(), ("part", (node,), lists));
+    }
+
+    #! Returns lists in lists; the innermost one has the given element, if any
+    private static list<auto> makeList(int levels, *string element) {
+        list<auto!> rv = ();
+        if (element) {
+            push rv, element;
+        }
+        for (int i = 0; i < levels; ++i) {
+            list<auto!> outer = ();
+            push outer, rv;
+            rv = outer;
+        }
+        return rv;
+    }
+
+    private nullTest() {
+        const list<string> OneAlternative = ("ListOrNull", "NullOrList", "InnerOrNull");
+        const list<string> MoreAlternatives = ("ListsOrNull", "Between");
+        foreach string name in (OneAlternative + MoreAlternatives) {
+            assertEq("ok", check(name, NOTHING), name + ": null");
+            assertEq("ok", check(name, makeList(4)), name + ": lists");
+            assertEq(Refused, check(name, makeList(4, "text")), name + ": bad element");
+        }
+        requireLimit();
+        foreach string name in (OneAlternative) {
+            assertEq("ok", check(name, makeList(100)), name + ": many levels");
+            assertEq(Refused, check(name, makeList(100, "text")), name + ": many levels, bad element");
+        }
+        foreach string name in (MoreAlternatives) {
+            assertEq(Limit, check(name, makeList(100)), name + ": many levels");
+            assertEq(Limit, check(name, makeList(100, "text")), name + ": many levels, bad element");
+        }
+    }
+
+    private allOfTest() {
+        foreach int levels in (1, 2, 3) {
+            assertEq("ok", check("Described", makeList(levels)), sprintf("%d levels", levels));
+        }
+        assertEq("ok", check("Wrapped", "a"), "a value for an array in described arrays");
+        assertEq(Refused, check("Wrapped", "c"), "a bad value for an array in described arrays");
+        assertEq("ok", check("Kinds", ("a", "b")), "described strings");
+        assertEq(Refused, check("Kinds", ("a", "c")), "described strings, bad element");
+        requireLimit();
+        assertEq(Limit, check("Described", makeList(40)), "many levels");
+    }
+
+    private contentTypeTest() {
+        # the first content type accepts every value, and the second one only nodes
+        assertEq("application/json", getContentType(makeNode(3, "last")), "a node");
+        assertEq("application/yaml", getContentType(makeNode(3, "none")), "not a node");
+        requireLimit();
+        assertThrows(Limit, \getContentType(), makeNode(40, "none"));
+    }
+
+    private string getContentType(hash<auto> value) {
+        hash<HttpResponseInfo> info = doc.processResponse("GET", "/node", 200, value);
+        return info.hdr."Content-Type".toString();
+    }
+
+    private againTest() {
+        requireLimit();
+        hash<auto> deep = makeNode(40, "none");
+        for (int i = 0; i < 3; ++i) {
+            checkBoth(Limit, "Node", deep, "deep");
+            checkBoth("ok", "Node", makeNode(3, "last"), "valid");
+            checkBoth(Refused, "Node", makeNode(3, "none"), "refused");
+        }
+    }
+
+    private sharedTest() {
+        list<auto!> inner = ();
+        for (int i = 0; i < 10; ++i) {
+            hash<auto> leaf = {"name": "n" + i};
+            push inner, leaf;
+        }
+        hash<auto!> value = {};
+        value.kind = "all";
+        list<auto!> nodes = ();
+        for (int i = 0; i < 10; ++i) {
+            hash<auto> node = {"kind": "any", "nodes": inner};
+            push nodes, node;
+        }
+        value.nodes = nodes;
+        checkBoth("ok", "Node", value, "the same list in ten places");
+    }
+}
