@@ -30,6 +30,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         addTestCase("a small deep value ends with the error of the limit", \deepTest());
         addTestCase("no composition takes the error of the limit as a refusal", \swallowTest());
         addTestCase("an alternative beside null does not multiply the checks", \nullTest());
+        addTestCase("the nested alternatives of single values are counted", \singleTest());
         addTestCase("the checks of the members of allOf are counted", \allOfTest());
         addTestCase("no content type is taken or left out when the check was ended", \contentTypeTest());
         addTestCase("types of the DataProvider module have the same limit", \typesTest());
@@ -106,6 +107,20 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
                         ? {"type": "object", "properties": {"last": {"type": "string", "const": "x"}}}
                         : {"type": "array", "items": {"type": "string"}};
                 schemas{sprintf("%s%d", name, i)} = {"anyOf": (next, next, next, next)};
+            }
+        }
+        # single values with alternatives in alternatives, and with members of allOf in members
+        schemas.TextOrNumber = {"type": "array", "items": {"anyOf": ({"type": "integer"}, schemas.Kind)}};
+        foreach int levels in ((3, 6, 30)) {
+            foreach string name in (("Choices", "Members")) {
+                string prefix = sprintf("%s%d", name, levels);
+                for (int i = 1; i <= levels; ++i) {
+                    hash<auto> next = {"\$ref": "#/components/schemas/"
+                        + (i == levels ? "Kind" : sprintf("%s_%d", prefix, i + 1))};
+                    schemas{sprintf("%s_%d", prefix, i)} = name == "Choices"
+                        ? {"anyOf": ({"type": "integer"}, {"type": "null"}, next, next)} : {"allOf": (next, next)};
+                }
+                schemas{prefix} = list(prefix + "_1");
             }
         }
         return OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "Nodes", "version": "1"},
@@ -314,6 +329,22 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         foreach string name in (MoreAlternatives) {
             assertEq(Limit, check(name, makeList(100)), name + ": many levels");
             assertEq(Limit, check(name, makeList(100, "text")), name + ": many levels, bad element");
+        }
+    }
+
+    private singleTest() {
+        foreach string name in (("TextOrNumber", "Choices3", "Members3")) {
+            assertEq("ok", check(name, ("a", "b")), name);
+            assertEq(Refused, check(name, ("a", "c")), name + ": bad element");
+        }
+        requireLimit();
+        # one level of alternatives does not multiply anything, so a long list can be checked
+        assertEq("ok", check("TextOrNumber", (map "a", xrange(1, 20000))), "long list");
+        foreach string name in (("Choices", "Members")) {
+            assertEq(Limit, check(name + "30", ("a",)), name + ": many levels");
+            # the checks of all elements are counted together
+            assertEq("ok", check(name + "6", (map "a", xrange(1, 10))), name + ": short list");
+            assertEq(Limit, check(name + "6", (map "a", xrange(1, 300))), name + ": longer list");
         }
     }
 

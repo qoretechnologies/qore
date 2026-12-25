@@ -380,10 +380,11 @@ or a date, and a \c date-time string property of an object alternative a date
     each composition checks.  A check of an array or object with 20 or more elements or properties counts as more than
     one, one more for each 20 of them, as it looks at all of them.  Checks outside of alternatives are not counted, so
     a long list needs none of them.  This also applies to a composition whose only other alternative is of the type
-    \c "null", such as "array or null", in a schema that declares nothing else about the parts of the value.  The
-    checks of the members of an \c allOf around an array are counted, as the elements are checked by each member and by
-    the schema itself; an array that is only described with an \c allOf can therefore have about 900,000 elements at
-    most, or fewer if several members check them.
+    \c "null", such as "array or null", in a schema that declares nothing else about the parts of the value, and to the
+    alternatives of a value that is no array or object, such as "string or number"; those that are nested in them are
+    counted.  The checks of the members of an \c allOf around an array are counted, as the elements are checked by each
+    member and by the schema itself; an array that is only described with an \c allOf can therefore have about 900,000
+    elements at most, or fewer if several members check them.
 
     When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the value,
     only that its check would take too long, so no other alternative is tried.  The limit is the one of the DataProvider
@@ -4145,10 +4146,11 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             if (!budget) {
                 return OperationObject::getOutermostMultipartWireValue(name, value, type);
             }
-            int start = budget.enter();
-            on_exit budget.leave();
+            int mode = budget.getMode(value);
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             foreach AbstractDataProviderType branch in (cast<QoreUnionDataType>(type).getUnionTypes()) {
-                budget.useAlternative(start, value);
+                budget.useAlternative(mode, start, value);
                 try {
                     auto wire = OperationObject::getMultipartWireValue(name, value, branch);
                     branch.acceptsValue(wire);
@@ -6337,11 +6339,12 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         bool have_first = False;
         *hash<ExceptionInfo> last_exception;
         list<AbstractDataProviderType> types = getUnionTypes();
-        int start = budget.enter();
-        on_exit budget.leave();
+        int mode = budget.getMode(value);
+        int start = budget.enter(mode);
+        on_exit budget.leave(mode);
         for (int i = 0; i < types.size(); ++i) {
             try {
-                budget.useAlternative(start, value);
+                budget.useAlternative(mode, start, value);
                 auto candidate = multipart_wire_types
                     ? OperationObject::getMultipartWireValue("file", value, multipart_wire_types[i]) : value;
                 if (schemas && !OpenApi3UnionDataType::branchMatchesShape(schemas[i], candidate)) {
@@ -8313,15 +8316,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (allOf) {
                 # the elements of a list are checked by each member and by this schema, so the checks of the members are
                 # counted like those of alternatives
-                bool counted = value.typeCode() == NT_LIST;
-                int start = counted ? budget.enter() : 0;
-                on_exit if (counted) {
-                    budget.leave();
-                }
+                int mode = budget.getMode(value, value.typeCode() != NT_LIST && allOf.size() == 1);
+                int start = budget.enter(mode);
+                on_exit budget.leave(mode);
                 foreach SchemaObject member in (allOf) {
-                    if (counted) {
-                        budget.useAlternative(start, value);
-                    }
+                    budget.useAlternative(mode, start, value);
                     member.check(serialize, request, path, method, name, \value);
                 }
             }
@@ -8332,15 +8331,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 int matches = 0;
                 auto accepted;
-                bool counted = budget.isCounting() || !hasOneCheck();
-                int start = counted ? budget.enter() : 0;
-                on_exit if (counted) {
-                    budget.leave();
-                }
+                int mode = budget.getMode(value, hasOneCheck());
+                int start = budget.enter(mode);
+                on_exit budget.leave(mode);
                 foreach SchemaObject member in (branches) {
-                    if (counted) {
-                        budget.useAlternative(start, value);
-                    }
+                    budget.useAlternative(mode, start, value);
                     if (!SchemaObject::matchesScalarBranch(member, value)) {
                         continue;
                     }
@@ -8613,15 +8608,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (oneOf) {
             int matches = 0;
             list<string> matched_schemas;
-            bool counted = budget.isCounting() || !hasOneCheck();
-            int start = counted ? budget.enter() : 0;
-            on_exit if (counted) {
-                budget.leave();
-            }
+            int mode = budget.getMode(value, hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             foreach SchemaObject schema in (oneOf) {
-                if (counted) {
-                    budget.useAlternative(start, value);
-                }
+                budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
                     continue;
                 }
@@ -8657,15 +8648,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # check "anyOf" schemas, if any - value must match at least one schema
         if (anyOf) {
             bool matched = False;
-            bool counted = budget.isCounting() || !hasOneCheck();
-            int start = counted ? budget.enter() : 0;
-            on_exit if (counted) {
-                budget.leave();
-            }
+            int mode = budget.getMode(value, hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             foreach SchemaObject schema in (anyOf) {
-                if (counted) {
-                    budget.useAlternative(start, value);
-                }
+                budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
                     continue;
                 }
@@ -8691,10 +8678,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "not" schema, if any - value must NOT match the schema
         if (notSchema) {
-            int start = budget.enter();
-            on_exit budget.leave();
+            int mode = budget.getMode(value);
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             try {
-                budget.useAlternative(start, value);
+                budget.useAlternative(mode, start, value);
                 hash<auto> test_value = value;
                 notSchema.checkIntern(serialize, request, notSchema.type ?? type, NOTHING, path, method, name, v,
                     \test_value, NOTHING, True);

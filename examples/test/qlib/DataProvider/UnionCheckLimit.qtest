@@ -25,6 +25,7 @@ class UnionCheckLimitTest inherits QUnit::Test {
         addTestCase("small values have the same results as before", \smallTest());
         addTestCase("large flat values are accepted", \flatTest());
         addTestCase("a small deep value ends with the error of the limit", \deepTest());
+        addTestCase("the nested alternatives of single values are counted", \singleTest());
         addTestCase("the error keeps its code in other types", \codeTest());
         addTestCase("a list or a hash without declared fields has one limit", \oneLimitTest());
         addTestCase("a part is counted when it is checked", \countTest());
@@ -138,6 +139,34 @@ class UnionCheckLimitTest inherits QUnit::Test {
         # the next check starts again
         assertEq("ok", check(one_match, makeNode(3, "any")));
         assertEq("TYPE-VALUE-ERROR", check(one_match, makeNode(3)));
+    }
+
+    #! Returns a union of nested unions; each has the inner one in two alternatives, which take only the text "a"
+    private static AbstractDataProviderType makeSingle(int levels) {
+        AbstractDataProviderType rv = AbstractDataProviderTypeMap."string".copyWithConstraints(
+            <DataTypeConstraintInfo>{"enum_values": ("a",)});
+        for (int i = 0; i < levels; ++i) {
+            HashDataType other("h");
+            list<AbstractDataProviderType> types = (rv, other, rv);
+            rv = new QoreUnionDataType(types);
+        }
+        return rv;
+    }
+
+    private singleTest() {
+        foreach int levels in (1, 2, 4) {
+            ListDataType type("list", makeSingle(levels));
+            assertEq("ok", check(type, ("a", "a")), sprintf("%d levels", levels));
+            assertEq("TYPE-VALUE-ERROR", check(type, ("a", "b")), sprintf("%d levels, bad element", levels));
+        }
+        requireLimit();
+        # one level of alternatives does not multiply anything, so a long list can be checked
+        assertEq("ok", check(new ListDataType("list", makeSingle(1)), (map "a", xrange(1, 20000))), "long list");
+        # the checks of all elements are counted together; the size of its name limits the nesting of such a union
+        list<AbstractDataProviderType> types = (makeSingle(8), AbstractDataProviderTypeMap."string");
+        ListDataType type("list", new QoreUnionDataType(types));
+        assertEq("ok", check(type, ("b",)), "many levels, one element");
+        assertEq(Limit, check(type, (map "b", xrange(1, 30))), "many levels, many elements");
     }
 
     private codeTest() {

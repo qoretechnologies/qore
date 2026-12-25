@@ -407,10 +407,11 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             return acceptsValueExclusive(value);
         }
         *hash<ExceptionInfo> last_exception;
-        int start = budget.enter();
-        on_exit budget.leave();
+        int mode = budget.getMode(value);
+        int start = budget.enter(mode);
+        on_exit budget.leave(mode);
         foreach AbstractDataProviderType type in (types) {
-            budget.useAlternative(start, value);
+            budget.useAlternative(mode, start, value);
             try {
                 auto rv = type.acceptsValue(value);
                 checkConstraints(rv);
@@ -471,10 +472,11 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         list<string> matched = ();
         auto rv;
         ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-        int start = budget.enter();
-        on_exit budget.leave();
+        int mode = budget.getMode(value);
+        int start = budget.enter(mode);
+        on_exit budget.leave(mode);
         foreach AbstractDataProviderType type in (candidates) {
-            budget.useAlternative(start, value);
+            budget.useAlternative(mode, start, value);
             try {
                 auto accepted = type.acceptsValue(value);
                 if (!matched) {

@@ -2196,9 +2196,10 @@ private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<au
     in the alternatives of unions are therefore counted while a value is checked, with a limit of 5000 checks and
     another 100 for each list element and hash member of the value (of at most 10,000 of them).  The limit applies to
     the whole value and to the part of the value that each union checks.  Checks outside of alternatives are not
-    counted, so a long list needs none of them.  An alternative that is checked in 8 or more nested unions counts as
-    more than one check, one more for each 8 of them, and a check of a list or hash with 20 or more elements or
-    members, one more for each 20 of them, as it looks at all of them.
+    counted, so a long list needs none of them.  This also applies to the alternatives of a value that is no list or
+    hash, such as "string or number"; those that are nested in them are counted.  An alternative that is checked in 8
+    or more nested unions counts as more than one check, one more for each 8 of them, and a check of a list or
+    hash with 20 or more elements or members, one more for each 20 of them, as it looks at all of them.
 
     When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the value,
     only that its check would take too long, so no other alternative is tried, and types report the error with this

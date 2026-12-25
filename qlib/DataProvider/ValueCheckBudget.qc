@@ -42,6 +42,17 @@ public namespace DataProvider {
     @since DataProvider 3.32.2
 */
 public class ValueCheckBudget {
+    public {
+        #! The checks made in the alternatives of a union are not counted
+        const NotCounted = 0;
+
+        #! The checks are not counted, but those in the unions of the alternatives are
+        const CountNested = 1;
+
+        #! The checks made in the alternatives of a union are counted
+        const Counted = 2;
+    }
+
     private:internal {
         #! The number of checks that every value can use
         const BaseChecks = 5000;
@@ -66,6 +77,9 @@ public class ValueCheckBudget {
 
         #! The number of unions whose alternatives are being checked, one in the other
         int alternatives = 0;
+
+        #! The number of unions being checked whose nested unions are counted
+        int nested = 0;
 
         #! The checks made in alternatives
         int checks = 0;
@@ -179,32 +193,69 @@ public class ValueCheckBudget {
         return alternatives > 0;
     }
 
-    #! Starts the check of the alternatives of a union
-    /** @return the number of checks made so far, for useAlternative()
+    #! Returns how the checks of the alternatives of a union are counted
+    /** Everything is counted in an alternative of another union, whose alternatives multiply the checks.
+        Otherwise the checks can only be multiplied for the parts of a list or hash, or by nested unions.
+
+        @param value the value that the union checks
+        @param one_check @ref True if the union checks the parts of the value only once
+
+        @return @ref NotCounted, @ref CountNested or @ref Counted
     */
-    int enter() {
-        ++alternatives;
+    int getMode(auto value, bool one_check = False) {
+        if (alternatives || nested) {
+            return Counted;
+        }
+        if (one_check) {
+            return NotCounted;
+        }
+        return value.typeCode() == NT_LIST || value.typeCode() == NT_HASH ? Counted : CountNested;
+    }
+
+    #! Starts the check of the alternatives of a union
+    /** @param mode how the checks are counted
+
+        @return the number of checks made so far, for useAlternative()
+    */
+    int enter(int mode) {
+        switch (mode) {
+            case Counted: ++alternatives; break;
+            case CountNested: ++nested; break;
+        }
         return checks;
     }
 
     #! Ends the check of the alternatives of a union
-    leave() {
-        if (part_limits) {
-            remove part_limits{alternatives};
+    /** @param mode the argument of enter()
+    */
+    leave(int mode) {
+        switch (mode) {
+            case Counted:
+                if (part_limits) {
+                    remove part_limits{alternatives};
+                }
+                --alternatives;
+                break;
+            case CountNested:
+                --nested;
+                break;
         }
-        --alternatives;
     }
 
     #! Counts the check of one alternative of a union
     /** The limit also applies to each union with the part of the value that it checks, so that the check of a
         small part that needs too many checks is ended early in a large value, too
 
+        @param mode the argument of enter()
         @param start the number returned by enter()
         @param part the part of the value that the union checks
 
         @throw SCHEMA-CHECK-LIMIT-ERROR the limit was reached
     */
-    useAlternative(int start, auto part) {
+    useAlternative(int mode, int start, auto part) {
+        if (mode != Counted) {
+            return;
+        }
         use(1 + alternatives / LevelsPerCheck + ValueCheckBudget::getSize(part) / PartsPerCheck);
         int used = checks - start;
         if (used > BaseChecks) {
