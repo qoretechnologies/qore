@@ -842,10 +842,9 @@ public class ConnectionSchemeCache {
     }
 
     #! Returns @ref True if Qore::SandboxManager::callWithSystemPolicy() may be called for the current caller (qore#9620)
-    /** It may not if the Program of the caller, or the code that loaded the module first, is restricted from the
-        \c UNCONTROLLED_API functional domain with parse options: the initialization then runs as it is called, governed
-        by the caller's sandbox.  Asked with a call that does nothing, so that no exception of an initialization is taken
-        for the refusal
+    /** It may not if the Program of the caller is restricted from the \c UNCONTROLLED_API functional domain with parse
+        options: the initialization then runs as it is called, governed by the caller's sandbox.  Asked with a call that
+        does nothing, so that no exception of an initialization is taken for the refusal
     */
     private:internal static bool canUseHostAuthority() {
         try {
