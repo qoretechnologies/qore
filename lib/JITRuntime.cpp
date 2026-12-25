@@ -13289,7 +13289,7 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
     bool common_type = false;
     const qore_list_private* typed_priv = typed ? qore_list_private::get(*typed) : nullptr;
     const QoreTypeInfo* element_type = typed ? typed->getValueTypeInfo() : nullptr;
-    // the last type whose values need no conversion
+    // the last type whose values all need no conversion, which the type of a date, a list or a hash does not tell
     const QoreTypeInfo* accepted_type = nullptr;
     for (size_t i = 0; i < sz; ++i) {
         // the element is read as $1.key reads it: the member of an object (and the target of a weak reference) as
@@ -13302,8 +13302,11 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
         // checked, and converted if necessary, first: the type of the result is that of the values that it holds
         const QoreTypeInfo* type = val->getTypeInfo();
         if (typed_priv && (!type || type != accepted_type)) {
-            if (type && QoreTypeInfo::superSetOf(element_type, type)) {
-                accepted_type = type;
+            if (type && QoreTypeInfo::storesListElementUnchecked(element_type, type, *val)) {
+                qore_type_t t = val->getType();
+                if (t != NT_DATE && t != NT_LIST && t != NT_HASH) {
+                    accepted_type = type;
+                }
             } else if (typed_priv->checkVal(val, xsink)) {
                 return toBits(QoreValue());
             } else {

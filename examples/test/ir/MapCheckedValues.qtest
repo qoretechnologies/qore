@@ -28,6 +28,7 @@ class MapCheckedValuesTest inherits QUnit::Test {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
         string source = get_script_dir() + "/MapCheckedValues.qr";
+        string subtypes_source = get_script_dir() + "/MapCheckedSubtypes.qr";
         hash<string, string> expected;
     }
 
@@ -35,6 +36,7 @@ class MapCheckedValuesTest inherits QUnit::Test {
         addTestCase("results in the interpreter", \interpreterTest());
         addTestCase("results in every mode", \modesTest());
         addTestCase("results of the compiled program", \compiledTest());
+        addTestCase("values whose type does not tell if they are accepted", \subtypesTest());
         set_return_value(main());
     }
 
@@ -196,8 +198,32 @@ class MapCheckedValuesTest inherits QUnit::Test {
         }
     }
 
-    #! compiles the program with qcc, without its source, and compares its results
+    #! absolute and relative dates, members of unions and values of nested containers, in every mode and compiled
+    private subtypesTest() {
+        expected = run("", (qore, "--exec-mode=ast", subtypes_source));
+        assertEq(469, expected.size());
+        assertEq({}, (map {$1.key: $1.value}, expected.pairIterator(), $1.key =~ / right$/ && $1.value =~ /ERROR/),
+            "refused values");
+        # samples of the results that the other runs are compared with
+        foreach string form in (("key", "map", "iterator", "condition", "fused", "selected", "source")) {
+            assertEq("RUNTIME-TYPE-ERROR", expected{"absolute_" + form + " second"}, form);
+            assertEq("RUNTIME-TYPE-ERROR", expected{"relative_" + form + " last"}, form);
+            assertEq("RUNTIME-TYPE-ERROR", expected{"datelist_" + form + " other"}, form);
+            assertEq("RUNTIME-TYPE-ERROR", expected{"datelist_" + form + " declared_first"}, form);
+            assertEq("RUNTIME-TYPE-ERROR", expected{"datehash_" + form + " declared_last"}, form);
+        }
+        foreach string mode in (("ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, run(Env, (qore, "--exec-mode=" + mode, subtypes_source), mode != "ir"));
+        }
+        checkCompiled(subtypes_source);
+    }
+
     private compiledTest() {
+        checkCompiled(source);
+    }
+
+    #! compiles a program with qcc, without its source, and compares its results
+    private checkCompiled(string source) {
         TmpDir dir("qore-map-checked-values-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture" + level;

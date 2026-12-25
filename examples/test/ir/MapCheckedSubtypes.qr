@@ -1,0 +1,567 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of MapCheckedValues.qtest: map and select with values whose run-time type does not tell if the declared type
+# accepts them: absolute and relative dates, the members of a union, and lists and hashes with values of such types; one
+# line per call: the case, the values, "=", and the result or the error
+
+%modern
+
+# the calls of each case with values of the declared type before the others, so that they run as native code
+const Rounds = 5;
+
+class Declared {
+    date<absolute> absolute(auto v) { return v; }
+    list<hash<string, date<absolute>>> absolute_rows() { return (); }
+    date<relative> relative(auto v) { return v; }
+    list<hash<string, date<relative>>> relative_rows() { return (); }
+    *date<absolute> optional(auto v) { return v; }
+    list<hash<string, *date<absolute>>> optional_rows() { return (); }
+    union<date<absolute>, softfloat> converted(auto v) { return v; }
+    list<hash<string, union<date<absolute>, softfloat>>> converted_rows() { return (); }
+    union<list<date<absolute>>, int> listunion(auto v) { return v; }
+    list<hash<string, union<list<date<absolute>>, int>>> listunion_rows() { return (); }
+    list<date<absolute>> datelist(auto v) { return v; }
+    list<hash<string, list<date<absolute>>>> datelist_rows() { return (); }
+    hash<string, date<absolute>> datehash(auto v) { return v; }
+    list<hash<string, hash<string, date<absolute>>>> datehash_rows() { return (); }
+    list<int> intlist(auto v) { return v; }
+    list<hash<string, list<int>>> intlist_rows() { return (); }
+}
+
+# the values of the overrides, by the element (the elements are 1, 2 and 3)
+class Given inherits Declared {
+    private {
+        list<auto> values;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    auto absolute(auto v) { return values[v - 1]; }
+    auto absolute_rows() { return rows(values); }
+    auto relative(auto v) { return values[v - 1]; }
+    auto relative_rows() { return rows(values); }
+    auto optional(auto v) { return values[v - 1]; }
+    auto optional_rows() { return rows(values); }
+    auto converted(auto v) { return values[v - 1]; }
+    auto converted_rows() { return rows(values); }
+    auto listunion(auto v) { return values[v - 1]; }
+    auto listunion_rows() { return rows(values); }
+    auto datelist(auto v) { return values[v - 1]; }
+    auto datelist_rows() { return rows(values); }
+    auto datehash(auto v) { return values[v - 1]; }
+    auto datehash_rows() { return rows(values); }
+    auto intlist(auto v) { return values[v - 1]; }
+    auto intlist_rows() { return rows(values); }
+}
+
+auto sub rows(list<auto> values) {
+    list<auto> l = ();
+    foreach auto v in (values) {
+        hash<auto> h = {"k": v};
+        push l, h;
+    }
+    return l;
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_absolute inherits AbstractIterator<date<absolute>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    date<absolute> getValue() { return values[index]; }
+}
+
+class Given_absolute inherits Source_absolute {
+    constructor(list<auto> values) : Source_absolute(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_relative inherits AbstractIterator<date<relative>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    date<relative> getValue() { return values[index]; }
+}
+
+class Given_relative inherits Source_relative {
+    constructor(list<auto> values) : Source_relative(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_optional inherits AbstractIterator<*date<absolute>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    *date<absolute> getValue() { return values[index]; }
+}
+
+class Given_optional inherits Source_optional {
+    constructor(list<auto> values) : Source_optional(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_converted inherits AbstractIterator<union<date<absolute>, softfloat>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    union<date<absolute>, softfloat> getValue() { return values[index]; }
+}
+
+class Given_converted inherits Source_converted {
+    constructor(list<auto> values) : Source_converted(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_listunion inherits AbstractIterator<union<list<date<absolute>>, int>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    union<list<date<absolute>>, int> getValue() { return values[index]; }
+}
+
+class Given_listunion inherits Source_listunion {
+    constructor(list<auto> values) : Source_listunion(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_datelist inherits AbstractIterator<list<date<absolute>>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    list<date<absolute>> getValue() { return values[index]; }
+}
+
+class Given_datelist inherits Source_datelist {
+    constructor(list<auto> values) : Source_datelist(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_datehash inherits AbstractIterator<hash<string, date<absolute>>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    hash<string, date<absolute>> getValue() { return values[index]; }
+}
+
+class Given_datehash inherits Source_datehash {
+    constructor(list<auto> values) : Source_datehash(values) { }
+    auto getValue() { return values[index]; }
+}
+
+# an iterator whose class declares the type of its values, and one whose method returns any value
+class Source_intlist inherits AbstractIterator<list<int>> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    list<int> getValue() { return values[index]; }
+}
+
+class Given_intlist inherits Source_intlist {
+    constructor(list<auto> values) : Source_intlist(values) { }
+    auto getValue() { return values[index]; }
+}
+
+auto sub absolute_key(Declared d, list<int> l) {
+    return map $1.k, d.absolute_rows();
+}
+
+auto sub absolute_map(Declared d, list<int> l) {
+    return map d.absolute($1), l;
+}
+
+auto sub absolute_iterator(Declared d, list<int> l) {
+    return map d.absolute($1), l.iterator();
+}
+
+auto sub absolute_condition(Declared d, list<int> l) {
+    return map d.absolute($1), l, $1 > 0;
+}
+
+auto sub absolute_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.absolute($1), l), True);
+}
+
+auto sub absolute_selected(Declared d, list<int> l) {
+    return select (map d.absolute($1), l), True;
+}
+
+auto sub absolute_source(Source_absolute s, list<int> l) {
+    return select s, True;
+}
+
+auto sub relative_key(Declared d, list<int> l) {
+    return map $1.k, d.relative_rows();
+}
+
+auto sub relative_map(Declared d, list<int> l) {
+    return map d.relative($1), l;
+}
+
+auto sub relative_iterator(Declared d, list<int> l) {
+    return map d.relative($1), l.iterator();
+}
+
+auto sub relative_condition(Declared d, list<int> l) {
+    return map d.relative($1), l, $1 > 0;
+}
+
+auto sub relative_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.relative($1), l), True);
+}
+
+auto sub relative_selected(Declared d, list<int> l) {
+    return select (map d.relative($1), l), True;
+}
+
+auto sub relative_source(Source_relative s, list<int> l) {
+    return select s, True;
+}
+
+auto sub optional_key(Declared d, list<int> l) {
+    return map $1.k, d.optional_rows();
+}
+
+auto sub optional_map(Declared d, list<int> l) {
+    return map d.optional($1), l;
+}
+
+auto sub optional_iterator(Declared d, list<int> l) {
+    return map d.optional($1), l.iterator();
+}
+
+auto sub optional_condition(Declared d, list<int> l) {
+    return map d.optional($1), l, $1 > 0;
+}
+
+auto sub optional_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.optional($1), l), True);
+}
+
+auto sub optional_selected(Declared d, list<int> l) {
+    return select (map d.optional($1), l), True;
+}
+
+auto sub optional_source(Source_optional s, list<int> l) {
+    return select s, True;
+}
+
+auto sub converted_key(Declared d, list<int> l) {
+    return map $1.k, d.converted_rows();
+}
+
+auto sub converted_map(Declared d, list<int> l) {
+    return map d.converted($1), l;
+}
+
+auto sub converted_iterator(Declared d, list<int> l) {
+    return map d.converted($1), l.iterator();
+}
+
+auto sub converted_condition(Declared d, list<int> l) {
+    return map d.converted($1), l, $1 > 0;
+}
+
+auto sub converted_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.converted($1), l), True);
+}
+
+auto sub converted_selected(Declared d, list<int> l) {
+    return select (map d.converted($1), l), True;
+}
+
+auto sub converted_source(Source_converted s, list<int> l) {
+    return select s, True;
+}
+
+auto sub listunion_key(Declared d, list<int> l) {
+    return map $1.k, d.listunion_rows();
+}
+
+auto sub listunion_map(Declared d, list<int> l) {
+    return map d.listunion($1), l;
+}
+
+auto sub listunion_iterator(Declared d, list<int> l) {
+    return map d.listunion($1), l.iterator();
+}
+
+auto sub listunion_condition(Declared d, list<int> l) {
+    return map d.listunion($1), l, $1 > 0;
+}
+
+auto sub listunion_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.listunion($1), l), True);
+}
+
+auto sub listunion_selected(Declared d, list<int> l) {
+    return select (map d.listunion($1), l), True;
+}
+
+auto sub listunion_source(Source_listunion s, list<int> l) {
+    return select s, True;
+}
+
+auto sub datelist_key(Declared d, list<int> l) {
+    return map $1.k, d.datelist_rows();
+}
+
+auto sub datelist_map(Declared d, list<int> l) {
+    return map d.datelist($1), l;
+}
+
+auto sub datelist_iterator(Declared d, list<int> l) {
+    return map d.datelist($1), l.iterator();
+}
+
+auto sub datelist_condition(Declared d, list<int> l) {
+    return map d.datelist($1), l, $1 > 0;
+}
+
+auto sub datelist_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.datelist($1), l), True);
+}
+
+auto sub datelist_selected(Declared d, list<int> l) {
+    return select (map d.datelist($1), l), True;
+}
+
+auto sub datelist_source(Source_datelist s, list<int> l) {
+    return select s, True;
+}
+
+auto sub datehash_key(Declared d, list<int> l) {
+    return map $1.k, d.datehash_rows();
+}
+
+auto sub datehash_map(Declared d, list<int> l) {
+    return map d.datehash($1), l;
+}
+
+auto sub datehash_iterator(Declared d, list<int> l) {
+    return map d.datehash($1), l.iterator();
+}
+
+auto sub datehash_condition(Declared d, list<int> l) {
+    return map d.datehash($1), l, $1 > 0;
+}
+
+auto sub datehash_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.datehash($1), l), True);
+}
+
+auto sub datehash_selected(Declared d, list<int> l) {
+    return select (map d.datehash($1), l), True;
+}
+
+auto sub datehash_source(Source_datehash s, list<int> l) {
+    return select s, True;
+}
+
+auto sub intlist_key(Declared d, list<int> l) {
+    return map $1.k, d.intlist_rows();
+}
+
+auto sub intlist_map(Declared d, list<int> l) {
+    return map d.intlist($1), l;
+}
+
+auto sub intlist_iterator(Declared d, list<int> l) {
+    return map d.intlist($1), l.iterator();
+}
+
+auto sub intlist_condition(Declared d, list<int> l) {
+    return map d.intlist($1), l, $1 > 0;
+}
+
+auto sub intlist_fused(Declared d, list<int> l) {
+    return map $1, (select (map d.intlist($1), l), True);
+}
+
+auto sub intlist_selected(Declared d, list<int> l) {
+    return select (map d.intlist($1), l), True;
+}
+
+auto sub intlist_source(Source_intlist s, list<int> l) {
+    return select s, True;
+}
+
+# the values, and the type of the list unless values are converted: the interpreter takes it before the conversion
+string sub show(auto v, bool list_type) {
+    if (v.typeCode() != NT_LIST) {
+        return sprintf("%s %y", v.type(), v);
+    }
+    return (list_type ? v.fullType() + ": " : "") + (map sprintf("%s %y", $1.type(), $1), v).join(", ");
+}
+
+hash<string, list<auto>> sub get_values(string kind) {
+    date a = 2020-01-01;
+    date r = 5D;
+    list<date> la = (a,);
+    list<date> lr = (r,);
+    hash<string, date> ha = {"a": a};
+    hash<string, date> hr = {"a": r};
+    list<date<absolute>> da = (a,);
+    hash<string, date<absolute>> dh = {"a": a};
+    switch (kind) {
+        case "absolute":
+        case "optional":
+        case "converted":
+            return {
+                "right": (a, a + 1D, a), "other": (r, r, r), "second": (a, r, a), "last": (a, a, r), "first": (r, a, a),
+                "string": (a, "x", a), "int": (a, 5, a), "none": (a, NOTHING, a),
+            };
+        case "relative":
+            return {
+                "right": (r, r + 1D, r), "other": (a, a, a), "second": (r, a, r), "last": (r, r, a), "first": (a, r, r),
+                "string": (r, "x", r), "int": (r, 5, r), "none": (r, NOTHING, r),
+            };
+        case "listunion":
+        case "datelist":
+            return {
+                "right": ((a,), (a, a), (a,)), "typed": (la, la, la), "other": (lr, lr, lr), "second": (la, lr, la),
+                "last": ((a,), (a,), (r,)), "mixed": ((a,), (a, r), (a,)), "int": ((a,), 5, (a,)),
+                # a list of the declared type and one that is declared with any date, in both orders
+                "declared": (da, la, da), "declared_first": (da, lr, da), "declared_last": (lr, da, da),
+            };
+        case "datehash":
+            return {
+                "right": ({"a": a}, {"b": a}, {"a": a, "b": a}), "typed": (ha, ha, ha), "other": (hr, hr, hr),
+                "second": (ha, hr, ha), "last": ({"a": a}, {"a": a}, {"a": r}), "mixed": (ha, {"a": a, "b": r}, ha),
+                "int": (ha, 5, ha), "declared": (dh, ha, dh), "declared_first": (dh, hr, dh),
+                "declared_last": (hr, dh, dh),
+            };
+        default: {
+            list<string> ls = ("x",);
+            list<auto> lm = (1, "x");
+            return {
+                "right": ((1,), (1, 2), (3,)), "other": (ls, ls, ls), "second": ((1,), ls, (1,)),
+                "last": ((1,), (1,), lm), "int": ((1,), 5, (1,)),
+            };
+        }
+    }
+}
+
+sub run(string name, code c, bool list_type, code make) {
+    hash<string, list<auto>> values = get_values(name.split("_")[0]);
+    list<int> l = (1, 2, 3);
+    for (int i = 0; i < Rounds; ++i) {
+        c(make(values.right), l);
+    }
+    foreach hash<auto> v in (values.pairIterator()) {
+        string r;
+        try {
+            r = show(c(make(v.value), l), list_type);
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("%s %s=%s\n", name, v.key, r);
+    }
+}
+
+sub main() {
+    run("absolute_key", \absolute_key(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("absolute_map", \absolute_map(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("absolute_iterator", \absolute_iterator(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("absolute_condition", \absolute_condition(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("absolute_fused", \absolute_fused(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("absolute_selected", \absolute_selected(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("absolute_source", \absolute_source(), True, auto sub (list<auto> v) { return new Given_absolute(v); });
+    run("relative_key", \relative_key(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("relative_map", \relative_map(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("relative_iterator", \relative_iterator(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("relative_condition", \relative_condition(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("relative_fused", \relative_fused(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("relative_selected", \relative_selected(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("relative_source", \relative_source(), True, auto sub (list<auto> v) { return new Given_relative(v); });
+    run("optional_key", \optional_key(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("optional_map", \optional_map(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("optional_iterator", \optional_iterator(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("optional_condition", \optional_condition(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("optional_fused", \optional_fused(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("optional_selected", \optional_selected(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("optional_source", \optional_source(), True, auto sub (list<auto> v) { return new Given_optional(v); });
+    run("converted_key", \converted_key(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("converted_map", \converted_map(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("converted_iterator", \converted_iterator(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("converted_condition", \converted_condition(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("converted_fused", \converted_fused(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("converted_selected", \converted_selected(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("converted_source", \converted_source(), False, auto sub (list<auto> v) { return new Given_converted(v); });
+    run("listunion_key", \listunion_key(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("listunion_map", \listunion_map(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("listunion_iterator", \listunion_iterator(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("listunion_condition", \listunion_condition(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("listunion_fused", \listunion_fused(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("listunion_selected", \listunion_selected(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("listunion_source", \listunion_source(), False, auto sub (list<auto> v) { return new Given_listunion(v); });
+    run("datelist_key", \datelist_key(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datelist_map", \datelist_map(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datelist_iterator", \datelist_iterator(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datelist_condition", \datelist_condition(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datelist_fused", \datelist_fused(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datelist_selected", \datelist_selected(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datelist_source", \datelist_source(), False, auto sub (list<auto> v) { return new Given_datelist(v); });
+    run("datehash_key", \datehash_key(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datehash_map", \datehash_map(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datehash_iterator", \datehash_iterator(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datehash_condition", \datehash_condition(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datehash_fused", \datehash_fused(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datehash_selected", \datehash_selected(), False, auto sub (list<auto> v) { return new Given(v); });
+    run("datehash_source", \datehash_source(), False, auto sub (list<auto> v) { return new Given_datehash(v); });
+    run("intlist_key", \intlist_key(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("intlist_map", \intlist_map(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("intlist_iterator", \intlist_iterator(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("intlist_condition", \intlist_condition(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("intlist_fused", \intlist_fused(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("intlist_selected", \intlist_selected(), True, auto sub (list<auto> v) { return new Given(v); });
+    run("intlist_source", \intlist_source(), True, auto sub (list<auto> v) { return new Given_intlist(v); });
+}
+
+main();
