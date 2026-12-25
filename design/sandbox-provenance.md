@@ -165,6 +165,13 @@ would have no owner, and `HttpClientConnectionManager` would refuse code that it
 says who the owner is: `HttpClientOwnerIdentity` takes the ID of the Program that creates an object, and
 `HttpClientOwnerScope`, which only library code in a build can create, gives it to the clients that are made while the
 scope exists (qore#9899).  Without a scope, the owner is `HttpClientOwnerIdentity::TrustedOwnerId`, which no caller is.
+An I/O thread that continues a request has no caller either. The operation of an asynchronous request keeps the
+`HttpClientOwnerIdentity` of the code that started it (not of the code that made the object, which can be lent), and
+makes a `HttpClientRequestScope` for its own calls of the connection manager, which then decides as for that code
+(qore#9992). The scope lasts only for those calls: a callback or another method that runs in it would have the rights
+of that code. Where the call is made by a method that a subclass can override, `RestClientIoStarterScope` hands the
+identity over, and the method takes it for its own calls. Code that is known gets nothing from either scope: it is
+judged as itself.
 Classes that make a client (or a model) for the first request and keep it inherit `HttpClientIo::AbstractOwnedObjects`,
 which does both: `makeOwned()` runs in a build for the creator of the object, with the policy of the caller.  Without
 it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not

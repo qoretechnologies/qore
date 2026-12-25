@@ -5414,9 +5414,10 @@ printf("%d connection(s) migrated\n", migrated);
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return lent_proof;
         }
-        # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862)
+        # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862); an I/O thread
+        # has no caller: a request that it continues is one of the code that started it (qore#9992)
         if (SandboxManager::isRestricted()) {
-            *int caller = SandboxManager::getCallerProgramId();
+            *int caller = SandboxManager::getCallerProgramId() ?? http_client_request_program_id;
             if (!exists caller || caller != owner_pgm_id) {
                 return lent_proof;
             }

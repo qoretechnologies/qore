@@ -5,10 +5,13 @@
 
     A class of a module that makes a connection manager itself, without a proof: only the code of a module has no caller in
     a trusted build, so that the manager gets its owner from the scope of the object (qore#9899).
+
+    An operation whose code has no caller on an I/O thread (qore#9992).
 */
 
 %modern
 %requires HttpClientIo
+%requires HttpUtil
 %requires RestClientIo
 
 module OwnedManagerLibrary {
@@ -39,5 +42,206 @@ public class ManagerKeeper inherits HttpClientIo::AbstractOwnedObjects {
     private nothing makeOwned(string what) {
         mgr = new HttpClientIo::HttpClientConnectionManager();
     }
+}
+
+#! Gives the error that ends it
+public class ReportingOperation inherits HttpClientIo::HttpClientRequestPollOperation {
+    public {
+        Queue errors();
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string url)
+            : HttpClientIo::HttpClientRequestPollOperation(mgr, url) {
+    }
+
+    private raiseError(hash<ExceptionInfo> ex) {
+        errors.push(ex.desc);
+        HttpClientIo::HttpClientRequestPollOperation::raiseError(ex);
+    }
+}
+
+#! Calls other code while an I/O thread continues the request, as a library does that has callbacks
+public class CallingOperation inherits HttpClientIo::HttpClientRequestPollOperation {
+    public {
+        #! what the call gave
+        Queue results();
+    }
+
+    private {
+        *code other;
+        string arg;
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string url, code other, string arg)
+            : HttpClientIo::HttpClientRequestPollOperation(mgr, url) {
+        self.other = other;
+        self.arg = arg;
+    }
+
+    private HttpUtil::HttpRedirectFollower getFollower() {
+        if (other && !exists SandboxManager::getCallerProgramId()) {
+            code call = remove other;
+            try {
+                call(arg);
+                results.push("allowed");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err + ": " + ex.desc);
+            }
+        }
+        return HttpClientIo::HttpClientRequestPollOperation::getFollower();
+    }
+}
+
+#! The first connection to the target of a redirect ends before the request is sent
+public class RefusingManager inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        int refused = 0;
+    }
+
+    HttpClientIo::HttpClientStreamHandle acquireRedirectStream(HttpUtil::HttpRedirectFollower rf, *timeout timeout_ms) {
+        HttpClientIo::HttpClientStreamHandle rv
+            = HttpClientIo::HttpClientConnectionManager::acquireRedirectStream(rf, timeout_ms);
+        if (!refused) {
+            ++refused;
+            pool_lock.readLock();
+            on_exit pool_lock.readUnlock();
+            foreach list<HttpClientIo::HttpClientConnection> conns in (pool.iterator()) {
+                map $1.setDraining(), conns;
+            }
+        }
+        return rv;
+    }
+}
+
+#! A client that sends another request before it follows a redirect
+public class RequestingClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the futures of the other requests
+        Queue others();
+    }
+
+    private {
+        RestClientIo::RestClientIo other;
+    }
+
+    constructor(hash<auto> opts, string url) : RestClientIo::RestClientIo(opts) {
+        other = new RestClientIo::RestClientIo({"url": url, "data": "json"});
+        # the connection is there then, and the other request is sent at once
+        other.restGet("/moved");
+    }
+
+    hash<auto> submitRedirectFollowerAttemptWithNotifier(HttpUtil::HttpRedirectFollower follower,
+            EventNotifier notifier) {
+        sendOther();
+        return RestClientIo::submitRedirectFollowerAttemptWithNotifier(follower, notifier);
+    }
+
+    hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path, *hash<auto> hdr,
+            *data body, EventNotifier notifier) {
+        sendOther();
+        return RestClientIo::submitRedirectAttemptWithNotifier(origin, method, path, hdr, body, notifier);
+    }
+
+    private sendOther() {
+        others.push(other.restGetAsync("/moved"));
+    }
+}
+
+#! Calls a connection manager in an I/O thread for the code that made it, and then for nobody
+public class ScopedOperation inherits Qore::AbstractPollOperation {
+    public {
+        #! the results of the calls
+        Queue results();
+    }
+
+    private {
+        HttpClientIo::HttpClientConnectionManager mgr;
+        string url;
+        HttpClientIo::HttpClientOwnerIdentity id();
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string url) {
+        self.mgr = mgr;
+        self.url = url;
+    }
+
+    submit() {
+        EventNotifier start();
+        start.notify();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{"sock": start, "spop": self, "to": 30s,
+            "owner": "OwnRestClients"});
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        {
+            HttpClientIo::HttpClientRequestScope scope(id);
+            call();
+            {
+                HttpClientIo::HttpClientRequestScope nobody();
+                call();
+            }
+            call();
+        }
+        call();
+    }
+
+    private call() {
+        try {
+            mgr.acquireStream(url);
+            results.push("allowed");
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+    }
+
+    string getGoal() { return "call"; }
+
+    string getState() { return "calling"; }
+
+    bool goalReached() { return results.size() > 0; }
+
+    auto getOutput() {}
+}
+
+#! Drives an operation of another class in an I/O thread
+public class DrivingOperation inherits Qore::AbstractPollOperation {
+    public {
+        #! the error of the operation, or its status code
+        Queue results();
+    }
+
+    private {
+        Qore::AbstractPollOperation op;
+    }
+
+    constructor(Qore::AbstractPollOperation op) {
+        self.op = op;
+    }
+
+    submit(HttpClientIo::HttpClientConnectionManager mgr) {
+        EventNotifier start();
+        start.notify();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{"sock": start, "spop": self, "to": 30s,
+            "owner": "OwnRestClients"});
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        try {
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                return info;
+            }
+            results.push(op.getOutput().status_code);
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.desc);
+        }
+    }
+
+    string getGoal() { return "drive"; }
+
+    string getState() { return op.getState(); }
+
+    bool goalReached() { return results.size() > 0; }
+
+    auto getOutput() {}
 }
 }

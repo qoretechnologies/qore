@@ -318,6 +318,12 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         Mutex m();
     }
 
+    # not for subclasses: it decides what the request may do (see HttpClientRequestScope)
+    private:internal {
+        #! The code that started the operation with @ref startAsync() (qore#9992)
+        *HttpClientOwnerIdentity starter;
+    }
+
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
     /** @param mgr the connection manager to use; the operation does not close it
         @param url the absolute URL of the request, including any path and query (unless the \c path option gives
@@ -527,8 +533,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 if (ex.err == "HTTPCLIENT-TIMEOUT" && !done) {
                     HttpClientIoSocketAccess::retireTimedOutStream(stream);
                 }
-                if (stream && !done && rf
-                        && mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend)) {
+                if (stream && !done && rf && resendAfter(ex)) {
                     # the error of every earlier attempt is kept, so that the request names the first cause
                     # (qore#9114); resendRequest() forgets it, as for a new request
                     *hash<auto> before = retried_error;
@@ -574,6 +579,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             }
             promise = new Promise();
             f = promise.getFuture();
+            starter = new HttpClientOwnerIdentity();
         }
         # nobody gets the Future if the caller is stopped here, and its request can be sent already (qore#9806)
         on_error endRequest(True, HttpClientRequestPollOperation::getCanceledError(opts.goal));
@@ -790,6 +796,18 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         return rf;
     }
 
+    #! Returns @ref True if the connection manager decides that the failed request is sent again
+    private:internal bool resendAfter(hash<ExceptionInfo> ex) {
+        HttpClientRequestScope scope(starter);
+        return mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend);
+    }
+
+    #! Returns the headers of the next request, for the code that started the operation
+    private:internal hash<auto> prepareHeaders() {
+        HttpClientRequestScope scope(starter);
+        return HttpClientIoSocketAccess::prepareRequestHeaders(mgr, rf, auth, \auth_state, !opts.keep_stream);
+    }
+
     #! Continues the operation; called with the lock held
     private *hash<SocketPollInfo> continuePollIntern() {
         getFollower();
@@ -818,8 +836,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     # the server of a target of another origin is verified whatever the opt-out of the manager
                     # (qore#9124)
                     bool verify_tls = mgr.verifiesRedirectTarget(rf);
-                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked,
-                        verify_tls, alpn_h1_fallback_done);
+                    *EventNotifier notifier;
+                    {
+                        HttpClientRequestScope scope(starter);
+                        notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked, verify_tls,
+                            alpn_h1_fallback_done);
+                    }
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
                         # the connection closed synchronously; the next step counts the failure
@@ -839,13 +861,16 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     try {
                         # the operation's deadline bounds the acquisition too (#6429); checkDeadline() above raised
                         # the timeout if it has passed
-                        stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
+                        {
+                            HttpClientRequestScope scope(starter);
+                            stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
+                        }
                         # the stream's wait for its connection ends at the operation's deadline as well
                         stream.setRequestDeadline(getDeadlineUs());
                         # the cookie jar supplies the cookies for each target
                         # the body is decoded unless the stream is handed over
-                        stream.startStreaming(rf.getMethod(), target, HttpClientIoSocketAccess::prepareRequestHeaders(mgr, rf,
-                            auth, \auth_state, !opts.keep_stream), opts.body_streaming, rf.getBody(), io_notifier);
+                        stream.startStreaming(rf.getMethod(), target, prepareHeaders(), opts.body_streaming,
+                            rf.getBody(), io_notifier);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "HTTPCLIENT-NOT-READY") {
                             # the connection reported itself ready and refused the request, which was not sent; retry
@@ -861,7 +886,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                                     "desc": ex.arg.desc ?? ex.desc,
                                     "arg": {"request_sent": False},
                                 };
-                                if (!mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend)) {
+                                bool again;
+                                {
+                                    HttpClientRequestScope scope(starter);
+                                    again = mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend);
+                                }
+                                if (!again) {
                                     throw unsent.err, unsent.desc, unsent.arg;
                                 }
                                 # the connection had connected: its end is not a failed connection attempt, which
@@ -970,7 +1000,10 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         response.processed = True;
         # cookies set by a response are stored before a redirect is followed
-        HttpClientIoSocketAccess::storeStateCookies(mgr, auth_state, rf, response.headers);
+        {
+            HttpClientRequestScope scope(starter);
+            HttpClientIoSocketAccess::storeStateCookies(mgr, auth_state, rf, response.headers);
+        }
         # an authentication challenge is answered once for each request; the body of the response is discarded
         if (HttpClientIoSocketAccess::processAuthChallenge(mgr, response.status_code, response.headers, auth,
                 \auth_state)) {

@@ -25,6 +25,11 @@
 #! The ID of the Program that owns the clients that the thread makes now; see @ref HttpClientIo::HttpClientOwnerScope
 thread_local *int http_client_owner_program_id;
 
+#! The ID of the Program whose code started the request that the thread continues, for a thread without a caller
+/** Set only while the connection manager is called; see @ref HttpClientIo::HttpClientRequestScope (qore#9992)
+*/
+thread_local *int http_client_request_program_id;
+
 #! Main namespace
 public namespace HttpClientIo {
 
@@ -128,6 +133,64 @@ public final class HttpClientOwnerScope {
     */
     copy() {
         throw "COPY-ERROR", "HttpClientOwnerScope objects cannot be copied";
+    }
+}
+
+#! A connection manager call that an I/O thread makes for a request belongs to the code that started it (qore#9992)
+/** An I/O thread continues the requests of all code, so library code has no caller there.  A poll operation keeps an
+    @ref HttpClientIo::HttpClientOwnerIdentity "HttpClientOwnerIdentity" that it makes when its request is started, and
+    has a scope for each call of the connection manager that needs it.  In such a call, the manager decides whether the
+    code that started the request is its owner, and so whether the request may go to another origin (for example to
+    follow a redirect), as in a call that this code makes itself.  Nothing else depends on the scope.
+
+    The scope must last only for the call of the manager: any other code that runs in it, such as a callback, would
+    have the rights of the code that started the request.  Made by code that is known, it does nothing, as that code
+    decides what it may do; so only library code on a thread without a caller sets the starter.  It is that of the
+    current thread
+
+    @par Example:
+    @code{.py}
+{
+    HttpClientRequestScope scope(starter);
+    stream = mgr.acquireRedirectStream(rf);
+}
+    @endcode
+
+    @since HttpClientIo 1.20
+*/
+public final class HttpClientRequestScope {
+    private:internal {
+        #! The value of the enclosing scope
+        *int previous;
+
+        #! False if the scope was made by known code: neither its begin nor its end changes anything
+        bool active = False;
+    }
+
+    #! Begins the scope in the current thread
+    /** @param starter the code that started the request; without it, the request is one of unknown code
+    */
+    constructor(*HttpClientOwnerIdentity starter) {
+        if (exists SandboxManager::getCallerProgramId()) {
+            return;
+        }
+        active = True;
+        previous = http_client_request_program_id;
+        http_client_request_program_id = starter ? starter.getProgramId() : NOTHING;
+    }
+
+    #! Ends the scope
+    destructor() {
+        if (active) {
+            http_client_request_program_id = previous;
+        }
+    }
+
+    #! Copying is not supported
+    /** @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", "HttpClientRequestScope objects cannot be copied";
     }
 }
 

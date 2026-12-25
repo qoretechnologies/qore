@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.24
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.20
+%requires(reexport) HttpClientIo >= 1.26
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.18";
+    version = "1.19";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,12 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_19 Version 1.19
+    - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
+      another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
+      it; requires HttpClientIo 1.26
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @subsection restclientio_v1_18 Version 1.18
     - a copy of a client made with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" or
@@ -4871,12 +4877,18 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             log(LoggerLevel::DEBUG, "submitAsyncRequestAttemptWithNotifier() %s %s%s",
                 method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
-            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+            HttpClientIo::HttpClientStreamHandle stream;
+            # the cookie jar of the connection manager supplies cookies as with synchronous requests
+            hash<auto> request_hdr;
+            {
+                HttpClientIo::HttpClientRequestScope scope(RestClientIoStarterScope::take());
+                stream = mgr.acquireStream(url);
+                request_hdr = addClientCookiesIntern(url, path, hdr);
+            }
             # the body is received as octets for response_body_raw; buildResponse() decodes text
             stream.setDecodeText(False);
-            # the cookie jar of the connection manager supplies cookies as with synchronous requests
-            hash<auto> result = stream.submitAsyncWithNotifier(method, path,
-                mgr.addDefaultHeaders(addClientCookiesIntern(url, path, hdr)), prepared.serialized_body, notifier);
+            hash<auto> result = stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr),
+                prepared.serialized_body, notifier);
             return result + {
                 "stream": stream,
                 "request_headers": hdr,
@@ -4946,12 +4958,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             log(LoggerLevel::DEBUG, "following redirect: %s %s%s", method,
                 maskDiagnosticUrl(origin), maskDiagnosticPath(path));
-            HttpClientIo::HttpClientStreamHandle stream = rf
-                ? mgr.acquireRedirectStream(rf)
-                : mgr.acquireStream(origin);
+            HttpClientIo::HttpClientStreamHandle stream;
+            hash<auto> request_hdr;
+            {
+                HttpClientIo::HttpClientRequestScope scope(RestClientIoStarterScope::take());
+                stream = rf ? mgr.acquireRedirectStream(rf) : mgr.acquireStream(origin);
+                request_hdr = addClientCookiesIntern(origin, path, hdr);
+            }
             stream.setDecodeText(False);
-            return stream.submitAsyncWithNotifier(method, path,
-                mgr.addDefaultHeaders(addClientCookiesIntern(origin, path, hdr)), body, notifier) + {
+            return stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr), body, notifier) + {
                 "stream": stream,
             };
         }
@@ -9378,6 +9393,40 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
     }
 }
 
+#! The code that started the request that the current thread submits; see RestClientIoStarterScope (qore#9992)
+thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_starter;
+
+#! Tells the submit methods of a client for whom an I/O thread submits a request (qore#9992)
+/** Those methods can be overridden and are public, so they have no argument for it.  They take it with take(), which
+    also removes it, for their own calls of the connection manager; nothing else that they call after that can use it.
+    So if an override calls the method of the client twice, only the first call is made for that code, and it must not
+    call other code before it calls the method of the client: a submit method that this code called would take it
+*/
+class RestClientIoStarterScope {
+    private:internal {
+        #! that of the request whose method starts another one
+        *HttpClientIo::HttpClientOwnerIdentity previous;
+    }
+
+    constructor(*HttpClientIo::HttpClientOwnerIdentity starter) {
+        previous = rest_client_io_starter;
+        rest_client_io_starter = starter;
+    }
+
+    destructor() {
+        rest_client_io_starter = previous;
+    }
+
+    #! Returns the code that started the request, if it is known, and removes it
+    static *HttpClientIo::HttpClientOwnerIdentity take() {
+        return remove rest_client_io_starter;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "RestClientIoStarterScope objects cannot be copied";
+    }
+}
+
 #! Event-driven RestClientIo async request operation with Negotiate retry support
 /** Drives connection readiness, one or two raw HTTP request attempts, and final
     Future resolution without running retry logic from Future::get().
@@ -9394,6 +9443,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         const string SPS_IO_WAITING = "io-waiting";
         #! Complete
         const string SPS_COMPLETE = "complete";
+    }
+
+    private:internal {
+        #! The code that called start(), which need not have made the object (qore#9992)
+        /** Not set for an operation that its caller drives */
+        *HttpClientIo::HttpClientOwnerIdentity starter;
     }
 
     private {
@@ -9545,6 +9600,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
     #! Starts the operation on the global async-I/O controller
     start() {
+        starter = new HttpClientIo::HttpClientOwnerIdentity();
         # Let synchronous preparation errors, such as signer failures, propagate
         # from the public async call before a Future is returned.
         prepareAttempt();
@@ -9582,6 +9638,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         @ref Qore::AbstractPollOperation "AbstractPollOperation" consumers such as
         @ref FileLocationHandler::AbstractFileLocationHandler::getIoPollerForLocation() "getIoPollerForLocation()" do.  Submitting to the controller as well would leave two drivers calling
         @ref continuePoll() on the same operation.
+
+        In a thread without a caller, such as an I/O thread, the operation is one of unknown code: if a sandbox
+        governs it there, it does not follow a redirect to another origin (qore#9992)
     */
     startCallerDriven() {
         caller_driven = True;
@@ -9661,8 +9720,11 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         }
         HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
         string url = isRedirected() ? rf.getOrigin() : rcio.getUrl();
-        if (!mgr.resendRequest(url, isRedirected() ? rf.getMethod() : method, pending_stream, ex, \resend)) {
-            return False;
+        {
+            HttpClientIo::HttpClientRequestScope scope(starter);
+            if (!mgr.resendRequest(url, isRedirected() ? rf.getMethod() : method, pending_stream, ex, \resend)) {
+                return False;
+            }
         }
         cancelPendingStream();
         delete pending_future;
@@ -9835,8 +9897,11 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
                 # cookies set by a response are stored before a redirect is followed, like with synchronous requests
                 HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
-                RestClientIoCookieAccess::storeClientCookies(rcio, rf ? rf.getOrigin() : rcio.getUrl(),
-                    rf ? rf.getPath() : path, resp.headers);
+                {
+                    HttpClientIo::HttpClientRequestScope scope(starter);
+                    RestClientIoCookieAccess::storeClientCookies(rcio, rf ? rf.getOrigin() : rcio.getUrl(),
+                        rf ? rf.getPath() : path, resp.headers);
+                }
                 if (!rf) {
                     # redirects are followed with the request as it was sent
                     rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
@@ -9886,7 +9951,10 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
     private doStartConnecting() {
         self_signaled_notifier = False;
-        connection_ready_notifier = connector.acquire();
+        {
+            HttpClientIo::HttpClientRequestScope scope(starter);
+            connection_ready_notifier = connector.acquire();
+        }
         if (connection_ready_notifier) {
             state = SPS_CONNECTING;
             return;
@@ -9917,6 +9985,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             # the request was prepared for the original request; it is sent as changed by the redirects
             # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124);
             # otherwise the request goes through submitRedirectAttemptWithNotifier(), which a subclass can override
+            RestClientIoStarterScope scope(starter);
             hash<auto> result = rcio.verifiesRedirectTarget(rf)
                 ? rcio.submitRedirectFollowerAttemptWithNotifier(rf, io_notifier)
                 : rcio.submitRedirectAttemptWithNotifier(rf.getOrigin(), rf.getMethod(), rf.getPath(),
@@ -9929,8 +9998,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         if (!prepared_attempt) {
             prepareAttempt();
         }
-        hash<auto> result = rcio.submitPreparedAsyncRequestAttemptWithNotifier(method, path,
-            hdr, prepared_attempt, io_notifier);
+        hash<auto> result;
+        {
+            RestClientIoStarterScope scope(starter);
+            result = rcio.submitPreparedAsyncRequestAttemptWithNotifier(method, path, hdr, prepared_attempt,
+                io_notifier);
+        }
         connector.submitted();
         delete prepared_attempt;
         setPendingRequest(result.future, result.stream);
@@ -10077,6 +10150,11 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         const string SPS_COMPLETE = "complete";
     }
 
+    private:internal {
+        #! The code that called start(), which need not have made the object (qore#9992)
+        *HttpClientIo::HttpClientOwnerIdentity starter;
+    }
+
     private {
         RestClientIo rcio;
         HttpClientStreamingIo::SseObservable observable;
@@ -10162,6 +10240,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     }
 
     start() {
+        starter = new HttpClientIo::HttpClientOwnerIdentity();
         try {
             prepareAttempt();
             *hash<SocketPollInfo> poll_info = continuePollIntern();
@@ -10330,7 +10409,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
 
     private doStartConnecting() {
         self_signaled_notifier = False;
-        connection_ready_notifier = connector.acquire();
+        {
+            HttpClientIo::HttpClientRequestScope scope(starter);
+            connection_ready_notifier = connector.acquire();
+        }
         if (connection_ready_notifier) {
             state = SPS_CONNECTING;
             return;
@@ -10358,10 +10440,14 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
             # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124)
-            setPendingStream(mgr.acquireRedirectStream(rf));
-            pending_stream.startStreaming(rf.getMethod(), rf.getPath(),
-                RestClientIoCookieAccess::addClientCookies(rcio, rf.getOrigin(), rf.getPath(), rf.getHeaders()), False,
-                rf.getBody(),
+            hash<auto> redirect_hdr;
+            {
+                HttpClientIo::HttpClientRequestScope scope(starter);
+                setPendingStream(mgr.acquireRedirectStream(rf));
+                redirect_hdr = RestClientIoCookieAccess::addClientCookies(rcio, rf.getOrigin(), rf.getPath(),
+                    rf.getHeaders());
+            }
+            pending_stream.startStreaming(rf.getMethod(), rf.getPath(), redirect_hdr, False, rf.getBody(),
                 stream_notifier, True);
             connector.submitted();
             state = SPS_STREAM_WAITING;
@@ -10371,14 +10457,18 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         if (!prepared_attempt) {
             prepareAttempt();
         }
-        setPendingStream(mgr.acquireStream(rcio.getUrl()));
+        # The cookie jar of the connection manager supplies cookies as with other requests.
+        hash<auto> request_hdr;
+        {
+            HttpClientIo::HttpClientRequestScope scope(starter);
+            setPendingStream(mgr.acquireStream(rcio.getUrl()));
+            request_hdr = RestClientIoCookieAccess::addClientCookies(rcio, rcio.getUrl(), path, hdr);
+        }
         # sse_install_eligible=True: this flow always completes with installSseState() (installEventStreamState())
         # after the response start is validated, so the underlying ChannelAction must be
         # retained past end_stream to drain buffered body bytes into the SSE parser.
-        # The cookie jar of the connection manager supplies cookies as with other requests.
-        pending_stream.startStreaming(method, path, RestClientIoCookieAccess::addClientCookies(rcio, rcio.getUrl(), path,
-            hdr), False,
-            prepared_attempt.serialized_body, stream_notifier, True);
+        pending_stream.startStreaming(method, path, request_hdr, False, prepared_attempt.serialized_body,
+            stream_notifier, True);
         connector.submitted();
         request_body = prepared_attempt.serialized_body;
         request_allow_any_response = prepared_attempt.allow_any_response;
@@ -10478,8 +10568,11 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
 
         # cookies set by a response are stored before a redirect is followed
         HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
-        RestClientIoCookieAccess::storeClientCookies(rcio, rf ? rf.getOrigin() : rcio.getUrl(),
-            rf ? rf.getPath() : path, response_headers);
+        {
+            HttpClientIo::HttpClientRequestScope scope(starter);
+            RestClientIoCookieAccess::storeClientCookies(rcio, rf ? rf.getOrigin() : rcio.getUrl(),
+                rf ? rf.getPath() : path, response_headers);
+        }
         if (!rf) {
             # redirects are followed with the request as it was sent
             rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,

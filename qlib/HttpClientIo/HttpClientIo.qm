@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.23";
+    version = "1.26";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,13 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_26 Version 1.26
+    - a request that the owner of a connection manager starts with
+      @ref HttpClientIo::HttpClientRequestPollOperation::startAsync() "HttpClientRequestPollOperation::startAsync()"
+      may also go to another origin, for example to follow a redirect, when an I/O thread continues it; added
+      @ref HttpClientIo::HttpClientRequestScope "HttpClientRequestScope"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @subsection httpclientio_v1_23 Version 1.23
     - a client keeps the datagrams of an HTTP/3 request after its response has ended, until the stream handle releases

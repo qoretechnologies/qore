@@ -70,6 +70,10 @@ class CountingHandler inherits AbstractHttpRequestHandler {
         *string index_host;
         #! another origin that requests are redirected to
         *string redirect;
+        #! the number of requests to fail with status 503
+        int unavailable = 0;
+        #! a request waits for an entry before its answer
+        *Queue gate;
         #! token requests fail
         bool no_tokens = False;
     }
@@ -100,11 +104,24 @@ class CountingHandler inherits AbstractHttpRequestHandler {
             AutoLock al(m);
             ++n;
         }
+        if (gate && hdr.path !~ /moved/) {
+            gate.get(30s);
+        }
+        {
+            AutoLock al(m);
+            if (unavailable) {
+                --unavailable;
+                return makeResponse(503, "", {"Retry-After": "0"});
+            }
+        }
         if (redirect && hdr.path !~ /moved/) {
             return makeResponse(307, "", {"Location": redirect + "/moved"});
         }
         if (index_host && hdr.path =~ /indexes/) {
             return makeResponse(200, make_json({"host": index_host}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.accept =~ /event-stream/) {
+            return makeResponse(200, "data: x\n\n", {"Content-Type": "text/event-stream"});
         }
         # the classes need not understand the answer: the test asks if the request arrives
         return makeResponse(200, "{}", {"Content-Type": MimeTypeJson, "Set-Cookie": "c=1; Path=/"});
@@ -223,6 +240,16 @@ class OwnedManager inherits HttpClientIo::AbstractOwnedObjects {
     }
 }
 
+class QueueObserver inherits DataProvider::Observer {
+    public {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data) {
+        q.push({"id": event_id, "data": data});
+    }
+}
+
 #! a class of the owner that uses the client of its object itself
 class OwnedClient inherits HttpClientIo::AbstractOwnedObjects {
     private {
@@ -298,6 +325,13 @@ public class OwnRestClientsTest inherits QUnit::Test {
         addTestCase("the owner of clients", \owners());
         addTestCase("the first request", \firstRequest());
         addTestCase("the owner's code that serves a tenant is the owner's", \ownersCode());
+        addTestCase("a request that an I/O thread continues", \continuedRequest());
+        addTestCase("a request of a copy for another origin", \copyForOtherOrigin());
+        addTestCase("a request whose Program was deleted", \deletedStarter());
+        addTestCase("other code while an I/O thread continues a request", \otherCode());
+        addTestCase("an operation that its caller drives", \callerDriven());
+        addTestCase("a request in an override", \requestInOverride());
+        addTestCase("a redirected request that is sent again", \sentAgain());
         addTestCase("a manager that is made without a proof", \managerWithoutProof());
         addTestCase("a restricted owner", \restrictedOwner());
         addTestCase("the first caller is stopped at each check", \atEachCheck());
@@ -678,14 +712,14 @@ public class OwnRestClientsTest inherits QUnit::Test {
         # the first request
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         string other_url = "http://127.0.0.1:" + port;
-        hash<string, hash<auto>> cases = classes{"HttpGatewayReranker", "CohereReranker", "ChromaVectorStore"};
+        hash<string, hash<auto>> cases = classes;
         code client = object sub () { return new OwnedClient(url); };
         map cases{"client: " + $1[0]} = {"make": client, "use": $1},
             (("get",), ("copyTo", other_url), ("jar",), ("closeAll",));
         code manager = object sub () { return new OwnedManager(url); };
         map cases{"manager: " + $1[0]} = {"make": manager, "use": $1}, (("get",), ("closeAll",));
         on_exit remove handler.redirect;
-        assertEq(9, cases.size());
+        assertEq(classes.size() + 6, cases.size());
         foreach *string redirect in ((NOTHING, other_url)) {
             handler.redirect = redirect;
             hash<auto> failed;
@@ -698,6 +732,373 @@ public class OwnRestClientsTest inherits QUnit::Test {
             }
             assertEq(NOTHING, failed, sprintf("redirect: %y", redirect));
         }
+    }
+
+    continuedRequest() {
+        # the answer comes after the call that starts the request has ended, so an I/O thread follows the redirect: it
+        # does so for the code that started the request (qore#9992)
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.redirect = "http://127.0.0.1:" + port;
+        handler.gate = new Queue();
+        on_exit {
+            remove handler.redirect;
+            remove handler.gate;
+        }
+        RestClientIo::RestClientIo rest({"url": url, "data": "json"});
+        HttpClientConnectionManager mgr = rest.getConnectionManager();
+
+        # each has the object and the method that starts a request; the tenant can also have an operation of the owner
+        code<hash<string, list<auto>>()> calls = hash<string, list<auto>> sub () {
+            HttpClientRequestPollOperation op(mgr, url + "/x");
+            HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/x");
+            QueueObserver observer();
+            obs.registerObserver(observer);
+            return {
+                "manager": (mgr, "requestAsync", url, "GET", "/x"),
+                "operation": (op, "startAsync"),
+                "REST client": (rest, "restGetAsync", "/x"),
+                "event stream": (obs, "observersReady", observer),
+            };
+        };
+        code finish = auto sub (list<auto> call, auto f) {
+            handler.gate.push(True);
+            if (call[1] == "observersReady") {
+                hash<auto> event = call[2].q.get(30s);
+                call[0].stopEvents();
+                if (event.id != HttpClientStreamingIo::EVENT_SSE_CONNECTED) {
+                    throw "EVENT", sprintf("%y", event);
+                }
+                return 200;
+            }
+            return f.get(30s).status_code;
+        };
+        code start = auto sub (list<auto> call) {
+            return call_object_method_args(call[0], call[1],
+                call[1] == "observersReady" ? () : extract_args(extract_args(call)));
+        };
+
+        hash<auto> followed = {"result": 200, "arrived": True};
+        foreach string key in (keys calls()) {
+            # the owner, and its code that serves a tenant
+            list<auto> call = calls(){key};
+            assertEq(followed, request(auto sub () { return finish(call, start(call)); }), key + ": owner");
+            call = calls(){key};
+            assertEq(followed, request(auto sub () {
+                return finish(call, tenant("a").pgm.callFunction("go", auto sub () { return start(call); }));
+            }), key + ": owner's code for a tenant");
+            # the code of the tenant
+            call = calls(){key};
+            hash<auto> rv = request(auto sub () {
+                return finish(call, tenant("a").pgm.callFunction("direct", call[0], call[1],
+                    call[1] == "observersReady" ? () : extract_args(extract_args(call))));
+            });
+            assertRegex("was given by trusted code", rv.error, key + ": tenant");
+            # the owner again, with the same connections
+            call = calls(){key};
+            assertEq(followed, request(auto sub () { return finish(call, start(call)); }), key + ": owner again");
+        }
+
+        # the first answer asks for another attempt
+        foreach bool own_code in ((True, False)) {
+            list<auto> retry = ("restDoRequestWithRetry", "GET", "/x", NOTHING, NOTHING,
+                new RestClientIo::RestRetryPolicy(<RestClientIo::RestRetryOptions>{"max_retries": 1}));
+            handler.unavailable = 1;
+            handler.gate.push(True);
+            handler.gate.push(True);
+            hash<auto> rv = tenantRequest(tenant("a"), rest, retry, own_code);
+            assertEq(0, handler.unavailable, sprintf("%y", rv));
+            if (own_code) {
+                assertRegex("was given by trusted code", rv.error, "retry: tenant");
+            } else {
+                assertEq(200, rv.result.status_code, sprintf("retry: owner's code: %y", rv.error));
+            }
+        }
+
+        # the code that starts an operation counts, not the code that made it
+        foreach bool own_code in ((True, False)) {
+            Promise p();
+            Future f = p.getFuture();
+            HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/x");
+            QueueObserver observer();
+            obs.registerObserver(observer);
+            hash<string, list<auto>> made = {
+                "REST operation": (new RestClientIo::RestClientIoAsyncRequestOperation(rest, p, "GET", "/x", NOTHING,
+                    NOTHING, False), "start"),
+                "event stream operation": (new RestClientIo::RestClientIoSseObservableStartOperation(rest, obs, "GET",
+                    "/x", NOTHING, {"Accept": "text/event-stream"}), "start"),
+            };
+            foreach hash<auto> i in (made.pairIterator()) {
+                Program pgm = tenant("a").pgm;
+                object op = i.value[0];
+                hash<auto> rv = request(auto sub () {
+                    if (own_code) {
+                        pgm.callFunction("go", sub () { op.start(); });
+                    } else {
+                        pgm.callFunction("direct", op, "start");
+                    }
+                    return finish(i.key == "REST operation" ? (op, "start") : (obs, "observersReady", observer), f);
+                });
+                if (own_code) {
+                    assertEq(followed, rv, i.key + ": started by the owner's code");
+                } else {
+                    assertRegex("was given by trusted code", rv.error ?? "", i.key + ": started by the tenant");
+                }
+            }
+        }
+
+        # nobody started the operation: an I/O thread does not know for whom it continues it
+        OwnedManagerLibrary::ReportingOperation op(mgr, url + "/x");
+        hash<auto> a = tenant("a");
+        a.pgm.callFunction("go", sub () {
+            hash<SocketPollInfo> info = op.continuePoll();
+            mgr.submitPollOperation(<SocketPollOperationInfo>{"sock": info.socket, "spop": op, "to": 30s,
+                "owner": "OwnRestClients"});
+        });
+        handler.gate.push(True);
+        assertRegex("was given by trusted code", sprintf("%y", op.errors.get(30s)), "unknown starter");
+
+        # an operation of a class of the tenant
+        Program p(PO_NEW_STYLE);
+        p.loadModule("HttpClientIo");
+        p.parse("class Op inherits HttpClientIo::HttpClientRequestPollOperation {
+                constructor(HttpClientIo::HttpClientConnectionManager mgr, string url)
+                        : HttpClientRequestPollOperation(mgr, url) {}
+            }
+            auto sub start(object mgr, string url) { return new Op(mgr, url).startAsync(); }", "b");
+        p.setSandboxManager(tenant("b").sm);
+        assertRegex("was given by trusted code", request(auto sub () {
+            HttpCancellableFuture f = p.callFunction("start", mgr, url + "/x");
+            handler.gate.push(True);
+            return f.get(30s);
+        }).error, "class of the tenant");
+
+        # the code of a Program cannot say for whom it sends a request
+        HttpClientRequestScope scope(new HttpClientOwnerIdentity());
+        assertThrows("COPY-ERROR", sub () { scope.copy(); });
+    }
+
+    copyForOtherOrigin() {
+        # the connection is made after the call that starts the request has ended, so an I/O thread sends the request
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string other_url = "http://127.0.0.1:" + port;
+        # each makes its request with a client that has no connection yet
+        code copy = RestClientIo::RestClientIo sub () {
+            return new RestClientIo::RestClientIo({"url": url, "data": "json"}).copyWithUrl(other_url);
+        };
+        hash<string, code> calls = {
+            "request": auto sub (hash<auto> t, bool own_code) {
+                RestClientIo::RestClientIo rest = copy();
+                return (own_code
+                    ? t.pgm.callFunction("direct", rest, "restGetAsync", ("/x",))
+                    : t.pgm.callFunction("go", auto sub () { return rest.restGetAsync("/x"); })).get(30s).status_code;
+            },
+            "retries": auto sub (hash<auto> t, bool own_code) {
+                RestClientIo::RestClientIo rest = copy();
+                RestClientIo::RestRetryPolicy policy(<RestClientIo::RestRetryOptions>{"max_retries": 1});
+                return (own_code
+                    ? t.pgm.callFunction("direct", rest, "restDoRequestWithRetry", ("GET", "/x", NOTHING, NOTHING,
+                        policy))
+                    : t.pgm.callFunction("go", auto sub () {
+                        return rest.restDoRequestWithRetry("GET", "/x", NOTHING, NOTHING, policy);
+                    })).status_code;
+            },
+            "event stream": auto sub (hash<auto> t, bool own_code) {
+                RestClientIo::RestClientIo rest = copy();
+                HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/x");
+                QueueObserver observer();
+                obs.registerObserver(observer);
+                if (own_code) {
+                    t.pgm.callFunction("direct", obs, "observersReady", ());
+                } else {
+                    t.pgm.callFunction("go", sub () { obs.observersReady(); });
+                }
+                hash<auto> event = observer.q.get(30s);
+                obs.stopEvents();
+                if (event.id != HttpClientStreamingIo::EVENT_SSE_CONNECTED) {
+                    throw "EVENT", sprintf("%y", event);
+                }
+                return 200;
+            },
+        };
+        foreach hash<auto> call in (calls.pairIterator()) {
+            assertEq({"result": 200, "arrived": True}, request(auto sub () {
+                return call.value(tenant("a"), False);
+            }), call.key + ": owner's code for a tenant");
+            hash<auto> rv = request(auto sub () { return call.value(tenant("a"), True); });
+            assertRegex("was given by trusted code", rv.error, call.key + ": tenant");
+            assertFalse(rv.arrived, call.key + ": tenant");
+        }
+    }
+
+    deletedStarter() {
+        # the Program that started the request is gone when an I/O thread follows the redirect
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.redirect = "http://127.0.0.1:" + port;
+        handler.gate = new Queue();
+        on_exit {
+            remove handler.redirect;
+            remove handler.gate;
+        }
+        foreach bool own_code in ((False, True)) {
+            Program owner(PO_NEW_STYLE);
+            owner.loadModule("RestClientIo");
+            owner.parse("RestClientIo::RestClientIo sub make(string url) {
+                    return new RestClientIo::RestClientIo({'url': url, 'data': 'json'});
+                }
+                auto sub start(object rest) { return rest.restGetAsync('/x'); }", "owner");
+            RestClientIo::RestClientIo rest = owner.callFunction("make", url);
+            hash<auto> a = tenant("a");
+            RestClientIo::RestFuture f = own_code
+                ? a.pgm.callFunction("direct", rest, "restGetAsync", ("/x",))
+                : a.pgm.callFunction("go", auto sub () { return owner.callFunction("start", rest); });
+            if (own_code) {
+                delete a.pgm;
+            } else {
+                delete owner;
+            }
+            hash<auto> rv = request(auto sub () {
+                handler.gate.push(True);
+                return f.get(30s).status_code;
+            });
+            if (own_code) {
+                assertRegex("was given by trusted code", rv.error);
+            } else {
+                assertEq({"result": 200, "arrived": True}, rv);
+            }
+        }
+    }
+
+    otherCode() {
+        # code that runs while an I/O thread continues the owner's request has none of the owner's rights
+        handler.gate = new Queue();
+        on_exit remove handler.gate;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string other = "http://127.0.0.1:" + port;
+        RestClientIo::RestClientIo rest({"url": url, "data": "json"});
+        HttpClientConnectionManager mgr = rest.getConnectionManager();
+        Program p(PO_NEW_STYLE);
+        p.loadModule("HttpClientIo");
+        p.parse("code sub reference_to(object o) { return \\o.acquireStream(); }
+            code sub closure_with(object o) { return auto sub (string url) { return o.acquireStream(url); }; }", "p");
+        p.setSandboxManager(tenant("p").sm);
+        foreach string kind in ("reference_to", "closure_with") {
+            OwnedManagerLibrary::CallingOperation op(mgr, url + "/x", p.callFunction(kind, mgr), other);
+            HttpCancellableFuture f = tenant("a").pgm.callFunction("go", auto sub () { return op.startAsync(); });
+            handler.gate.push(True);
+            assertRegex("was given by trusted code", op.results.get(30s), kind);
+            assertEq(200, f.get(30s).status_code, kind + ": the request");
+        }
+
+        # the rights end with the scope
+        OwnedManagerLibrary::ScopedOperation op(mgr, other);
+        tenant("a").pgm.callFunction("go", sub () { op.submit(); });
+        foreach string expected in (("allowed", "PERMISSION-DENIED", "allowed", "PERMISSION-DENIED")) {
+            assertEq(expected, op.results.get(30s), sprintf("call %d", $#));
+        }
+    }
+
+    callerDriven() {
+        # whoever drives an operation need not be the code that made it
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.redirect = "http://127.0.0.1:" + port;
+        on_exit remove handler.redirect;
+        RestClientIo::RestClientIo rest({"url": url, "data": "json"});
+        OwnedManagerLibrary::DrivingOperation op(rest.startPollRequest("GET", "/x"));
+        op.submit(rest.getConnectionManager());
+        assertEq(200, op.results.get(30s), "without a sandbox");
+
+        # an I/O thread that drives it for sandboxed code does not know whose operation it is
+        OwnedManagerLibrary::DrivingOperation driver(rest.startPollRequest("GET", "/x"));
+        tenant("a").pgm.callFunction("go", sub () { driver.submit(rest.getConnectionManager()); });
+        assertRegex("was given by trusted code", sprintf("%y", driver.results.get(30s)), "driven by an I/O thread");
+
+        # nor whose operation one is that was never started
+        Promise p();
+        Future f = p.getFuture();
+        OwnedManagerLibrary::DrivingOperation other(new RestClientIo::RestClientIoAsyncRequestOperation(rest, p,
+            "GET", "/x", NOTHING, NOTHING, False));
+        tenant("a").pgm.callFunction("go", sub () { other.submit(rest.getConnectionManager()); });
+        assertRegex("was given by trusted code", request(auto sub () { return f.get(30s); }).error, "not started");
+    }
+
+    requestInOverride() {
+        # an override of a method that an I/O thread calls starts a request of its own first
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.redirect = "http://127.0.0.1:" + port;
+        handler.gate = new Queue();
+        on_exit {
+            remove handler.redirect;
+            remove handler.gate;
+        }
+        OwnedManagerLibrary::RequestingClient rest({"url": url, "data": "json"}, handler.redirect);
+        auto f = tenant("a").pgm.callFunction("go", auto sub () { return rest.restGetAsync("/x"); });
+        handler.gate.push(True);
+        hash<auto> rv = request(auto sub () { return f.get(30s).status_code; });
+        assertEq(200, rv.result, rv.error ?? "");
+        # the other request was made in the override, and answered
+        assertEq(1, rest.others.size());
+        rv = request(auto sub () { return rest.others.get().get(30s).status_code; });
+        assertEq(200, rv.result, "other request: " + (rv.error ?? ""));
+    }
+
+    sentAgain() {
+        # the server that the request was redirected to closes the first connection without an answer, so the request
+        # is sent again there
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen(5);
+        handler.redirect = "http://127.0.0.1:" + listener.getSocketInfo().port;
+        handler.gate = new Queue();
+        on_exit {
+            remove handler.redirect;
+            remove handler.gate;
+        }
+        RestClientIo::RestClientIo rest({"url": url, "data": "json", "http_version": "1.1"});
+        HttpClientConnectionManager mgr = rest.getConnectionManager();
+        hash<string, code> starts = {
+            "REST client": auto sub () { return rest.restGetAsync("/x"); },
+            "operation": auto sub () { return new HttpClientRequestPollOperation(mgr, url + "/x").startAsync(); },
+        };
+        foreach hash<auto> start in (starts.pairIterator()) {
+            Counter done(1);
+            int requests = 0;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    for (int i = 0; i < 2; ++i) {
+                        Socket s = listener.accept(30s);
+                        s.readHTTPHeader(30s);
+                        ++requests;
+                        if (i) {
+                            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/json",
+                                "Connection": "close"}, "{}");
+                        }
+                        s.close();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    printf("%s: %s\n", ex.err, ex.desc);
+                }
+            }();
+            auto f = tenant("a").pgm.callFunction("go", start.value);
+            handler.gate.push(True);
+            hash<auto> rv = request(auto sub () { return f.get(30s).status_code; });
+            assertEq(200, rv.result, start.key + ": " + (rv.error ?? ""));
+            done.waitForZero();
+            assertEq(2, requests, start.key);
+        }
+
+        # the connection ends before the request is sent
+        handler.redirect = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        OwnedManagerLibrary::RefusingManager refusing();
+        on_exit refusing.closeAll();
+        HttpClientRequestPollOperation op(refusing, url + "/x");
+        HttpCancellableFuture f = tenant("a").pgm.callFunction("go", auto sub () { return op.startAsync(); });
+        handler.gate.push(True);
+        assertEq(200, f.get(30s).status_code, "a refused request");
+        assertEq(1, refusing.refused);
     }
 
     #! The first caller is stopped at each point where its request can end, one after the other
