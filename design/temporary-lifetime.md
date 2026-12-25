@@ -131,8 +131,9 @@ inline range (nodes), which hold no other values, so their lifetime cannot be ob
 operand (unary plus) then returns such a value owned, never one that only the scope holds.
 
 The left operand of a binary operator whose right operand is evaluated (`QoreBinaryOperatorNode::snapshotLeft()`)
-gets a reference of its own when it is borrowed (`QoreLeftOperandEvalHolder`), held while the operator runs: the
-right operand can change the value in place (qore#7722) or reassign the variable and free it (qore#8997), as in
+gets a reference of its own when it is borrowed (`QoreLeftOperandEvalHolder`), held while the operator runs, unless
+the right operand only reads a variable whose type does not take a reference, which runs no code (the test is made once
+for each operator): the right operand can change the value in place (qore#7722) or reassign the variable and free it (qore#8997), as in
 `(o ?? 0) + o.m(o = NOTHING)`.  An object borrowed from a weak reference gets a weak reference (`tRef()`) instead,
 so that it is destroyed when its last strong reference is released, as in the other modes; the weak read marks the
 object in a thread-local variable, which every read that borrows an object strongly clears
