@@ -562,7 +562,7 @@ mv.doRequest({"concurrent": True});
       from database access (\c PO_NO_DATABASE, which keeps the previous rules unchanged); host code acting for
       restricted sandboxed code keeps the previous refusal, and 1-argument
       @ref DbDataProvider::DbDataProviderBase::checkRawSqlAllowed() "checkRawSqlAllowed(string)" fails closed without
-      a known connection for tenants and restricting sandboxes; requires SqlUtil 3.26
+      a known connection for tenants and restricting sandboxes; requires SqlUtil 3.30
       (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref DbDataProvider::DbDataProvider::getRecordTypeFromDescribeHash()
       "DbDataProvider::getRecordTypeFromDescribeHash()" and
@@ -574,7 +574,7 @@ mv.doRequest({"concurrent": True});
       "DataProviderSandboxState::TenantBuildModules", so tenants with an isolation domain whose sandbox allows
       uncontrolled APIs can read record types of \c DbDataProvider, \c DbSelectBulkRecordInterface,
       \c DbTableDataProvider and \c DbViewDataProvider on own and lent connections without
-      \c SANDBOX-REGISTRATION-ERROR; requires DataProvider 3.35
+      \c SANDBOX-REGISTRATION-ERROR; requires DataProvider 3.41
       (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @subsection dbdataprovider_v2_12 DbDataProvider v2.12
