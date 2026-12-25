@@ -5234,6 +5234,9 @@
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
+    - each new @ref Qore::Expression "Expression" with a source and label used before no longer adds the source
+      locations and the label to its %Program again; see @ref Qore::Expression::constructor()
+      "Expression::constructor()" (<a href="https://github.com/qoretechnologies/qore/issues/10015">issue 10015</a>)
     - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
       error code and description on later unrestricted loads
       (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)

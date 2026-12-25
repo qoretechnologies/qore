@@ -6260,6 +6260,9 @@ code Program::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_AR
     @note a Program object is a capability: the code runs with the freedom of this %Program and its own
     @ref parse_options "parse options", not with those of the caller; only the caller's runtime sandbox policy
     follows it (see @ref Qore::Program "Program" and @ref sandbox_program_capability)
+
+    @note use the same label for expressions that are created again and again (see
+    @ref Qore::Expression::constructor() "Expression::constructor()")
 */
 Expression Program::getExpression(string source, string label) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
