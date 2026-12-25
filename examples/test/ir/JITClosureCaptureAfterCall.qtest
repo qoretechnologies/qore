@@ -294,6 +294,87 @@ sub writeSource(string path, string source) {
     f.write(source);
 }
 
+# Each loop needs its own program. An earlier loop in the same top-level block can mask the stale load (qore#9889).
+sub checkReassignment(string name, string source, string expected) {
+    string path = tmp.path + "/" + name + ".qr";
+    writeSource(path, "%modern\n" + source);
+    hash<string, string> out = runModes(path);
+    if (out.ast != expected) {
+        fail(sprintf("%s, ast: %y, expected %y", name, out.ast, expected));
+    }
+    foreach hash<auto> i in (out.pairIterator()) {
+        if (i.key != "ast" && i.value != out.ast) {
+            fail(sprintf("%s, %s: %y, ast: %y", name, i.key, i.value, out.ast));
+        }
+    }
+}
+
+# The original program.
+const ClosureSetup = "code c = int sub () { return 1; };
+sub change(int i) { c = int sub () { return i; }; }
+";
+const ClosureLoop = "string out;
+for (int i = 2; i < 5; ++i) {
+    out += c() + \" \";
+    change(i);
+}
+printf(\"%s\\n\", out);
+";
+checkReassignment("function-for", ClosureSetup + ClosureLoop, "1 2 3 \n");
+
+# Also call the loop owner enough times for tiered execution to promote it.
+checkReassignment("promoted", ClosureSetup + "sub runLoop() {
+" + ClosureLoop + "}
+for (int round = 0; round < 3; ++round) {
+    runLoop();
+}
+", "1 2 3 \n4 2 3 \n4 2 3 \n");
+
+checkReassignment("method-while", "code<int()> c = int sub () { return 1; };
+class Writer {
+    static change(int n) { c = int sub () { return n; }; }
+}
+string out;
+int i = 2;
+while (i < 5) {
+    out += c() + \" \";
+    Writer::change(i++);
+}
+printf(\"%s\\n\", out);
+", "1 2 3 \n");
+
+checkReassignment("closure-foreach", "code<int(int)> c = int sub (int x) { return x; };
+code change = sub (int n) { c = int sub (int x) { return n + x; }; };
+string out;
+foreach int i in (1, 2, 3) {
+    out += c(10) + \" \";
+    change(i);
+}
+printf(\"%s\\n\", out);
+", "10 11 12 \n");
+
+checkReassignment("direct", "code c = int sub () { return 1; };
+string out;
+for (int i = 2; i < 5; ++i) {
+    out += c() + \" \";
+    int saved = i;
+    c = int sub () { return saved; };
+}
+printf(\"%s\\n\", out);
+", "1 2 3 \n");
+
+checkReassignment("call-reference", "int sub one() { return 1; }
+int sub two() { return 2; }
+code c = \\one();
+sub change(int n) { c = n % 2 ? \\one() : \\two(); }
+string out;
+for (int i = 2; i < 5; ++i) {
+    out += c() + \" \";
+    change(i);
+}
+printf(\"%s\\n\", out);
+", "1 2 1 \n");
+
 # the shapes of qore#9688
 {
     string path = tmp.path + "/hand-written.qr";
