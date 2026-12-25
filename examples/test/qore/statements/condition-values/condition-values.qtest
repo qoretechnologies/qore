@@ -31,6 +31,10 @@ class ConditionValuesTest inherits QUnit::Test {
             "large: if and or first while3 do3 for3",
             "minus zero: else not second while0 do1 for0",
             "buffers: yes yes, yes yes yes",
+            "local nan: if and or first while3 do3 for3 assert True False True True True product itself map 2 "
+                + "select 2 optional auto key element",
+            "local minus zero: else not second while0 do1 for0 ASSERTION-ERROR False True False False False "
+                + "no product default map 1 select 1",
         );
 
         #! enough rounds for the functions that become hot to change the tier
