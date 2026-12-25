@@ -94,6 +94,11 @@ public class DataTypeGraphBuilder {
             "key_map": key_map,
         };
         on_exit remove tgraph;
+        # the examples of all fields in the table have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            Priv::close_examples();
+        }
         # the table is only extended when every new type is described
         hash<string, hash<DataTypeInfo>> new_types = {};
         hash<DataTypeInfo> rv = type.getInfo(simple);

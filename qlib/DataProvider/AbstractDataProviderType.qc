@@ -902,6 +902,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
     #! Returns a description of the type as a hash
     hash<DataTypeInfo> getInfo(*bool simple) {
+        # the examples of all fields in the description have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            Priv::close_examples();
+        }
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
 
@@ -1904,7 +1909,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return a value accepted by this type, or @ref nothing if no valid example can be generated
 
-        @note Generated examples larger than 1000 values are omitted to bound validation of shared type graphs.
+        @note Generated examples larger than 1000 values are omitted to bound validation of shared type graphs; there is
+        also no example if more than 10000 values would have to be made and checked for it, or 25000 for all examples in
+        one description of a type.  A value is counted when it is made and in the check of each type that holds it.
 
         @since DataProvider 3.0
     */
@@ -1920,6 +1927,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             remove exmap;
             remove extrunc;
         }
+        # the outermost call sets the limit for the whole example; removed on every way out
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            Priv::close_examples();
+        }
+        bool outermost = !exlimit;
+        if (outermost) {
+            exlimit = min(exmade + Priv::MaxExampleValues, Priv::MaxDescriptionExampleValues);
+        }
+        on_exit if (outermost) {
+            remove exlimit;
+        }
         # scalar examples depend on the field name (see NT_STRING below), so it forms part of the key
         string ck = u + "-" + (fname ?? "");
         if (*hash<auto!> cached = exmap{ck}) {
@@ -1932,17 +1951,29 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             extrunc = (extrunc ?? 0) + 1;
             return;
         }
+        # checked before anything below the type is made: the values of a type under different names, such as the keys
+        # of a hash, are different examples, and a type truncated by a cycle is made again
+        if (exmade >= exlimit) {
+            return;
+        }
+        ++exmade;
         emap{u} = True;
 
         int trunc0 = extrunc ?? 0;
         auto rv = getExampleValueImpl(emap, fname);
+        if (exmade >= exlimit) {
+            # parts can be missing, so there is no example
+            return;
+        }
         if (exists rv) {
             int budget = 1000;
             if (!AbstractDataProviderType::exampleFitsBudget(rv, \budget)) {
                 # A small shared type DAG can describe an exponentially large value. Do not expand it during
                 # validation after the memoized generator has finished building its shared representation.
                 remove rv;
+                exmade += 1000;
             } else {
+                exmade += 1000 - budget;
                 try {
                     rv = acceptsValue(rv);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2993,6 +3024,34 @@ thread_local hash<string, hash<auto!>> exmap;
 
 #! Counts cycle truncations during a getExampleValue() traversal, so that path-dependent values are not memoized
 thread_local int extrunc;
+
+#! The number of values made and checked for examples in this thread since open_examples()
+thread_local *int exmade;
+
+#! The number of values at which the example being made in this thread is given up, if any
+thread_local *int exlimit;
+
+#! The most values that are made and checked for one example
+const int MaxExampleValues = 10000;
+
+#! The most values that are made and checked for all examples in one description of a type
+const int MaxDescriptionExampleValues = 25000;
+
+#! Starts the count of the values made for examples if there is none in this thread
+/** @return @ref True if the caller must call close_examples()
+*/
+bool sub open_examples() {
+    if (exists exmade) {
+        return False;
+    }
+    exmade = 0;
+    return True;
+}
+
+#! Ends the count of the values made for examples
+sub close_examples() {
+    remove exmade;
+}
 
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {
