@@ -1473,11 +1473,12 @@ public:
         return slot_owned ? slot_owned->size() : 0;
     }
 
-private:
-
+    //! returns true if the slot owns its value until it gets another one; see the class description
     bool isSlotOwned(uint32_t id) const {
         return slot_owned && id < slot_owned->size() && ((*slot_owned)[id] & QORE_IR_SLOT_OWNED);
     }
+
+private:
 
     void eraseEntry(uint32_t id) {
         if (isSlotOwned(id)) {
@@ -3255,6 +3256,16 @@ static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
     return cleanup.contains(id);
 }
 
+//! Returns true if the frame holds a reference to the value in the slot that the release of a temporary gives up
+/** ReleaseOwnedTemp and the releases of an iterator's values end the life of an expression's temporary before its
+    statement ends.  A native number is not a temporary (see IRCleanupSlots): the optimization can have put the value
+    that was assigned in place of the read that the release names, and later code reads it too (int s = b; foreach auto
+    x in (s) {}).  Its slot releases it when it gets another value, or with the frame.
+*/
+static bool hasReleasableTemp(const IRCleanupSlots& cleanup, uint32_t id) {
+    return hasCleanupEntry(cleanup, id) && !cleanup.isSlotOwned(id);
+}
+
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 //! Releases the active iterators of one kind created from \a first on (IRActiveIterator::seq), last created first
 /** The iterators of the functional operators of the expressions that an exception leaves (\a foreach false, from 0):
@@ -3296,7 +3307,7 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFram
     });
     // returns true if the frame holds a reference to the value in its slot that ReleaseOwnedTemp would release here
     auto releasable = [&](uint32_t id) -> bool {
-        return id < values.size() && values[id].needsRef() && hasCleanupEntry(f.cleanup, id)
+        return id < values.size() && values[id].needsRef() && hasReleasableTemp(f.cleanup, id)
             && !f.weak_load_temp_slots.count(id)
             && !(id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0);
     };
@@ -3455,6 +3466,16 @@ static inline void setValueSlot(IRValueSlots& values,
     values[id] = new_val;
 }
 
+//! Returns true if a local's initializer value stays in its slot when the local is deleted or its block ends
+/** An int, float or bool has no destructor, and the optimizations can have given the value of the initializer to a
+    read of another local (int x = v + 1; auto q = x; delete q; return x;), which then reads it from the same slot.
+    The slot keeps it until it gets another value or the frame ends (qore#9947).
+*/
+static bool qore_ir_init_value_kept(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    return t == NT_INT || t == NT_FLOAT || t == NT_BOOLEAN;
+}
+
 //! Executes the remove of a local that keeps its value in its slot (qore#7791)
 /** The value is moved out of the slot, which is left without a value, as the AST interpreter moves it out of the
     variable (qore_ir_remove_storage_value()), and becomes the instruction's result, or is released when the result is
@@ -3470,7 +3491,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_remove_slot_local(IRCallFrame& fra
     uint32_t sid = path_inst->lvalue_slot_id;
     if (sid < frame.local_init_slots.size() && frame.local_init_slots[sid] != UINT32_MAX) {
         uint32_t init_slot = frame.local_init_slots[sid];
-        if (init_slot < values.size()) {
+        if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
             removeCleanupEntry(frame.cleanup, init_slot);
             values[init_slot].discard(xsink);
             values[init_slot] = QoreValue();
@@ -4036,6 +4057,47 @@ static QORE_INTERN_NOINLINE void qore_ir_release_unwinding_slots(const IRCallFra
     });
 }
 
+//! Takes the slot of a load off the list of the slots whose references the frame releases for the local
+/** The slot is on the list (IRCallFrame::local_load_slots) from an earlier run of the same load, which took a reference
+    to another value of the variable.  This run borrows the value: an object as the base of a method call or by a weak
+    reference, a string, list or hash that a += changes in place, or the source of an iterator.
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_unregister_load_slot(IRCallFrame& frame, uint32_t local_slot,
+        uint32_t id) {
+    frame.load_slot_registered[id] = false;
+    if (local_slot < frame.local_load_slots.size()) {
+        std::vector<uint32_t>& slots = frame.local_load_slots[local_slot];
+        slots.erase(std::remove(slots.begin(), slots.end(), id), slots.end());
+    }
+}
+
+//! Ends the borrow of the value in the slot \a id, which is emptied; returns false if the slot does not borrow its value
+/** For the slots that the frame keeps for a local (local_init_slots, local_load_slots) when an exception leaves its block:
+    the instruction that raised it has not ended the borrows of its operands yet, and one of them can be such a slot, as
+    the operand of a store that the type of the local refuses.  A slot with a cleanup entry holds a reference, such as the
+    receiver of a call: the entry releases it.
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_ir_end_operand_borrow(IRCallFrame& frame, uint32_t id) {
+    bool weak = frame.weak_load_temp_slots.count(id);
+    bool borrowed = id < frame.borrowed_temp_remaining.size() && frame.borrowed_temp_remaining[id] > 0;
+    if (!weak && !borrowed) {
+        return false;
+    }
+    if (hasCleanupEntry(frame.cleanup, id)) {
+        return true;
+    }
+    if (weak) {
+        frame.weak_load_temp_slots.erase(id);
+        frame.releaseWeakLoadPin(id);
+    }
+    if (borrowed) {
+        frame.borrowed_temp_remaining[id] = 0;
+        --frame.borrowed_temp_active;
+    }
+    frame.values[id] = QoreValue();
+    return true;
+}
+
 //! Releases the locals of a scope that an exception leaves, last declared first, as the end of the block releases them
 //! (#5867)
 /** The values that the frame caches for them are released, and the value of a local on the runtime stack, which the
@@ -4059,7 +4121,9 @@ static void qore_ir_release_block_locals(const std::vector<LocalVar*>& locals, c
             // the values that the frame keeps for the local: those of its declaration and of its loads
             if (slot < frame.local_init_slots.size() && frame.local_init_slots[slot] != UINT32_MAX) {
                 uint32_t init_slot = frame.local_init_slots[slot];
-                if (init_slot < frame.values.size()) {
+                // a number first: it stays in its slot, whether the slot borrows its value or not
+                if (init_slot < frame.values.size() && !qore_ir_init_value_kept(frame.values[init_slot])
+                        && !qore_ir_end_operand_borrow(frame, init_slot)) {
                     frame.values[init_slot].discard(xsink);
                     frame.values[init_slot] = QoreValue();
                 }
@@ -4067,7 +4131,7 @@ static void qore_ir_release_block_locals(const std::vector<LocalVar*>& locals, c
             }
             if (slot < frame.local_load_slots.size()) {
                 for (uint32_t vid : frame.local_load_slots[slot]) {
-                    if (vid < frame.values.size()) {
+                    if (vid < frame.values.size() && !qore_ir_end_operand_borrow(frame, vid)) {
                         frame.values[vid].discard(xsink);
                         frame.values[vid] = QoreValue();
                     }
@@ -4999,6 +5063,19 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     std::vector<uint32_t> guard_pos(counts.size(), 0);
     // the value has guards in more than one block, so they are not all before a call in its block
     std::vector<uint8_t> guard_blocks_differ(counts.size(), 0);
+    // the block of the last use of each value other than by a Phi (the only one of a value used once)
+    std::vector<const QoreIRBasicBlock*> use_block(counts.size(), nullptr);
+    // true for a value that is a native int or float: a node of an int out of the inline range or of a float has no
+    // destructor, so that the frame can keep it until its slot is written again or the frame ends with no observable
+    // change (qore#9947)
+    auto native_number = [&func](size_t id) -> bool {
+        if (id >= func.value_facts.size()) {
+            return false;
+        }
+        QoreIRValueRepresentation representation = func.value_facts[id].representation;
+        return representation == QoreIRValueRepresentation::NativeInt
+            || representation == QoreIRValueRepresentation::NativeFloat;
+    };
     // the releases of a functional operator's exception cleanup are not uses that keep a value from being taken over
     // by a Phi or moved into a list (see qore_ir_is_exception_only_release()): counted, they cost a fold or a map
     // over a list in a try block a reference and a release per element (qore#5830)
@@ -5029,6 +5106,9 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                         && block->instructions[inst_pos - 1]->opcode == QoreIROpcode::CopyCallArg
                         && block->instructions[inst_pos - 1]->result.id == operand.id) {
                     return;
+                }
+                if (inst->opcode != QoreIROpcode::Phi && operand.isValid() && operand.id < use_block.size()) {
+                    use_block[operand.id] = block.get();
                 }
                 countIRValueUse(counts, operand);
             });
@@ -5163,7 +5243,10 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
             // the release of the Phi before a later write of the local in the statement then releases it, as the AST
             // interpreter, which borrows the value from the variable, releases it at the write (qore#8998, see
             // QoreIRFunction::releasePlainLocalReadsBeforeWrites()); a value read through a reference stays in the
-            // read's slot (see setPhiValue)
+            // read's slot (see setPhiValue).  Only a read in the block of the Phi's incoming edge, which runs each
+            // time that the edge does: a read made before a loop, whose value a ?? or ?: in the loop gives (the value
+            // of an int local, which its uses get directly), would be taken in the first round, and the later rounds
+            // would have no value (qore#9957)
             if (inc.value.isValid() && inc.value.id < counts.size()
                     && (def_by_call[inc.value.id] || (def_inst[inc.value.id]
                         && (def_inst[inc.value.id]->opcode == QoreIROpcode::IteratorNext
@@ -5171,8 +5254,10 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
                             || is_new_container(def_inst[inc.value.id]->opcode)
                             || (def_inst[inc.value.id]->opcode == QoreIROpcode::LoadLocal
-                                && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure))))
+                                && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure
+                                && def_block[inc.value.id] == inc.block))))
                     && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
+                    && (def_block[inc.value.id] == inc.block || !native_number(inc.value.id))
                     && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
             }
@@ -5196,6 +5281,11 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                     if (!inc.value.isValid() || id >= counts.size() || phi_takes_incoming[id] || phi_uses[id] != 1
                             || !used_elsewhere[id] || !def_inst[id] || !def_block[id]
                             || qore_ir_phi_released_with_element(def_inst[id], phi->result.id)) {
+                        continue;
+                    }
+                    // a native number only from the block of its incoming edge, as above: the Phi's block can run
+                    // again without a new definition, and the number stays in its slot (qore#9947)
+                    if (def_block[id] != inc.block && native_number(id)) {
                         continue;
                     }
                     // the result container of map and hash map: a new list or hash (issue #6262)
@@ -5314,8 +5404,13 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     // use counts are then the uses of each definition at run time, so the call paths that take the slot of an
     // argument used only by the call (consumeLastUseCallArgSlots()), and the moves of a value used once, leave it
     // alone with no check of their own at run time
-    for (size_t i = 0; i < counts.size() && i < reused_call_args.size(); ++i) {
-        if (reused_call_args[i]) {
+    // so does a native number used once in another block than the one that defines it: that block can run again
+    // without the definition, as the body of a loop does for a value defined before the loop, and the use then takes
+    // nothing out of the value's slot, which keeps it until it is written again or the frame ends (qore#9947)
+    for (size_t i = 0; i < counts.size(); ++i) {
+        if ((i < reused_call_args.size() && reused_call_args[i])
+                || (counts[i] == 1 && use_block[i] && def_block[i] && use_block[i] != def_block[i]
+                    && native_number(i))) {
             ++counts[i];
         }
     }
@@ -15918,17 +16013,17 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         }
     };
 
-    // returns true if the load's value has a later use, whose last use releases it
+    // Records that the slot of the load borrows its value; the last use of the value ends the borrow (a use by a Phi is
+    // counted, but ends no borrow). A load whose value no instruction uses (the value of a switch statement that
+    // compares no case) is recorded with 0, and the end of its statement or of the variable's block ends the borrow:
+    // without the record, the scans at the end of the block would take the slot for one that owns its value. Returns
+    // false if the value has no slot
     auto trackWeakLoadTemp = [&](uint32_t id) -> bool {
         if (id >= func.interpreter_operand_use_counts.size()) {
             return false;
         }
-        int32_t remaining_uses = func.interpreter_operand_use_counts[id];
-        if (remaining_uses > 0) {
-            weak_load_temp_slots[id] = remaining_uses;
-            return true;
-        }
-        return false;
+        weak_load_temp_slots[id] = func.interpreter_operand_use_counts[id];
+        return true;
     };
 
     // Returns true if the release of the object kept for a call raised an exception (see releaseWeakLoadTemp())
@@ -15937,7 +16032,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (it == weak_load_temp_slots.end()) {
             return false;
         }
-        if (--it->second <= 0) {
+        // 0: the value has no use (see trackWeakLoadTemp())
+        if (it->second && !--it->second) {
             return releaseWeakLoadTemp(id);
         }
         return false;
@@ -18310,7 +18406,15 @@ load_local_done:
                     // a borrowed value left in this slot from an earlier iteration.
                     clearSlotForOverwrite(local_inst->result.id);
                     setValueSlotDirect(values, local_inst->result.id, out);
+                    // only for a value with a reference: a slot that stays on the list with a number is released
+                    // without effect
+                    auto unregisterLoadSlot = [&](uint32_t id) QORE_IR_LAMBDA_INLINE {
+                        if (id < load_slot_registered.size() && load_slot_registered[id]) [[unlikely]] {
+                            qore_ir_unregister_load_slot(frame, local_inst->slot_id, id);
+                        }
+                    };
                     if (!local_flags && out.hasNode()) {
+                        unregisterLoadSlot(local_inst->result.id);
                         // the receiver of a call keeps the object of a weak reference until the call returns, as the
                         // AST interpreter keeps the object of a method call (qore_object_private::startCall()), so
                         // that a method that removes the last strong reference to its object can still use it; the
@@ -18332,6 +18436,7 @@ load_local_done:
                         // Every non-owned node result borrows its local's reference.
                         // Clear the slot after its final consumer so scope cleanup
                         // cannot mistake the stale alias for an owned reference.
+                        unregisterLoadSlot(local_inst->result.id);
                         trackBorrowedTemp(local_inst->result.id);
                     }
                 }
@@ -21261,7 +21366,7 @@ load_local_done:
                             if (local_inst->slot_id < local_init_slots.size()
                                     && local_init_slots[local_inst->slot_id] != UINT32_MAX) {
                                 uint32_t init_slot = local_init_slots[local_inst->slot_id];
-                                if (init_slot < values.size()) {
+                                if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
                                     values[init_slot].discard(xsink);
                                     values[init_slot] = QoreValue();
                                 }
@@ -21294,6 +21399,19 @@ load_local_done:
                         locals_slot_cache.set(local_inst->slot_id, QoreValue());
                     }
 
+                    // Ends the borrow of a slot that a scan below finds by its value; returns false if the slot owns
+                    // its value. A load of a variable that holds a weak reference borrows the object and stays
+                    // recorded until its last counted use, which a return can leave open (DiscardTempsKeep keeps
+                    // such loads): releasing its object would release a reference of the object's owner
+                    auto endSlotBorrow = [&](uint32_t id) QORE_IR_LAMBDA_INLINE -> bool {
+                        if (!weak_load_temp_slots.empty() && weak_load_temp_slots.count(id)) {
+                            // an exception of a destructor is in xsink, as with the releases of the scans
+                            releaseWeakLoadTemp(id);
+                            return true;
+                        }
+                        return releaseBorrowedTemp(id);
+                    };
+
                     // Helper lambda: drop all value slots associated with this local
                     // (init slot from StoreLocal + load slots from LoadLocal) BEFORE
                     // lvar->del()/uninstantiate() so that lvar->del() is the true
@@ -21315,9 +21433,12 @@ load_local_done:
                                 }
                                 // keep it alive for the future use below
                             } else if (init_slot < values.size()) {
-                                traceIRRef(inst, "uninst.init-slot", init_slot, values[init_slot], "discard");
-                                values[init_slot].discard(xsink);
-                                values[init_slot] = QoreValue();
+                                // a native number stays in its slot for a read in another block (qore#9947)
+                                if (!qore_ir_init_value_kept(values[init_slot])) {
+                                    traceIRRef(inst, "uninst.init-slot", init_slot, values[init_slot], "discard");
+                                    values[init_slot].discard(xsink);
+                                    values[init_slot] = QoreValue();
+                                }
                                 local_init_slots[var_slot_id] = UINT32_MAX;
                             }
                         }
@@ -21398,6 +21519,11 @@ load_local_done:
                                                         "keep-return-peer");
                                                     continue;
                                                 }
+                                                if (endSlotBorrow(static_cast<uint32_t>(vi))) {
+                                                    traceIRRef(inst, "uninst.closure-value-scan", vi, QoreValue(),
+                                                        "clear-borrowed");
+                                                    continue;
+                                                }
                                                 traceIRRef(inst, "uninst.closure-value-scan", vi, values[vi],
                                                     "discard");
                                                 values[vi].discard(xsink);
@@ -21450,7 +21576,7 @@ load_local_done:
                                                     "keep-return-peer");
                                                 continue;
                                             }
-                                            if (releaseBorrowedTemp(static_cast<uint32_t>(vi))) {
+                                            if (endSlotBorrow(static_cast<uint32_t>(vi))) {
                                                 traceIRRef(inst, "uninst.local-value-scan", vi, QoreValue(),
                                                     "clear-borrowed");
                                                 continue;
@@ -21488,7 +21614,7 @@ load_local_done:
                                                     "keep-local-owned");
                                                 continue;
                                             }
-                                            if (releaseBorrowedTemp(static_cast<uint32_t>(vi))) {
+                                            if (endSlotBorrow(static_cast<uint32_t>(vi))) {
                                                 traceIRRef(inst, "uninst.container-scan", vi, QoreValue(),
                                                     "clear-borrowed");
                                                 continue;
@@ -21548,6 +21674,11 @@ load_local_done:
                                                 if (valueNodeEscapesAsReturn(node_ptr)) {
                                                     traceIRRef(inst, "uninst.closure-cvv-scan", vi, values[vi],
                                                         "keep-return-peer");
+                                                    continue;
+                                                }
+                                                if (endSlotBorrow(static_cast<uint32_t>(vi))) {
+                                                    traceIRRef(inst, "uninst.closure-cvv-scan", vi, QoreValue(),
+                                                        "clear-borrowed");
                                                     continue;
                                                 }
                                                 traceIRRef(inst, "uninst.closure-cvv-scan", vi, values[vi],
@@ -22280,7 +22411,7 @@ load_local_done:
                     bool raised = false;
                     for (const QoreIRValue& rv : iter_inst->release_values) {
                         uint32_t id = rv.id;
-                        if (id >= values.size() || !values[id].needsRef() || !hasCleanupEntry(cleanup, id)
+                        if (id >= values.size() || !values[id].needsRef() || !hasReleasableTemp(cleanup, id)
                                 || (!weak_load_temp_slots.empty() && weak_load_temp_slots.count(id))
                                 || (id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
                             continue;
@@ -22800,7 +22931,7 @@ load_local_done:
                     bool same = toBits(values[id]) == toBits(getIRValue(values, inst->operands[1]));
                     release = inst->opcode == QoreIROpcode::ReleaseCallArgSource ? same : !same;
                 }
-                if (release && id < values.size() && values[id].needsRef() && hasCleanupEntry(cleanup, id)
+                if (release && id < values.size() && values[id].needsRef() && hasReleasableTemp(cleanup, id)
                         && (!inst->element_type || qore_return_release_observable(values[id]))
                         && (weak_load_temp_slots.empty() || !weak_load_temp_slots.count(id))
                         && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
@@ -24441,7 +24572,8 @@ load_local_done:
                             uint32_t init_slot = local_init_slots[sid];
                             // a value that a later instruction of the block reads is kept (see UninstantiateLocal)
                             if (!valueUsedLaterInCurrentBlock(init_slot)) {
-                                if (init_slot < values.size()) {
+                                // a native number stays in its slot for a read in another block (qore#9947)
+                                if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
                                     removeCleanupEntry(cleanup, init_slot);
                                     values[init_slot].discard(xsink);
                                     values[init_slot] = QoreValue();
@@ -25050,7 +25182,7 @@ load_local_done:
                     if (path_inst->lvalue_slot_id < local_init_slots.size()
                             && local_init_slots[path_inst->lvalue_slot_id] != UINT32_MAX) {
                         uint32_t init_slot = local_init_slots[path_inst->lvalue_slot_id];
-                        if (init_slot < values.size()) {
+                        if (init_slot < values.size() && !qore_ir_init_value_kept(values[init_slot])) {
                             removeCleanupEntry(cleanup, init_slot);
                             values[init_slot].discard(xsink);
                             values[init_slot] = QoreValue();

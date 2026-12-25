@@ -1,0 +1,1012 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class VariableOfMixedValuesTest
+
+#! a variable that holds values of different types in the rounds of a loop, and an exception that leaves its block
+/** The interpreter takes a reference to some values when it reads a variable and borrows others: an object whose method
+    is called, or a string, list or hash that += changes in place.  The end of a block must release only what was taken
+    over.  The script counts the calls of an object's destructor while its owners are dropped, for each type of
+    value before it, for each kind of handler and loop, in functions, methods and closures.
+*/
+class VariableOfMixedValuesTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+our int ended = 0;
+our int cnt = 0;
+class Item {
+    public { int n = 3; }
+    destructor() { ++ended; }
+    auto val() { throw "VAL", "text"; }
+    auto get(auto x) { if (x > 2) { throw "GET", "text"; } return x; }
+    auto same() { return self; }
+}
+auto sub id(auto x) { return x; }
+
+# a variable that holds an object in one round and a value of another type in the next, whose method is called; the
+# exception of the method leaves the function through a block with a handler
+auto sub string_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub list_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = (i, 1); }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub hash_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = {"a": i}; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub number_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = 1.5n + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub big_int_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = 1234567890123456789 + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub int_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub float_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = 1.5 + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub date_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = 2026-12-24; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub binary_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = binary("a long text " + i); }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub nothing_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = NOTHING; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub object_then_object(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = new Item(); }
+        id(q instanceof Item && q == v ? q.val() : 1);
+    }
+    return "end";
+}
+auto sub object_then_string(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i % 3)) { q = v; } else { q = "a long text of a string " + i; }
+        id(i ? q.val() : q.n);
+    }
+    return "end";
+}
+auto sub object_then_list(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i % 3)) { q = v; } else { q = (i, 1); }
+        id(i ? q.val() : q.n);
+    }
+    return "end";
+}
+auto sub object_then_hash(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i % 3)) { q = v; } else { q = {"a": i}; }
+        id(i ? q.val() : q.n);
+    }
+    return "end";
+}
+auto sub object_then_number(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i % 3)) { q = v; } else { q = 1.5n + i; }
+        id(i ? q.val() : q.n);
+    }
+    return "end";
+}
+auto sub on_error_string(auto v) {
+    on_error { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub on_error_list(auto v) {
+    on_error { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = (i, 1); }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub on_success_string(auto v) {
+    on_success { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub on_success_list(auto v) {
+    on_success { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = (i, 1); }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub no_handler(auto v) {
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub no_exception(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.type());
+    }
+    return "end";
+}
+auto sub argument_raises(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(i & 1 ? q.get(i) : q.val());
+    }
+    return "end";
+}
+auto sub caught(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    string r;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        try { r += id(q.val()).size(); } catch (hash<ExceptionInfo> ex) { r += ex.err; }
+    }
+    return r;
+}
+auto sub block(auto v) {
+    {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+    }
+    return "end";
+}
+auto sub block_caught(auto v) {
+    string r;
+    for (int j = 0; j < 2; ++j) {
+        try {
+            on_exit { cnt++; }
+            auto q;
+            for (int i = 0; i < 4; ++i) {
+                if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+                id(q.val());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            r += ex.err;
+        }
+    }
+    return r;
+}
+auto sub foreach_body(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    foreach int i in (xrange(0, 3)) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub while_body(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    int i = -1;
+    while (++i < 4) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return "end";
+}
+auto sub switch_body(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        switch (i) {
+            case 3: return 1;
+            default: id(q.val());
+        }
+    }
+    return "end";
+}
+auto sub if_body(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        if (i < 9) {
+            id(q.val());
+        }
+    }
+    return "end";
+}
+auto sub result_returned(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        if (i & 1) return q.same();
+        id(q.val());
+    }
+    return "end";
+}
+auto sub captured(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    code c = auto sub () { return q; };
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+        id(q.val());
+    }
+    return c();
+}
+auto sub add_number_then_string(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = convert_encoding("a long text " + i, "ISO-8859-1"); } else { q = 1.5n + i; }
+        q += (i & 1 ? "€" : 1);
+    }
+    return "end";
+}
+auto sub add_big_int_then_string(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = convert_encoding("a long text " + i, "ISO-8859-1"); } else { q = 1234567890123456789 + i; }
+        q += (i & 1 ? "€" : 1);
+    }
+    return "end";
+}
+auto sub add_string_then_number(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i & 1)) { q = convert_encoding("a long text " + i, "ISO-8859-1"); } else { q = 1.5n + i; }
+        q += (i & 1 ? "€" : 1);
+    }
+    return "end";
+}
+auto sub add_number_then_list(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = (v, i); } else { q = 1.5n + i; }
+        q += (i & 1 ? id(v).val() : 1);
+    }
+    return "end";
+}
+auto sub add_big_int_then_list(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = (v, i); } else { q = 1234567890123456789 + i; }
+        q += (i & 1 ? id(v).val() : 1);
+    }
+    return "end";
+}
+auto sub add_list_then_number(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i & 1)) { q = (v, i); } else { q = 1.5n + i; }
+        q += (i & 1 ? id(v).val() : 1);
+    }
+    return "end";
+}
+auto sub add_number_then_hash(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = {"a": v}; } else { q = 1.5n + i; }
+        q += (i & 1 ? id(v).val() : NOTHING);
+    }
+    return "end";
+}
+auto sub add_big_int_then_hash(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (i & 1) { q = {"a": v}; } else { q = 1234567890123456789 + i; }
+        q += (i & 1 ? id(v).val() : NOTHING);
+    }
+    return "end";
+}
+auto sub add_hash_then_number(auto v) {
+    on_exit { cnt++; }
+    auto q;
+    for (int i = 0; i < 4; ++i) {
+        if (!(i & 1)) { q = {"a": v}; } else { q = 1.5n + i; }
+        q += (i & 1 ? id(v).val() : NOTHING);
+    }
+    return "end";
+}
+class Methods {
+    auto string_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto list_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = (i, 1); }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto hash_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = {"a": i}; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto number_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = 1.5n + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto big_int_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = 1234567890123456789 + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto int_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto float_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = 1.5 + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto date_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = 2026-12-24; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto binary_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = binary("a long text " + i); }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto nothing_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = NOTHING; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto object_then_object(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = new Item(); }
+            id(q instanceof Item && q == v ? q.val() : 1);
+        }
+        return "end";
+    }
+    auto object_then_string(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i % 3)) { q = v; } else { q = "a long text of a string " + i; }
+            id(i ? q.val() : q.n);
+        }
+        return "end";
+    }
+    auto object_then_list(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i % 3)) { q = v; } else { q = (i, 1); }
+            id(i ? q.val() : q.n);
+        }
+        return "end";
+    }
+    auto object_then_hash(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i % 3)) { q = v; } else { q = {"a": i}; }
+            id(i ? q.val() : q.n);
+        }
+        return "end";
+    }
+    auto object_then_number(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i % 3)) { q = v; } else { q = 1.5n + i; }
+            id(i ? q.val() : q.n);
+        }
+        return "end";
+    }
+    auto on_error_string(auto v) {
+        on_error { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto on_error_list(auto v) {
+        on_error { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = (i, 1); }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto on_success_string(auto v) {
+        on_success { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto on_success_list(auto v) {
+        on_success { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = (i, 1); }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto no_handler(auto v) {
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto no_exception(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.type());
+        }
+        return "end";
+    }
+    auto argument_raises(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(i & 1 ? q.get(i) : q.val());
+        }
+        return "end";
+    }
+    auto caught(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        string r;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            try { r += id(q.val()).size(); } catch (hash<ExceptionInfo> ex) { r += ex.err; }
+        }
+        return r;
+    }
+    auto block(auto v) {
+        {
+            on_exit { cnt++; }
+            auto q;
+            for (int i = 0; i < 4; ++i) {
+                if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+                id(q.val());
+            }
+        }
+        return "end";
+    }
+    auto block_caught(auto v) {
+        string r;
+        for (int j = 0; j < 2; ++j) {
+            try {
+                on_exit { cnt++; }
+                auto q;
+                for (int i = 0; i < 4; ++i) {
+                    if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+                    id(q.val());
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                r += ex.err;
+            }
+        }
+        return r;
+    }
+    auto foreach_body(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        foreach int i in (xrange(0, 3)) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto while_body(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        int i = -1;
+        while (++i < 4) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+    auto switch_body(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            switch (i) {
+                case 3: return 1;
+                default: id(q.val());
+            }
+        }
+        return "end";
+    }
+    auto if_body(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            if (i < 9) {
+                id(q.val());
+            }
+        }
+        return "end";
+    }
+    auto result_returned(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            if (i & 1) return q.same();
+            id(q.val());
+        }
+        return "end";
+    }
+    auto captured(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        code c = auto sub () { return q; };
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return c();
+    }
+    auto add_number_then_string(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = convert_encoding("a long text " + i, "ISO-8859-1"); } else { q = 1.5n + i; }
+            q += (i & 1 ? "€" : 1);
+        }
+        return "end";
+    }
+    auto add_big_int_then_string(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = convert_encoding("a long text " + i, "ISO-8859-1"); } else { q = 1234567890123456789 + i; }
+            q += (i & 1 ? "€" : 1);
+        }
+        return "end";
+    }
+    auto add_string_then_number(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i & 1)) { q = convert_encoding("a long text " + i, "ISO-8859-1"); } else { q = 1.5n + i; }
+            q += (i & 1 ? "€" : 1);
+        }
+        return "end";
+    }
+    auto add_number_then_list(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = (v, i); } else { q = 1.5n + i; }
+            q += (i & 1 ? id(v).val() : 1);
+        }
+        return "end";
+    }
+    auto add_big_int_then_list(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = (v, i); } else { q = 1234567890123456789 + i; }
+            q += (i & 1 ? id(v).val() : 1);
+        }
+        return "end";
+    }
+    auto add_list_then_number(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i & 1)) { q = (v, i); } else { q = 1.5n + i; }
+            q += (i & 1 ? id(v).val() : 1);
+        }
+        return "end";
+    }
+    auto add_number_then_hash(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = {"a": v}; } else { q = 1.5n + i; }
+            q += (i & 1 ? id(v).val() : NOTHING);
+        }
+        return "end";
+    }
+    auto add_big_int_then_hash(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = {"a": v}; } else { q = 1234567890123456789 + i; }
+            q += (i & 1 ? id(v).val() : NOTHING);
+        }
+        return "end";
+    }
+    auto add_hash_then_number(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (!(i & 1)) { q = {"a": v}; } else { q = 1.5n + i; }
+            q += (i & 1 ? id(v).val() : NOTHING);
+        }
+        return "end";
+    }
+    static auto static_method(auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    }
+}
+
+# gives the result and says when the destructor of the object ran: it has ten owners beside the argument, and the
+# destructor must run once, with the last of them
+string sub seen(string name, code f) {
+    auto item = new Item();
+    list<auto> owners = map item, xrange(1, 10);
+    remove item;
+    string rv;
+    for (int i = 0; i < 2; ++i) {
+        try {
+            auto r = f(owners[0]);
+            rv = r.typeCode() == NT_STRING ? r : r.type();
+            remove r;
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    ended = 0;
+    while (owners.size() > 1) {
+        pop owners;
+        if (ended) {
+            printf("%s: ended early\n", name);
+            flush();
+            # the program cannot go on: the owners that are left refer to an object that is gone
+            exit(1);
+        }
+    }
+    pop owners;
+    return sprintf("%s: %s%s", name, rv, ended == 1 ? "" : ", ended " + ended);
+}
+const Names = ("string_then_object", "list_then_object", "hash_then_object", "number_then_object",
+    "big_int_then_object", "int_then_object", "float_then_object", "date_then_object", "binary_then_object",
+    "nothing_then_object", "object_then_object", "object_then_string", "object_then_list", "object_then_hash",
+    "object_then_number", "on_error_string", "on_error_list", "on_success_string", "on_success_list",
+    "no_handler", "no_exception", "argument_raises", "caught", "block", "block_caught", "foreach_body",
+    "while_body", "switch_body", "if_body", "result_returned", "captured", "add_number_then_string",
+    "add_big_int_then_string", "add_string_then_number", "add_number_then_list", "add_big_int_then_list",
+    "add_list_then_number", "add_number_then_hash", "add_big_int_then_hash", "add_hash_then_number");
+
+# the functions become native code after some calls, if the mode has it
+int sub rounds(string name) {
+    Item o();
+    for (int i = 0; i < 300; ++i) {
+        try { call_function(name, o); } catch (hash<ExceptionInfo> ex) { }
+    }
+    return o.n;
+}
+Methods methods();
+foreach string name in (Names) {
+    printf("%s\n", seen("function " + name, auto sub (auto v) { return call_function(name, v); }));
+    printf("%s\n", seen("method " + name, auto sub (auto v) { return call_object_method(methods, name, v); }));
+}
+printf("%s\n", seen("static method", auto sub (auto v) { return Methods::static_method(v); }));
+printf("%s\n", seen("closure", auto sub (auto v) {
+    code c = auto sub (auto v) {
+        on_exit { cnt++; }
+        auto q;
+        for (int i = 0; i < 4; ++i) {
+            if (i & 1) { q = v; } else { q = "a long text of a string " + i; }
+            id(q.val());
+        }
+        return "end";
+    };
+    for (int i = 0; i < 120; ++i) {
+        try { c(v); } catch (hash<ExceptionInfo> ex) { }
+        if (ended) break;
+    }
+    return c(v);
+}));
+printf("300 calls: %d\n", foldl $1 + $2, (map rounds($1), Names));
+';
+
+        #! the output, in every mode
+        const Expected = 'function string_then_object: VAL
+method string_then_object: VAL
+function list_then_object: VAL
+method list_then_object: VAL
+function hash_then_object: VAL
+method hash_then_object: VAL
+function number_then_object: VAL
+method number_then_object: VAL
+function big_int_then_object: VAL
+method big_int_then_object: VAL
+function int_then_object: VAL
+method int_then_object: VAL
+function float_then_object: VAL
+method float_then_object: VAL
+function date_then_object: VAL
+method date_then_object: VAL
+function binary_then_object: VAL
+method binary_then_object: VAL
+function nothing_then_object: VAL
+method nothing_then_object: VAL
+function object_then_object: VAL
+method object_then_object: VAL
+function object_then_string: VAL
+method object_then_string: VAL
+function object_then_list: VAL
+method object_then_list: VAL
+function object_then_hash: VAL
+method object_then_hash: VAL
+function object_then_number: VAL
+method object_then_number: VAL
+function on_error_string: VAL
+method on_error_string: VAL
+function on_error_list: VAL
+method on_error_list: VAL
+function on_success_string: VAL
+method on_success_string: VAL
+function on_success_list: VAL
+method on_success_list: VAL
+function no_handler: VAL
+method no_handler: VAL
+function no_exception: end
+method no_exception: end
+function argument_raises: GET
+method argument_raises: GET
+function caught: 0VAL0VAL
+method caught: 0VAL0VAL
+function block: VAL
+method block: VAL
+function block_caught: VALVAL
+method block_caught: VALVAL
+function foreach_body: VAL
+method foreach_body: VAL
+function while_body: VAL
+method while_body: VAL
+function switch_body: VAL
+method switch_body: VAL
+function if_body: VAL
+method if_body: VAL
+function result_returned: object
+method result_returned: object
+function captured: VAL
+method captured: VAL
+function add_number_then_string: ENCODING-CONVERSION-ERROR
+method add_number_then_string: ENCODING-CONVERSION-ERROR
+function add_big_int_then_string: ENCODING-CONVERSION-ERROR
+method add_big_int_then_string: ENCODING-CONVERSION-ERROR
+function add_string_then_number: end
+method add_string_then_number: end
+function add_number_then_list: VAL
+method add_number_then_list: VAL
+function add_big_int_then_list: VAL
+method add_big_int_then_list: VAL
+function add_list_then_number: VAL
+method add_list_then_number: VAL
+function add_number_then_hash: VAL
+method add_number_then_hash: VAL
+function add_big_int_then_hash: VAL
+method add_big_int_then_hash: VAL
+function add_hash_then_number: VAL
+method add_hash_then_number: VAL
+static method: VAL
+closure: VAL
+300 calls: 120
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("variable-of-mixed-values-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("VariableOfMixedValuesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/variable-of-mixed-values.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/variable-of-mixed-values-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
