@@ -51415,7 +51415,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (inst->opcode == QoreIROpcode::LValuePathUnary && path_inst->unary_op == LVUnaryOp::EnsureUnique
                     && local_key && !direct_self_mutation && path_inst->path.size() == 1
                     && path_inst->path[0].kind == LVPathStepKind::LocalVar
-                    && current_ir_func->hasIRStorage(local_key)
+                    // the set of the native code, not that of the IR: a large function keeps the locals that its
+                    // handlers use, which run with the table protocol, on the runtime stack (qore#9917)
+                    && ir_only_locals_set && ir_only_locals_set->count(local_key)
                     && (!aot_mode || !aot_body_locals.count(local_key)
                         || (current_ir_func->aot_private_root_scope && ir_only_body_locals.count(local_key)))
                     && !native_int_locals.count(local_key) && !native_float_locals.count(local_key)
