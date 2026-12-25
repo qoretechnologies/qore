@@ -376,10 +376,11 @@ public:
         destruction of a class, hashdecl or enum would otherwise take (qore#8817)
     */
     std::atomic<bool> type_owner_had_uncounted{false};
-    //! true if a retired hashdecl names it: it is retired, not freed, until no such hashdecl is left
-    /** see type_owner_kept_by
+    //! true once a hashdecl keeps every declaration that it names (type_owner_keeps), until it is freed
+    /** Set for a retired hashdecl, for one that will be retired when it is released, and for each hashdecl that one of
+        them reaches through names and parents
     */
-    bool type_owner_forever_named = false;
+    bool type_owner_names_kept = false;
     //! the number of retired or concrete declarations that name it without a reference (issue #6419)
     /** A retired hashdecl, which keeps its members (type_owner_keeps), and a concrete declaration of a generic hashdecl
         whose type arguments name it (HD<Foo>); a retired declaration is freed only once this is zero

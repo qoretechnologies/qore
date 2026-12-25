@@ -1709,7 +1709,6 @@ static void type_owner_keep(QoreTypeOwner* keeper, QoreTypeOwner* n) {
     }
     keeper->type_owner_keeps.push_back(n);
     ++n->type_owner_kept_by;
-    n->type_owner_forever_named = true;
 }
 
 //! Generation of retired_type_owners and negative/witness caches, guarded by ctl (qore#8923, qore#9410)
@@ -1815,53 +1814,80 @@ static void type_owner_release_keeps(QoreTypeOwner* keeper) {
     if (!keeper->type_owner_keeps.empty()) {
         for (QoreTypeOwner* n : keeper->type_owner_keeps) {
             assert(n->type_owner_kept_by);
-            if (!--n->type_owner_kept_by) {
-                n->type_owner_forever_named = false;
-            }
+            --n->type_owner_kept_by;
         }
         keeper->type_owner_keeps.clear();
+        keeper->type_owner_names_kept = false;
         type_owner_cycle_cache_invalidate();
     }
 }
 
-//! Marks the declarations that a retired hashdecl names, itself or through its parents and the source of a copy, which
-//! are retired, not freed, until it is freed; the caller holds ctl
-static void type_owner_mark_forever_names(QoreTypeOwner* o) {
-    // transitively: a declaration marked so is retired, and a retired hashdecl keeps what it names in turn; the
-    // keeper counts them all, as one that it names can be released before it is
+//! Returns true if a declaration is retired, not freed, when its last reference is released; the caller holds ctl
+static bool type_owner_retires(const QoreTypeOwner* o) {
+    return o->type_owner_kept_by || type_owner_derived(o);
+}
+
+//! Makes a hashdecl that is retired, or that will be when it is released, keep what it names until it is freed, and
+//! makes each hashdecl that it reaches so keep what that one names; the caller holds ctl
+/** Each hashdecl keeps what it names itself (QoreTypeOwner::type_owner_names_kept), once, however many others keep it:
+    what a declaration names is then kept as long as the declaration exists, whichever of its keepers is freed first,
+    and the cost is proportional to the number of names.  That a declaration is kept does not show that what it names
+    is: a concrete declaration of a generic hashdecl keeps the declarations of its type arguments only
+    (qore_type_owner_keep_type_args()).
+
+    It is called while every declaration that the hashdecl reaches is alive: before the first one of the declarations
+    that are released together is released (QoreTypeOwnerBatch, type_owner_group_sweep(), type_owner_collect_group()),
+    or while the hashdecl holds what it names (qore_type_owner_released()).
+
+    If an exception is thrown (std::bad_alloc), what is kept by then stays counted, and each of them is walked again by
+    the next call, which counts nothing twice
+*/
+static void type_owner_walk_names(QoreTypeOwner* o) {
+    // the hashdecls walked, and to be walked from i on
     std::vector<QoreTypeOwner*> work;
-    std::set<QoreTypeOwner*> seen;
-    // the parents and the sources whose names have been walked; they are not marked themselves: the declaration that
-    // holds one references it until it is retired and keeps it from then on (type_owner_retire_held())
-    std::set<QoreTypeOwner*> seen_held;
-    std::vector<QoreTypeOwner*> held;
-    work.push_back(o);
-    while (!work.empty()) {
-        QoreTypeOwner* m = work.back();
-        work.pop_back();
-        if (!m->type_owner_names_known || !m->keepsTypeOwnerMembers()) {
-            continue;
+    auto add = [&work] (QoreTypeOwner* n) {
+        assert(qore_type_owner_is_live(n));
+        if (!n->type_owner_names_kept && n->type_owner_names_known && n->keepsTypeOwnerMembers()) {
+            work.push_back(n);
+            n->type_owner_names_kept = true;
         }
-        // a parent keeps its members when it is retired after the declaration that holds it, and what they name can be
-        // released before that; one that is retired already keeps it itself
-        held.clear();
-        m->getTypeOwnerHeldRefs(held);
-        for (QoreTypeOwner* n : held) {
-            if (n != o && !n->type_owner_retired && seen_held.insert(n).second) {
-                work.push_back(n);
+    };
+    try {
+        add(o);
+        std::vector<QoreTypeOwner*> held;
+        for (size_t i = 0; i < work.size(); ++i) {
+            QoreTypeOwner* m = work[i];
+            // the parent and the source of a copy are not kept here: the declaration that holds one references it until
+            // it is retired and keeps it from then on (type_owner_retire_held()), so it is retired after it, when what
+            // it names can have been released
+            held.clear();
+            m->getTypeOwnerHeldRefs(held);
+            for (QoreTypeOwner* n : held) {
+                add(n);
+            }
+            for (QoreTypeOwner* n : m->type_owner_names) {
+                type_owner_keep(m, n);
+                add(n);
             }
         }
-        for (QoreTypeOwner* n : m->type_owner_names) {
-            if (n == o || !seen.insert(n).second) {
-                continue;
-            }
-            // a declaration marked already had what it names marked with it, when every one of them was alive: it
-            // is not walked again, as one that it names can have been freed since
-            bool marked = n->type_owner_forever_named;
-            type_owner_keep(o, n);
-            if (!marked) {
-                work.push_back(n);
-            }
+    } catch (...) {
+        for (QoreTypeOwner* m : work) {
+            m->type_owner_names_kept = false;
+        }
+        throw;
+    }
+}
+
+//! Makes the members that leave a group together, and that are retired when they are released, keep what they name; the
+//! caller holds ctl
+/** The members name each other without references and are released one after the other: one that is freed first would
+    otherwise be missing when one that names it is retired after it.  \a reach: the members that stay, or nullptr
+*/
+static void type_owner_group_walk_names(QoreTypeOwnerGroup* g, const std::set<QoreTypeOwner*>* reach) {
+    for (QoreTypeOwner* m : g->members) {
+        if (!m->type_owner_names_kept && m->keepsTypeOwnerMembers() && !(reach && reach->count(m))
+                && type_owner_retires(m)) {
+            type_owner_walk_names(m);
         }
     }
 }
@@ -1973,7 +1999,7 @@ static std::set<QoreTypeOwner*> type_owner_group_reach(QoreTypeOwnerGroup* g) {
         if (!reach.insert(m).second) {
             continue;
         }
-        // a retired declaration keeps what it names until library cleanup itself (type_owner_mark_forever_names())
+        // a retired declaration keeps what it names until library cleanup itself (type_owner_walk_names())
         if (m->type_owner_retired || !m->type_owner_names_known) {
             continue;
         }
@@ -1999,8 +2025,9 @@ static std::set<QoreTypeOwner*> type_owner_group_reach(QoreTypeOwnerGroup* g) {
 /** A member that is reached keeps its hold; the others leave the group, and their holds are given to
     \a release_list, to be released by the caller after the lock is released.
 
-    Strongly exception safe: the lists are allocated before the group is changed; without memory for them, returns
-    false with nothing changed, and the holds stay counted for a later sweep (qore#8923)
+    The lists are allocated before the group is changed; without memory for them, returns false with the group
+    unchanged, and the holds stay counted for a later sweep (qore#8923).  What members keep of what they name by then
+    (type_owner_group_walk_names()) stays counted, and they give it up when they are freed, as otherwise
 */
 static bool type_owner_group_sweep(QoreTypeOwnerGroup* g, const std::set<QoreTypeOwner*>& reach,
         std::vector<QoreTypeOwner*>& release_list) {
@@ -2015,6 +2042,7 @@ static bool type_owner_group_sweep(QoreTypeOwnerGroup* g, const std::set<QoreTyp
 #endif
             kept.reserve(reach.size());
             type_owner_reserve_more(release_list, leaving);
+            type_owner_group_walk_names(g, &reach);
         } catch (std::bad_alloc&) {
             return false;
         }
@@ -2116,8 +2144,9 @@ static void type_owner_group_hold(QoreTypeOwnerGroup* g, QoreTypeOwner* owner,
     dissolved and the holds of its members are given to \a release_list, to be released by the caller after the lock
     is released, which frees the members that nothing references then (or retires the marked ones).
 
-    Strongly exception safe: without memory for \a release_list, returns false with nothing changed, and makes the
-    next scan collect the group (qore_drain_unswept_groups()) (qore#8923)
+    Without memory for \a release_list, or for what the members keep, returns false with the group unchanged, and
+    makes the next scan collect the group (qore_drain_unswept_groups()) (qore#8923); as for a sweep, what members keep
+    by then stays counted
 */
 static bool type_owner_collect_group(QoreTypeOwnerGroup* g, std::vector<QoreTypeOwner*>& release_list) {
     try {
@@ -2126,6 +2155,7 @@ static bool type_owner_collect_group(QoreTypeOwnerGroup* g, std::vector<QoreType
 #endif
         // each member gives its hold at most once
         type_owner_reserve_more(release_list, g->members.size());
+        type_owner_group_walk_names(g, nullptr);
     } catch (std::bad_alloc&) {
         type_owner_set_retirement_pending();
         return false;
@@ -3018,7 +3048,7 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
             // decides
             return true;
         }
-        bool derived = owner->type_owner_forever_named || owner->type_owner_kept_by || type_owner_derived(owner);
+        bool derived = type_owner_retires(owner);
         QoreTypeOwnerGroup* g = owner->type_owner_group;
         if (g && owner->type_owner_group_live) {
             owner->type_owner_group_live = false;
@@ -3046,10 +3076,15 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
                     // a former member that held it without a reference (a subclass, for example) references it
                     // again: the release of that reference decides it (qore#8817)
                     rv = true;
-                } else {
+                } else if (!owner->type_owner_kept_by) {
                     rv = false;
+                } else {
+                    // a former member that is retired when it is released (below) keeps it: it is retired
+                    derived = true;
                 }
-                goto release;
+                if (!derived) {
+                    goto release;
+                }
             }
         } else if (!derived) {
             // a declaration that other declarations name directly is referenced by them; only a derived type, which
@@ -3079,7 +3114,7 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
         // which would keep them whole: they are retired when they are released; marked now, while the lock decides
         // them
         if (owner->keepsTypeOwnerMembers()) {
-            type_owner_mark_forever_names(owner);
+            type_owner_walk_names(owner);
         }
     }
 #ifdef DEBUG
@@ -4433,6 +4468,7 @@ void QoreTypeOwnerBatch::init(const std::vector<QoreTypeOwner*>& all) {
         if (user) {
             // unknown until the list is complete, as filling it can fail (qore#8772)
             o->type_owner_names_known = false;
+            o->type_owner_names_kept = false;
             o->type_owner_names.clear();
             for (QoreTypeOwner* n : names) {
                 if (!n->isTypeOwnerSystem()) {
@@ -4485,7 +4521,7 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             AutoLocker al(ctl);
             for (std::vector<QoreTypeOwner*>* v : {&owners, &concrete}) {
                 for (QoreTypeOwner* o : *v) {
-                    if (o->type_owner_forever_named || o->type_owner_kept_by || type_owner_derived(o)) {
+                    if (type_owner_retires(o)) {
                         named.push_back(o);
                     }
                 }
@@ -4547,11 +4583,10 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             if (o->getTypeOwnerReferenceCount() > 1 + (i == internal.end() ? 0 : i->second)) {
                 survivors.insert(o);
                 work.push_back(o);
-            } else if (o->keepsTypeOwnerMembers() && (o->type_owner_forever_named || o->type_owner_kept_by
-                    || type_owner_derived(o))) {
+            } else if (o->keepsTypeOwnerMembers() && type_owner_retires(o)) {
                 // a hashdecl retired below keeps what it names until it is freed: also one that only a retired
                 // declaration of another Program holds (the source of a copy, or its parent)
-                type_owner_mark_forever_names(o);
+                type_owner_walk_names(o);
             }
         }
 

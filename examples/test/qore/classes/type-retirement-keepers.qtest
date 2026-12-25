@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementKeepersTest
+
+#! Tests that a retired declaration keeps the declarations that it names, however many others keep them
+/** The declarations of a deleted Program are held by values and by empty lists of their types, which are released in
+    every order; the numbers of the retired declarations are compared with those that the types still held reach
+*/
+class TypeRetirementKeepersTest inherits QUnit::Test {
+    public {
+        #! the declarations of a Program by name, with the names of those that each one names or inherits
+        const Shapes = {
+            "two keepers of one declaration": {
+                "X": {"src": "hashdecl X { *hash<O> o; }", "to": ("O",)},
+                "Y": {"src": "hashdecl Y { *hash<O> o; }", "to": ("O",)},
+                "O": {"src": "hashdecl O { *enum<A> a; *hash<B> b; }", "to": ("A", "B")},
+                "A": {"src": "enum A { One = 1, Two = 2 }", "to": ()},
+                "B": {"src": "hashdecl B { int b = 1; }", "to": ()},
+            },
+            "a keeper that inherits the declaration": {
+                "X": {"src": "hashdecl X inherits O { int x = 1; }", "to": ("O",)},
+                "Y": {"src": "hashdecl Y { *hash<O> o; }", "to": ("O",)},
+                "O": {"src": "hashdecl O { *enum<A> a; *hash<B> b; }", "to": ("A", "B")},
+                "A": {"src": "enum A { One = 1, Two = 2 }", "to": ()},
+                "B": {"src": "hashdecl B { int b = 1; }", "to": ()},
+            },
+            "a chain": {
+                "X": {"src": "hashdecl X { *hash<O> o; }", "to": ("O",)},
+                "O": {"src": "hashdecl O { *hash<B> b; }", "to": ("B",)},
+                "B": {"src": "hashdecl B { *hash<Y> y; }", "to": ("Y",)},
+                "Y": {"src": "hashdecl Y { *hash<Z> z; }", "to": ("Z",)},
+                "Z": {"src": "hashdecl Z { *enum<A> a; }", "to": ("A",)},
+                "A": {"src": "enum A { One = 1, Two = 2 }", "to": ()},
+            },
+            "a ring with two keepers": {
+                "X": {"src": "hashdecl X { *hash<O> o; }", "to": ("O",)},
+                "Y": {"src": "hashdecl Y { *hash<B> b; }", "to": ("B",)},
+                "O": {"src": "hashdecl O { *hash<B> b; }", "to": ("B",)},
+                "B": {"src": "hashdecl B { *hash<Z> z; }", "to": ("Z",)},
+                "Z": {"src": "hashdecl Z { *hash<O> o; *enum<A> a; }", "to": ("O", "A")},
+                "A": {"src": "enum A { One = 1, Two = 2 }", "to": ()},
+            },
+            "two rings": {
+                "X": {"src": "hashdecl X { *hash<Y> y; *hash<O> o; }", "to": ("Y", "O")},
+                "Y": {"src": "hashdecl Y { *hash<X> x; *hash<B> b; }", "to": ("X", "B")},
+                "O": {"src": "hashdecl O { *hash<B> b; }", "to": ("B",)},
+                "B": {"src": "hashdecl B { *hash<O> o; *enum<A> a; }", "to": ("O", "A")},
+                "A": {"src": "enum A { One = 1, Two = 2 }", "to": ()},
+            },
+        };
+
+        #! the declarations of a value that can make values of a hashdecl after the deletion, and the numbers expected
+        const LateShapes = {
+            "names": {
+                "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *enum<A> a; *hash<B> b; *hash<B2> b2; }\n"
+                    "enum A { One = 1, Two = 2 }\nhashdecl B { *hash<C> c; }\nhashdecl B2 { int b = 1; }\n"
+                    "hashdecl C { int c = 1; }\n",
+                "kept": 5,
+            },
+            "a ring with the last value's declaration": {
+                "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *hash<L> l; *hash<B> b; }\n"
+                    "hashdecl B { *enum<A> a; }\nenum A { One = 1, Two = 2 }\n",
+                "kept": 4,
+            },
+            "a parent": {
+                "src": "hashdecl L { hash<O> o; }\nhashdecl O inherits Q { int i = 1; *hash<B> b; }\n"
+                    "hashdecl Q { *enum<A> a; *hash<C> c; }\nhashdecl B { int b = 1; }\nhashdecl C { int c = 1; }\n"
+                    "enum A { One = 1, Two = 2 }\n",
+                "kept": 5,
+            },
+        };
+
+        const Threads = 2;
+        const Rounds = 20;
+        # reached only if the test fails
+        const WaitMs = 60000;
+    }
+
+    constructor() : Test("TypeRetirementKeepersTest", "1.0", \ARGV) {
+        foreach string name in (keys Shapes) {
+            addTestCase(name, \releaseInEveryOrder(), name);
+        }
+        foreach string name in (keys LateShapes) {
+            addTestCase("a type made after the deletion: " + name, \typeMadeLater(), name);
+        }
+        addTestCase("two threads release the keepers", \twoThreads());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the retired declarations are counted");
+        }
+    }
+
+    private static int retired() {
+        return call_function("dbg_retired_type_declarations");
+    }
+
+    private static free() {
+        # a declaration that keeps others is freed before them, a type by the scan after the one that finds it
+        for (int i = 0; i < 6; ++i) {
+            call_function("dbg_type_retirement_free");
+        }
+    }
+
+    #! returns a value of each declaration, or an empty list of its type, by name; their Program is deleted
+    private static hash<auto> hold(hash<auto> shape, code as_list) {
+        string src = "%modern\n" + (foldl $1 + $2, (map $1.src + "\n", shape.iterator()));
+        foreach hash<auto> i in (shape.pairIterator()) {
+            string t = i.value.src.startsWith("enum") ? "enum<" + i.key + ">" : "hash<" + i.key + ">";
+            string v = i.value.src.startsWith("enum") ? i.key + "::One" : "<" + i.key + ">{}";
+            src += sprintf("auto sub value_%s() { return %s; }\nauto sub list_%s() { list<%s> l = (); return l; }\n",
+                i.key, v, i.key, t);
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse(src, "keepers");
+        hash<auto> rv = map {$1: p.callFunction((as_list($1) ? "list_" : "value_") + $1)}, keys shape;
+        delete p;
+        return rv;
+    }
+
+    #! returns the number of declarations that the given ones reach, with them
+    private static int reach(hash<auto> shape, list<auto> names) {
+        hash<auto> seen;
+        while (names) {
+            string n = shift names;
+            if (!seen{n}) {
+                seen{n} = True;
+                names += shape{n}.to;
+            }
+        }
+        return seen.size();
+    }
+
+    #! returns every order of the elements
+    private static list<auto> orders(list<auto> l) {
+        if (l.size() < 2) {
+            return (l,);
+        }
+        list<auto> rv = ();
+        for (int i = 0; i < l.size(); ++i) {
+            list<auto> rest = l;
+            extract rest, i, 1;
+            foreach list<auto> o in (orders(rest)) {
+                push rv, (l[i],) + o;
+            }
+        }
+        return rv;
+    }
+
+    releaseInEveryOrder(string name) {
+        hash<auto> shape = Shapes{name};
+        # the hashdecls that are held; an enum is held by those that name it
+        list<auto> names = select keys shape, shape{$1}.src.startsWith("hashdecl");
+        # four of them at most, so that the number of orders is limited
+        list<auto> all = orders(names[0..3]);
+        free();
+        int base = retired();
+        int wrong = 0;
+        int rows = 0;
+        *string first;
+        # each declaration is held by a value (0) or by an empty list of its type (1)
+        for (int mask = 0; mask < 16; ++mask) {
+            code as_list = bool sub (string n) {
+                int i = inlist_bin_pos(names, n);
+                return i >= 0 && i < 4 && (mask & (1 << i)).toBool();
+            };
+            foreach list<auto> order in (all) {
+                # with scans after each release or only at the end
+                foreach bool scan in ((True, False)) {
+                    hash<auto> held = hold(shape, as_list);
+                    held = held{order};
+                    if (scan) {
+                        free();
+                    }
+                    list<auto> left = order;
+                    while (left) {
+                        # with nothing but lists left, exactly what they reach is retired
+                        if (scan && !(map $1, left, !as_list($1))) {
+                            int n = retired() - base;
+                            int expected = reach(shape, left);
+                            if (n != expected) {
+                                ++wrong;
+                                first = first ?? sprintf("mask %d order %y left %y: %d retired, expected %d", mask,
+                                    order, left, n, expected);
+                            }
+                        }
+                        string n = shift left;
+                        remove held{n};
+                        if (scan) {
+                            free();
+                        }
+                    }
+                    free();
+                    if (retired() != base) {
+                        ++wrong;
+                        first = first ?? sprintf("mask %d order %y: %d retired at the end", mask, order,
+                            retired() - base);
+                        base = retired();
+                    }
+                    ++rows;
+                }
+            }
+        }
+        assertEq(NOTHING, first);
+        assertEq(0, wrong);
+        assertEq(16 * all.size() * 2, rows);
+    }
+
+    private static int inlist_bin_pos(list<auto> l, string n) {
+        for (int i = 0; i < l.size(); ++i) {
+            if (l[i] == n) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    #! makes a list type of the hashdecl that the value's member names, after the deletion of the Program
+    /** The hashdecl is held for the others then, and it is retired with them when the last value is released
+    */
+    typeMadeLater(string name) {
+        # with another declaration that stays: the others are released by a scan
+        foreach bool other in ((False, True)) {
+            for (int i = 0; i < 10; ++i) {
+                free();
+                int base = retired();
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + LateShapes{name}.src + "hashdecl K { *hash<K2> k; }\nhashdecl K2 { int k = 1; }\n"
+                    "auto sub value() { return <L>{}; }\nauto sub other() { return <K>{}; }\n", "later");
+                auto v = p.callFunction("value");
+                auto k;
+                if (other) {
+                    k = p.callFunction("other");
+                }
+                delete p;
+                free();
+                assertEq(0, retired() - base);
+                # a value of the hashdecl is made for the member without naming its type
+                v.o += {"i": 2};
+                auto l = (v.o, v.o);
+                assertEq("list<hash<O>>", l.fullType());
+                remove l;
+                remove v.o;
+                assertEq(0, retired() - base);
+                remove v;
+                if (!other) {
+                    assertEq(LateShapes{name}.kept, retired() - base);
+                }
+                free();
+                assertEq(0, retired() - base);
+                remove k;
+                free();
+                assertEq(0, retired() - base);
+            }
+        }
+    }
+
+    #! each thread releases a keeper of the same declarations
+    twoThreads() {
+        hash<auto> shape = Shapes."two keepers of one declaration";
+        free();
+        int base = retired();
+        for (int mask = 0; mask < 4; ++mask) {
+            code as_list = bool sub (string n) {
+                return n == "X" && (mask & 1) || n == "Y" && (mask & 2);
+            };
+            for (int i = 0; i < Rounds; ++i) {
+                hash<auto> held = hold(shape, as_list);
+                remove held{("O", "A", "B")};
+                Queue go();
+                Counter ready(Threads);
+                list<int> tids = ();
+                foreach string n in (("X", "Y")) {
+                    Queue q();
+                    q.push(remove held{n});
+                    tids += background releaseInThread(q, ready, go);
+                }
+                ready.waitForZero(WaitMs);
+                for (int j = 0; j < Threads; ++j) {
+                    go.push(True);
+                }
+                foreach int tid in (tids) {
+                    thread_join(tid);
+                }
+                free();
+                int n = retired() - base;
+                if (n) {
+                    assertEq(0, n, sprintf("mask %d round %d", mask, i));
+                    base = retired();
+                }
+            }
+        }
+        assertEq(base, retired());
+    }
+
+    private static releaseInThread(Queue q, Counter ready, Queue go) {
+        auto v = q.get();
+        ready.dec();
+        go.get(WaitMs);
+        remove v;
+        free();
+    }
+}
