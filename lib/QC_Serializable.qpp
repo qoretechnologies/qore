@@ -226,6 +226,9 @@ hashdecl ListSerializationInfo {
 
     @anchor serializable_weak_references
     A @ref weak_assignment_operator "weak reference" whose target has been destroyed is serialized as no value.
+    A list or hash is serialized with the elements that it has when its serialization starts.
+    This is a read of the container: a change of it in another thread must be synchronized by the program (see
+    @ref weak_assignment_operator).
 
     @anchor serializable_container_types
     The element types of lists and the value types of hashes are written with their namespace paths, so that a

@@ -43,6 +43,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreWeakContainer.h"
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QorePluginRegistry.h"
 #include "qore/intern/qore_encoding_private.h"
@@ -499,6 +500,26 @@ static QoreHashNode* serialization_get_index(imap_t::iterator i, bool weak) {
     return rv.release();
 }
 
+//! gives the list or hash whose elements a serialization writes
+/** The elements are taken when the serialization of the container starts: the container is held by reference and is
+    used as it is, or a copy of it is used if a reference is not enough for that.  The output has the elements of
+    the container at that time.
+
+    @param c the container to serialize, which the caller holds with a reference of its own when it makes this call;
+    set to the container whose elements are written
+*/
+static void qore_set_serialization_source(ReferenceHolder<QoreHashNode>& c) {
+    if (qore_stable_view_needs_copy(**c)) {
+        c = c->copy();
+    }
+}
+
+static void qore_set_serialization_source(ReferenceHolder<QoreListNode>& c) {
+    if (qore_stable_view_needs_copy(**c)) {
+        c = c->copy();
+    }
+}
+
 QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSerializationContext& context,
         ExceptionSink* xsink) {
     // serialization recurses with the nesting of the data, which is unbounded
@@ -520,6 +541,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         rv->setKeyValue("_member", new QoreStringNode(member->getName()), xsink);
         return rv.release();
     }
+    // a value for which code can run is held by a reference of its own while it is serialized
     switch (val.getType()) {
         case NT_INT:
         case NT_STRING:
@@ -533,6 +555,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
             return val.refSelf();
 
         case NT_PLUGIN_VALUE: {
+            ValueHolder holder(val.refSelf(), xsink);
             QorePluginSerializedValueInfo plugin_value;
             if (qore_plugin_serialize_value_node(val.getInternalNode(), plugin_value, xsink)) {
                 return QoreValue();
@@ -561,6 +584,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_OBJECT: {
+            ValueHolder holder(val.refSelf(), xsink);
             ValueHolder rv(serializeObjectToData(*val.get<const QoreObject>(), false, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
@@ -568,6 +592,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         // a weak reference does not keep its target alive: a reference whose target no longer exists is no value,
         // as reading it gives, and is serialized as no value
         case NT_WEAKREF: {
+            ValueHolder holder(val.refSelf(), xsink);
             const QoreObject* obj = val.get<WeakReferenceNode>()->get();
             if (!obj || !obj->isValid()) {
                 return QoreValue();
@@ -577,6 +602,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_WEAKREF_HASH: {
+            ValueHolder holder(val.refSelf(), xsink);
             // serialized with a reference of its own, or as a new empty hash if it was freed (qore#7198)
             ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
             ValueHolder rv(serializeHashToData(**h, true, context, xsink), xsink);
@@ -584,6 +610,7 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_WEAKREF_LIST: {
+            ValueHolder holder(val.refSelf(), xsink);
             // serialized with a reference of its own, or as a new empty list if it was freed (qore#7198)
             ReferenceHolder<QoreListNode> l(val.get<WeakListReferenceNode>()->lock(), xsink);
             ValueHolder rv(serializeListToData(**l, true, context, xsink), xsink);
@@ -591,11 +618,13 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_HASH: {
+            ValueHolder holder(val.refSelf(), xsink);
             ValueHolder rv(serializeHashToData(*val.get<const QoreHashNode>(), false, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
 
         case NT_LIST: {
+            ValueHolder holder(val.refSelf(), xsink);
             ValueHolder rv(serializeListToData(*val.get<const QoreListNode>(), false, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
@@ -911,7 +940,9 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
                     }
                     // serialize data returned
                     ReferenceHolder<QoreHashNode> serialized_member_data(new QoreHashNode(autoTypeInfo), xsink);
-                    ConstHashIterator mhi(val->get<QoreHashNode>());
+                    ReferenceHolder<QoreHashNode> source(val->get<QoreHashNode>()->hashRefSelf(), xsink);
+                    qore_set_serialization_source(source);
+                    ConstHashIterator mhi(*source);
                     while (mhi.next()) {
                         ValueHolder new_val(serializeValue(mhi.get(), context, xsink), xsink);
                         if (*xsink) {
@@ -1000,7 +1031,9 @@ imap_t::iterator QoreSerializable::serializeHashToIndexIntern(const QoreHashNode
     // serialize hash members
     ReferenceHolder<QoreHashNode> hash_members(xsink);
 
-    ConstHashIterator hi(h);
+    ReferenceHolder<QoreHashNode> source(h.hashRefSelf(), xsink);
+    qore_set_serialization_source(source);
+    ConstHashIterator hi(*source);
     while (hi.next()) {
         ValueHolder new_val(serializeValue(hi.get(), context, xsink), xsink);
         if (*xsink) {
@@ -1059,7 +1092,9 @@ imap_t::iterator QoreSerializable::serializeListToIndexIntern(const QoreListNode
 
     ReferenceHolder<QoreListNode> serialized_list(xsink);
 
-    ConstListIterator li(l);
+    ReferenceHolder<QoreListNode> source(l.listRefSelf(), xsink);
+    qore_set_serialization_source(source);
+    ConstListIterator li(*source);
     while (li.next()) {
         ValueHolder new_val(serializeValue(li.getValue(), context, xsink), xsink);
         if (*xsink) {
