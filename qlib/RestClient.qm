@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.28";
+    version = "2.29";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,20 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_29 RestClient v2.29
+    - fixed @ref RestClient::RestClient::restDoRequestTarget() "RestClient::restDoRequestTarget()",
+      @ref RestClient::RestClient::restDoRawRequestTarget() "RestClient::restDoRawRequestTarget()",
+      @ref RestClient::RestClient::startPollRequestTarget() "RestClient::startPollRequestTarget()", and
+      @ref RestClient::RestClient::prepareToSendTarget() "RestClient::prepareToSendTarget()" to normalize each target
+      once with @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()" and dispatch via the
+      per-request \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads when the client's default encoding would
+      alter the target, preserving valid percent-encoded octets without mutating \c pre_encoded_urls, changing legacy
+      string-path methods, or breaking existing subclass overrides of \c restDoRawRequest() / \c doValidatedRequest();
+      subclasses overriding \c sendAndDecodeResponse() receive the unencoded target as before unless they opt in via
+      @ref RestClient::RestClient::getActivePreEncodedTarget() "getActivePreEncodedTarget()" and
+      @ref RestClient::RestClient::needsPreEncodedTargetSend() "needsPreEncodedTargetSend()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>)
 
     @section restclientv2_28 RestClient v2.28
     - @ref RestClient::RestConnection::selectEndpointUrl() "RestConnection::selectEndpointUrl()" now validates that
@@ -1092,6 +1106,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
 */
 thread_local *hash<auto> rest_other_origin_copy;
+
+# Per-thread stack of active explicit targets normalized for pre-encoded dispatch without mutating client state (#10013)
+thread_local *list<hash<auto>> rest_client_pre_encoded_target_stack;
+
+#! Returns True when HTTPClient's default encoding would alter a target already normalized by encode_http_request_target()
+bool sub rest_target_needs_pre_encoded_send(RestClient::RestClient rc, string path) {
+    return !rc.getPreEncodedUrls() && (path.find("%") >= 0 || path.find("~") >= 0);
+}
 
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
@@ -7554,7 +7576,20 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Sends a request with an explicit target; see AbstractRestClient::restDoRequestTarget()
-    /** @copydoc AbstractRestClient::restDoRequestTarget() */
+    /** @copydoc AbstractRestClient::restDoRequestTarget()
+
+        @note The resolved target is normalized once with
+        @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()" so valid percent-encoded octets
+        are preserved (or rejected with \c URL-ENCODING-ERROR when \c pre_encoded_urls is set).
+        @ref sendAndDecodeResponse() still receives the unencoded target so subclasses that override
+        \c sendAndDecodeResponse() and send directly without opting in continue to work unchanged; subclasses that
+        want single-encoded dispatch opt in via @ref getActivePreEncodedTarget() and
+        @ref needsPreEncodedTargetSend(). When @ref RestClient::sendAndDecodeResponse() sends a normalized target that
+        @ref Qore::HTTPClient "HTTPClient"'s default encoding would alter (i.e. \c pre_encoded_urls is @ref False and
+        the target contains \c "%" or \c "~"), it dispatches through the per-request \c pre_encoded
+        @ref Qore::HTTPClient::send() "HTTPClient::send()" overload; plain targets and \c pre_encoded_urls = @ref True
+        continue to use the 6-argument \c send() / 9-argument \c send(OutputStream, ...) overloads.
+    */
     hash<RestResponseInfo> restDoRequestTarget(string method, hash<RestRequestTarget> target,
             auto body, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -7570,13 +7605,25 @@ hash<auto> ans = rest.del("/orders/1");
         }
         hash<auto> info;
         checkLogin(\info);
-        string path = getRequestTargetPath(target);
-        prepareResolvedMsg(method, path, \body, \hdr);
-        return makeRestResponse(sendAndDecodeResponse(body, method, path, hdr, \info, True));
+        string raw_path = getRequestTargetPath(target);
+        string encoded_path = encodeRequestTargetPath(raw_path);
+        prepareResolvedMsg(method, raw_path, \body, \hdr);
+        push rest_client_pre_encoded_target_stack, {
+            "obj": get_object_unique_hash(self),
+            "raw_path": raw_path,
+            "encoded_path": encoded_path,
+        };
+        on_exit pop rest_client_pre_encoded_target_stack;
+        return makeRestResponse(sendAndDecodeResponse(body, method, raw_path, hdr, \info, True));
     }
 
     #! Sends a serialized body with an explicit target; see AbstractRestClient::restDoRawRequestTarget()
-    /** @copydoc AbstractRestClient::restDoRawRequestTarget() */
+    /** @copydoc AbstractRestClient::restDoRawRequestTarget()
+
+        @note Normalizes the resolved target once and dispatches through @ref restDoRawRequest() with per-request
+        opt-in pre-encoded target state; see @ref restDoRequestTarget() and @ref getActivePreEncodedTarget() for
+        subclass override notes.
+    */
     hash<RestResponseInfo> restDoRawRequestTarget(string method, hash<RestRequestTarget> target,
             *data body, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -7590,7 +7637,15 @@ hash<auto> ans = rest.del("/orders/1");
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        return restDoRawRequest(method, getRequestTargetPath(target), body, hdr);
+        string raw_path = getRequestTargetPath(target);
+        string encoded_path = encodeRequestTargetPath(raw_path);
+        push rest_client_pre_encoded_target_stack, {
+            "obj": get_object_unique_hash(self),
+            "raw_path": raw_path,
+            "encoded_path": encoded_path,
+        };
+        on_exit pop rest_client_pre_encoded_target_stack;
+        return restDoRawRequest(method, raw_path, body, hdr);
     }
 
     #! Resolves a target using the current API or schema root without changing client configuration
@@ -7654,19 +7709,28 @@ hash<auto> ans = rest.del("/orders/1");
         }
         hash<auto> info = {};
         checkLogin(\info);
-        string path = getRequestTargetPath(target);
+        string raw_path = getRequestTargetPath(target);
+        string encoded_path = encodeRequestTargetPath(raw_path);
         if (raw) {
             hdr = {} + headers + hdr;
         } else {
-            prepareResolvedMsg(method, path, \body, \hdr);
+            prepareResolvedMsg(method, raw_path, \body, \hdr);
         }
         if (exists body) {
             info += {"request-body": body, "request-serialization": ds};
         }
         *auto negotiate_context;
         addPollPreemptiveNegotiateHeader(\hdr, \negotiate_context);
-        prepareAsyncSend(method, path, body, \hdr);
-        return new RestRequestPollOperation(self, method, path, body, hdr, True, info, negotiate_context);
+        {
+            push rest_client_pre_encoded_target_stack, {
+                "obj": get_object_unique_hash(self),
+                "raw_path": raw_path,
+                "encoded_path": encoded_path,
+            };
+            on_exit pop rest_client_pre_encoded_target_stack;
+            prepareAsyncSend(method, encoded_path, body, \hdr);
+        }
+        return new RestRequestPollOperation(self, method, encoded_path, body, hdr, True, info, negotiate_context, True);
     }
 
     #! Sets the URL of the client
@@ -8915,16 +8979,76 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param target the endpoint and path mode
         @param body body to serialize, updated in place
         @param hdr additional headers, updated in place
-        @return the effective request target
+        @return the effective request target, normalized once with
+        @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()"
         @throw REST-REQUEST-TARGET-ERROR the target or API root is invalid
+        @throw URL-ENCODING-ERROR \c pre_encoded_urls is @ref True and the target contains an unencoded disallowed
+        character or bare \c "%"
         @see RestRequestTarget for examples
     */
     string prepareToSendTarget(string method, hash<RestRequestTarget> target, reference<auto> body,
             reference<hash<auto>> hdr) {
-        string path = getRequestTargetPath(target);
+        string path = encodeRequestTargetPath(getRequestTargetPath(target));
         prepareResolvedMsg(method, path, \body, \hdr);
         signRequest(method, path, body, \hdr);
         return path;
+    }
+
+    #! Normalizes an explicit request target once with HttpClientIo::encode_http_request_target()
+    private:internal string encodeRequestTargetPath(string path) {
+        bool pre_enc = getPreEncodedUrls();
+        # include any client encode_chars plus "[" and "]", which HTTPClient::check_pre_encoded_request_target() rejects
+        string extra = (saved_opts.encode_chars.typeCode() == NT_STRING ? saved_opts.encode_chars : "") + "[]";
+        return HttpClientIo::encode_http_request_target(path, pre_enc, extra);
+    }
+
+    #! Returns the once-normalized wire target if an explicit target matching \a path is active on this client
+    /** Explicit-target methods (@ref restDoRequestTarget() and @ref restDoRawRequestTarget()) pass the unencoded
+        resolved path to @ref sendAndDecodeResponse(), @ref restDoRawRequest(), and @ref doValidatedRequest() so
+        subclasses that do not opt in receive the exact target as before and avoid double-encoding when calling
+        @ref Qore::HTTPClient::send() "HTTPClient::send()" or
+        @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()".
+
+        A subclass overriding @ref sendAndDecodeResponse() that sends directly via @ref Qore::HTTPClient "HTTPClient"
+        or signs the wire target opts in by calling this method: when it returns a string, that string has been
+        normalized once with @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()" and should
+        be sent through the matching per-request \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overload when
+        @ref needsPreEncodedTargetSend() returns @ref True.
+
+        @note A legacy string-path request with the exact same path sent from inside @ref signRequest() on the same
+        client instance while an explicit-target request is in flight matches that active frame and is treated as the
+        explicit target.
+
+        @param path the path argument passed to @ref sendAndDecodeResponse() or a signing hook
+        @return the once-normalized wire target when an explicit target matching \a path is active on this client in
+        the current thread, or @ref NOTHING otherwise
+
+        @since %RestClient 2.29
+    */
+    final private *string getActivePreEncodedTarget(string path) {
+        if (!rest_client_pre_encoded_target_stack) {
+            return NOTHING;
+        }
+        hash<auto> top = rest_client_pre_encoded_target_stack.last();
+        if (top.obj == get_object_unique_hash(self) && (path == top.raw_path || path == top.encoded_path)) {
+            return top.encoded_path;
+        }
+        return NOTHING;
+    }
+
+    #! Returns True when sending \a path via a default @ref Qore::HTTPClient "HTTPClient" send overload would alter it
+    /** Paired with @ref getActivePreEncodedTarget() by subclasses that opt in to explicit-target single-encoding
+        dispatch: when @ref getActivePreEncodedTarget() returns a target and this method returns @ref True, pass that
+        target to the per-request \c pre_encoded overload of @ref Qore::HTTPClient::send() "HTTPClient::send()" or
+        @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()".
+
+        @param path the normalized target returned by @ref getActivePreEncodedTarget()
+        @return @ref True if \c pre_encoded_urls is @ref False and \a path contains \c "%" or \c "~"
+
+        @since %RestClient 2.29
+    */
+    final private bool needsPreEncodedTargetSend(string path) {
+        return rest_target_needs_pre_encoded_send(self, path);
     }
 
     #! The same as doRequest() except no schema validation is performed on the request
@@ -11145,6 +11269,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Sends an HTTP request and incrementally receives a bounded response body
     private hash<auto> sendWithResponseLimit(*data body, string m, string path, hash<auto> hdr,
             reference<hash<auto>> info, int max_response_bytes) {
+        return sendWithResponseLimitIntern(body, m, path, hdr, \info, max_response_bytes, False);
+    }
+
+    #! Internal helper for sendWithResponseLimit() supporting per-request pre-encoded targets
+    private:internal hash<auto> sendWithResponseLimitIntern(*data body, string m, string path, hash<auto> hdr,
+            reference<hash<auto>> info, int max_response_bytes, bool pre_encoded_target) {
         RestClientResponseOutputStream response_stream(max_response_bytes);
         hash<auto> response;
         code<nothing(hash<auto>)> receive_callback = sub (hash<auto> callback_info) {
@@ -11173,8 +11303,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         };
 
         try {
-            send(output_stream: response_stream, body: body, method: m, path: path, headers: hdr,
-                read_response_body: False, info: \info, receive_callback: receive_callback);
+            if (pre_encoded_target) {
+                send(response_stream, body, m, path, hdr, 0, False, \info, receive_callback, True);
+            } else {
+                send(output_stream: response_stream, body: body, method: m, path: path, headers: hdr,
+                    read_response_body: False, info: \info, receive_callback: receive_callback);
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-BODY-TOO-LARGE") {
                 # The body was deliberately not drained. Drop the transport so no unread bytes can be mistaken for a
@@ -11263,6 +11397,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         bool negotiate_retry = !no_auth_retry;
         *auto negotiate_context;
         hash<auto> rv;
+        *string pre_encoded_path = getActivePreEncodedTarget(path);
+        string send_path = pre_encoded_path ?? path;
+        bool use_pre_encoded = exists pre_encoded_path && needsPreEncodedTargetSend(pre_encoded_path);
         while (True) {
             # if we are in the token expiry window; get a new token first
             if (retry && requiresRefresh()) {
@@ -11280,7 +11417,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     # the signature authenticates the request to its origin
                     HTTPClient::addSensitiveHeaders(shdr);
                     *string signature = signer({
-                        "path": path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
+                        "path": send_path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,
                         "hdr": hdr - shdr,
                     });
@@ -11291,19 +11428,21 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         remove hdr{shdr};
                     }
                     if (isDebugEnabled()) {
-                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
+                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path),
                             body.size(), RestDiagnostics::headers(hdr, diag));
                     }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
-                signRequest(m, path, body, \hdr);
+                signRequest(m, send_path, body, \hdr);
                 if (isDebugEnabled()) {
-                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path), body.size(),
+                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path), body.size(),
                         RestDiagnostics::headers(hdr, diag));
                 }
                 h = max_response_bytes
-                    ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
-                    : send(body, m, path, hdr, False, \info);
+                    ? sendWithResponseLimitIntern(body, m, send_path, hdr, \info, max_response_bytes, use_pre_encoded)
+                    : (use_pre_encoded
+                        ? send(body, m, send_path, hdr, False, \info, True)
+                        : send(body, m, send_path, hdr, False, \info));
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary
                 # and has no character encoding
@@ -11388,7 +11527,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
 
             processFinalNegotiateResponse(info."response-headers", negotiate_context);
-            rv = processRestResponse(h, m, path, \info);
+            rv = processRestResponse(h, m, send_path, \info);
             if (rest_body_auth_error_check && retry && needsRefresh(NOTHING, info, True, rv.body)) {
                 on_error rethrow;
                 detail("RestClient: authorization error; trying to acquire a new token");
@@ -14889,7 +15028,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             rc.getSafeHeaders(headers));
         state = SPS_REST_PING;
         try {
-            poller = prc.startPollSendRecv(method, path, request_body, headers);
+            poller = rest_target_needs_pre_encoded_send(prc, path)
+                ? prc.startPollSendRecv(method, path, request_body, headers, True)
+                : prc.startPollSendRecv(method, path, request_body, headers);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
                 rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
@@ -14977,6 +15118,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         bool negotiate_retried = False;
         #! GSS context for the Negotiate exchange
         *auto negotiate_context;
+        #! True when created for an explicit target normalized by encode_http_request_target()
+        bool pre_encoded_target = False;
     }
 
     #! Creates a new RestRequestPollOperation
@@ -14988,9 +15131,10 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         @param decode_errors whether to decode error responses
         @param info the info hash from the prepare phase
         @param negotiate_context optional SPNEGO context from request preparation
+        @param pre_encoded_target @ref True when \a path was normalized for explicit-target dispatch
     */
     constructor(RestClient rc, string method, string path, *data body, hash<auto> hdr,
-            bool decode_errors, hash<auto> info, *auto negotiate_context) {
+            bool decode_errors, hash<auto> info, *auto negotiate_context, bool pre_encoded_target = False) {
         self.rc = rc;
         self.method = method;
         self.path = path;
@@ -14999,6 +15143,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         self.decode_errors = decode_errors;
         self.info = info;
         self.negotiate_context = negotiate_context;
+        self.pre_encoded_target = pre_encoded_target;
 
         # check if OAuth2 token refresh is needed before sending
         if (rc.requiresRefresh()) {
@@ -15209,7 +15354,9 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
         rc.debug("RestRequestPollOperation: sending %s %s", method, rc.maskDiagnosticPath(path));
         try {
-            poller = rc.startPollSendRecv(method, path, body, hdr);
+            poller = pre_encoded_target && rest_target_needs_pre_encoded_send(rc, path)
+                ? rc.startPollSendRecv(method, path, body, hdr, True)
+                : rc.startPollSendRecv(method, path, body, hdr);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
                 rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
