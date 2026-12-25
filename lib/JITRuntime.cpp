@@ -12273,9 +12273,6 @@ extern "C" DLLEXPORT int64_t qore_rt_list_append_element(uint64_t list_val, uint
         return state;
     }
     QoreValue val = fromBits(value_val);
-    // the type is taken once for the fold and for the conversion of the value
-    const QoreTypeInfo* vtype = val.getTypeInfo();
-    state = qore_common_type_fold(state, vtype, -1);
     // as QoreListNode::push(): the list takes the reference and releases the value if it is rejected
     qore_list_private* priv = qore_list_private::get(*v.get<QoreListNode>());
     val.refSelf();
@@ -12283,8 +12280,11 @@ extern "C" DLLEXPORT int64_t qore_rt_list_append_element(uint64_t list_val, uint
         val.discard(xsink);
         return state;
     }
-    priv->pushRaising(val, vtype, xsink);
-    return state;
+    if (priv->pushRaising(val, val.getTypeInfo(), xsink)) {
+        return state;
+    }
+    // the type is taken from the element stored: storing the value can convert it
+    return qore_common_type_fold(state, priv->entry[priv->length - 1].getTypeInfo(), -1);
 }
 
 extern "C" DLLEXPORT __attribute__((noinline)) int64_t qore_rt_list_append_element_throwing(uint64_t list_val,
@@ -12298,10 +12298,20 @@ extern "C" DLLEXPORT __attribute__((noinline)) int64_t qore_rt_list_append_eleme
 
 extern "C" DLLEXPORT int64_t qore_rt_hash_set_key_value_fold(uint64_t hash_bits, uint64_t key_bits,
         uint64_t value_bits, int64_t state, int64_t index, ExceptionSink* xsink) try {
-    QoreValue value_val = fromBits(value_bits);
-    // before the value is set, which can release the last value of the common type
-    state = qore_hash_common_type_fold(fromBits(hash_bits).get<QoreHashNode>(), state, value_val.getTypeInfo(), index);
-    qore_rt_hash_set_key_value(hash_bits, key_bits, value_bits, xsink);
+    // as qore_rt_hash_set_key_value()
+    QoreHashKeyHelper key_str(fromBits(key_bits), xsink);
+    if (*xsink) {
+        return state;
+    }
+    QoreHashNode* hash = fromBits(hash_bits).get<QoreHashNode>();
+    QoreValue stored;
+    if (qore_hash_private::setKeyValueCanonicalBorrowed(*hash, key_str.c_str(), fromBits(value_bits), xsink, &stored)) {
+        return state;
+    }
+    // released after its type is folded, and also if memory for that cannot be allocated
+    ValueHolder stored_holder(stored, xsink);
+    // the type is that of the value stored: storing the value can convert it
+    state = qore_hash_common_type_fold(hash, state, stored.getTypeInfo(), index);
     return state;
 } QORE_RT_CATCH_ALLOCATION_FAILURE(state)
 

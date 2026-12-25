@@ -1256,6 +1256,28 @@ public:
     DLLLOCAL static int setKeyValueLexical(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink, LexicalSemanticPolicy policy);
 
+    //! assigns a key of the result of a hash map operator; \a stored_type is the type of the value stored after a
+    //! successful assignment, which the value type of the hash can convert
+    template <bool Lexical>
+    DLLLOCAL static int setMappedKeyValue(QoreHashNode& hash, const char* key, QoreValue value,
+            const QoreTypeInfo*& stored_type, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+        if constexpr (Lexical) {
+            if (setKeyValueLexical(hash, key, value, xsink, policy)) {
+                return -1;
+            }
+            stored_type = get(hash)->getKeyValueIntern(key).getTypeInfo();
+        } else {
+            QoreValue stored;
+            if (setKeyValueCanonical(hash, key, value, xsink, stored)) {
+                return -1;
+            }
+            stored_type = stored.getTypeInfo();
+            // the hash holds the value
+            stored.discard(xsink);
+        }
+        return 0;
+    }
+
     // to be called when a lock is held to avoid dereferencing in the lock
     DLLLOCAL void merge(const qore_hash_private& h, SafeDerefHelper& sdh, ExceptionSink* xsink);
 
