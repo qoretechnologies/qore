@@ -59,6 +59,7 @@ class CheckedLocalStoresTest inherits QUnit::Test {
         string source = get_script_dir() + "/CheckedLocalStores.qr";
         string narrowed_source = get_script_dir() + "/NarrowedLocalValues.qr";
         string native_source = get_script_dir() + "/NativeStoredValues.qr";
+        string background_source = get_script_dir() + "/BackgroundStartValues.qr";
         hash<string, string> expected;
     }
 
@@ -68,6 +69,7 @@ class CheckedLocalStoresTest inherits QUnit::Test {
         addTestCase("results of the compiled program", \compiledTest());
         addTestCase("values of variables with a narrowed type", \narrowedTest());
         addTestCase("values stored in their native form", \nativeTest());
+        addTestCase("values that a background expression takes", \backgroundTest());
         set_return_value(main());
     }
 
@@ -83,12 +85,16 @@ class CheckedLocalStoresTest inherits QUnit::Test {
     #! runs a program and returns the results of the cases; it must succeed and write nothing to stderr
     /** @param native if set, the JIT must have compiled each of this number of cases to native code: the compilation is
         synchronous, so the calls with values of other types, which come after hundreds of others, run native code
+        @param errors if True, the program starts threads that end with exceptions, which are written to stderr: their
+        names are added to the results instead
     */
-    private hash<string, string> run(string env, list<string> args, *int native) {
+    private hash<string, string> run(string env, list<string> args, *int native, bool errors = False) {
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + loaderEnv()
             + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, r.stderr);
-        assertEq("", r.stderr);
+        if (!errors) {
+            assertEq("", r.stderr);
+        }
         hash<string, string> rv;
         foreach string line in (r.stdout.split("\n")) {
             int i = line.find("=");
@@ -107,6 +113,10 @@ class CheckedLocalStoresTest inherits QUnit::Test {
             hash<string, bool> cases = map {replace($1.split(" ")[0], "-", "_"): True}, keys rv;
             assertEq(native, cases.size());
             assertEq((), (select keys cases, !compiled{$1}), "cases that were not compiled");
+        }
+        if (errors) {
+            list<string> names = map $1[0], (map ($1 =~ x/\b([A-Z]+(?:-[A-Z]+)+): /), r.stderr.split("\n")), $1;
+            rv."errors in threads" = sort(names).join(" ");
         }
         return rv;
     }
@@ -221,8 +231,26 @@ class CheckedLocalStoresTest inherits QUnit::Test {
         checkCompiled(native_source, {});
     }
 
+    #! the new thread takes the values of the variables without a check, so it does not rely on their declared types
+    private backgroundTest() {
+        expected = run("", (qore, "--exec-mode=ast", background_source), NOTHING, True);
+        # 92 cases with eight values, and the errors
+        assertEq(92 * 8 + 1, expected.size());
+        assertEq("string", expected."string_foreach declared");
+        assertEq("integer", expected."int_top_read same");
+        assertEq("refused", expected."string_removed nothing");
+        assertEq("nothing", expected."string_removed_read nothing");
+        assertEq("refused", expected."int_top_removed nothing");
+        assertEq((), (select keys expected, expected{$1} == ""), "every call in a thread gives a result");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, run(Env, (qore, "--exec-mode=" + mode, background_source),
+                mode != "ir" ? 92 : 0, True), {});
+        }
+        checkCompiled(background_source, {}, True);
+    }
+
     #! compiles a program with qcc and compares its results
-    private checkCompiled(string source, hash<auto> known) {
+    private checkCompiled(string source, hash<auto> known, bool errors = False) {
         TmpDir dir("qore-checked-local-stores-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture" + level;
@@ -230,7 +258,7 @@ class CheckedLocalStoresTest inherits QUnit::Test {
                 + sprintf("%s %s --strip-source -o %s %s", quote(TestInterpreter::require_qcc_compiler()), level,
                     quote(executable), quote(source)), NOTHING, "QORE_JIT_TIMING=1");
             assertEq(0, c.rc, c.out);
-            check("qcc " + level, run("", (executable,)), known);
+            check("qcc " + level, run("", (executable,), NOTHING, errors), known);
         }
     }
 }

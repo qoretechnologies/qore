@@ -463,7 +463,9 @@ checked values (`LocalVar::storesChecked()`).  `qore_ir_get_local_store_kind()` 
 check the value; every other instruction that writes a local variable makes it unproven, and one whose variable is not
 found makes every variable of the function unproven: the variable of a `foreach` statement or a catch block, one that
 a closure captures, one that a reference is made to, and a top-level variable.  The search covers the blocks of
-`on_exit`, `on_success` and `on_error` handlers and of background expressions, which are functions of their own.  An
+`on_exit`, `on_success` and `on_error` handlers and of background expressions, which are functions of their own.  The
+parameters of the function of a background expression that hold the values which the starting code took are never
+proven: these can be the values of unproven variables, and the new thread does not check the parameters.  An
 instruction that evaluates code of the function as AST (`Context`, `Find`, `Summarize`, the generic `DotEval*` calls,
 the keys of the reference of a `foreach` loop, and arguments that are not lowered as operands) can store to any variable
 there, so it makes all of them unproven too.  A new IR opcode must be classified there (a static assertion fails until

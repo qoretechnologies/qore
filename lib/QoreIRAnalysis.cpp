@@ -947,6 +947,12 @@ void qore_ir_classify_local_stores(const QoreIRFunction& func) {
                     const QoreIRFunction* helper = bg ? bg->helper_ir.get() : nullptr;
                     if (helper && visited.insert(helper).second) {
                         funcs.push_back(helper);
+                        // the new thread instantiates the parameters that hold the values that the starting code took,
+                        // which can be those of variables that are not proven, and checks none of them; the only
+                        // other parameter is the variable of the object, which has its value in both functions
+                        for (const auto& param : bg->owned_params) {
+                            unchecked.insert(param.get());
+                        }
                     }
                 } else if (inst->opcode == QoreIROpcode::OnBlockExit) {
                     const QoreIRFunction* handler
