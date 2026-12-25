@@ -36,7 +36,7 @@ public class InstantlyEmailsDataProvider inherits InstantlyDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -106,6 +106,9 @@ public class InstantlyEmailsDataProvider inherits InstantlyDataProviderBase {
     #! Searches for emails
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> params;
 
         if (search_options.campaign_id) {
@@ -117,11 +120,12 @@ public class InstantlyEmailsDataProvider inherits InstantlyDataProviderBase {
         if (exists search_options.ue_type) {
             params.ue_type = search_options.ue_type;
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        if (fetch_limit) {
+            params.limit = fetch_limit;
         }
 
-        list<auto> records = doPaginatedGet("/emails", params);
+        list<auto> records = doPaginatedGet("/emails", params, "items", where_cond, search_options);
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

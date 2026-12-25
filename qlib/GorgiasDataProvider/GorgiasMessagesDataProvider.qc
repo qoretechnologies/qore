@@ -38,7 +38,7 @@ public class GorgiasMessagesDataProvider inherits GorgiasDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -102,6 +102,9 @@ public class GorgiasMessagesDataProvider inherits GorgiasDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         int ticket_id = search_options.ticket_id;
 
         # Get a specific message
@@ -114,7 +117,7 @@ public class GorgiasMessagesDataProvider inherits GorgiasDataProviderBase {
 
         # List all messages for the ticket
         list<hash<auto>> all_records = fetchAllPages(
-            "tickets/" + ticket_id + "/messages", NOTHING, search_options.limit);
+            "tickets/" + ticket_id + "/messages", NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

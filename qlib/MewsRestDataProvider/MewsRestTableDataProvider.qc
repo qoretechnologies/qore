@@ -166,31 +166,43 @@ public class MewsRestTableDataProvider inherits MewsRestDataProviderBase {
     */
     private DataProvider::AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options,
+                record_type);
+        }
         AbstractDataProvider prov = sdp.getChildProviderPath(config.path);
-        int limit = min(search_options.limit ?? MaxRecords, MaxRecords);
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        int limit = min(target ?? MaxRecords, MaxRecords);
         *hash<auto> req = getSearchRequest(limit, \where_cond, search_options);
         *list<auto> l;
+        hash<string, bool> seen_cursors = {};
+        int page_count = 0;
         while (True) {
+            ++page_count;
             hash<auto> res = prov.doRequest({"body": req});
             *list<auto> bdata = res.body{config.body_key};
             debug("records retrieved: %d (total: %d limit: %d)", bdata.size(), l.size() + bdata.size(), limit);
-            if (!res.body{config.body_key}) {
-                break;
-            }
-            l += res.body{config.body_key};
-            if (res.body{config.body_key}.size() < limit) {
-                break;
+            if (bdata) {
+                l += bdata;
             }
 
-            if (search_options.limit) {
-                int remaining = search_options.limit - l.size();
-                if (!remaining) {
+            if (target > 0) {
+                int remaining = target - l.size();
+                if (remaining <= 0) {
                     break;
                 }
                 if (remaining < limit) {
                     limit = remaining;
                 }
             }
+
+            *string cursor = res.body.Cursor;
+            if (!cursor.val()) {
+                break;
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_cursors, cursor, page_count);
+            req.Limitation.Cursor = cursor;
+            req.Limitation.Count = limit;
         }
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(l), NOTHING, search_options, record_type);
     }

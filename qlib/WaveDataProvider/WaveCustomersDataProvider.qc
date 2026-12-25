@@ -37,7 +37,7 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
             "supports_create": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "create_options": CreateOptions,
             "constructor_options": ConstructorOptions,
         };
@@ -108,6 +108,10 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
     #! Searches for customers
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options,
+                recordType.getFields());
+        }
         # Get a single customer by ID
         if (search_options.id) {
             *hash<auto> customer;
@@ -137,16 +141,18 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
         if (search_options.email) {
             list<hash<auto>> results = ();
             hash<auto> vars = {"businessId": search_options.businessId, "page": 1, "pageSize": 100};
+            hash<string, bool> seen_tokens = {};
+            int page_num = 0;
             while (True) {
                 hash<auto> response = rest.graphql(ListCustomersQuery, vars);
                 if (response.body.errors) {
                     throw "GRAPHQL-ERROR", response.body.errors[0].message, response.body.errors;
                 }
                 *hash<auto> customers = response.body.data.business.customers;
-                if (!customers || !customers.edges || !customers.edges.size()) {
+                if (!customers) {
                     break;
                 }
-                foreach hash<auto> edge in (customers.edges) {
+                foreach hash<auto> edge in (customers.edges ?? ()) {
                     hash<auto> customer = flattenEdges(edge.node);
                     if (customer.email && customer.email.lwr() == search_options.email.lwr()) {
                         results += customer;
@@ -161,6 +167,7 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
                     break;
                 }
                 vars.page++;
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(vars.page), ++page_num);
             }
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(results),
                 where_cond, search_options, recordType.getFields());
@@ -168,10 +175,13 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
 
         # Default: paginated list of all customers
         hash<auto> vars = {"businessId": search_options.businessId};
-        int pageSize = search_options.limit ?? DefaultPageSize;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int pageSize = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
 
-        return new WaveRecordIterator(rest, ListCustomersQuery, "business", "customers",
-            vars, pageSize, recordType.getFields());
+        return new DefaultRecordIterator<hash<auto>>(
+            new WaveRecordIterator(rest, ListCustomersQuery, "business", "customers",
+                vars, pageSize, recordType.getFields()),
+            where_cond, search_options, recordType.getFields());
     }
 
     #! Returns the record type for create operations

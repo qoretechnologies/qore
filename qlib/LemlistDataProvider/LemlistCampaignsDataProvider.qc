@@ -36,7 +36,7 @@ public class LemlistCampaignsDataProvider inherits LemlistDataProviderBase {
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -113,10 +113,13 @@ public class LemlistCampaignsDataProvider inherits LemlistDataProviderBase {
     #! Searches for campaigns
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # Single-record lookup by campaignId (used by get-campaign DPAT_FIND_SINGLE)
         if (search_options.campaignId) {
             auto campaign = doGet(sprintf("/campaigns/%s", encode_url(search_options.campaignId, True)));
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((campaign,)), where_cond, NOTHING,
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((campaign,)), where_cond, search_options,
                 recordType.getFields());
         }
 
@@ -124,24 +127,11 @@ public class LemlistCampaignsDataProvider inherits LemlistDataProviderBase {
         if (search_options.status) {
             params.status = search_options.status;
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
-        } else {
-            params.limit = DefaultPageSize;
-        }
-        if (search_options.offset) {
-            params.offset = search_options.offset;
-        }
 
-        auto response = doGet("/campaigns", params);
-        list<hash<auto>> records;
-        if (response.typeCode() == NT_LIST) {
-            records = response;
-        } else if (response.campaigns.typeCode() == NT_LIST) {
-            records = response.campaigns;
-        }
+        list<hash<auto>> records = fetchAllPages("/campaigns", "campaigns", params, where_cond, search_options,
+            recordType.getFields());
 
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, NOTHING,
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }
 

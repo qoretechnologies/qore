@@ -39,7 +39,7 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -175,6 +175,9 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If bitlink ID provided, get single record
         if (search_options.bitlink) {
             hash<auto> result = doGet("bitlinks/" + encodeBitlink(search_options.bitlink));
@@ -224,7 +227,7 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages(
-            "groups/" + group_guid + "/bitlinks", "links", params, search_options.limit);
+            "groups/" + group_guid + "/bitlinks", "links", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

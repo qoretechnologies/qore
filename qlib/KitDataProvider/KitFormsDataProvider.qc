@@ -38,7 +38,7 @@ public class KitFormsDataProvider inherits KitDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -111,6 +111,9 @@ public class KitFormsDataProvider inherits KitDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # Build query params
         hash<auto> params;
         if (search_options.status) {
@@ -120,7 +123,7 @@ public class KitFormsDataProvider inherits KitDataProviderBase {
         # Kit API does not support GET /forms/{id}, so we always list all forms
         # and filter client-side
         list<hash<auto>> all_records = fetchAllPages("forms", "forms", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
 
         # Filter by form_id if provided
         if (search_options.form_id) {

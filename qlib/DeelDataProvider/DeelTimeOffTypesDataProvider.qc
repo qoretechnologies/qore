@@ -39,7 +39,7 @@ public class DeelTimeOffTypesDataProvider inherits DeelDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -104,36 +104,50 @@ public class DeelTimeOffTypesDataProvider inherits DeelDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # time_offs uses pageSize (not limit) and cursor-based pagination with has_next_page/next
         int page_size = DefaultPageSize;
-        *int max = search_options.limit;
-        if (max && max < page_size) {
-            page_size = max;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (fetch_limit && fetch_limit < page_size) {
+            page_size = fetch_limit;
         }
-        hash<auto> params = {"pageSize": page_size};
+        hash<auto!> params = {"pageSize": page_size};
         if (search_options.contract_id) {
             params.contract_id = search_options.contract_id;
         }
 
         list<hash<auto>> all_records = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash<auto> response = doGet("time_offs", params);
             list<auto> page_data = response{"data"} ?? ();
-            if (!page_data) {
-                break;
-            }
-            all_records += page_data;
-            if (max && all_records.size() >= max) {
-                all_records = all_records[0..max - 1];
-                break;
+            if (page_data) {
+                all_records += page_data;
+                if (target > 0) {
+                    if (where_cond) {
+                        matched += AbstractDataProvider::countMatchingRecords(page_data, where_cond);
+                        if (matched >= target) {
+                            break;
+                        }
+                    } else if (all_records.size() >= target) {
+                        all_records = all_records[0..target - 1];
+                        break;
+                    }
+                }
             }
             if (!response{"has_next_page"}) {
                 break;
             }
             *string next_cursor = response{"next"};
             if (!next_cursor) {
-                break;
+                throw "PAGINATION-ERROR", "Deel time_offs API returned has_next_page=True without a usable next cursor";
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_cursor, ++page_num);
             params{"next"} = next_cursor;
         }
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,

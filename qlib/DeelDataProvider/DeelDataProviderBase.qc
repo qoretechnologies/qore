@@ -189,13 +189,24 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int offset = 0;
         int page_size = DefaultPageSize;
         if (limit && limit < page_size) {
             page_size = limit;
         }
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
 
         while (True) {
             hash<auto> qparams = (params ?? {}) + {
@@ -215,12 +226,17 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 page_data = response{result_key} ?? ();
             }
 
-            if (!page_data) {
-                break;
+            if (page_data) {
+                results += page_data;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_data, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            results += page_data;
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # Check if there are more pages: total can be in page.total_rows,
@@ -228,10 +244,25 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
             # than the requested page_size (a partial page means last page)
             int total = response.page.total_rows ?? response.data.meta.total
                 ?? response.meta.total ?? 0;
-            if (total ? results.size() >= total : page_data.size() < page_size) {
-                break;
+            if (total > 0) {
+                if (results.size() >= total) {
+                    break;
+                }
+                if (!page_data.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Deel API returned an empty page for %s while total=%d > "
+                        "collected=%d; cannot determine next offset", path, total, results.size());
+                }
+                offset += page_data.size();
+                if (offset >= total) {
+                    break;
+                }
+            } else {
+                if (!page_data || page_data.size() < page_size) {
+                    break;
+                }
+                offset += page_data.size();
             }
-            offset += page_size;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(offset), ++page_num);
         }
         return results;
     }

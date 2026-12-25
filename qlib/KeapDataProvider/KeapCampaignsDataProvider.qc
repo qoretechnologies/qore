@@ -37,7 +37,7 @@ public class KeapCampaignsDataProvider inherits KeapDataProviderBase {
             "supports_native_search": True,
             "supports_children": False,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -99,6 +99,9 @@ public class KeapCampaignsDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # Build query params
         hash<auto> params;
         if (search_options.order_by) {
@@ -109,7 +112,7 @@ public class KeapCampaignsDataProvider inherits KeapDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages("campaigns", "campaigns", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

@@ -55,7 +55,7 @@ public class ClickFunnelsFulfillmentsDataProvider inherits ClickFunnelsDataProvi
             "type": "ClickFunnelsFulfillmentsDataProvider",
             "supports_read": True, "supports_native_search": True,
             "supports_children": True, "children_can_support_apis": True,
-            "constructor_options": ConstructorOptions, "search_options": SearchOptions,
+            "constructor_options": ConstructorOptions, "search_options": GenericRecordSearchOptions + SearchOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = ClickFunnelsDataProviderBase::WorkspaceIdSearchOption + {
@@ -80,6 +80,9 @@ public class ClickFunnelsFulfillmentsDataProvider inherits ClickFunnelsDataProvi
     private *AbstractDataProvider getChildProviderImpl(string name) { *Class cls = ChildMap{name}; if (cls) { return cls.newObject(rest); } }
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) { return new ClickFunnelsFulfillmentDataType().getFields(); }
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         setWorkspaceIdFromSearchOpts(search_options);
         if (search_options.fulfillment_id) {
             auto result = doGet("fulfillments/" + search_options.fulfillment_id);
@@ -89,7 +92,7 @@ public class ClickFunnelsFulfillmentsDataProvider inherits ClickFunnelsDataProvi
         if (search_options.contact_id) { params.contact_id = search_options.contact_id; }
         if (search_options.after) { params.after = search_options.after; }
         if (search_options.sort_order) { params.sort_order = search_options.sort_order; }
-        list<auto> records = fetchAllPages(getWorkspacePath("fulfillments"), params, search_options.limit);
+        list<auto> records = fetchAllPages(getWorkspacePath("fulfillments"), params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }

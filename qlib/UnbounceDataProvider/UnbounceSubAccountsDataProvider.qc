@@ -37,7 +37,7 @@ public class UnbounceSubAccountsDataProvider inherits UnbounceDataProviderBase {
             "supports_native_search": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -119,6 +119,9 @@ public class UnbounceSubAccountsDataProvider inherits UnbounceDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If sub_account_id provided, get single record
         if (search_options.sub_account_id) {
             hash<auto> result = doGet("sub_accounts/" + search_options.sub_account_id);
@@ -144,7 +147,7 @@ public class UnbounceSubAccountsDataProvider inherits UnbounceDataProviderBase {
 
         list<hash<auto>> all_records = fetchAllPages(
             "accounts/" + search_options.account_id + "/sub_accounts",
-            "sub_accounts", params, search_options.limit);
+            "sub_accounts", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

@@ -38,7 +38,7 @@ public class KeapContactsDataProvider inherits KeapDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -158,6 +158,9 @@ public class KeapContactsDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # Build optional_properties query string fragment
         string opt_props_qs = (map sprintf("optional_properties=%s", $1),
             OptionalContactProperties).join("&");
@@ -189,12 +192,14 @@ public class KeapContactsDataProvider inherits KeapDataProviderBase {
             params.order_direction = search_options.order_direction;
         }
 
+        *hash<string, AbstractDataField> record_type = (new KeapContactDataType()).getFields();
         list<hash<auto>> all_records = fetchAllPages("contacts", "contacts", params,
-            search_options.limit, opt_props_qs);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), opt_props_qs, where_cond, search_options,
+            record_type, \transformContactResponse());
         # Transform each record to extract email and phone
         list<hash<auto>> transformed = map transformContactResponse($1), all_records;
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(transformed), where_cond,
-            search_options);
+            search_options, record_type);
     }
 
     #! Returns static provider info

@@ -36,7 +36,7 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
             "supports_read": True,
             "supports_native_search": True,
             "has_record": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -100,6 +100,9 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
     #! Searches for mailing list members
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         string list_address = search_options.list_address.value ?? search_options.list_address;
         if (!list_address.val()) {
             throw "MAILGUN-ERROR", "list_address is required to list members";
@@ -110,18 +113,13 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
         if (exists search_options.subscribed) {
             params.subscribed = search_options.subscribed ? "yes" : "no";
         }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
-        } else {
-            params.limit = DefaultPageSize;
-        }
 
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: list_address=%s params=%y", list_address,
             http_mask_value(params)));
 
         string path = sprintf("%s/lists/%s/members/pages", ApiV3, list_address);
-        hash<auto> response = doGet(path, params);
-        list<hash<auto>> records = response.items ?? ();
+        list<hash<auto>> records = fetchAllPagesPaging(path, params, where_cond, search_options,
+            recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.35";
+    version = "3.36";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2323,6 +2323,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_36 DataProvider v3.36
+    - added @ref DataProvider::AbstractDataProvider::getFetchLimit() "AbstractDataProvider::getFetchLimit()",
+      @ref DataProvider::AbstractDataProvider::getTargetRecordCount() "AbstractDataProvider::getTargetRecordCount()",
+      @ref DataProvider::AbstractDataProvider::countMatchingRecords() "AbstractDataProvider::countMatchingRecords()",
+      and @ref DataProvider::AbstractDataProvider::checkPaginationProgress() "AbstractDataProvider::checkPaginationProgress()"
+      so paginated data providers apply \c limit and \c offset after local filtering, stop fetching pages once
+      enough matching records have been collected, and reject repeated pagination cursors or runaway page loops
+      (<a href="https://github.com/qoretechnologies/qore/issues/10029">issue 10029</a>)
 
     @section dataprovider_v3_35 DataProvider v3.35
     - fixed a deadlock when a module starts an application in one thread while another thread initializes it in the

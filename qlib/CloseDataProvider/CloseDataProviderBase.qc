@@ -178,10 +178,21 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit) {
+    list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         int skip = 0;
         int page_size = DefaultPageSize;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # "auto!": a caller's literal params may be narrowed, e.g. to hash<string, string> for {"q": "x"},
             # and adding the int "_limit" key would then raise RUNTIME-TYPE-ERROR
@@ -191,15 +202,26 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
             hash<auto> response = doGet(path, qparams);
             if (response.data) {
                 results += response.data;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response.data, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             if (!response.has_more) {
                 break;
             }
-            skip += page_size;
+            if (!response.data || !response.data.size()) {
+                throw "PAGINATION-ERROR", sprintf("Close API returned has_more=True for %s with an empty data page; "
+                    "cannot determine next _skip offset", path);
+            }
+            skip += response.data.size();
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(skip), ++page_num);
         }
         return results;
     }
@@ -211,9 +233,20 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param limit optional maximum number of results to return
         @return a list of event records (in API order, latest-first)
     */
-    list<hash<auto>> fetchEventPages(hash<auto> params, *int limit) {
+    list<hash<auto>> fetchEventPages(hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
+        int matched = 0;
         *string cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             hash<auto> qparams = params;
             if (cursor) {
@@ -222,15 +255,22 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
             hash<auto> response = doGet("event", qparams);
             if (response.data) {
                 results += response.data;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(response.data, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             cursor = response.cursor_next;
             if (!cursor) {
                 break;
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
         }
         return results;
     }

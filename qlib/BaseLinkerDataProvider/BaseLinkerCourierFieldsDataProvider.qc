@@ -18,7 +18,7 @@ public class BaseLinkerCourierFieldsDataProvider inherits BaseLinkerDataProvider
             "type": "BaseLinkerCourierFieldsDataProvider",
             "has_record": True,
             "supports_read": True,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
             "constructor_options": ConstructorOptions,
         };
 
@@ -53,6 +53,9 @@ public class BaseLinkerCourierFieldsDataProvider inherits BaseLinkerDataProvider
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (!exists search_options.courier_code) {
             throw "BASELINKER-SEARCH-ERROR", "`courier_code` search option is required";
         }

@@ -136,13 +136,24 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
         @param limit optional maximum number of results to return
         @return a list of all result records
     */
-    list<auto> doPaginatedGet(string path, *hash<auto> params, *int limit) {
+    list<auto> doPaginatedGet(string path, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<auto> all_items = ();
+        int matched = 0;
         # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
         hash<auto!> req_params = params ?? {};
         if (!req_params.limit) {
             req_params.limit = DefaultPageSize;
         }
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
 
         while (True) {
             auto response = doGet(path, req_params);
@@ -150,15 +161,29 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 auto items = response.items;
                 if (items.typeCode() == NT_LIST && items.size() > 0) {
                     all_items += items;
-                    if (limit && all_items.size() >= limit) {
-                        all_items = all_items[0..limit-1];
+                    if (where_cond && target > 0) {
+                        matched += AbstractDataProvider::countMatchingRecords(items, where_cond);
+                        if (matched >= target) {
+                            break;
+                        }
+                    } else if (!where_cond && target > 0 && all_items.size() >= target) {
+                        all_items = all_items[0..target - 1];
                         break;
                     }
                     if (response.hasMore) {
                         # Use the id of the last item as cursor
-                        req_params.startingAfter = items[items.size() - 1].id;
+                        auto next_id = items[items.size() - 1].id;
+                        if (!exists next_id || !string(next_id).val()) {
+                            throw "PAGINATION-ERROR", sprintf("SystemeIo API returned hasMore=True for %s "
+                                "but the last item has no usable id", path);
+                        }
+                        AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(next_id), ++page_num);
+                        req_params.startingAfter = next_id;
                         continue;
                     }
+                } else if (response.hasMore) {
+                    throw "PAGINATION-ERROR", sprintf("SystemeIo API returned hasMore=True for %s "
+                        "with an empty items page and no continuation cursor", path);
                 }
             }
             break;

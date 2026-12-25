@@ -37,7 +37,7 @@ public class SystemeIoCommunitiesDataProvider inherits SystemeIoDataProviderBase
             "supports_native_search": True,
             "supports_children": False,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -86,6 +86,9 @@ public class SystemeIoCommunitiesDataProvider inherits SystemeIoDataProviderBase
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.id) {
             hash<auto> result = doGet("community/communities/" + string(search_options.id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
@@ -96,7 +99,7 @@ public class SystemeIoCommunitiesDataProvider inherits SystemeIoDataProviderBase
         if (search_options.order) {
             params.order = search_options.order;
         }
-        list<auto> records = doPaginatedGet("community/communities", params, search_options.limit);
+        list<auto> records = doPaginatedGet("community/communities", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
             where_cond, search_options);
     }

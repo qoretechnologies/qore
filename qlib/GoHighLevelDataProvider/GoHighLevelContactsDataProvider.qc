@@ -38,7 +38,7 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -113,6 +113,9 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If contact_id provided, get single record
         if (search_options.contact_id) {
             hash<auto> result = doGet("contacts/" + search_options.contact_id);
@@ -120,14 +123,61 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
                 where_cond, search_options);
         }
 
-        # Search contacts via POST
-        hash<auto> body = {
-            "query": search_options.query ?? "",
-            "pageLimit": search_options.limit ?? DefaultPageSize,
-        };
-        hash<auto> response = doPost("contacts/search", body);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.contacts ?? ()),
-            where_cond, search_options);
+        # Search contacts via POST with page/cursor pagination
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int page_size = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
+        int page = 1;
+        *string cursor;
+        list<hash<auto>> recs = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+
+        while (True) {
+            hash<auto!> body = {
+                "query": search_options.query ?? "",
+                "pageLimit": page_size,
+                "page": page,
+            };
+            if (cursor.val()) {
+                body.cursor = cursor;
+            }
+            hash<auto> response = doPost("contacts/search", body);
+            list<hash<auto>> page_recs = response.contacts ?? ();
+            if (page_recs) {
+                recs += page_recs;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (response.cursor.val()) {
+                cursor = string(response.cursor);
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, "cursor:" + cursor, ++page_num);
+                continue;
+            }
+            if (exists response.meta.nextPage) {
+                if (!response.meta.nextPage) {
+                    break;
+                }
+                page = int(response.meta.nextPage);
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, "page:" + string(page), ++page_num);
+                continue;
+            }
+            if (exists response.total) {
+                if (recs.size() >= int(response.total)) {
+                    break;
+                }
+                ++page;
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, "page:" + string(page), ++page_num);
+                continue;
+            }
+            break;
+        }
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(recs), where_cond, search_options);
     }
 
     #! Returns static provider info

@@ -35,7 +35,7 @@ public class ClickFunnelsAppliedTagsDataProvider inherits ClickFunnelsDataProvid
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -105,6 +105,9 @@ public class ClickFunnelsAppliedTagsDataProvider inherits ClickFunnelsDataProvid
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         setWorkspaceIdFromSearchOpts(search_options);
         if (search_options.applied_tag_id) {
             auto result = doGet("contacts/applied_tags/" + search_options.applied_tag_id);
@@ -120,7 +123,7 @@ public class ClickFunnelsAppliedTagsDataProvider inherits ClickFunnelsDataProvid
         if (search_options.sort_order) { params.sort_order = search_options.sort_order; }
         list<auto> records = fetchAllPages(
             "contacts/" + search_options.contact_id + "/applied_tags",
-            params, search_options.limit);
+            params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond,
             search_options);
     }

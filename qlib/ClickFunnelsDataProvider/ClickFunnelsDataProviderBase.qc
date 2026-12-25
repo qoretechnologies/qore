@@ -240,9 +240,20 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
         ClickFunnels uses cursor-based pagination with the <tt>after</tt> query parameter.
         The <tt>Pagination-Next</tt> response header contains the cursor for the next page.
     */
-    list<auto> fetchAllPages(string path, *hash<auto> params, *int limit) {
+    list<auto> fetchAllPages(string path, *hash<auto> params, *int limit,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
+        *int target = where_cond ? AbstractDataProvider::getTargetRecordCount(search_options) : limit;
+        if (exists target && target == 0) {
+            return ();
+        }
         list<auto> results = ();
+        int matched = 0;
         *string cursor;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
         while (True) {
             # "auto!": a caller's literal params may be narrowed, e.g. to hash<string, int> for {"limit": 10},
             # and adding the string "after" key would then raise RUNTIME-TYPE-ERROR
@@ -256,18 +267,28 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
             }
             hash<auto> response = rest.restGet(url);
             auto body = response.body;
+            list<auto> page_items = ();
             if (body.typeCode() == NT_LIST) {
-                results += body;
+                page_items = body;
             } else if (body.typeCode() == NT_HASH) {
                 # If the response is a hash, it might have a data key or be a single record
                 if (body.data.typeCode() == NT_LIST) {
-                    results += body.data;
+                    page_items = body.data;
                 } else {
-                    results += body;
+                    page_items = (body,);
                 }
             }
-            if (limit && results.size() >= limit) {
-                results = results[0..limit-1];
+            if (page_items) {
+                results += page_items;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_items, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (!where_cond && target > 0 && results.size() >= target) {
+                results = results[0..target - 1];
                 break;
             }
             # Check for next page cursor in Pagination-Next header
@@ -275,6 +296,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
             if (!next_cursor.val()) {
                 break;
             }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_cursor, ++page_num);
             cursor = next_cursor;
         }
         return results;

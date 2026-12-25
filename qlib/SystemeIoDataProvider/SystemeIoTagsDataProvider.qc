@@ -38,7 +38,7 @@ public class SystemeIoTagsDataProvider inherits SystemeIoDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -104,6 +104,9 @@ public class SystemeIoTagsDataProvider inherits SystemeIoDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         if (search_options.id) {
             hash<auto> result = doGet("tags/" + string(search_options.id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
@@ -114,7 +117,7 @@ public class SystemeIoTagsDataProvider inherits SystemeIoDataProviderBase {
         if (search_options.order) {
             params.order = search_options.order;
         }
-        list<auto> records = doPaginatedGet("tags", params, search_options.limit);
+        list<auto> records = doPaginatedGet("tags", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
             where_cond, search_options);
     }

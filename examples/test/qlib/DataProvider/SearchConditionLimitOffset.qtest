@@ -1,0 +1,955 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+
+%try-module json
+%define NoJson
+%endtry
+
+%ifndef NoJson
+%requires AftershipRestClient
+%requires AftershipDataProvider
+%requires ApolloRestClient
+%requires ApolloDataProvider
+%requires BaseLinkerRestClient
+%requires BaseLinkerDataProvider
+%requires BigCommerceRestClient
+%requires BigCommerceDataProvider
+%requires BitlyDataProvider
+%requires ChargebeeRestClient
+%requires ChargebeeDataProvider
+%requires CircleDataProvider
+%requires ClickFunnelsRestClient
+%requires ClickFunnelsDataProvider
+%requires CloseRestClient
+%requires CloseDataProvider
+%requires ConstantContactDataProvider
+%requires DeelRestClient
+%requires DeelDataProvider
+%requires FreshBooksRestClient
+%requires FreshBooksDataProvider
+%requires FreshsalesDataProvider
+%requires GoHighLevelRestClient
+%requires GoHighLevelDataProvider
+%requires GorgiasDataProvider
+%requires InstantlyRestClient
+%requires InstantlyDataProvider
+%requires KeapRestClient
+%requires KeapDataProvider
+%requires KitRestClient
+%requires KitDataProvider
+%requires LemlistRestClient
+%requires LemlistDataProvider
+%requires MailgunRestClient
+%requires MailgunDataProvider
+%requires MewsRestClient
+%requires MewsRestDataProvider
+%requires OneDriveDataProvider
+%requires SendCloudDataProvider
+%requires SquareRestClient
+%requires SquareDataProvider
+%requires SquarespaceRestClient
+%requires SquarespaceDataProvider
+%requires SystemeIoRestClient
+%requires SystemeIoDataProvider
+%requires TableauRestClient
+%requires TableauDataProvider
+%requires TallyRestClient
+%requires TallyDataProvider
+%requires UnbounceDataProvider
+%requires WaveRestClient
+%requires WaveDataProvider
+%endif
+
+%exec-class SearchConditionLimitOffsetTest
+
+#! Strict multi-provider loopback stand-in HTTP server:
+#! - ALWAYS serves at most 2 rows per page whatever limit/page_size is requested
+#! - mode == "normal":
+#!     Page 0: r1 (miss), r2 (miss)
+#!     Page 1: r3 (hit),  r4 (hit)
+#!     Page 2: r5 (hit),  r6 (hit)
+#! - mode == "middle":
+#!     Page 0: r1 (miss), r2 (miss)
+#!     Page 1: () (empty middle page with continuation to page 2)
+#!     Page 2: r5 (hit),  r6 (hit)
+#! - mode == "totals":
+#!     Same rows as "normal", using total-only pagination metadata (Aftership, GoHighLevel)
+#! - mode == "bad_marker":
+#!     Returns a promised continuation with a missing/malformed or repeated cursor/link
+class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
+    public {
+        int request_count = 0;
+        list<hash<auto>> requests = ();
+        string mode = "normal";
+        string base_url = "";
+
+        const Pages = (
+            (
+                {"id": "r1", "status": "miss", "approval_status": "miss", "name": "miss", "first_name": "miss",
+                    "subject": "miss", "email": "miss@example.com", "fname": "miss", "title": "miss",
+                    "orderNumber": "miss", "fulfillmentStatus": "miss", "state": "miss"},
+                {"id": "r2", "status": "miss", "approval_status": "miss", "name": "miss", "first_name": "miss",
+                    "subject": "miss", "email": "miss@example.com", "fname": "miss", "title": "miss",
+                    "orderNumber": "miss", "fulfillmentStatus": "miss", "state": "miss"},
+            ),
+            (
+                {"id": "r3", "status": "hit", "approval_status": "hit", "name": "hit", "first_name": "hit",
+                    "subject": "hit", "email": "hit@example.com", "fname": "hit", "title": "hit",
+                    "orderNumber": "hit", "fulfillmentStatus": "hit", "state": "hit"},
+                {"id": "r4", "status": "hit", "approval_status": "hit", "name": "hit", "first_name": "hit",
+                    "subject": "hit", "email": "hit@example.com", "fname": "hit", "title": "hit",
+                    "orderNumber": "hit", "fulfillmentStatus": "hit", "state": "hit"},
+            ),
+            (
+                {"id": "r5", "status": "hit", "approval_status": "hit", "name": "hit", "first_name": "hit",
+                    "subject": "hit", "email": "hit@example.com", "fname": "hit", "title": "hit",
+                    "orderNumber": "hit", "fulfillmentStatus": "hit", "state": "hit"},
+                {"id": "r6", "status": "hit", "approval_status": "hit", "name": "hit", "first_name": "hit",
+                    "subject": "hit", "email": "hit@example.com", "fname": "hit", "title": "hit",
+                    "orderNumber": "hit", "fulfillmentStatus": "hit", "state": "hit"},
+            ),
+        );
+    }
+
+    reset(string new_mode = "normal") {
+        request_count = 0;
+        requests = ();
+        mode = new_mode;
+    }
+
+    private list<hash<auto>> pageRows(int idx) {
+        if (mode == "middle" && idx == 1) {
+            return ();
+        }
+        return idx >= 0 && idx < Pages.size() ? Pages[idx] : ();
+    }
+
+    #! Returns at most two rows from the absolute position \a pos, also an odd one
+    private list<hash<auto>> rowsAt(int pos) {
+        list<hash<auto>> all = Pages[0] + Pages[1] + Pages[2];
+        list<hash<auto>> rv = ();
+        for (int i = pos; i >= 0 && i < min(pos + 2, all.size()); ++i) {
+            if (mode == "middle" && (i == 2 || i == 3)) {
+                break;
+            }
+            rv += all[i];
+        }
+        return rv;
+    }
+
+    private int totalPages() {
+        return Pages.size();
+    }
+
+    private hash<string, string> parseQs(*string qs) {
+        hash<string, string> rv = {};
+        if (!qs.val()) {
+            return rv;
+        }
+        foreach string part in (qs.split("&")) {
+            list<string> kv = part.split("=");
+            if (kv.size() >= 2) {
+                rv{decode_url(kv[0])} = decode_url(kv[1]);
+            }
+        }
+        return rv;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+%ifdef NoJson
+        return <HttpResponseInfo>{"code": 500, "body": "no json"};
+%else
+        ++request_count;
+        string raw_path = hdr.path;
+        string path_only = raw_path;
+        *string qs;
+        int qpos = raw_path.find("?");
+        if (qpos >= 0) {
+            path_only = raw_path.substr(0, qpos);
+            qs = raw_path.substr(qpos + 1);
+        }
+        hash<string, string> params = parseQs(qs);
+        *hash<auto> jbody;
+        if (body.val()) {
+            try {
+                jbody = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+            } catch () {
+            }
+        }
+        push requests, {"method": hdr.method, "path": path_only, "params": params, "body": jbody};
+
+        # 1. Square: GET payments / payments/<id>
+        if (path_only =~ /payments\/r3$/) {
+            return jsonResp(200, {"payment": Pages[1][0]});
+        }
+        if (path_only =~ /payments$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"payments": Pages[0], "cursor": "same"});
+            }
+            int idx = params.cursor ? params.cursor.toInt() : 0;
+            hash<auto!> resp = {"payments": pageRows(idx)};
+            if (idx + 1 < totalPages()) {
+                resp.cursor = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 2. Apollo: POST /apollo/.../contacts/search (strict 2/page + pagination.total_pages)
+        if (path_only =~ /apollo.*contacts\/search$/) {
+            int idx = (jbody.page ?? 1) - 1;
+            return jsonResp(200, {
+                "contacts": pageRows(idx),
+                "pagination": {"page": idx + 1, "total_pages": totalPages()},
+            });
+        }
+
+        # GoHighLevel: GET /ghl/.../offset-rows (the offset helper of the module; no metadata)
+        if (path_only =~ /ghl.*offset-rows$/) {
+            return jsonResp(200, {"rows": rowsAt(params.offset ? params.offset.toInt() : 0)});
+        }
+
+        # 3. GoHighLevel: POST /ghl/.../contacts/search (strict 2/page + meta.nextPage / meta.total)
+        if (path_only =~ /ghl.*contacts\/search$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"contacts": Pages[0], "cursor": "same"});
+            }
+            int idx = (jbody.page ?? 1) - 1;
+            hash<auto!> resp = {"contacts": pageRows(idx)};
+            if (mode == "totals") {
+                resp.total = 6;
+            } else if (idx + 1 < totalPages()) {
+                resp.meta = {"nextPage": idx + 2};
+            } else {
+                resp.meta = {"nextPage": NOTHING};
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 4. ClickFunnels: GET workspaces/ws1/contacts
+        if (path_only =~ /workspaces\/ws1\/contacts$/) {
+            if (mode == "bad_marker") {
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeJson, "Pagination-Next": "same"},
+                    "body": make_json(Pages[0]),
+                };
+            }
+            int idx = params.after ? params.after.toInt() : 0;
+            hash<auto> resp_hdr = {"Content-Type": MimeTypeJson};
+            if (idx + 1 < totalPages()) {
+                resp_hdr."Pagination-Next" = string(idx + 1);
+            }
+            return <HttpResponseInfo>{"code": 200, "hdr": resp_hdr, "body": make_json(pageRows(idx))};
+        }
+
+        # 5. Close: GET contact/ (strict 2/page, absolute record _skip)
+        if (path_only =~ /close.*contact\/?$/) {
+            int skip = params._skip ? params._skip.toInt() : 0;
+            return jsonResp(200, {
+                "data": rowsAt(skip),
+                "has_more": skip + 2 < 6,
+            });
+        }
+
+        # 6. BigCommerce: GET v3/customers
+        if (path_only =~ /v3\/customers$/) {
+            int idx = (params.page ? params.page.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "data": pageRows(idx),
+                "meta": {"pagination": {"total_pages": totalPages(), "current_page": idx + 1}},
+            });
+        }
+
+        # 7. Bitly: GET /bitly/.../groups/g1/bitlinks
+        if (path_only =~ /bitly.*groups\/g1\/bitlinks$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"links": Pages[0], "pagination": {"search_after": "same"}});
+            }
+            int idx = params.search_after ? params.search_after.toInt() : 0;
+            hash<auto!> resp = {"links": pageRows(idx), "pagination": {}};
+            if (idx + 1 < totalPages()) {
+                resp.pagination.search_after = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 8. Chargebee: GET /chargebee/.../customers
+        if (path_only =~ /chargebee.*customers$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"list": ({"customer": Pages[0][0]},), "next_offset": "same"});
+            }
+            int idx = 0;
+            if (params.offset == "after4") {
+                idx = 2;
+            } else if (params.offset) {
+                idx = params.offset.toInt();
+            }
+            list<hash<auto>> wrapped = map ("customer": $1), pageRows(idx);
+            hash<auto!> resp = {"list": wrapped};
+            if (idx + 1 < totalPages()) {
+                resp.next_offset = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 9. Circle: GET /circle/.../posts
+        if (path_only =~ /circle.*posts$/) {
+            int idx = (params.page ? params.page.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "records": pageRows(idx),
+                "has_next_page": idx + 1 < totalPages(),
+            });
+        }
+
+        # 10. ConstantContact: GET /cc/.../contacts
+        if (path_only =~ /cc.*contacts$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {
+                    "contacts": Pages[0],
+                    "_links": {"next": {"href": "/v3/contacts?cursor=same"}},
+                });
+            }
+            int idx = params.cursor ? params.cursor.toInt() : 0;
+            hash<auto!> resp = {"contacts": pageRows(idx)};
+            if (idx + 1 < totalPages()) {
+                resp."_links" = {"next": {"href": "/v3/contacts?cursor=" + string(idx + 1)}};
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 11. Deel: GET /deel/.../contracts (strict 2/page, absolute offset, true total_rows=6) and /deel/.../time_offs
+        if (path_only =~ /deel.*contracts$/) {
+            int off = params.offset ? params.offset.toInt() : 0;
+            return jsonResp(200, {
+                "data": rowsAt(off),
+                "page": {"total_rows": 6, "limit": 2, "offset": off},
+            });
+        }
+        if (path_only =~ /deel.*time_offs$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"data": Pages[0], "has_next_page": True});
+            }
+            int idx = params.next ? params.next.toInt() : 0;
+            hash<auto!> resp = {"data": pageRows(idx), "has_next_page": idx + 1 < totalPages()};
+            if (idx + 1 < totalPages()) {
+                resp.next = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 12. FreshBooks: GET users/clients
+        if (path_only =~ /users\/clients$/) {
+            int idx = (params.page ? params.page.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "response": {
+                    "result": {
+                        "clients": pageRows(idx),
+                        "pages": totalPages(),
+                        "page": idx + 1,
+                    },
+                },
+            });
+        }
+
+        # 13. Freshsales: GET /freshsales/.../contacts/view/1
+        if (path_only =~ /freshsales.*contacts\/view\/1$/) {
+            int idx = (params.page ? params.page.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "contacts": pageRows(idx),
+                "meta": {"total_pages": totalPages()},
+            });
+        }
+
+        # 14. Gorgias: GET /gorgias/.../tickets
+        if (path_only =~ /gorgias.*tickets$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"data": Pages[0], "meta": {"next_cursor": "same"}});
+            }
+            int idx = params.cursor ? params.cursor.toInt() : 0;
+            hash<auto!> resp = {"data": pageRows(idx), "meta": {}};
+            if (idx + 1 < totalPages()) {
+                resp.meta.next_cursor = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 15. Instantly: GET /instantly/.../campaigns
+        if (path_only =~ /instantly.*campaigns$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"items": Pages[0], "next_starting_after": "same"});
+            }
+            int idx = params.starting_after ? params.starting_after.toInt() : 0;
+            hash<auto!> resp = {"items": pageRows(idx)};
+            if (idx + 1 < totalPages()) {
+                resp.next_starting_after = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 16. Keap: GET /keap/.../contacts (next_page_token + transformed email_addresses -> email)
+        if (path_only =~ /keap.*contacts$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {
+                    "contacts": ({"id": "r1", "email_addresses": ({"email": "miss@example.com"},)},),
+                    "next_page_token": "same",
+                });
+            }
+            int idx = params.page_token ? params.page_token.toInt() : 0;
+            list<hash<auto>> rows = map (
+                "id": $1.id,
+                "given_name": $1.name,
+                "email_addresses": ({"email": $1.email, "field": "EMAIL1"},),
+            ), pageRows(idx);
+            hash<auto!> resp = {"contacts": rows};
+            if (idx + 1 < totalPages()) {
+                resp.next_page_token = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 17. Kit: GET broadcasts
+        if (path_only =~ /broadcasts$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"broadcasts": Pages[0], "pagination": {"has_next_page": True}});
+            }
+            int idx = params.after ? params.after.toInt() : 0;
+            bool has_next = idx + 1 < totalPages();
+            return jsonResp(200, {
+                "broadcasts": pageRows(idx),
+                "pagination": {
+                    "has_next_page": has_next,
+                    "end_cursor": has_next ? string(idx + 1) : NOTHING,
+                },
+            });
+        }
+
+        # 18. Lemlist: GET /lemlist/.../campaigns (strict 2/page, absolute record offset)
+        if (path_only =~ /lemlist.*campaigns\/r3$/) {
+            return jsonResp(200, Pages[1][0]);
+        }
+        if (path_only =~ /lemlist.*campaigns$/) {
+            int off = params.offset ? params.offset.toInt() : 0;
+            return jsonResp(200, {
+                "campaigns": rowsAt(off),
+                "pagination": {"hasMore": off + 2 < 6},
+            });
+        }
+
+        # 19. Mailgun: GET /v3/domains (strict 2/page, absolute skip, true total_count=6) and /v3/lists/pages (paging.next)
+        if (path_only =~ /v3\/(domains|routes)$/) {
+            int skip = params.skip ? params.skip.toInt() : 0;
+            return jsonResp(200, {"items": rowsAt(skip), "total_count": 6});
+        }
+        if (path_only =~ /v3\/lists\/pages$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"items": Pages[0], "paging": {"next": "://bad-url"}});
+            }
+            int idx = params.p ? params.p.toInt() : 0;
+            hash<auto!> resp = {"items": pageRows(idx)};
+            if (idx + 1 < totalPages()) {
+                resp.paging = {"next": base_url + "/v3/lists/pages?p=" + string(idx + 1)};
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 20. MewsRest: POST api/connector/v1/accountNotes/getAll
+        if (path_only =~ /accountNotes\/getAll$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {
+                    "AccountNotes": (),
+                    "Cursor": "00000000-0000-0000-0000-000000000002",
+                });
+            }
+            *string cur = jbody.Limitation.Cursor;
+            int idx = cur == "00000000-0000-0000-0000-000000000002" ? 1
+                : (cur == "00000000-0000-0000-0000-000000000003" ? 2 : 0);
+            list<hash<auto>> notes = map (
+                "Id": $1.id,
+                "AccountId": "acc1",
+                "AccountType": "Customer",
+                "Classifications": ("General",),
+                "Content": $1.status,
+                "CreatorProfile": {"Type": "Enterprise", "Id": "u1"},
+                "UpdaterProfile": {"Type": "Enterprise", "Id": "u1"},
+                "IsActive": $1.status == "hit",
+            ), pageRows(idx);
+            hash<auto!> resp = {"AccountNotes": notes};
+            if (idx == 0 && totalPages() > 1) {
+                resp.Cursor = "00000000-0000-0000-0000-000000000002";
+            } else if (idx == 1 && totalPages() > 2) {
+                resp.Cursor = "00000000-0000-0000-0000-000000000003";
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 21. OneDrive: GET /onedrive/.../root/children
+        if (path_only =~ /onedrive.*root\/children$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {
+                    "value": Pages[0],
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/drive/root/children?p=same",
+                });
+            }
+            int idx = params.p ? params.p.toInt() : 0;
+            hash<auto!> resp = {"value": pageRows(idx)};
+            if (idx + 1 < totalPages()) {
+                resp."@odata.nextLink" = "https://graph.microsoft.com/v1.0/me/drive/root/children?p=" + string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 22. SendCloud: GET /sendcloud/.../parcels
+        if (path_only =~ /sendcloud.*parcels$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"parcels": Pages[0], "next": "https://panel.sendcloud.sc/api/v2/parcels?nocursor=1"});
+            }
+            int idx = params.cursor ? params.cursor.toInt() : 0;
+            hash<auto!> resp = {"parcels": pageRows(idx)};
+            if (idx + 1 < totalPages()) {
+                resp.next = "https://panel.sendcloud.sc/api/v2/parcels?cursor=" + string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 23. Squarespace: GET /squarespace/.../commerce/orders
+        if (path_only =~ /squarespace.*commerce\/orders$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"result": Pages[0], "pagination": {"nextPageCursor": "same"}});
+            }
+            int idx = params.cursor ? params.cursor.toInt() : 0;
+            hash<auto!> resp = {"result": pageRows(idx), "pagination": {}};
+            if (idx + 1 < totalPages()) {
+                resp.pagination.nextPageCursor = string(idx + 1);
+            }
+            return jsonResp(200, resp);
+        }
+
+        # 24. SystemeIo: GET /systemeio/.../contacts
+        if (path_only =~ /systemeio.*contacts$/) {
+            if (mode == "bad_marker") {
+                return jsonResp(200, {"items": (), "hasMore": True});
+            }
+            int idx = params.startingAfter == "r2" ? 1 : (params.startingAfter == "r4" ? 2 : 0);
+            return jsonResp(200, {"items": pageRows(idx), "hasMore": idx + 1 < totalPages()});
+        }
+
+        # 25. Tableau: POST /tableau/.../auth/signin and GET /tableau/.../projects (strict 2/page, pageSize=2, totalAvailable=6)
+        if (path_only =~ /tableau.*auth\/signin$/) {
+            --request_count;
+            return jsonResp(200, {"credentials": {"token": "t1", "site": {"id": "s1"}}});
+        }
+        if (path_only =~ /tableau.*projects$/) {
+            int idx = (params.pageNumber ? params.pageNumber.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "projects": {"project": pageRows(idx)},
+                "pagination": {"pageSize": 2, "pageNumber": idx + 1, "totalAvailable": 6},
+            });
+        }
+
+        # 26. Tally: GET /tally/.../forms (STRICT: max 2 rows per page + hasMore/totalPages!)
+        if (path_only =~ /tally.*forms$/) {
+            int idx = (params.page ? params.page.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "items": pageRows(idx),
+                "hasMore": idx + 1 < totalPages(),
+                "totalPages": totalPages(),
+                "page": idx + 1,
+            });
+        }
+
+        # 27. Aftership: GET /aftership/.../returns (strict 2/page + has_next_page or total-only)
+        if (path_only =~ /aftership.*returns$/) {
+            int idx = (params.page ? params.page.toInt() : 1) - 1;
+            return jsonResp(200, {
+                "data": {
+                    "returns": pageRows(idx),
+                    "pagination": mode == "totals" ? {"total": 6} : {"has_next_page": idx + 1 < totalPages()},
+                },
+            });
+        }
+
+        # 28. Unbounce: GET /unbounce/.../pages (strict 2/page, absolute offset, true total_count=6)
+        if (path_only =~ /unbounce.*pages$/) {
+            int off = params.offset ? params.offset.toInt() : 0;
+            return jsonResp(200, {"pages": rowsAt(off), "metadata": {"total_count": 6}});
+        }
+
+        # 29. Wave: POST /wave/... (GraphQL accounts)
+        if (path_only =~ /wave/) {
+            int idx = ((jbody.variables.page ?? 1) - 1);
+            list<hash<auto>> edges = map ("node": $1), pageRows(idx);
+            return jsonResp(200, {
+                "data": {
+                    "business": {
+                        "accounts": {
+                            "pageInfo": {"currentPage": idx + 1, "totalPages": totalPages()},
+                            "edges": edges,
+                        },
+                    },
+                },
+            });
+        }
+
+        # 30. BaseLinker: POST /connector.php (getOrders, 100 orders/page, epoch date_add -> date)
+        if (path_only =~ /connector\.php$/) {
+            string raw_body = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "");
+            hash<string, string> fparams = parseQs(raw_body);
+            *hash<auto> bl_params;
+            if (fparams.parameters.val()) {
+                bl_params = parse_json(fparams.parameters);
+            }
+            if (mode == "bad_marker") {
+                # Same order_id on every page -> id_from repeats -> PAGINATION-CYCLE-ERROR
+                list<hash<auto>> orders = ();
+                for (int i = 0; i < 100; ++i) {
+                    push orders, {"order_id": 1, "date_add": 1700000000};
+                }
+                return jsonResp(200, {"status": "SUCCESS", "orders": orders});
+            }
+            int start_id = bl_params.id_from ? int(bl_params.id_from) : 1;
+            int page_idx = (start_id - 1) / 100;
+            list<hash<auto>> orders = ();
+            if (page_idx < 3) {
+                int epoch = page_idx == 0 ? 1700000000 : 1735689600;
+                for (int i = 0; i < 100; ++i) {
+                    push orders, {"order_id": start_id + i, "date_add": epoch};
+                }
+            }
+            return jsonResp(200, {"status": "SUCCESS", "orders": orders});
+        }
+
+        return jsonResp(404, {"error": "unhandled path: " + path_only});
+%endif
+    }
+
+    private hash<HttpResponseInfo> jsonResp(int code, auto data) {
+%ifdef NoJson
+        return <HttpResponseInfo>{"code": 500, "body": "no json"};
+%else
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(data),
+        };
+%endif
+    }
+}
+
+public class SearchConditionLimitOffsetTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StrictMultiProviderHandler handler;
+        string url;
+    }
+
+    constructor() : Test("SearchConditionLimitOffsetTest", "1.0") {
+        addTestCase("AbstractDataProvider shared helpers", \testSharedHelpers());
+        addTestCase("Strict 2-row/page matrix across all 30 HTTP/GraphQL providers", \testAllProvidersStrictMatrix());
+        addTestCase("Chargebee string cursor offset preserved and stripped", \testChargebeeStringCursor());
+        addTestCase("absolute start positions", \testStartPositions());
+        addTestCase("Single-record paths honor limit 0, offset, where_cond, and columns", \testSingleRecordPaths());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoJson
+        return;
+%endif
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("dp-limit-test", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler = new StrictMultiProviderHandler();
+        server.setHandler("mock", "", NOTHING, handler);
+        server.setDefaultHandler("mock", handler);
+        url = "http://127.0.0.1:" + port;
+        handler.base_url = url;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    testSharedHelpers() {
+        assertEq(0, AbstractDataProvider::getFetchLimit(NOTHING, {"limit": 0}));
+        assertEq(0, AbstractDataProvider::getFetchLimit({"status": "hit"}, {"limit": 0}));
+        assertEq(NOTHING, AbstractDataProvider::getFetchLimit({"status": "hit"}, {"limit": 2}));
+        assertEq(2, AbstractDataProvider::getFetchLimit(NOTHING, {"limit": 2}));
+        assertEq(5, AbstractDataProvider::getFetchLimit(NOTHING, {"limit": 2, "offset": 3}));
+        assertEq(2, AbstractDataProvider::getFetchLimit(NOTHING, {"limit": 2, "offset": "after4"}));
+        assertEq(NOTHING, AbstractDataProvider::getFetchLimit(NOTHING, NOTHING));
+
+        assertEq(0, AbstractDataProvider::getTargetRecordCount({"limit": 0}));
+        assertEq(2, AbstractDataProvider::getTargetRecordCount({"limit": 2}));
+        assertEq(5, AbstractDataProvider::getTargetRecordCount({"limit": 2, "offset": 3}));
+        assertEq(2, AbstractDataProvider::getTargetRecordCount({"limit": 2, "offset": "after4"}));
+        assertEq(NOTHING, AbstractDataProvider::getTargetRecordCount(NOTHING));
+
+        list<hash<auto>> raw = (
+            {"id": "1", "email_addresses": ({"email": "miss@example.com"},)},
+            {"id": "2", "email_addresses": ({"email": "hit@example.com"},)},
+        );
+        assertEq(0, AbstractDataProvider::countMatchingRecords((), {"email": "hit@example.com"}));
+        assertEq(2, AbstractDataProvider::countMatchingRecords(raw, NOTHING));
+        assertEq(1, AbstractDataProvider::countMatchingRecords(raw, {"email": "hit@example.com"},
+            NOTHING, hash<auto> sub (hash<auto> r) { return r + {"email": r.email_addresses[0].email}; }));
+
+        hash<string, bool> seen = {};
+        AbstractDataProvider::checkPaginationProgress(\seen, "tok1", 1, 3);
+        AbstractDataProvider::checkPaginationProgress(\seen, "tok2", 2, 3);
+        assertThrows("PAGINATION-CYCLE-ERROR", sub () {
+            AbstractDataProvider::checkPaginationProgress(\seen, "tok1", 3, 3);
+        });
+        assertThrows("PAGINATION-LIMIT-ERROR", sub () {
+            AbstractDataProvider::checkPaginationProgress(\seen, "tok4", 4, 3);
+        });
+    }
+
+    testAllProvidersStrictMatrix() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        list<hash<auto>> providers = (
+            {"name": "AftershipReturns", "prov": new AftershipReturnsDataProvider(new AftershipRestClientIo({"url": url + "/aftership", "apikey": "k"})), "field": "approval_status", "opts": {}, "totals": True},
+            {"name": "ApolloContacts", "prov": new ApolloContactsDataProvider(new ApolloRestClientIo({"url": url + "/apollo", "apikey": "k"})), "field": "first_name", "opts": {}},
+            {"name": "BigCommerceCustomers", "prov": new BigCommerceCustomersDataProvider(new BigCommerceRestClientIo({"url": url, "store_hash": "s1", "token": "t"})), "field": "first_name", "opts": {}},
+            {"name": "BitlyBitlinks", "prov": new BitlyBitlinksDataProvider(new RestClientIo({"url": url + "/bitly"})), "field": "title", "opts": {"group_guid": "g1"}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "ChargebeeCustomers", "prov": new ChargebeeCustomersDataProvider(new ChargebeeRestClientIo({"url": url + "/chargebee", "api_key": "k", "site": "test"})), "field": "first_name", "opts": {}, "int_offset": False, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "CirclePosts", "prov": new CirclePostsDataProvider(new RestClientIo({"url": url + "/circle"})), "field": "name", "opts": {}},
+            {"name": "ClickFunnelsContacts", "prov": new ClickFunnelsContactsDataProvider(new ClickFunnelsRestClientIo({"url": url, "token": "t", "subdomain": "test", "workspace_id": "ws1"})), "field": "first_name", "opts": {"workspace_id": "ws1"}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "CloseContacts", "prov": new CloseContactsDataProvider(new CloseRestClientIo({"url": url + "/close", "apikey": "k"})), "field": "name", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "ConstantContactContacts", "prov": new ConstantContactContactsDataProvider(new RestClientIo({"url": url + "/cc"})), "field": "first_name", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "DeelContracts", "prov": new DeelContractsDataProvider(new DeelRestClientIo({"url": url + "/deel", "token": "t"})), "field": "title", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "DeelTimeOffTypes", "prov": new DeelTimeOffTypesDataProvider(new DeelRestClientIo({"url": url + "/deel", "token": "t"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "FreshBooksClients", "prov": new FreshBooksClientsDataProvider(new FreshBooksRestClientIo({"url": url, "token": "t", "account_id": "acct1"})), "field": "fname", "opts": {"account_id": "acct1"}},
+            {"name": "FreshsalesContacts", "prov": new FreshsalesContactsDataProvider(new RestClientIo({"url": url + "/freshsales"})), "field": "first_name", "opts": {"view_id": 1}},
+            {"name": "GoHighLevelContacts", "prov": new GoHighLevelContactsDataProvider(new GoHighLevelRestClientIo({"url": url + "/ghl", "token": "t"})), "field": "name", "opts": {}, "totals": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "GorgiasTickets", "prov": new GorgiasTicketsDataProvider(new RestClientIo({"url": url + "/gorgias"})), "field": "status", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "InstantlyCampaigns", "prov": new InstantlyCampaignsDataProvider(new InstantlyRestClientIo({"url": url + "/instantly", "apikey": "k"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "KeapContacts", "prov": new KeapContactsDataProvider(new KeapRestClientIo({"url": url + "/keap", "token": "t"})), "field": "email", "val": "hit@example.com", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "KitBroadcasts", "prov": new KitBroadcastsDataProvider(new KitRestClientIo({"url": url, "apikey": "k"})), "field": "subject", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "LemlistCampaigns", "prov": new LemlistCampaignsDataProvider(new LemlistRestClientIo({"url": url + "/lemlist", "apikey": "k"})), "field": "name", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "MailgunDomains", "prov": new MailgunDomainsDataProvider(new MailgunRestClientIo({"url": url, "apikey": "k"})), "field": "state", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "MailgunMailingLists", "prov": new MailgunMailingListsDataProvider(new MailgunRestClientIo({"url": url, "apikey": "k"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "OneDriveListItems", "prov": new OneDriveListItemsDataProvider(new RestClientIo({"url": url + "/onedrive"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "SendCloudParcels", "prov": new SendCloudParcelsDataProvider(new RestClientIo({"url": url + "/sendcloud"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "SquarePayments", "prov": new SquarePaymentsDataProvider(new SquareRestClientIo({"url": url, "token": "t"})), "field": "status", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "SquarespaceOrders", "prov": new SquarespaceOrdersDataProvider(new SquarespaceRestClientIo({"url": url + "/squarespace", "apikey": "k"})), "field": "orderNumber", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "SystemeIoContacts", "prov": new SystemeIoContactsDataProvider(new SystemeIoRestClientIo({"url": url + "/systemeio", "apikey": "k"})), "field": "email", "val": "hit@example.com", "opts": {}, "middle_err": "PAGINATION-ERROR", "bad_err": "PAGINATION-ERROR"},
+            {"name": "TableauProjects", "prov": new TableauProjectsDataProvider(new TableauRestClientIo({"url": url + "/tableau", "token_name": "tn", "token_secret": "ts"})), "field": "name", "opts": {}},
+            {"name": "TallyForms", "prov": new TallyFormsDataProvider(new TallyRestClientIo({"url": url + "/tally", "apikey": "k"})), "field": "name", "opts": {}},
+            {"name": "UnbouncePages", "prov": new UnbouncePagesDataProvider(new RestClientIo({"url": url + "/unbounce"})), "field": "name", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "WaveAccounts", "prov": new WaveAccountsDataProvider(new WaveRestClientIo({"url": url + "/wave", "token": "t"})), "field": "name", "opts": {"businessId": "b1"}},
+        );
+
+        foreach hash<auto> entry in (providers) {
+            AbstractDataProvider p = entry.prov;
+            string label = entry.name;
+            hash<auto> base_opts = entry.opts;
+            hash<auto> cond = {entry.field: entry.val ?? "hit"};
+
+            # Case 1a (normal, strict 2/page): cond + limit 1 -> ("r3",) in 2 requests
+            handler.reset("normal");
+            list<string> ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 1});
+            int reqs_norm = handler.request_count;
+            assertEq(("r3",), ids, label + ": strict 2/page cond + limit 1 -> (r3,)");
+            assertEq(2, reqs_norm, label + ": early-stops after 2 requests");
+
+            # Case 1b: cond + offset 1 + limit 2 -> ("r4", "r5")
+            if (entry.int_offset ?? True) {
+                handler.reset("normal");
+                ids = map $1.id, p.searchRecords(cond, base_opts + {"offset": 1, "limit": 2});
+                assertEq(("r4", "r5"), ids, label + ": cond + offset 1 + limit 2 -> (r4, r5)");
+            }
+
+            # Case 1c: limit 0 -> 0 records, 0 requests
+            handler.reset("normal");
+            ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 0});
+            assertEq((), ids, label + ": limit 0 -> ()");
+            assertEq(0, handler.request_count, label + ": limit 0 -> 0 requests");
+
+            # Case 1d (unfiltered): limit 3 -> ("r1", "r2", "r3") in 2 requests, offset, beyond-end, unlimited
+            handler.reset("normal");
+            ids = map $1.id, p.searchRecords(NOTHING, base_opts + {"limit": 3});
+            assertEq(("r1", "r2", "r3"), ids, label + ": unfiltered limit 3 -> (r1, r2, r3)");
+            assertEq(2, handler.request_count, label + ": unfiltered limit 3 stops after 2 requests");
+            if (entry.int_offset ?? True) {
+                handler.reset("normal");
+                ids = map $1.id, p.searchRecords(NOTHING, base_opts + {"offset": 2, "limit": 2});
+                assertEq(("r3", "r4"), ids, label + ": unfiltered offset 2 + limit 2 -> (r3, r4)");
+                handler.reset("normal");
+                ids = map $1.id, p.searchRecords(NOTHING, base_opts + {"offset": 99, "limit": 2});
+                assertEq((), ids, label + ": unfiltered beyond-end offset -> ()");
+            }
+            handler.reset("normal");
+            ids = map $1.id, p.searchRecords(NOTHING, base_opts);
+            assertEq(("r1", "r2", "r3", "r4", "r5", "r6"), ids, label + ": unfiltered unlimited -> all 6 rows");
+
+            # Case 2 (middle): populated page 1 -> empty page 2 -> hit on page 3
+            # Page-numbered / cursor providers advance to page 3 and return ("r5",);
+            # offset-only / last-id providers throw PAGINATION-ERROR instead of short-succeeding.
+            string mid_summary;
+            if (entry.middle_err) {
+                handler.reset("middle");
+                assertThrows(entry.middle_err, sub () {
+                    map $1, p.searchRecords(cond, base_opts + {"limit": 1});
+                });
+                assertEq(2, handler.request_count, label + ": middle empty page fails on request 2");
+                mid_summary = sprintf("throws %s (%d reqs)", entry.middle_err, handler.request_count);
+            } else {
+                handler.reset("middle");
+                ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 1});
+                assertEq(("r5",), ids, label + ": empty middle page continues to page 3 -> (r5,)");
+                assertEq(3, handler.request_count, label + ": empty middle page takes 3 requests");
+                mid_summary = sprintf("(%d rows, %d reqs)", ids.size(), handler.request_count);
+            }
+
+            # Case 2b (totals): total-only pagination metadata without next-page flag
+            if (entry.totals) {
+                handler.reset("totals");
+                ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 1});
+                assertEq(("r3",), ids, label + ": total-only metadata cond + limit 1 -> (r3,)");
+                assertEq(2, handler.request_count, label + ": total-only metadata stops after 2 requests");
+            }
+
+            # Case 3 (bad_marker): missing/malformed or repeated cursor throws
+            string bad_summary = "n/a (page/offset)";
+            if (entry.bad_err) {
+                handler.reset("bad_marker");
+                assertThrows(entry.bad_err, sub () {
+                    map $1, p.searchRecords(cond, base_opts + {"limit": 1});
+                });
+                bad_summary = sprintf("throws %s (%d reqs)", entry.bad_err, handler.request_count);
+            }
+
+            if (m_options.verbose > 2) {
+                printf("MATRIX %-24s | normal=(1 row, %d reqs) | middle=%s | bad_marker=%s\n",
+                    label, reqs_norm, mid_summary, bad_summary);
+            }
+        }
+
+        # 31a. BaseLinkerOrders (100/page, converted date_add + repeated-id cycle)
+        BaseLinkerOrdersDataProvider bl(new BaseLinkerRestClientIo({"url": url, "apikey": "k"}));
+        handler.reset("normal");
+        list<int> bl_ids = map $1.order_id, bl.searchRecords({"date_add": 2025-01-01Z}, {"limit": 2});
+        assertEq((101, 102), bl_ids, "BaseLinkerOrders converted date_add + limit 2");
+        assertEq(2, handler.request_count, "BaseLinkerOrders early-stops after 2 requests");
+        handler.reset("normal");
+        assertEq((), (map $1, bl.searchRecords({"date_add": 2025-01-01Z}, {"limit": 0})));
+        assertEq(0, handler.request_count, "BaseLinkerOrders limit 0 sends 0 requests");
+        handler.reset("bad_marker");
+        assertThrows("PAGINATION-CYCLE-ERROR", sub () {
+            map $1, bl.searchRecords({"date_add": 2025-01-01Z}, {"limit": 1});
+        });
+
+        # 31b. MewsRestAccountNotes (Limitation.Cursor + empty_mid + repeated cursor cycle)
+        MewsRestAccountNotesTableDataProvider mews(new MewsRestClient({
+            "url": url,
+            "client_token": "ct",
+            "access_token": "at",
+            "client": "test",
+        }));
+        handler.reset("normal");
+        list<string> mews_ids = map $1.Id, mews.searchRecords(NOTHING, {"limit": 4});
+        assertEq(("r1", "r2", "r3", "r4"), mews_ids, "MewsRest advances Limitation.Cursor across pages");
+        assertEq(2, handler.request_count, "MewsRest stops after 2 requests");
+        assertEq("00000000-0000-0000-0000-000000000002", handler.requests[1].body.Limitation.Cursor);
+        handler.reset("middle");
+        mews_ids = map $1.Id, mews.searchRecords(NOTHING, {"limit": 4});
+        assertEq(("r1", "r2", "r5", "r6"), mews_ids, "MewsRest continues past empty middle page");
+        assertEq(3, handler.request_count, "MewsRest middle takes 3 requests");
+        handler.reset("bad_marker");
+        assertThrows("PAGINATION-CYCLE-ERROR", sub () {
+            map $1, mews.searchRecords(NOTHING, {"limit": 2});
+        });
+    }
+
+    testStartPositions() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        # "skip" is a position in the collection: behind the end nothing is pending
+        MailgunRoutesDataProvider routes(new MailgunRestClientIo({"url": url, "apikey": "k"}));
+        list<string> all = ("r1", "r2", "r3", "r4", "r5", "r6");
+        foreach int skip in ((0, 1, 3, 4, 5, 6, 9)) {
+            handler.reset("normal");
+            list<string> ids = map $1.id, routes.searchRecords(NOTHING, {"skip": skip});
+            assertEq(skip < 6 ? all[skip..5] : (), ids, sprintf("Mailgun routes: skip %d", skip));
+            assertEq(skip < 6 ? (7 - skip) / 2 : 1, handler.request_count, sprintf("Mailgun routes: skip %d: requests", skip));
+        }
+        # an empty page before the end is an error, from the start and from a position
+        foreach int skip in ((0, 2)) {
+            handler.reset("middle");
+            assertThrows("PAGINATION-ERROR", "position 2 ", sub () {
+                map $1, routes.searchRecords(NOTHING, {"skip": skip});
+            });
+        }
+
+        # the offset helper of GoHighLevel goes on by the number of records received
+        GoHighLevelContactsDataProvider ghl(new GoHighLevelRestClientIo({"url": url + "/ghl", "token": "t"}));
+        handler.reset("normal");
+        assertEq(all, (map $1.id, ghl.fetchAllPagesOffset("offset-rows", "rows")));
+        assertEq(4, handler.request_count);
+        handler.reset("normal");
+        assertEq(all[0..2], (map $1.id, ghl.fetchAllPagesOffset("offset-rows", "rows", NOTHING, 3)));
+        assertEq(2, handler.request_count);
+    }
+
+    testChargebeeStringCursor() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ChargebeeCustomersDataProvider cb(
+            new ChargebeeRestClientIo({"url": url + "/chargebee", "api_key": "k", "site": "test"}));
+
+        handler.reset("normal");
+        list<string> ids = map $1.id, cb.searchRecords({"first_name": "hit"}, {"offset": "after4", "limit": 2});
+        assertEq(("r5", "r6"), ids, "Chargebee string cursor with where_cond returns page 3");
+        assertEq(1, handler.request_count);
+        assertEq("after4", handler.requests[0].params.offset);
+
+        handler.reset("normal");
+        ids = map $1.id, cb.searchRecords(NOTHING, {"offset": "after4", "limit": 2});
+        assertEq(("r5", "r6"), ids, "Chargebee string cursor without where_cond returns page 3");
+        assertEq("after4", handler.requests[0].params.offset);
+    }
+
+    testSingleRecordPaths() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        SquarePaymentsDataProvider sq(new SquareRestClientIo({"url": url, "token": "t"}));
+        handler.reset("normal");
+        assertEq((), (map $1, sq.searchRecords(NOTHING, {"payment_id": "r3", "limit": 0})));
+        assertEq(0, handler.request_count);
+        assertEq((), (map $1, sq.searchRecords(NOTHING, {"payment_id": "r3", "offset": 1})));
+        assertEq((), (map $1, sq.searchRecords({"status": "miss"}, {"payment_id": "r3"})));
+        assertEq(({"id": "r3"},), (map $1, sq.searchRecords({"status": "hit"}, {"payment_id": "r3", "columns": ("id",)})));
+
+        LemlistCampaignsDataProvider lem(new LemlistRestClientIo({"url": url + "/lemlist", "apikey": "k"}));
+        handler.reset("normal");
+        assertEq((), (map $1, lem.searchRecords(NOTHING, {"campaignId": "r3", "limit": 0})));
+        assertEq(0, handler.request_count);
+        assertEq((), (map $1, lem.searchRecords(NOTHING, {"campaignId": "r3", "offset": 1})));
+        assertEq(({"id": "r3"},), (map $1, lem.searchRecords({"status": "hit"}, {"campaignId": "r3", "columns": ("id",)})));
+    }
+}

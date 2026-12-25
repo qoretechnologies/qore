@@ -39,7 +39,7 @@ public class UnbouncePagesDataProvider inherits UnbounceDataProviderBase {
             "children_can_support_records": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -151,6 +151,9 @@ public class UnbouncePagesDataProvider inherits UnbounceDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If page_id provided, get single record
         if (search_options.page_id) {
             hash<auto> result = doGet("pages/" + search_options.page_id);
@@ -177,7 +180,7 @@ public class UnbouncePagesDataProvider inherits UnbounceDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages("pages", "pages", params,
-            search_options.limit);
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

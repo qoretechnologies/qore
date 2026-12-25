@@ -36,7 +36,7 @@ public class SendCloudBrandsDataProvider inherits SendCloudDataProviderBase {
             "supports_native_search": True,
             "has_record": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         const ConstructorOptions = BaseConstructorOptions;
@@ -80,6 +80,9 @@ public class SendCloudBrandsDataProvider inherits SendCloudDataProviderBase {
 
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> params;
         if (search_options.page_size) {
             params.page_size = search_options.page_size;
@@ -87,7 +90,7 @@ public class SendCloudBrandsDataProvider inherits SendCloudDataProviderBase {
         if (search_options.cursor) {
             params.cursor = search_options.cursor;
         }
-        list<auto> records = fetchAllCursorPages("brands", "brands", params, search_options.limit);
+        list<auto> records = fetchAllCursorPages("brands", "brands", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
 

@@ -38,7 +38,7 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
             "supports_children": True,
             "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -147,6 +147,9 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         # If opportunity_id provided, get single record
         if (search_options.opportunity_id) {
             hash<auto> result = doGet("opportunities/" + search_options.opportunity_id);
@@ -155,34 +158,67 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
         }
 
         # Build query params for GET search
-        hash<auto> params = {
-            "page": 1,
-        };
+        hash<auto> base_params = {};
         if (search_options.q) {
-            params.q = search_options.q;
+            base_params.q = search_options.q;
         }
         if (search_options.pipeline_id) {
-            params.pipeline_id = search_options.pipeline_id;
+            base_params.pipeline_id = search_options.pipeline_id;
         }
         if (search_options.pipeline_stage_id) {
-            params.pipeline_stage_id = search_options.pipeline_stage_id;
+            base_params.pipeline_stage_id = search_options.pipeline_stage_id;
         }
         if (search_options.contact_id) {
-            params.contact_id = search_options.contact_id;
+            base_params.contact_id = search_options.contact_id;
         }
         if (search_options.status) {
-            params.status = search_options.status;
+            base_params.status = search_options.status;
         }
         if (search_options.assigned_to) {
-            params.assigned_to = search_options.assigned_to;
-        }
-        if (search_options.limit) {
-            params.limit = search_options.limit;
+            base_params.assigned_to = search_options.assigned_to;
         }
 
-        hash<auto> response = doGet("opportunities/search", params);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.opportunities ?? ()),
-            where_cond, search_options);
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int page_size = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
+        int page = 1;
+        list<hash<auto>> recs = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+
+        while (True) {
+            hash<auto!> params = base_params + {"page": page, "limit": page_size};
+            hash<auto> response = doGet("opportunities/search", params);
+            list<hash<auto>> page_recs = response.opportunities ?? ();
+            if (page_recs) {
+                recs += page_recs;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (exists response.meta.nextPage) {
+                if (!response.meta.nextPage) {
+                    break;
+                }
+                page = int(response.meta.nextPage);
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
+                continue;
+            }
+            if (exists response.meta.total) {
+                if (recs.size() >= int(response.meta.total)) {
+                    break;
+                }
+                ++page;
+                AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
+                continue;
+            }
+            break;
+        }
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(recs), where_cond, search_options);
     }
 
     #! Returns static provider info

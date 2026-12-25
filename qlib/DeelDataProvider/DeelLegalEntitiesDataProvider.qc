@@ -37,7 +37,7 @@ public class DeelLegalEntitiesDataProvider inherits DeelDataProviderBase {
             "has_record": True,
             "supports_native_search": True,
             "constructor_options": ConstructorOptions,
-            "search_options": SearchOptions,
+            "search_options": GenericRecordSearchOptions + SearchOptions,
         };
 
         #! Constructor options
@@ -82,10 +82,13 @@ public class DeelLegalEntitiesDataProvider inherits DeelDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        }
         hash<auto> params;
 
         list<hash<auto>> all_records = fetchAllPages("legal-entities", "legal-entities",
-            params, search_options.limit);
+            params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }
