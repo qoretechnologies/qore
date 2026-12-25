@@ -11,38 +11,46 @@ Every loop that releases such values therefore works in passes. A pass releases 
 values stored during it are left for the next pass. A bound refuses new stores once a counted owner has stored in too
 many passes. The values that exist are always released.
 
-The stores of one Program are refused after 100 passes of a release. The Programs of one manager share a common count
-of 256 passes, and the Programs that no manager governs share another common count of 256 passes; a safety ceiling of
-1024 passes ends the release of a thread, a pool worker's clear or a Program's deletion that runs far past these (a
-bounding bug). A save of thread-local data that a bound refuses is dropped silently (no exception); a refused thread
-resource or a refused first entry into a Program raises an exception.
+The regular stores (saved values and thread resources) of one owner are refused after 100 passes of a release, and its
+first entries into Programs after 256 passes of its own, counted apart. The code that a sandbox governs is bounded by
+these per-owner caps alone. The owners that no sandbox governs (host code) are bounded, beyond their per-owner caps, by
+a ceiling of 1024 passes counted over the passes that host owners drive: the host can make a fresh Program in each
+pass, a new owner that the per-owner caps never reach, so the ceiling ends the release of a thread, a pool worker's
+clear or a Program's deletion that the host drives that far; a sandbox's passes do not count against it, so the legal
+teardown of any number of sandboxes takes passes from no host owner and from no other sandbox. A save of thread-local
+data that a bound refuses is dropped silently (no exception); a refused thread resource or a refused first entry into a
+Program raises an exception.
 
 ## The bound
 
 `QoreReleaseBound` (`include/qore/intern/qore_thread_intern.h`, `lib/thread.cpp`).
 
-- It holds a pass number and, for each counted owner, the last pass in which the owner stored a value and the number of
-  passes in which it stored values. Its map is allocated only when a value is stored during a release.
+- It holds a pass number and, for each counted owner, the last pass and number of passes in which it made regular
+  stores, and the last pass and number of passes in which it made first entries into Programs (counted apart, with a
+  higher cap). Its map is allocated only when a value is stored during a release.
 - `storeRefused(pgm, first_entry)` records a store by the code of `pgm` in the thread's current bound and in every
   bound below it (`prev`, the stack of the thread's bounds), and refuses it if one of them refuses it:
-  - a store in the same pass of a bound as the owner's last store there is free in that bound;
-  - an owner that stored in `OWNER_PASSES` (100) passes of a bound is refused;
-  - the governed owners together are refused after `GOVERNED_PASSES` (256) passes of a bound, and the ungoverned owners
-    together after `UNGOVERNED_PASSES` (256), each counted once per pass and only while the owner is under its per-owner
-    cap, so that one owner cannot exhaust a common cap alone while a release in which a new owner appears in each pass is
-    still bounded. The common caps apply only to a loop owner (`kind != RB_LOOP`), not to a cleanup that a Program calls,
-    whose code runs as long as the Program's and cannot make another Program's release fail.
-  - a release of a loop owner that runs past `RELEASE_PASS_CEILING` (1024) passes is refused as a backstop, far above the
-    caps, so that a release that is not otherwise bounded (a bug) ends instead of looping for ever.
+  - a store in the same pass of a bound as the owner's last store of that kind there is free in that bound;
+  - an owner that made regular stores (a saved value or a thread resource) in `OWNER_PASSES` (100) passes of a bound is
+    refused more; its first entries into Programs are counted apart and refused after `FIRST_ENTRY_PASSES` (256) passes
+    of its own (a first entry gives a Program's data once and releases it, so an owner that enters many Programs runs on
+    past the per-owner cap of its regular stores);
+  - the owners that no sandbox governs (host code) are refused, beyond their per-owner caps, once the passes that host
+    owners drive reach `RELEASE_PASS_CEILING` (1024), counted once per pass however many host owners store in it: the
+    host can make a fresh Program in each pass, a new owner that the per-owner caps never reach, so the ceiling is the
+    one bound that ends such a release. The code that a sandbox governs counts neither for this ceiling nor against
+    another owner: its passes count only for its own per-owner caps, so the legal teardown of any number of sandboxes
+    takes passes from no host owner and from no other sandbox. The ceiling applies only to a loop owner
+    (`kind != RB_LOOP`), not to a cleanup that a Program calls, whose code runs as long as the Program's and cannot make
+    another Program's release fail.
   - Every bound counts, so that a loop whose passes store their values in a nested loop (a destructor that deletes a
     Program, whose deletion has a bound of its own) counts them once in each of its own passes and ends as well.
-  - The first entry into a Program that no sandbox governs (`first_entry`) is counted as ungoverned, so a governed count
-    never refuses it, and it is counted for the owner only while the owner has not reached its per-owner cap: the
-    destructor of an object of such a Program runs also when governed code releases it. A first entry runs on past the
-    per-owner cap (its Program's data is given once and released), so a chain of first entries of one owner is bounded
-    not by the per-owner cap but by the common cap number (256) of the owner's own passes.
-    The other stores of its code made in a call of governed code are counted for the governed owner and can be refused.
-  - A count that cannot be allocated refuses the store (not such a first entry). It never throws.
+  - A first entry that a sandbox's code causes is counted for that sandbox, not for the entered Program, so a sandbox
+    cannot spend another owner's passes; the first entry into a Program that no sandbox governs is counted for that
+    Program, so the destructor of its object runs when host code releases it. A chain of more than `FIRST_ENTRY_PASSES`
+    first entries of one owner is refused (with `PROGRAM-ERROR`).
+  - A count that cannot be allocated refuses the store. It never throws: the value being released still exists and is
+    released, and only the new store is refused, so the release ends.
   - The cleanup of a thread resource can make one first entry into each Program of the resource that is not refused
     (`QoreThreadResourceCleanupScope::takeFirstEntry()`): at the end of a thread, the data, and with it the thread's
     data in the Program, is released before the last resources, and the routine of each resource that exists runs. It is
@@ -96,8 +104,9 @@ resource or a refused first entry into a Program raises an exception.
 | the end of a thread | `ThreadData::end_bound` (`RB_THREAD_END`), current in each `end_thread_resources()` and `end_thread_data()` | the ThreadData |
 | the release of a pool worker's data between two tasks (`clear_all_program_thread_local_data()`) | a local `RB_TASK_CLEAR` bound | one clear; refused `save_thread_data()` is silent (qore#7398) |
 | the deletion of a Program (`waitForTerminationAndClear()`, from the release of its values on) | a local `RB_PROGRAM_DELETION` bound | one deletion; a nested deletion has its own, and the stores in it are counted by the outer bounds too |
-| the release after a signal handler (`end_signal_thread()`) | one `RB_LOOP` bound for its `thread_local` values, data and resources | one release |
-| any other release loop (`throw_thread_resource_exceptions()`, the purge of the main thread's resources in `qore_cleanup()`) | the loop's own `RB_LOOP` bound | the loop |
+| the release after a signal handler (`end_signal_thread()`) | a local `RB_THREAD_END` bound for its `thread_local` values, data and resources, so the ceiling bounds a host fresh-owner-per-pass release (qore#9751) | one release |
+| the purge of the main thread's resources at process end (`purge_thread_resources()` from `qore_cleanup()`) | a local `RB_THREAD_END` bound at the call site, for the same reason (qore#9751) | one purge |
+| a cleanup that a Program calls (`throw_thread_resource_exceptions()`) | the loop's own `RB_LOOP` bound, bounded per owner only | the loop |
 
 ## The loops and their passes
 

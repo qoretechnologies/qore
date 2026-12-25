@@ -38,6 +38,9 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
         const EntryRefused = "PROGRAM-ERROR: the code of the Program cannot run while the thread's values are "
             "released: the limit of 256 passes of a release in which the code can store new values has been reached";
 
+        #! the per-owner cap on a release's regular stores (OWNER_PASSES in lib/thread.cpp)
+        const OwnerPasses = 100;
+
         #! for each case: the events other than "+pass", in order, and the exact number of "+pass" lines
         const Expected = {
             # one owner saves a new value each pass: its save is refused silently after OWNER_PASSES (100) passes of
@@ -49,7 +52,7 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             "nested-delete": {"events": (), "passes": 101},
             # each pass releases the variable twice: its value, while the thread has its data in the Program (the new
             # value needs no first entry), then with that data (the destructor makes a first entry, which is counted);
-            # the first entries of the one owner are refused after UNGOVERNED_PASSES (256) of its own, so ~2*256 passes
+            # the first entries of the one owner are refused after FIRST_ENTRY_PASSES (256) of its own, so ~2*256 passes
             "local-renews": {"events": (EntryRefused,), "passes": 513},
             "own-local-renews": {"events": (EntryRefused,), "passes": 513},
             # the same in a Program that is deleted with the argument of a resource, or by the handler of a resource:
@@ -99,17 +102,50 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             # at the end of the process, the data of the main thread is released when the main Program is deleted; the
             # save is refused silently after the owner's 100 passes
             "main-thread": {"events": (), "passes": 101},
-            # a fresh unsandboxed Program stores in each pass, so each store is a new owner that the per-owner cap (100)
-            # never reaches: without the common bound of the code that no sandbox governs the release would not end;
-            # it is refused together after UNGOVERNED_PASSES (256) passes (qore#9751, restores qore#9789).  The count
-            # is above the per-owner cap to show the common bound, not the per-owner one, ends it
-            "fresh-owner-thread-end": {"events": (), "passes": 257},
+            # a fresh unsandboxed Program stores in each pass, so each store is a new HOST owner that the per-owner cap
+            # (100) never reaches: the host-pass ceiling (RELEASE_PASS_CEILING) is the one bound that ends it, since the
+            # common count was dropped -- a host owner is bounded by its own caps plus the ceiling (qore#9751 variant B;
+            # restores qore#9789).  The count is at the ceiling to show the ceiling, not a per-owner cap, ends it.
+            # confirmed by the variant-B build in all four modes (ast/ir/jit/tiered): the host-pass ceiling ends it
+            "fresh-owner-thread-end": {"events": (), "passes": 1025},
             # the same at the end of the process, when the main Program is deleted
-            "fresh-owner-process-end": {"events": (), "passes": 257},
+            "fresh-owner-process-end": {"events": (), "passes": 1025},
             # between two tasks of a pool worker (and at stopWait()) the fresh-owner save is refused at once by the
-            # clearing-save guard (qore#7265), before the common bound is reached: the release ends after 2 passes
+            # clearing-save guard (qore#7265), before the host-pass ceiling is reached: the release ends after 2 passes
             "fresh-owner-pool-task": {"events": ("+refused DESTRUCTOR-ERROR", "+next task: none"), "passes": 2},
             "fresh-owner-stopwait": {"events": ("+refused DESTRUCTOR-ERROR",), "passes": 2},
+            # point 1 (qore#9751): a sandbox that mints a fresh manager (or a copy, or a bindCall) on a fresh Program
+            # each pass is bounded at the CREATOR's own per-owner cap (OWNER_PASSES, 100) -- the store keys to the
+            # creator, not to the fresh manager -- so the chain ends and the host object's own store still works.
+            # no "+escaped" line may appear (that would mean a fresh manager escaped the creator key)
+            "sandbox-fresh-manager": {"guard": True, "events": ("+host after: resource set", "+host after: data saved"),
+                "passes": 101},
+            "sandbox-manager-copy": {"guard": True, "events": ("+host after: resource set", "+host after: data saved"),
+                "passes": 101},
+            # bindCall keys the store to the creator too: the 101 sandbox stores all key to the creator, op caps
+            # at OWNER_PASSES; the fixture must use "code sub get_store()" (a bare "code get_store()" parses as a
+            # variable declaration, which the guard below now catches)
+            "sandbox-bindcall": {"guard": True, "events": ("+host after: resource set", "+host after: data saved"),
+                "passes": 101},
+            # WALL 1 isolation: a sandbox reusing ONE Program keys every store to the creator -> creator's own cap
+            "sandbox-reuse-program": {"guard": True, "events": ("+host after: resource set", "+host after: data saved"),
+                "passes": 101},
+            # WALL 2 re-arming (cuttah point 1): a host object re-arms in the HOST's own data each pass during a
+            # sandbox-triggered release -> ends at the HOST's own cap, only the host owner refused
+            "host-rearm": {"guard": True, "events": (), "passes": 101},
+            # WALL 2 isolation / non-starvation: H1 exhausts its own host cap (refused) yet H2 (another host Program)
+            # and B (a second sandbox) still store -- refusal isolated to the one exhausted owner-key.  The "+h2 stored"
+            # and "+b stored" events are deterministic (single stores, own caps intact); only their ORDER relative to
+            # "+h1 refused at its own cap" depends on the release order.  "+h2 stored" and "+b stored" MUST appear
+            # (never "+h2 refused"/"+b refused"), proving the refusal is not shared across owners
+            "host-rearm-isolation": {"guard": True,
+                "events": ("+h2 stored", "+b stored", "+h1 refused at its own cap"), "passes": 101},
+            # WALL-1 regression guard (qore#9751): the OLD cascading renewer (no stop flag; successor built
+            # before the refusal is seen).  Qore's stack guard ends the recursion; only invariants are
+            # checked (the cascade branch of checkCases): at most OwnerPasses successful stores (product
+            # bound), the process survives, and a fresh Program still runs afterward ("+next ok"); the
+            # +pass depth and the stack-guard reports are mode-dependent and are not asserted
+            "sandbox-cascade-guard": {"guard": True, "cascade": True},
         };
     }
 
@@ -164,16 +200,37 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             list<string> lines = map $1.split(", arg: ")[0], r.stderr.split("\n"), $1 =~ /^([~+]|[A-Z-]+: )/;
             int passes = (select lines, $1 == "+pass").size();
             list<string> events = (select lines, $1 != "+pass") ?? ();
-            if (i.value.locks) {
+            if (i.value.guard) {
+                # (qore#9751 robustness) the point-1 rows: the inner Programs must parse -- a swallowed parse error
+                # (as in the first bindcall fixture) made the row churn with no store -- and at least one store must
+                # be counted, so a row that silently does nothing fails loudly; both are checked before the pass
+                # count, and a parse error's text reaches the failure message
+                list<string> parse_errs = (select r.stderr.split("\n"), $1 =~ /PARSE-EXCEPTION/) ?? ();
+                assertEq((), parse_errs, name + ": the inner Program parsed (no swallowed parse exception)");
+                int stored = (select events, $1 == "+stored").size();
+                assertTrue(stored > 0, name + ": at least one store was counted");
+                events = (select events, $1 != "+stored") ?? ();
+                if (i.value.cascade) {
+                    # the OLD cascading renewer: the product bound holds (at most OwnerPasses successful stores), the
+                    # process survives (rc 0 and stdout "end" above), and a fresh Program still runs afterward in
+                    # another owner's budget ("+next ok"); the +pass depth and stack-guard reports are not asserted
+                    assertTrue(stored <= OwnerPasses, name + ": the sandbox stored at most OwnerPasses (product bound)");
+                    assertTrue(inlist("+next ok", events), name + ": a fresh Program runs afterward (no cross-owner draw)");
+                } else {
+                    assertEq(i.value.events, events, name);
+                    assertEq(i.value.passes, passes, name + ": passes");
+                }
+            } else if (i.value.locks) {
                 # each handler left one lock locked, and the refused one a second lock; the main thread gets a lock when
                 # it is released, before or after it is reported: the order of its lines and the reports is not fixed
                 assertEq(passes + 1, (select events, $1 =~ /^LOCK-ERROR: /).size(), name + ": each lock is reported");
                 events = sort((select events, $1 !~ /^LOCK-ERROR: /) ?? ());
                 assertEq(sort(i.value.events), events, name);
+                assertEq(i.value.passes, passes, name + ": passes");
             } else {
                 assertEq(i.value.events, events, name);
+                assertEq(i.value.passes, passes, name + ": passes");
             }
-            assertEq(i.value.passes, passes, name + ": passes");
         }
     }
 }

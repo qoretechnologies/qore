@@ -34,6 +34,9 @@ class ThreadEndReleaseOwnerTest inherits QUnit::Test {
         #! what the destructor of the object of the main Program does
         const HostRuns = ("+host resource set", "+host data saved");
 
+        #! the event an object of a governed Program prints when its renewing store is refused at its pair cap
+        const GovernedRefused = "+governed refused after 100 passes: THREAD-RESOURCE-ERROR";
+
         #! for each case: the events, in order
         const Expected = {
             "thread-end": HostRuns + ("+host cleanup ran", ResourceRefused),
@@ -45,15 +48,29 @@ class ThreadEndReleaseOwnerTest inherits QUnit::Test {
             # values saved during its clearing are freed (qore#7265)
             "thread-pool": ("+host resource set", "+host data refused: DESTRUCTOR-ERROR", "+host cleanup ran",
                 "+next task: none"),
-            # the destructor of an object of a Program without a manager runs, and its stores are counted for the
-            # Program with a manager whose code releases the object
-            "governed-release": ("+governed refused silently", "+host destructor runs",
-                "+host resource refused: THREAD-RESOURCE-ERROR", "+host data saved"),
+            # a host object (a Program with no manager) held by a sandbox is released during the sandbox's thread-end:
+            # the ENTRY into the host's destructor is charged to the sandbox, but the STORES the host's own code makes
+            # are counted for the HOST, so the host sets its resource and saves its data (qore#9751, cuttah point 1)
+            "governed-release": ("+governed refused silently", "+host destructor runs") + HostRuns
+                + ("+host cleanup ran",),
             # an object of a Program with a manager is the argument of a resource of the main Program: what its
             # destructor has the main Program store is counted for that Program, also when it runs the cleanup, and the
             # main Program still takes resources
             "argument-release": ("+governed refused after 100 passes: THREAD-RESOURCE-ERROR", "+host resource set",
                 "+host cleanup ran"),
+            # two sandboxes renewing through the SAME main (host) function each get their OWN pair cap
+            # (S1, main) and (S2, main), and the main's own one-shot resource is still set: a sandbox must not
+            # spend the host's own passes, nor may two sandboxes through one host draw from each other (9751 pt 3)
+            "two-sandbox-host-share": (GovernedRefused, GovernedRefused, "+host resource set", "+host cleanup ran"),
+            # twelve sandboxes in sequence in one release, each renewing 100 passes through the host: the pairs are
+            # governed and do NOT advance the host ceiling, so the main's one-shot resource set after the sequence
+            # still succeeds -- if the pairs counted toward the 1024-pass ceiling the host store would be refused
+            "twelve-sandbox-ceiling": (map GovernedRefused, xrange(12)) + ("+host resource set",
+                "+host cleanup ran"),
+            # one sandbox renewing through the main host until that pair's 100 passes are used, then ONE store
+            # through a SECOND host (a fresh pair (S, h2) that must be allowed): M94 drops the host from the pair
+            # key, collapsing both to {S} and refusing the second store -- proves the key is a composite (pt 3)
+            "one-sandbox-two-hosts": ("+host1 refused after 100 passes: THREAD-RESOURCE-ERROR", "+host2 stored"),
         };
     }
 

@@ -5690,23 +5690,31 @@ QoreThreadResourceRoutine::QoreThreadResourceRoutine(QoreThreadResourceCleanupSc
     scope.started = true;
 }
 
-//! Returns the key of the count that a value that the code of \a pgm stores is counted for (see QoreReleaseBound)
-/** The code that a sandbox governs and the code that it calls (or whose objects it releases) are counted for that
-    sandbox: a Program whose code does not run in a call of a sandbox is not refused because of the values that a
-    sandbox's code stored through it.  The innermost governed Program of the thread's calls is taken.
+//! Returns the key of the count that a store that the code of \a pgm makes is counted for (see QoreReleaseBound)
+/** A regular store (a saved value or a thread resource, \a first_entry false) is counted for the Program whose code
+    makes it: a sandbox is counted for its sandbox or creator, a host Program for itself, so a sandbox cannot spend a
+    host Program's passes by holding its object and triggering the host's release (qore#9751, cuttah point 1).
 
-    Only the calls made by the innermost cleanup routine that the thread runs are searched, from the Program that it was
-    started in (see QoreThreadResourceRoutine); if they have none, the owner of the routine's resource is taken: the
-    routine is not a part of the call that runs the cleanup.
+    A first entry into a Program (\a first_entry true) that no sandbox governs is charged to the innermost governed
+    Program of the thread's calls (the sandbox that causes the entry), so that a sandbox cannot spend another owner's
+    entry passes.  Only the calls made by the innermost cleanup routine that the thread runs are searched, from the
+    Program that it was started in (see QoreThreadResourceRoutine); if they have none, the owner of the routine's
+    resource is taken: the routine is not a part of the call that runs the cleanup.
 
     @param td the calling thread's data
     @param pgm the Program of the code that stores the value (the Program entered, for a first entry), or nullptr
     @param governed set to true if a sandbox governs the code of the owner
+    @param first_entry true for a first entry into a Program (charged to the sandbox), false for a regular store
 
     @return the key of the owner
 */
-static uint64_t qore_release_store_owner(const ThreadData* td, const QoreProgram* pgm, bool& governed) {
-    if (qore_program_private::isSandboxed(pgm)) {
+static uint64_t qore_release_store_owner(const ThreadData* td, const QoreProgram* pgm, bool& governed,
+        bool first_entry) {
+    // a store that a Program's own code makes is counted for THAT Program (a sandbox for its sandbox or creator, a
+    // host Program for itself): a sandbox must not be able to spend a host Program's passes by holding its object and
+    // triggering the host's release (qore#9751, cuttah point 1).  Only a FIRST ENTRY into a Program is charged to the
+    // sandbox that causes it (the walk below), so that a sandbox cannot spend another owner's entry passes either
+    if (!first_entry || qore_program_private::isSandboxed(pgm)) {
         return qore_release_owner_key(pgm, governed);
     }
     const QoreThreadResourceCleanupScope* routine = td->cleanup_routine;
@@ -5730,91 +5738,83 @@ static uint64_t qore_release_store_owner(const ThreadData* td, const QoreProgram
     return qore_release_owner_key(pgm, governed);
 }
 
-unsigned QoreReleaseBound::refuses(uint64_t key, bool governed, bool first_entry) const {
-    std::unordered_map<uint64_t, OwnerCount>::const_iterator i = counts.find(key);
-    // the cap on the passes in which this owner can store a value of this kind: a first entry has the common cap (its
-    // Program's data is given once and released, so an owner that enters many Programs is bounded by the common cap
-    // below, and a chain of first entries of one owner ends after that many of its own passes, qore#9751 gap 2b); a
-    // regular store (a saved value or a thread resource) has the per-owner cap
-    const unsigned own_cap = first_entry ? (governed ? GOVERNED_PASSES : UNGOVERNED_PASSES) : OWNER_PASSES;
-    // an owner stores at most one counted value per pass: a store counted in this pass already is free, but only while
-    // the owner is within this store's cap.  A first entry has a higher cap than a regular store, so it can be counted
-    // in a pass past OWNER_PASSES; a regular store of that same pass must still be refused, or a first entry that
-    // re-enters a Program (the release of the thread's data in its last pass) would let the owner store once too often
-    // past its per-owner cap (qore#9751)
-    if (i != counts.end() && i->second.last_pass == pass) {
-        return i->second.passes <= own_cap ? 0 : own_cap;
+unsigned QoreReleaseBound::refuses(const OwnerKey& key, bool governed, bool first_entry) const {
+    std::unordered_map<OwnerKey, OwnerCount, OwnerKeyHash>::const_iterator i = counts.find(key);
+    // the per-owner cap for this kind of store: a regular store (a saved value or a thread resource) has OWNER_PASSES
+    // passes, a first entry FIRST_ENTRY_PASSES of its own (its Program's data is given once and released, so an owner
+    // that enters many Programs runs on past the per-owner cap of its regular stores)
+    const unsigned own_cap = first_entry ? FIRST_ENTRY_PASSES : OWNER_PASSES;
+    const bool found = i != counts.end();
+    const unsigned owner_passes = found ? (first_entry ? i->second.fe_passes : i->second.passes) : 0;
+    const uint64_t owner_last = found ? (first_entry ? i->second.fe_last_pass : i->second.last_pass) : 0;
+    // a store counted in this pass already is free, but only while the owner is within this store's cap: a first entry
+    // that re-enters a Program in the last pass (the release of the thread's data) must not let the owner store once
+    // too often past its cap (qore#9751)
+    if (owner_last == pass) {
+        return owner_passes <= own_cap ? 0 : own_cap;
     }
-    // the common cap of the owner's kind and the safety ceiling bound a loop owner (the end of a thread, a pool
-    // worker's release between tasks, a Program's deletion); a cleanup that a Program calls (RB_LOOP) is bounded only
-    // per owner: its code runs as long as the Program's does, and the code of one Program in it cannot make the
-    // release of another Program's values fail (qore#9751)
-    if (kind != RB_LOOP) {
-        // the common cap refuses any store of a new pass, a first entry included (a store counted for a Program that
-        // no sandbox governs is counted as ungoverned, so a governed count never refuses it; see storeRefused(),
-        // qore#9751 gap 1)
-        if (governed) {
-            if (governed_passes >= GOVERNED_PASSES) {
-                return GOVERNED_PASSES;
-            }
-        } else if (ungoverned_passes >= UNGOVERNED_PASSES) {
-            return UNGOVERNED_PASSES;
-        }
-    }
-    // the per-owner cap: a store in a new pass is refused after own_cap passes of the owner (a first entry runs on past
-    // OWNER_PASSES, bounded by its own cap above, as its Program's data is given once and released)
-    if (i != counts.end() && i->second.passes >= own_cap) {
+    // the per-owner cap: a store in a new pass is refused after the owner has stored in own_cap passes of this kind.
+    // The code that a sandbox governs is bounded by this alone: its passes count neither for the host ceiling below
+    // nor against another owner, so that the legal teardown of any number of sandboxes takes passes from none of them
+    // (qore#9751)
+    if (owner_passes >= own_cap) {
         return own_cap;
     }
-    // backstop: a release of a loop owner that runs far past the common cap is a bounding bug; refuse so that it ends
-    if (kind != RB_LOOP && pass > RELEASE_PASS_CEILING) {
+    // the owners that no sandbox governs (host code) are bounded, beyond their per-owner caps, by a ceiling on the
+    // passes they drive: a release in which the host makes a fresh owner in each pass (a new owner that the per-owner
+    // caps never reach) ends here, the one bound of such a release.  A cleanup that a Program calls (RB_LOOP) is
+    // bounded only per owner, as its code runs as long as the Program's does (qore#9751)
+    if (!governed && kind != RB_LOOP && host_passes >= RELEASE_PASS_CEILING) {
         return RELEASE_PASS_CEILING;
     }
     return 0;
 }
 
-void QoreReleaseBound::count(uint64_t key, bool governed) {
+void QoreReleaseBound::count(const OwnerKey& key, bool governed, bool first_entry) {
     OwnerCount& c = counts[key];
-    if (c.last_pass == pass) {
+    unsigned& owner_passes = first_entry ? c.fe_passes : c.passes;
+    uint64_t& owner_last = first_entry ? c.fe_last_pass : c.last_pass;
+    if (owner_last == pass) {
         return;
     }
-    c.last_pass = pass;
+    owner_last = pass;
     // each limit is reached once (reported by takeLimitReached())
-    if (++c.passes == OWNER_PASSES) {
+    const unsigned own_cap = first_entry ? FIRST_ENTRY_PASSES : OWNER_PASSES;
+    if (++owner_passes == own_cap) {
         limit_reached = true;
     }
-    // an owner adds to the common count of its kind, once per pass, only while it is under its per-owner cap: so one
-    // owner cannot exhaust the common cap alone (an owner past the cap is bounded by its own first-entry cap), while a
-    // release in which a new owner appears in each pass is bounded by the common cap (qore#9751 gap 2a, 2b); a cleanup
-    // that a Program calls (RB_LOOP) has no common count
-    if (kind != RB_LOOP && c.passes <= OWNER_PASSES) {
-        if (governed) {
-            if (last_governed_pass != pass) {
-                last_governed_pass = pass;
-                if (++governed_passes == GOVERNED_PASSES) {
-                    limit_reached = true;
-                }
-            }
-        } else if (last_ungoverned_pass != pass) {
-            last_ungoverned_pass = pass;
-            if (++ungoverned_passes == UNGOVERNED_PASSES) {
-                limit_reached = true;
-            }
+    // the owners that no sandbox governs (host code) are bounded by the ceiling: count the passes they drive, once per
+    // pass however many host owners store in it, so that a release in which a new host owner appears in each pass
+    // ends.  A sandbox's passes are not counted here: they count only for the sandbox's own per-owner caps, so that no
+    // number of sandboxes can bring the host ceiling closer (qore#9751); a cleanup that a Program calls (RB_LOOP) has
+    // no ceiling
+    if (!governed && kind != RB_LOOP && last_host_pass != pass) {
+        last_host_pass = pass;
+        if (++host_passes == RELEASE_PASS_CEILING) {
+            limit_reached = true;
         }
     }
 }
 
 unsigned QoreReleaseBound::storeRefused(const QoreProgram* pgm, bool first_entry) noexcept {
     bool governed;
-    uint64_t key;
-    if (first_entry && !qore_program_private::isSandboxed(pgm)) {
-        // a first entry into a Program that no sandbox governs is counted for that Program and refused at the
-        // ungoverned common cap, also while a sandbox's code is on the stack: a governed count never refuses it, so
-        // the destructor of its object runs; what its code then stores in a call of governed code is counted for the
-        // governed owner (qore#9751 gap 1)
-        key = qore_release_owner_key(pgm, governed);
-    } else {
-        key = qore_release_store_owner(thread_data.get(), pgm, governed);
+    // a regular store (first_entry false) is counted for the Program whose code makes it; a first entry is charged to
+    // the innermost sandbox of the thread's calls -- a sandbox must not be able to spend another owner's passes, nor a
+    // host Program's by holding its object and triggering its release (qore#9751, cuttah point 1)
+    ThreadData* td = thread_data.get();
+    OwnerKey key{qore_release_store_owner(td, pgm, governed, first_entry)};
+    // decision 1360 point 3: a regular store that host code makes while a sandbox S governs the call (S freed the
+    // host's object, or S called the host's function) is counted for the PAIR (S, H) of that sandbox and the host
+    // Program H, as governed: S's own passes are not in it and it does not advance the host ceiling, yet it is
+    // bounded on its own, so neither a freed object nor a called host function lets a sandbox spend what belongs to
+    // the host, and two sandboxes acting through one host never draw from each other (qore#9751)
+    if (!first_entry && !qore_program_private::isSandboxed(pgm)) {
+        bool sandboxed;
+        uint64_t s = qore_release_store_owner(td, pgm, sandboxed, true);
+        if (sandboxed && s) {
+            key = OwnerKey{s, key.owner};
+            governed = true;
+        }
     }
     // every bound of the thread refuses the value if its own count is used up: a loop whose passes store their values
     // in a nested loop (a Program deleted by a destructor) is bounded by each of them (qore#9751)
@@ -5826,11 +5826,17 @@ unsigned QoreReleaseBound::storeRefused(const QoreProgram* pgm, bool first_entry
     // not refused by any bound: counted in each of them, once in each of their current passes
     try {
         for (QoreReleaseBound* b = this; b; b = b->prev) {
-            b->count(key, governed);
+            b->count(key, governed, first_entry);
         }
     } catch (std::bad_alloc&) {
-        // the value cannot be counted: it is refused, so that the release ends (qore#9751)
-        return governed ? GOVERNED_PASSES : UNGOVERNED_PASSES;
+        // harmless: the value being released still exists and is released; only the new store that the code made is
+        // refused, exactly as when a cap is reached, so that the release ends.  The count of this one pass is lost,
+        // which can only end the release sooner, and nothing is left in an inconsistent state.  If the allocation
+        // fails partway through the loop above, some of the thread's nested bounds have counted this pass and others
+        // have not; this too is harmless, as each bound refuses on its own count alone, so a bound that missed the
+        // pass ends at most one pass later and one that took it at most one pass sooner, every one of them still
+        // bounded (qore#9751)
+        return first_entry ? FIRST_ENTRY_PASSES : OWNER_PASSES;
     }
     return 0;
 }
@@ -7064,7 +7070,7 @@ static QoreThreadResourceOwner qore_get_thread_resource_owner(const ThreadData* 
     }
     bool governed;
     uint64_t key = qore_release_store_owner(td, qore_program_private::isSandboxed(pgm) ? pgm : td->current_pgm,
-        governed);
+        governed, false);
     return {governed ? key : 0, pgm_id, true};
 }
 
@@ -7074,7 +7080,7 @@ uint64_t qore_release_creator_key() {
         return 0;
     }
     bool governed;
-    uint64_t key = qore_release_store_owner(td, td->current_pgm, governed);
+    uint64_t key = qore_release_store_owner(td, td->current_pgm, governed, true);
     return governed ? key : 0;
 }
 
@@ -28471,8 +28477,12 @@ void clear_late_thread_local_data() {
 
 void end_signal_thread() {
     ThreadData* td = thread_data.get();
-    // one bound for the release of the values of the handler
-    QoreReleaseBoundScope bound_scope;
+    // one bound for the release of the values of the handler; a loop owner (not RB_LOOP) so that the ceiling on the
+    // owners that no sandbox governs applies to it: this release is driven by the library after a signal handler, not
+    // by a Program's own code, so the default RB_LOOP bound, which bounds only per owner, would let a release in
+    // which the host makes a fresh owner in each pass run without end (qore#9751)
+    QoreReleaseBound signal_bound(QoreReleaseBound::RB_THREAD_END);
+    QoreReleaseBoundScope bound_scope(&signal_bound);
     release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
         td->tpd->del(xsink);
         // the signal thread runs the next handler with the same data (qore#7025)

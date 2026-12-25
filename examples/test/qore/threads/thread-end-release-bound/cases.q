@@ -20,8 +20,8 @@ class RenewState {
         #! cannot look the constant up
         File out = stderr;
         #! the number of passes the fresh-owner chain has run, for its defensive bound (see FreshOwnerDefensiveBound):
-        #! so that the chain fails cleanly instead of running without end in a build whose common (ungoverned) release
-        #! bound was removed (qore#9751)
+        #! so that the chain fails cleanly instead of running without end in a build whose host-pass ceiling
+        #! (RELEASE_PASS_CEILING) was removed (qore#9751)
         int chain_passes = 0;
     }
 }
@@ -57,14 +57,15 @@ class DataRenewer {
     }
 }
 
-#! a defensive bound on the fresh-owner chain: no correct run reaches it -- the common (ungoverned) release bound ends
-#! the chain at 257 passes (UNGOVERNED_PASSES + 1), far below this -- so reaching it means that bound did not fire
-#! (e.g. a build that removed it); the chain then stops and reports instead of running without end (qore#9751)
-const FreshOwnerDefensiveBound = 1000;
+#! a defensive bound on the fresh-owner chain: no correct run reaches it -- the host-pass ceiling ends the chain at
+#! RELEASE_PASS_CEILING + 1 passes, below this -- so reaching it means the ceiling did not fire (e.g. a build that
+#! removed it); the chain then stops and reports instead of running without end (qore#9751)
+const FreshOwnerDefensiveBound = 2000;
 
 #! saves a new object of its own class in the thread-local data through a fresh unsandboxed Program each pass, so that
-#! each store belongs to a new owner that the per-owner limit never reaches: without a common bound for the stores of
-#! code that no sandbox governs, the release of the thread's values would never end (qore#9751, restores qore#9789)
+#! each store belongs to a new HOST owner that the per-owner limit never reaches: without the host-pass ceiling for the
+#! stores of code that no sandbox governs, the release of the thread's values would never end (qore#9751, restores
+#! qore#9789)
 class FreshOwnerRenewer {
     private {
         RenewState state;
@@ -78,12 +79,12 @@ class FreshOwnerRenewer {
         if (state.refused) {
             return;
         }
-        # a defensive bound so that this chain fails cleanly rather than running without end in a build whose common
-        # (ungoverned) release bound was removed: no correct run reaches it (the common bound ends the chain at 257
-        # passes), so reaching it means that bound did not fire -- stop and report loudly
+        # a defensive bound so that this chain fails cleanly rather than running without end in a build whose host-pass
+        # ceiling (RELEASE_PASS_CEILING) was removed: no correct run reaches it (the ceiling ends the chain at ~1025
+        # passes), so reaching it means the ceiling did not fire -- stop and report loudly
         if (++state.chain_passes > FreshOwnerDefensiveBound) {
             state.out.printf("+defensive bound: the fresh-owner chain ran %d passes with no refused store "
-                "(the common release bound did not fire)\n", FreshOwnerDefensiveBound);
+                "(the host-pass ceiling did not fire)\n", FreshOwnerDefensiveBound);
             state.refused = True;
             return;
         }
@@ -106,7 +107,7 @@ class FreshOwnerRenewer {
         }
         if (!threw && get_thread_data("fresh") != next) {
             # the save call returned normally and threw nothing, yet the value just saved is not in the thread-local
-            # data: the fresh owner's store was refused SILENTLY once the common (ungoverned) bound was reached.  A
+            # data: the fresh owner's store was refused SILENTLY once the host-pass ceiling was reached.  A
             # refused save of thread-local data is dropped without an exception -- the P3 design, which matches
             # develop -- because a save is not an entry that the running code asked the runtime to make, so its
             # refusal raises nothing, unlike a first entry into a Program or the setting of a thread resource, which
@@ -407,6 +408,272 @@ sub clean_up() {
 our Program child(PO_NEW_STYLE);
 child.parse(RenewCode, "child");
 
+#! the store function parsed into the fresh per-pass Program (the "fresh" and "copy" variants)
+const FreshManagerStoreSrc = "sub store(auto v) { save_thread_data('fresh', v); }";
+#! the "bind" variant: the fresh Program returns a closure, which SandboxManager::bindCall() binds under the creator's
+#! sandbox before it is called
+const FreshManagerBindSrc = "code sub get_store() { return sub (auto v) { save_thread_data('fresh', v); }; }";
+
+#! a host (unsandboxed) object held by the same thread: its destructor sets a resource and saves data, which must both
+#! succeed even though a sandbox drove many entries in the same release -- a host owner's budget is its own, never
+#! spent by a sandbox (qore#9751, point 1)
+class HostAfter {
+    destructor() {
+        try {
+            set_thread_resource(sub (*string n) {});
+            stderr.printf("+host after: resource set\n");
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("+host after: resource refused: %s\n", ex.err);
+        }
+        save_thread_data("host-after", 1);
+        stderr.printf("+host after: data %s\n", get_thread_data("host-after") == 1 ? "saved" : "dropped");
+    }
+}
+
+#! parsed into a sandboxed creator Program (variant "fresh" | "copy" | "bind"): its renewer creates a fresh Program
+#! with a NEW manager each pass and stores through it.  Every such Program is keyed to the creator
+#! (release_creator_key, set in the Program ctor as the caller is sandboxed, and returned by qore_release_owner_key()
+#! before any manager is looked at), so the stores are bounded at the creator's own per-owner cap, not unbounded: a
+#! fresh manager, a copy() of one, or a SandboxManager::bindCall() does not make a new owner each pass (qore#9751)
+const CreatorRenewCode = "
+our string store_src;
+our string variant;
+our *SandboxManager base_mgr;
+our bool fm_stopped = False;
+our int fm_n = 0;
+class FreshManagerRenewer {
+    destructor() {
+        if (fm_stopped) {
+            return;
+        }
+        stderr.printf(\"+pass\\n\");
+        if (++fm_n > 2000) {
+            # a correct build bounds this at the creator's per-owner cap, far below 2000: reaching here means a fresh
+            # manager escaped the creator key (a new owner each pass), the escape that point 1 rules out (qore#9751)
+            stderr.printf(\"+escaped: the creator cap did not bound the fresh-manager chain\\n\");
+            fm_stopped = True;
+            return;
+        }
+        FreshManagerRenewer next();
+        Program q(PO_NEW_STYLE);
+        q.setSandboxManager(variant == \"copy\" ? base_mgr.copy() : new SandboxManager());
+        q.parse(store_src, \"q\");
+        if (variant == \"bind\") {
+            code bound = SandboxManager::bindCall(q.callFunction(\"get_store\"));
+            bound(next);
+        } else {
+            q.callFunction(\"store\", next);
+        }
+        if (get_thread_data(\"fresh\") != next) {
+            # the store was refused silently once the creator reached its per-owner cap: stop
+            fm_stopped = True;
+        } else {
+            stderr.printf(\"+stored\\n\");
+        }
+    }
+}
+sub arm(string src, string v) {
+    store_src = src;
+    variant = v;
+    if (v == \"copy\") {
+        base_mgr = new SandboxManager();
+    }
+    save_thread_data(\"fresh\", new FreshManagerRenewer());
+}
+";
+
+#! builds a sandboxed creator Program for a fresh-manager row and arms it in a background thread, with a host object
+#! held by the same thread whose destructor must still store after the sandbox's release
+sub run_fresh_manager_row(string src, string v) {
+    Program creator(PO_NEW_STYLE);
+    creator.setSandboxManager(new SandboxManager());
+    creator.parse(CreatorRenewCode, "creator");
+    held_pgms = (creator,);
+    background sub () {
+        save_thread_data("host-after-holder", new HostAfter());
+        creator.callFunction("arm", src, v);
+    }();
+}
+
+#! WALL-1 isolation (qore#9751): a sandbox creates ONE Program with a manager and REUSES it every pass to store.
+#! The Program is keyed to its creator once, so the chain must end at the creator's own per-owner cap (~OWNER_PASSES),
+#! unlike the fresh-Program-per-pass rows under investigation
+const CreatorReuseCode = "
+our Program q;
+our bool ru_stopped = False;
+our int ru_n = 0;
+class ReuseRenewer {
+    destructor() {
+        if (ru_stopped) {
+            return;
+        }
+        stderr.printf(\"+pass\n\");
+        if (++ru_n > 2000) {
+            stderr.printf(\"+escaped: the creator cap did not bound the reused-Program chain\n\");
+            ru_stopped = True;
+            return;
+        }
+        ReuseRenewer next();
+        q.callFunction(\"store\", next);
+        if (get_thread_data(\"fresh\") != next) {
+            ru_stopped = True;
+        } else {
+            stderr.printf(\"+stored\n\");
+        }
+    }
+}
+sub arm() {
+    q = new Program(PO_NEW_STYLE);
+    q.setSandboxManager(new SandboxManager());
+    q.parse(\"sub store(auto v) { save_thread_data('fresh', v); }\", \"q\");
+    save_thread_data(\"fresh\", new ReuseRenewer());
+}
+";
+
+#! a host object whose destructor runs a fresh Program -- held by the sandbox-cascade-guard row and released during
+#! the same teardown as the sandbox's cascade, it proves the process survived the recursion and another owner still
+#! has budget to enter a new Program, taking nothing from the exhausted sandbox (qore#9751, no cross-owner draw)
+class NextProgramProbe {
+    destructor() {
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub val() { return 42; }", "next-program");
+        if (p.callFunction("val") == 42) {
+            stderr.printf("+next ok\n");
+        }
+    }
+}
+
+#! WALL-1 regression guard (qore#9751): a renewer in the OLD cascading form -- it constructs its successor BEFORE it
+#! detects the silent refusal and has NO stop flag.  Once the creator reaches its per-owner cap (OWNER_PASSES) the
+#! store is refused and the already-built successor's destructor runs inline, a nested-destructor recursion that
+#! Qore's stack guard ends.  Only the invariants are asserted (not the mode-dependent +pass depth): the sandbox stores
+#! at most OWNER_PASSES times (the product bound holds), the process goes on, and a fresh Program still runs afterward.
+const CascadeRenewCode = "
+our Program q;
+class CascadeRenewer {
+    destructor() {
+        stderr.printf(\"+pass\\n\");
+        CascadeRenewer next();
+        q.callFunction(\"store\", next);
+        if (get_thread_data(\"fresh\") == next) {
+            stderr.printf(\"+stored\\n\");
+        }
+    }
+}
+sub arm() {
+    q = new Program(PO_NEW_STYLE);
+    q.setSandboxManager(new SandboxManager());
+    q.parse(\"sub store(auto v) { save_thread_data('fresh', v); }\", \"q\");
+    save_thread_data(\"fresh\", new CascadeRenewer());
+}
+";
+
+#! WALL-2 re-arming bound (qore#9751, cuttah point 1): a HOST object (a Program with no manager) held by a sandbox
+#! re-arms a NEW object of the same class in the HOST's own thread-local data each pass.  During the sandbox-triggered
+#! release the host's stores are counted for the HOST, so the chain must end at the HOST's own per-owner cap
+#! (~OWNER_PASSES) and only the host owner is refused -- a sandbox cannot spend the host's passes, and the host cannot
+#! run unbounded
+const HostRearmCode = "
+our bool stop = False;
+class HostRearmer {
+    destructor() {
+        if (stop) {
+            return;
+        }
+        stderr.printf(\"+pass\n\");
+        HostRearmer next();
+        save_thread_data(\"hr\", next);
+        if (get_thread_data(\"hr\") != next) {
+            stop = True;
+        } else {
+            stderr.printf(\"+stored\n\");
+        }
+    }
+}
+object sub make_rearmer() {
+    return new HostRearmer();
+}
+";
+
+#! a sandboxed Program that only holds a host object and releases it when its thread ends (the trigger for the host
+#! re-arming chain)
+const RearmHolderCode = "
+our auto held;
+sub set_held(object o) {
+    held = remove o;
+}
+sub hold() {
+    save_thread_data(\"held\", remove held);
+}
+";
+
+#! WALL-2 isolation / non-starvation (qore#9751, cuttah point 1 / reviewer): a holder sandbox A holds three objects
+#! released in one teardown -- H1 (a host Program that re-arms in its OWN data each pass until H1's own per-owner cap is
+#! reached and H1 is refused), H2 (a DIFFERENT host Program that stores once), and B (a SECOND sandbox that stores
+#! once).  H2 and B have different owner-keys from H1, so with the WALL 2 fix their stores MUST still succeed with their
+#! own full caps: the refusal is isolated to the one exhausted owner-key, never shared across owners or starving the
+#! host's other activity
+const IsolationH1Code = "
+our bool stop = False;
+class H1Rearmer {
+    destructor() {
+        if (stop) {
+            return;
+        }
+        stderr.printf(\"+pass\n\");
+        H1Rearmer next();
+        save_thread_data(\"h1\", next);
+        if (get_thread_data(\"h1\") != next) {
+            stop = True;
+            stderr.printf(\"+h1 refused at its own cap\n\");
+        } else {
+            stderr.printf(\"+stored\n\");
+        }
+    }
+}
+object sub make_h1() {
+    return new H1Rearmer();
+}
+";
+const IsolationH2Code = "
+class H2Store {
+    destructor() {
+        save_thread_data(\"h2\", 1);
+        stderr.printf(\"+h2 %s\n\", get_thread_data(\"h2\") == 1 ? \"stored\" : \"refused\");
+    }
+}
+object sub make_h2() {
+    return new H2Store();
+}
+";
+const IsolationBCode = "
+class BStore {
+    destructor() {
+        save_thread_data(\"b\", 1);
+        stderr.printf(\"+b %s\n\", get_thread_data(\"b\") == 1 ? \"stored\" : \"refused\");
+    }
+}
+object sub make_b() {
+    return new BStore();
+}
+";
+#! a sandbox that holds three objects and releases them together when its thread ends
+const IsolationHolderCode = "
+our auto o1;
+our auto o2;
+our auto o3;
+sub set_items(auto a, auto b, auto c) {
+    o1 = a;
+    o2 = b;
+    o3 = c;
+}
+sub hold() {
+    save_thread_data(\"i1\", remove o1);
+    save_thread_data(\"i2\", remove o2);
+    save_thread_data(\"i3\", remove o3);
+}
+";
+
 const Cases = {
     "data-renews": sub () {
         background sub () { save_thread_data("renewed", new DataRenewer(new RenewState())); }();
@@ -582,7 +849,13 @@ class LastValue {
     destructor() {
         try {
             save_thread_data(\"other\", 1);
-            stderr.printf(\"+saved in the last pass\\n\");
+            # a refused save of thread-local data is dropped silently (no exception): report the save only when the
+            # value is really there, or a silently refused save would look like a successful one (qore#9751)
+            if (get_thread_data(\"other\") == 1) {
+                stderr.printf(\"+saved in the last pass\\n\");
+            } else {
+                stderr.printf(\"+refused in the last pass (silent)\\n\");
+            }
         } catch (hash<ExceptionInfo> ex) {
             stderr.printf(\"+refused in the last pass %s\\n\", ex.err);
         }
@@ -703,6 +976,78 @@ sub set() {
     },
     "fresh-owner-process-end": sub () {
         save_thread_data("fresh", new FreshOwnerRenewer(new RenewState()));
+    },
+    # point 1: a sandbox mints a fresh SandboxManager each pass on a fresh Program and stores through it; every such
+    # Program is keyed to the creator sandbox, so the chain is bounded at the creator's per-owner cap, not unbounded
+    "sandbox-fresh-manager": sub () {
+        run_fresh_manager_row(FreshManagerStoreSrc, "fresh");
+    },
+    # the same with a copy() of a manager each pass
+    "sandbox-manager-copy": sub () {
+        run_fresh_manager_row(FreshManagerStoreSrc, "copy");
+    },
+    # the same with SandboxManager::bindCall() binding the fresh Program's store under the creator's sandbox
+    "sandbox-bindcall": sub () {
+        run_fresh_manager_row(FreshManagerBindSrc, "bind");
+    },
+    # WALL 1 isolation: a sandbox that REUSES one Program it created keys every store to the creator -> ends at the
+    # creator's own per-owner cap (~101)
+    "sandbox-reuse-program": sub () {
+        Program creator(PO_NEW_STYLE);
+        creator.setSandboxManager(new SandboxManager());
+        creator.parse(CreatorReuseCode, "creator");
+        held_pgms = (creator,);
+        background sub () {
+            save_thread_data("host-after-holder", new HostAfter());
+            creator.callFunction("arm");
+        }();
+    },
+    # WALL 2 re-arming bound (cuttah point 1): a host object held by a sandbox re-arms a new host object each pass in
+    # the HOST's own data; the host's stores key to the HOST, so it ends at the host's own per-owner cap (~101)
+    "host-rearm": sub () {
+        Program host(PO_NEW_STYLE);
+        host.parse(HostRearmCode, "host-rearm");
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(new SandboxManager());
+        governed.parse(RearmHolderCode, "governed");
+        governed.callFunction("set_held", host.callFunction("make_rearmer"));
+        held_pgms = (host, governed);
+        background sub () {
+            governed.callFunction("hold");
+        }();
+    },
+    # WALL 2 isolation / non-starvation: H1 exhausts its OWN host cap (refused), yet H2 (another host Program) and B
+    # (a second sandbox), with different owner-keys, still store -- the refusal is isolated to the exhausted owner-key
+    "host-rearm-isolation": sub () {
+        Program a(PO_NEW_STYLE);
+        a.setSandboxManager(new SandboxManager());
+        a.parse(IsolationHolderCode, "a");
+        Program h1(PO_NEW_STYLE);
+        h1.parse(IsolationH1Code, "h1");
+        Program h2(PO_NEW_STYLE);
+        h2.parse(IsolationH2Code, "h2");
+        Program b(PO_NEW_STYLE);
+        b.setSandboxManager(new SandboxManager());
+        b.parse(IsolationBCode, "b");
+        a.callFunction("set_items", h1.callFunction("make_h1"), h2.callFunction("make_h2"),
+            b.callFunction("make_b"));
+        held_pgms = (a, h1, h2, b);
+        background sub () {
+            a.callFunction("hold");
+        }();
+    },
+    # WALL-1 regression guard (qore#9751): the OLD cascading renewer (no stop flag; the successor is built before the
+    # refusal is detected).  The sandbox's cascade is ended by Qore's stack guard; the product bound still holds
+    # (at most OWNER_PASSES stores), the process survives and a fresh Program ("next-probe", a different owner) runs
+    "sandbox-cascade-guard": sub () {
+        Program creator(PO_NEW_STYLE);
+        creator.setSandboxManager(new SandboxManager());
+        creator.parse(CascadeRenewCode, "creator");
+        held_pgms = (creator,);
+        background sub () {
+            save_thread_data("next-probe", new NextProgramProbe());
+            creator.callFunction("arm");
+        }();
     },
 };
 

@@ -77,7 +77,13 @@ class HostObject {
         }
         try {
             save_thread_data(\"host\", 1);
-            stderr.printf(\"+host data saved\\n\");
+            # the host's own save must really take: a refused save is silent (no exception), so report it saved only
+            # when the value is there, or a silent refusal would look like success (qore#9751)
+            if (get_thread_data(\"host\") == 1) {
+                stderr.printf(\"+host data saved\\n\");
+            } else {
+                stderr.printf(\"+host data dropped silently\\n\");
+            }
         } catch (hash<ExceptionInfo> ex) {
             stderr.printf(\"+host data refused: %s\\n\", ex.err);
         }
@@ -190,6 +196,62 @@ Program sub make() {
     return p;
 }
 
+#! a second host Program whose keep function holds its argument: a store this Program makes while a sandbox
+#! governs the call is counted for the pair (sandbox, this Program), a different owner from the main Program
+const SecondHostCode = "
+sub hold(auto a) {}
+sub keep2(object o) {
+    set_thread_resource(sub (auto a) { hold(a); }, o);
+}
+auto sub keeper() {
+    return \\keep2();
+}
+";
+
+#! a sandbox whose object renews through one host (keep -> pair (S, main)) until that pair's OWNER_PASSES are
+#! used up, then makes ONE store through a SECOND host (keep2 -> pair (S, h2)); the second pair is fresh and
+#! must be allowed.  M94 drops the host from the pair key, collapsing both pairs to {S}, and then refuses the
+#! second store: the case that proves the pair key is a real composite of sandbox AND host (decision 1360 pt 3)
+const SecondHostArgumentCode = "
+our bool refused = False;
+our int stores = 0;
+our auto keep;
+our auto keep2;
+class Held {}
+class Argument {
+    destructor() {
+        if (refused) {
+            return;
+        }
+        Argument next();
+        try {
+            keep(next);
+            ++stores;
+        } catch (hash<ExceptionInfo> ex) {
+            refused = True;
+            stderr.printf(\"+host1 refused after %d passes: %s\\n\", stores, ex.err);
+            # one store through the SECOND host, governed by this sandbox: a fresh pair (S, h2)
+            try {
+                keep2(new Held());
+                stderr.printf(\"+host2 stored\\n\");
+            } catch (hash<ExceptionInfo> ex2) {
+                stderr.printf(\"+host2 refused: %s\\n\", ex2.err);
+            }
+        }
+    }
+}
+sub init2(auto keep_function, auto keep2_function) {
+    keep = keep_function;
+    keep2 = keep2_function;
+}
+object sub make() {
+    return new Argument();
+}
+sub finish() {
+    throw_thread_resource_exceptions();
+}
+";
+
 const Cases = {
     "thread-end": sub () {
         # the thread does not hold the last reference to the Program, so its end releases the child's resource
@@ -245,6 +307,61 @@ const Cases = {
         # the main Program sets the resource, and the other Program runs the cleanup
         keep_object(governed.callFunction("make"));
         governed.callFunction("finish");
+    },
+    # two sandboxes, each holding an object whose destructor renews through the SAME main (host) function
+    # keep_object: each must get its OWN pair cap (S1, main) and (S2, main), and the main's own one-shot
+    # resource (host_takes_resource, set with no sandbox on the stack) is still set -- a sandbox renewing
+    # through a host must not spend the host's own passes, and two sandboxes through one host must not draw
+    # from each other (qore#9751 decision 1360 point 3)
+    "two-sandbox-host-share": sub () {
+        Program s1(PO_NEW_STYLE);
+        s1.setSandboxManager(new SandboxManager());
+        s1.parse(ArgumentCode, "s1");
+        s1.callFunction("init", \keep_object());
+        Program s2(PO_NEW_STYLE);
+        s2.setSandboxManager(new SandboxManager());
+        s2.parse(ArgumentCode, "s2");
+        s2.callFunction("init", \keep_object());
+        # set with no sandbox on the stack: counted for the main Program's own key, not any pair
+        set_thread_resource(\host_takes_resource());
+        mark_thread_resources();
+        keep_object(s1.callFunction("make"));
+        keep_object(s2.callFunction("make"));
+        throw_thread_resource_exceptions();
+    },
+    # twelve sandboxes in sequence in ONE release, each renewing 100 passes through the SAME host function
+    # keep_object (~1200 passes total): the pairs are governed and must NOT advance the host ceiling, so the
+    # main's one-shot resource set AFTER the sequence still succeeds (decision 1360: no common count may refuse
+    # another owner).  If the pairs wrongly counted toward the 1024-pass ceiling, the host store would be refused
+    "twelve-sandbox-ceiling": sub () {
+        list<Program> sandboxes = ();
+        set_thread_resource(\host_takes_resource());
+        mark_thread_resources();
+        for (int i = 0; i < 12; ++i) {
+            Program s(PO_NEW_STYLE);
+            s.setSandboxManager(new SandboxManager());
+            s.parse(ArgumentCode, sprintf("s%d", i));
+            s.callFunction("init", \keep_object());
+            keep_object(s.callFunction("make"));
+            sandboxes += s;
+        }
+        throw_thread_resource_exceptions();
+    },
+    # ONE sandbox renewing through the main host (pair (S, main)) until that pair's 100 passes are used, then
+    # ONE store through a SECOND host Program (pair (S, h2)): the second pair is fresh and must be allowed.
+    # Under M94 (the host dropped from the pair key) both collapse to {S} and the second store is refused --
+    # the minimal case that the pair key is a real composite of sandbox AND host (qore#9751 decision 1360 pt 3)
+    "one-sandbox-two-hosts": sub () {
+        Program h2(PO_NEW_STYLE);
+        h2.parse(SecondHostCode, "h2");
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(new SandboxManager());
+        s.parse(SecondHostArgumentCode, "s");
+        # keep = the main Program's keep_object (pair (S, main)); keep2 = h2's keeper (pair (S, h2))
+        s.callFunction("init2", \keep_object(), h2.callFunction("keeper"));
+        mark_thread_resources();
+        keep_object(s.callFunction("make"));
+        throw_thread_resource_exceptions();
     },
     "thread-pool": sub () {
         Program p = make();
