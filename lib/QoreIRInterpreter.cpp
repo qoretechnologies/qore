@@ -17060,6 +17060,11 @@ dispatch_folded_step_host:
             case QoreIROpcode::ListGetValueNoRefUnchecked: {
                 // Read-only list element access — borrowed reference (no refSelf)
                 // Safe when the list outlives the use of the returned element
+                // a value left in the slot, borrowed or owned (see below), is released as it is held, before the
+                // element is read: the release can run code that changes the list
+                if (values[inst->result.id].hasNode()) {
+                    clearSlotForOverwrite(inst->result.id);
+                }
                 QoreValue list_val = getIRValue(values, inst->operands[0]);
                 QoreValue idx_val = getIRValue(values, inst->operands[1]);
                 int64_t index = idx_val.getAsBigInt();
@@ -17072,7 +17077,6 @@ dispatch_folded_step_host:
                         if (entry_type == NT_WEAKREF_HASH || entry_type == NT_WEAKREF_LIST) {
                             // the list or hash of a weak reference is read with a reference of its own, as a
                             // consumer can keep it (qore#7198); the slot is owned, and released by the cleanup
-                            clearSlotForOverwrite(inst->result.id);
                             setValueSlotDirect(values, inst->result.id, takeWeakReferenceTarget(entry));
                             cleanup.push_back(inst->result.id);
                             ++ip;
@@ -17080,10 +17084,6 @@ dispatch_folded_step_host:
                         }
                         result = getBorrowedListElement(l, static_cast<size_t>(index));
                     }
-                }
-                // a value left in the slot, borrowed or owned (see above), is released as it is held
-                if (values[inst->result.id].hasNode()) {
-                    clearSlotForOverwrite(inst->result.id);
                 }
                 setValueSlotDirect(values, inst->result.id, result);
                 // Do NOT add to cleanup — no owned reference (borrowed from list)
