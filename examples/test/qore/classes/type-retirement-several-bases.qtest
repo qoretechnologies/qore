@@ -591,20 +591,20 @@ auto sub kept() { list<" + kept + "> l = (); return l; }\n");
                 k.parse(sprintf(LaterSource, "list<union<list<Y>, int>> r = (); return r;"), "k");
                 auto v = h.p.callFunction("code");
                 Counter started(2);
-                Counter ended(2);
                 hash<string, hash<auto>> res = {"0": {}, "1": {}};
                 code<auto (string)> run = sub (string key) {
-                    on_exit ended.dec();
                     started.dec();
                     for (int n = 0; n < 20; ++n) {
                         res{key}.v = k.callFunction("call", v);
                     }
                 };
-                background run("0");
-                background run("1");
+                int first = background run("0");
+                int second = background run("1");
                 started.waitForZero();
                 remove h.p;
-                ended.waitForZero();
+                # a thread that has only reported is still in Qore code and holds back what is freed below
+                thread_join(first);
+                thread_join(second);
                 remove v;
                 remove h;
                 free();
@@ -629,8 +629,6 @@ auto sub kept() { list<" + kept + "> l = (); return l; }\n");
             h.k.parse(UnionSource, "k");
             auto l = h.p.callFunction("t");
             hash<auto> res = {};
-            Counter retired(1);
-            Counter made(1);
             # a point says that a thread is held until it is armed again
             Counter armed(1);
             # no thread is left held if a check fails
@@ -638,8 +636,7 @@ auto sub kept() { list<" + kept + "> l = (); return l; }\n");
                 call_function("dbg_type_retirement_hold_release", HoldPurged, 0);
                 call_function("dbg_type_retirement_hold_release", HoldUnion, 0);
             }
-            background sub () {
-                on_exit retired.dec();
+            int retiring = background sub () {
                 call_function("dbg_type_retirement_hold_arm", HoldPurged, gettid());
                 armed.dec();
                 remove h.p;
@@ -647,8 +644,7 @@ auto sub kept() { list<" + kept + "> l = (); return l; }\n");
             assertEq(0, armed.waitForZero(HoldTimeout), type);
             assertTrue(call_function("dbg_type_retirement_hold_wait", HoldPurged, HoldTimeout), type);
             armed.inc();
-            background sub () {
-                on_exit made.dec();
+            int making = background sub () {
                 call_function("dbg_type_retirement_hold_arm", HoldUnion, gettid());
                 armed.dec();
                 res.v = h.k.callFunction("call", l);
@@ -656,9 +652,10 @@ auto sub kept() { list<" + kept + "> l = (); return l; }\n");
             assertEq(0, armed.waitForZero(HoldTimeout), type);
             assertTrue(call_function("dbg_type_retirement_hold_wait", HoldUnion, HoldTimeout), type);
             call_function("dbg_type_retirement_hold_release", HoldPurged, 0);
-            assertEq(0, retired.waitForZero(HoldTimeout), type);
+            assertTrue(thread_join(retiring, HoldTimeout), type);
             call_function("dbg_type_retirement_hold_release", HoldUnion, 0);
-            assertEq(0, made.waitForZero(HoldTimeout), type);
+            # joined, not only finished with its work: a thread in Qore code holds back the frees that are counted below
+            assertTrue(thread_join(making, HoldTimeout), type);
             auto r = remove res.v;
             # the union keeps the declaration; checked before a value is compared with its type
             checkPending(type, before, 1);
@@ -673,17 +670,29 @@ auto sub kept() { list<" + kept + "> l = (); return l; }\n");
     }
 
     #! ends the process if the number of retired declarations is not \a expected more than \a before
+    /** The other threads that the test started must have ended: one that is in Qore code holds back what is freed
+    */
     private checkPending(string msg, int before, int expected) {
         int n = pending() - before;
         if (n != expected) {
-            notKept(sprintf("%s: %d retired declarations, expected %d", msg, n, expected));
+            string counts = sprintf("%s: %d retired declarations, expected %d", msg, n, expected);
+            if (n < expected) {
+                notKept(counts);
+            }
+            # nothing was freed too early
+            stop(counts + ": more are left than expected; what nothing uses anymore was not freed");
         }
         assertEq(expected, n, msg);
     }
 
-    #! ends the process, as the types of the next checks can name what was freed
+    #! ends the process, as the next checks need declarations that the library has kept
     private notKept(string msg) {
-        stderr.printf("%s: the types of the next checks can name a declaration or a type that was freed\n", msg);
+        stop(msg + ": a type of the next checks names a declaration that is no longer there");
+    }
+
+    #! ends the process with a message
+    private stop(string msg) {
+        stderr.print(msg + "\n");
         stderr.sync();
         exit(NotKeptExit);
     }
