@@ -308,9 +308,9 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Fetches all pages from an offset-paginated Lemlist GET endpoint
-    /** @note Lemlist's list endpoints return bare arrays without a continuation flag, so pagination
-        advances \c offset by the number of returned records until an empty page is returned (or until
-        enough matching records have been collected for \c limit and \c offset).
+    /** The \c pagination information of a response decides if there are more pages.  A response without it (a bare
+        list) is the last one if it has fewer records than requested; the page size is never above the API's maximum.
+        No more pages are requested when there are enough matching records for \c limit and \c offset.
     */
     private list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> base_params,
             *hash<auto> where_cond, *hash<auto> search_options, *hash<string, AbstractDataField> record_type,
@@ -331,7 +331,10 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
         int page_num = 0;
 
         while (True) {
-            hash<auto!> params = (base_params ?? {}) + {"limit": page_size, "offset": offset};
+            hash<auto!> params = (base_params ?? {}) + {"limit": page_size};
+            if (offset) {
+                params.offset = offset;
+            }
             auto response = doGet(path, params);
             list<hash<auto>> page_recs = ();
             if (response.typeCode() == NT_LIST) {
@@ -374,7 +377,8 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
                 }
                 offset += page_recs.size();
             } else {
-                if (!page_recs) {
+                # the page size is never above the maximum of the API, so a page with fewer records is the last one
+                if (page_recs.size() < page_size) {
                     break;
                 }
                 offset += page_recs.size();
