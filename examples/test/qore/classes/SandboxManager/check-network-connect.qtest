@@ -34,6 +34,45 @@ string sub connect(int port) {
     }
 }
 ";
+
+        const TextSource = "%modern
+string sub text(code<auto()> c) {
+    try {
+        c();
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err == \"NETWORK-ACCESS-DENIED\" ? ex.desc : ex.err + \": \" + ex.desc;
+    }
+}
+string sub check(string host) {
+    return text(auto sub () { SandboxManager::checkNetworkConnect(host, 80); });
+}
+string sub connect(string host) {
+    return text(auto sub () { Socket s(); s.connectINET(host, 80, 5s); });
+}
+string sub send_to(string host) {
+    return text(auto sub () {
+        Socket s();
+        s.bindINET(host =~ /:/ ? \"::1\" : \"127.0.0.1\", 0, False, host =~ /:/ ? AF_INET6 : AF_INET, SOCK_DGRAM);
+        AbstractPollOperation op = s.startPollSendTo(host, 80, <01>);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                list<hash<SocketPollInfo>> l = (info,);
+                Socket::poll(l, 5s);
+            }
+        }
+    });
+}
+string sub http(string host, int port = 80) {
+    string url_host = host =~ /:/ ? \"[\" + host + \"]\" : host;
+    return text(auto sub () {
+        HTTPClient c({\"url\": \"http://\" + url_host + \":\" + port, \"http_version\": \"1.1\",
+            \"connect_timeout\": 5s, \"timeout\": 30s});
+        c.get(\"/\");
+    });
+}
+";
     }
 
     constructor() : QUnit::Test("SandboxManager::checkNetworkConnect()", "1.0", \ARGV) {
@@ -44,6 +83,8 @@ string sub connect(int port) {
         addTestCase("an allowed host pattern in another encoding", \patternEncodingTest());
         addTestCase("an allowed host pattern with a NUL character", \patternNulTest());
         addTestCase("an allowed host pattern in UTF-16", \patternUtf16Test());
+        addTestCase("a denial names the destination as the caller wrote it", \destinationTextTest());
+        addTestCase("a denial of a redirect names the target of the redirect", \redirectTextTest());
         set_return_value(main());
     }
 
@@ -78,6 +119,78 @@ string sub connect(int port) {
         assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check", "127.0.0.1", port));
         # the check made no connection
         assertFalse(TestConnectionCount::hasOwnPending(listener));
+    }
+
+    #! the text of a denial names the host as it was written, not an address that it resolves to
+    destinationTextTest() {
+        SandboxManager sm();
+        sm.blockLocalhost();
+        sm.setNetworkBindDefaultPolicy(True);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TextSource, "text");
+        p.setSandboxManager(sm);
+        string denied = " denied by security policy (private/blocked network)";
+        hash<string, string> hosts = {
+            "localhost": "'localhost'",
+            "LocalHost": "'LocalHost'",
+            # an address is given as it was written, with the address in it that the rules apply to
+            "127.0.0.1": "127.0.0.1",
+            "::1": "::1",
+            "::ffff:127.0.0.1": "::ffff:127.0.0.1 (127.0.0.1)",
+        };
+        foreach hash<auto> i in (hosts.pairIterator()) {
+            foreach string call in (("check", "connect", "http", "send_to")) {
+                assertEq("Connection to " + i.value + denied, p.callFunction(call, i.key), call + ": " + i.key);
+            }
+        }
+
+        # the other reasons
+        sm = new SandboxManager();
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        assertEq("Connection to 'localhost' denied by security policy (default deny)",
+            p.callFunction("check", "localhost"));
+        assertEq("Connection to 127.0.0.1 denied by security policy (default deny)",
+            p.callFunction("check", "127.0.0.1"));
+        sm = new SandboxManager();
+        sm.addNetworkAllowedIPRange("192.0.2.0/24");
+        p.setSandboxManager(sm);
+        assertEq("Connection to 'localhost' denied by security policy (not in allowed list)",
+            p.callFunction("check", "localhost"));
+        assertEq("Connection to ::1 denied by security policy (not in allowed list)", p.callFunction("check", "::1"));
+    }
+
+    #! the target of a redirect is named as the server gave it
+    redirectTextTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedHost("127.0.0.1");
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TextSource, "text");
+        p.setSandboxManager(sm);
+        foreach hash<auto> i in ({"localhost": "'localhost'", "[::1]": "::1"}.pairIterator()) {
+            Queue results();
+            code serve = sub () {
+                try {
+                    Socket s = listener.accept(30s);
+                    s.readHTTPHeader(30s);
+                    s.send("HTTP/1.1 302 Found\r\nLocation: http://" + i.key + ":" + port
+                        + "/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    results.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex);
+                }
+            };
+            background serve();
+            assertEq("Connection to " + i.value + " denied by security policy (default deny)",
+                p.callFunction("http", "127.0.0.1", port), i.key);
+            assertNothing(results.get(30s));
+        }
     }
 
     noSandboxTest() {

@@ -2872,8 +2872,9 @@ sub bind_unix(string path) {
         local.blockLocalhost();
         Program lp = sandboxedProgram(local, NetworkPolicyCode, "datagram-local");
         assertThrows("NETWORK-ACCESS-DENIED", "127.0.0.1", \lp.callFunction(), ("send_datagram", "127.0.0.1", port));
-        assertThrows("NETWORK-ACCESS-DENIED", "127\\.0\\.0\\.1|::1", \lp.callFunction(), ("send_datagram", "localhost",
-            port));
+        # the text names the host as it was given
+        assertThrows("NETWORK-ACCESS-DENIED", "Connection to 'localhost' denied", \lp.callFunction(),
+            ("send_datagram", "localhost", port));
 
         SandboxManager allow();
         allow.setNetworkDefaultPolicy(True);

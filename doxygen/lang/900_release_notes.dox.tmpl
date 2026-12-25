@@ -3725,6 +3725,9 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref connectionproviderintro "ConnectionProvider" 3.26 gives code that may not receive the values of the host an
+      error of a file of a connection's option with the path as the option was written, and reads the CA certificates of
+      such options when it creates a client for sandboxed code (see @ref connectionprovider_3_26)
     - @ref restclientintro "RestClient" 2.29 normalizes explicit target requests once and dispatches via per-request
       \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
       override signatures for subclasses (see @ref restclientv2_29;

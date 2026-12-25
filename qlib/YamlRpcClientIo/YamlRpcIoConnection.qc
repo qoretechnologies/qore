@@ -129,6 +129,11 @@ public class YamlRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
         return True;
     }
 
+    #! Returns @ref False: the client is an asynchronous one, which reads its CA certificates when it connects
+    private bool syncClientNeedsFileAccess() {
+        return False;
+    }
+
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;

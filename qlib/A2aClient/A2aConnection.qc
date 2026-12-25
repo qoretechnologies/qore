@@ -139,6 +139,11 @@ public class A2aConnection inherits ConnectionProvider::HttpBasedConnection {
         return getImpl(connect, rtopts);
     }
 
+    #! Returns @ref False: the client is an asynchronous one, which reads its CA certificates when it connects
+    private bool syncClientNeedsFileAccess() {
+        return False;
+    }
+
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;

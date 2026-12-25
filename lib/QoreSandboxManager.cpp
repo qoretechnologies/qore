@@ -1605,6 +1605,19 @@ struct qore_net_security_private {
         return rv;
     }
 
+    //! Returns the destination of a connection for the message of a denial: as the caller named it
+    /** A host name, or a form of an address that only the resolver reads, is given as it was written: the address that
+        it stands for is not known to the caller.  An address given as such is described with describeAddr()
+    */
+    std::string describeDestination(const char* hostname, const struct sockaddr* orig, const struct sockaddr* addr)
+            const {
+        struct sockaddr_storage numeric;
+        if (!hostname || orig->sa_family == AF_UNIX || parseNumericAddr(hostname, numeric)) {
+            return describeAddr(orig, addr);
+        }
+        return "'" + qore_msg_text(hostname) + "'";
+    }
+
     // Get port from sockaddr
     int getPort(const struct sockaddr* addr) const {
         if (addr->sa_family == AF_INET) {
@@ -2272,13 +2285,13 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
             decision = rules->defaultAllow() ? QoreNetDecision::Allowed : QoreNetDecision::DefaultDeny;
         }
     }
-    // the address is described only for a denial whose message names it, as an allowed check is on the path of
+    // the destination is described only for a denial whose message names it, as an allowed check is on the path of
     // every connection
     if (decision == QoreNetDecision::Allowed) {
         return true;
     }
     return qore_net_apply_decision(decision, "Connection to", decision == QoreNetDecision::DeniedPort
-        ? std::string() : priv->describeAddr(orig, addr), port, xsink);
+        ? std::string() : priv->describeDestination(hostname, orig, addr), port, xsink);
 }
 
 bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_t len,

@@ -157,9 +157,11 @@ scoped lib/QC_Regex.qpp Regex::matchIterator 1
 scoped lib/QC_SQLStatement.qpp SQLStatement::fetchColumnar 1
 no-receiver lib/QC_SSLCertificate.qpp SSLCertificate::createSelfSigned 1
 no-receiver lib/QC_SSLPrivateKey.qpp SSLPrivateKey::generate 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromCaLocations 1
 no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromDirectory 1
 no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromFile 1
 no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::getDefault 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::getEmpty 1
 helper lib/QC_SSLTrustStore.qpp trust_store_object 1 # creates the SSLTrustStore of the static SSLTrustStore factories
 no-receiver lib/QC_SandboxManager.qpp SandboxManager::createHostAttestation 1
 no-receiver lib/QC_SandboxManager.qpp SandboxManager::createLockdown 1

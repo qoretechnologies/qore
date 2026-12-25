@@ -138,7 +138,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        return r.handler.getTextFile(r.scheme, r.location, r.opts);
+        try {
+            return r.handler.getTextFile(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Retrieves a binary file from the given location
@@ -152,7 +157,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        return r.handler.getBinaryFile(r.scheme, r.location, r.opts);
+        try {
+            return r.handler.getBinaryFile(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Retrieves a resource and its metadata from the given location
@@ -170,7 +180,13 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        hash<FileResourceResult> rv = r.handler.getResource(r.scheme, r.location, r.opts);
+        hash<FileResourceResult> rv;
+        try {
+            rv = r.handler.getResource(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
         # the resolved target location can carry credentials; the connection location is reported instead
         rv.info.requested_location = scheme + "://" + location;
         return rv;
@@ -191,7 +207,13 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        hash<FileTextResult> rv = r.handler.getTextResource(r.scheme, r.location, r.opts);
+        hash<FileTextResult> rv;
+        try {
+            rv = r.handler.getTextResource(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
         # the resolved target location can carry credentials; the connection location is reported instead
         rv.requested_location = scheme + "://" + location;
         return rv;
@@ -212,7 +234,14 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
         string requested_location = scheme + "://" + location;
-        return new FileResourcePollOperation(r.handler.getResourcePoller(r.scheme, r.location, r.opts),
+        Qore::AbstractPollOperation poller;
+        try {
+            poller = r.handler.getResourcePoller(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
+        return new FileResourcePollOperation(poller,
             hash<FileResourceResult> sub (auto output) {
                 hash<FileResourceResult> rv = output;
                 rv.info.requested_location = requested_location;
@@ -232,7 +261,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        return r.handler.getIoPollerForLocation(r.scheme, r.location, r.opts);
+        try {
+            return r.handler.getIoPollerForLocation(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Returns a stream reader for the file's data at the given location
@@ -246,7 +280,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        return r.handler.getStreamReader(r.scheme, r.location, r.opts);
+        try {
+            return r.handler.getStreamReader(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Retrieves a binary file from the given location
@@ -260,7 +299,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, False);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        return r.handler.getBinaryStream(r.scheme, r.location, r.opts);
+        try {
+            return r.handler.getBinaryStream(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Writes data to a file at the given location
@@ -273,7 +317,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, True);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        r.handler.writeFile(r.scheme, r.location, contents, r.opts);
+        try {
+            r.handler.writeFile(r.scheme, r.location, contents, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Returns an output stream for writing data to the given location
@@ -287,7 +336,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         hash<ResolvedLocation> r = resolve(scheme, location, opts, True);
         # the connection allows the location that it resolves to, with the options that it gives (qore#6959)
         FileLocationCallerExemption exemption(r.handler, r.scheme, r.handler.getCallerDomains(r.scheme, r.conn_opts));
-        return r.handler.getOutputStream(r.scheme, r.location, r.opts);
+        try {
+            return r.handler.getOutputStream(r.scheme, r.location, r.opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(scheme, location, r, ex);
+            rethrow;
+        }
     }
 
     #! Gets supported read options
@@ -321,6 +375,25 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     */
     private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
         return AbstractFileLocationHandler::getOptionCallerDomains(opts);
+    }
+
+    #! Raises an error of a local file with the connection's location for code that may not know the file's path
+    /** The connection gives the path of the file; see @ref Util::get_expanded_path_error()
+        "get_expanded_path_error()".  Returns if the error can be given as it is.
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param r the resolved target
+        @param ex the error
+    */
+    private:internal static throwError(string scheme, string location, hash<ResolvedLocation> r,
+            hash<ExceptionInfo> ex) {
+        if (r.scheme != "file") {
+            return;
+        }
+        if (*hash<auto> e = get_expanded_path_error(scheme + "://" + location, r.location, ex)) {
+            throw e.err, e.desc, e.arg;
+        }
     }
 
     #! Resolves a connection location to a target handler, location, and options

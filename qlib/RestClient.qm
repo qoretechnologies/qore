@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.19
+%requires(reexport) ConnectionProvider >= 3.26
 %requires HttpClientIo >= 1.6
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.12
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.31";
+    version = "2.32";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_32 RestClient v2.32
+    - an error of a file that an option of the connection names, also one raised by a poll operation or by a request of
+      a client that the connection created for this code, gives the path as the option gives it to code that may not
+      receive the values of the host; the errors of a client that the host created itself and gave to the code, and the
+      options that a connection returns, have the path that is used; if a connection class returns the same client
+      again, all its users get these errors, also the host, once such code was given the client
 
     @section restclientv2_31 RestClient v2.31
     - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
@@ -4179,6 +4186,12 @@ class RestClientSignerAccess {
         client.setAltTokenSignerFor(token, signer, signer_header, conn, lost, check);
     }
 
+    #! Sets the code that raises an error of a file that an option of a client names; see setPathErrorCodeFor()
+    static setPathErrorCode(AbstractRestClient client, code<nothing(hash<ExceptionInfo>)> path_error,
+            bool created_only = False) {
+        client.setPathErrorCodeFor(token, path_error, created_only);
+    }
+
     #! Returns what differs from the settings for which a connection got its signer, if anything
     /** @param conn see setSigner()
         @param now the options to compare
@@ -4630,6 +4643,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             AutoLock al(alt_token_signer_lock);
             as = self{TokenSignerMembers};
         }
+        copyPathErrorCode(copy);
         copy.alt_token_signer_lost = as.alt_token_signer_lost;
         if (!as.alt_token_signer) {
             return;
@@ -4641,6 +4655,63 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         copy.alt_token_signer_origin = as.alt_token_signer_origin;
         copy.alt_token_signer_transport = as.alt_token_signer_transport;
         copy.alt_token_signer_initial = copy.getTokenSignerTransport();
+    }
+
+    #! Sets the code that raises an error of a file that an option of the client names, for the code of this module
+    /** For a client that a connection creates for code that may not receive the values of the host: the error gives the
+        path as the option of the connection was written.  The code is neither removed nor replaced: if a connection
+        class returns the same client again, all its users get these errors once such code was given the client.
+
+        @param access the token of the module
+        @param path_error called with the error; returns if the error can be given as it is
+        @param created_only do nothing if the client was not created for the %Program of the calling code, or if that
+        code may receive the values of the host
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since RestClient 2.32
+    */
+    final setPathErrorCodeFor(object access, code<nothing(hash<ExceptionInfo>)> path_error,
+            bool created_only = False) {
+        RestClientSignerAccess::check(access);
+        if (!created_only || (exists created_for && created_for == SandboxManager::getCallerProgramId())) {
+            setPathErrorCodeIntern(path_error);
+        }
+    }
+
+    private:internal setPathErrorCodeIntern(code<nothing(hash<ExceptionInfo>)> path_error) {
+        AutoLock al(alt_token_signer_lock);
+        if (!path_error_code) {
+            path_error_code = path_error;
+        }
+    }
+
+    # the files of a copy are those of this client
+    private:internal copyPathErrorCode(AbstractRestClient copy) {
+        *code path_error;
+        {
+            AutoLock al(alt_token_signer_lock);
+            path_error = path_error_code;
+        }
+        if (path_error) {
+            copy.setPathErrorCodeIntern(path_error);
+        }
+    }
+
+    #! Raises the error to give instead of one that names a file of an option of the client, if there is one
+    /** @param ex the error; if the method returns, it can be given as it is
+
+        @since RestClient 2.32
+    */
+    final private throwPathError(hash<ExceptionInfo> ex) {
+        *code path_error;
+        {
+            AutoLock al(alt_token_signer_lock);
+            path_error = path_error_code;
+        }
+        if (path_error) {
+            path_error(ex);
+        }
     }
 
     #! Returns @ref True if a connection gave the client the given alt token signer with setAltTokenSignerFor()
@@ -4690,6 +4761,14 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         transient *code connection_signer;
         #! the settings of the client when its connection first returned it
         transient *hash<auto> connection_transport;
+        #! raises an error of a file that an option of the client names; see setPathErrorCodeFor()
+        transient *code path_error_code;
+
+        #! the %Program of the code that may not receive the values of the host and that caused the creation of the
+        #! client, if there is such code
+        transient *int created_for = SandboxManager::callerMayReceiveHostSecrets()
+            ? NOTHING
+            : SandboxManager::getCallerProgramId();
     }
 
     #! Sets the alt token signer without a caller check
@@ -9769,9 +9848,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             *auto gss_context) {
         load_module("Krb5Util");
         hash<auto> target = getNegotiateTargetInfo();
-        return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
-            (target.service, www_authenticate_header, gss_context, negotiate_credential_cache,
-                negotiate_keytab, target.opts, log_masker ?? logger));
+        try {
+            return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
+                (target.service, www_authenticate_header, gss_context, negotiate_credential_cache,
+                    negotiate_keytab, target.opts, log_masker ?? logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Finds a Negotiate challenge in response headers
@@ -12897,8 +12981,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
         # options (qore#7327)
-        RestClient client = cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
-            .getImpl(False, new_opts));
+        RestClient client;
+        try {
+            client = cast<RestClient>(cast<AbstractRestConnection>(getLentSyncTargetSource(new_opts))
+                .getImpl(False, new_opts));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
         signReturnedClient(client, new_opts);
         return setupRestClientConfig(client);
     }
@@ -13085,8 +13175,13 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
                 string base_url = getPingBaseUrl();
                 hash<auto> ping_opts = getPingHttpOpts();
-                return new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url, ping_opts, logger),
-                    base_url, ping_opts, logger);
+                try {
+                    return givePathErrors(new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url,
+                        ping_opts, logger), base_url, ping_opts, logger));
+                } catch (hash<ExceptionInfo> ex) {
+                    throwPathError(ex);
+                    rethrow;
+                }
             }
             # the synchronous client connects outside get() and getAsync(): code restricted from NETWORK may connect only
             # to the target of a connection that was lent to it (qore#7262), checked before connecting
@@ -13101,7 +13196,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     checkLentNetworkTarget(client.getURL(), client.hasCallableMethod("getProxyURL")
                         ? client.getProxyURL() : NOTHING);
                 }
-                return client.startPollConnect();
+                try {
+                    return client.startPollConnect();
+                } catch (hash<ExceptionInfo> ex) {
+                    throwPathError(ex);
+                    rethrow;
+                }
             }
             return HttpBasedConnection::startPollConnect(logger);
         }
@@ -13116,22 +13216,29 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         try {
             load_module("RestClientIo");
-            return create_object("RestClientIo::RestClientIoPingPollOperation", self, ping_opts, logger);
+            return givePathErrors(create_object("RestClientIo::RestClientIoPingPollOperation", self, ping_opts,
+                logger));
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "LOAD-MODULE-ERROR") {
+                throwPathError(ex);
                 rethrow;
             }
         }
 
         # RestClient poll-based ping (sync fallback)
-        RestClient client = getPollImpl();
-        # update real_url from the module's actual URL; for auto_url connections the stored
-        # URL is a placeholder (e.g. "https://x") overridden by the module's getImpl()
-        real_url = client.getURL();
-        if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(client, logger, self);
+        try {
+            RestClient client = getPollImpl();
+            # update real_url from the module's actual URL; for auto_url connections the stored
+            # URL is a placeholder (e.g. "https://x") overridden by the module's getImpl()
+            real_url = client.getURL();
+            if (logger) {
+                Logger::LoggerWrapper::setLoggerOf(client, logger, self);
+            }
+            return givePathErrors(new RestPingPollOperation(self, client, ping_opts, logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
         }
-        return new RestPingPollOperation(self, client, ping_opts, logger);
     }
 
     #! Called after a new connection object is created from an existing connection
@@ -14082,6 +14189,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         RestClient rc = credentials.cert || credentials.key
             ? new RestClient(opts, !connect, credentials)
             : new RestClient(opts, !connect);
+        # this class has just created the client, for whichever connection class
+        setPathErrorsOf(rc);
         return rc;
     }
 
@@ -14140,10 +14249,51 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return o;
     }
 
+    #! Lets a client that was created from the options of the connection give the errors of its files as the connection
+    /** An error of a file that the client reads for a request then gives the path as the option was written, if the
+        calling code may not receive the values of the host (see
+        @ref ConnectionProvider::AbstractConnection::getPathErrorCode() "AbstractConnection::getPathErrorCode()").  A
+        connection class calls the method for a client that it returns from a method of its own.  If
+        restricted code created the connection, it has no effect on a client that was created for other code.
+
+        @param client the client
+
+        @since %RestClient 2.32
+    */
+    final private givePathErrorsOf(AbstractRestClient client) {
+        if (mayGivePathErrorsTo(client)) {
+            setPathErrorsOf(client);
+        } else if (!SandboxManager::isSandboxed()) {
+            # no sandbox tells who owns the client
+            setPathErrorsOf(client, True);
+        }
+    }
+
+    private:internal setPathErrorsOf(AbstractRestClient client, bool created_only = False) {
+        if (*code<nothing(hash<ExceptionInfo>)> path_error = getPathErrorCode()) {
+            RestClientSignerAccess::setPathErrorCode(client, path_error, created_only);
+        }
+    }
+
+    #! Makes the replacement of the paths of CA certificates in the options for which the token signer was set
+    /** The private copy of the connection has a trust store in place of the paths: the signer is for the same
+        certificates, so its clients get it; if the paths of the connection were changed after the signer was set, these
+        stay another option
+
+        @since %RestClient 2.32
+    */
+    private replaceCaPathsImpl(code<hash<auto>(hash<auto>)> replace) {
+        if (alt_token_signer_opts) {
+            alt_token_signer_opts = replace(alt_token_signer_opts);
+        }
+    }
+
     #! Gives a client that the calling method of this class has just created the alt token signer (qore#9686)
     /** The caller can be sandboxed code that was lent the connection, or whose connection class inherits the method
     */
     private:internal signCreatedClient(AbstractRestClient client, *hash<auto> rtopts) {
+        # this class has just created the client, for whichever connection class
+        setPathErrorsOf(client);
         if (alt_token_signer) {
             giveTokenSigner(client, rtopts);
         }
@@ -14172,6 +14322,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         (see signCreatedClient()); every other connection class returns a client that it created
     */
     private:internal signReturnedClient(object client, *hash<auto> rtopts) {
+        if (client instanceof AbstractRestClient) {
+            givePathErrorsOf(cast<AbstractRestClient>(client));
+        }
         if (client instanceof AbstractRestClient && (alt_token_signer || !makesNewClients())) {
             # the signer is for the settings that the client had when it was first returned (qore#9741)
             RestClientSignerAccess::noteTransport(cast<AbstractRestClient>(client));
@@ -14746,7 +14899,7 @@ public class RestConnection inherits AbstractRestConnection {
     connection monitor never reads it as the connection being down.  Code that gives a ping a client that other
     threads also use takes this error as temporary: the ping can be started again.
 */
-public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
+public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, ConnectionProvider::GivenPathsUser {
     public {
         #! Retrieve Swagger schema
         const string SPS_GET_SWAGGER = 'get-swagger';
@@ -14921,6 +15074,16 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         client when the ping starts its token request (see the class description)
     */
     *hash<SocketPollInfo> continuePoll() {
+        try {
+            return continuePollIntern();
+        } catch (hash<ExceptionInfo> ex) {
+            throwGivenPathError(ex);
+            rethrow;
+        }
+    }
+
+    #! Continues the operation (see @ref continuePoll())
+    private:internal *hash<SocketPollInfo> continuePollIntern() {
         AutoLock al(m);
         # secret URL path segments are masked in every exception of the ping (see RestClient::setUrlPathMask())
         on_error {
