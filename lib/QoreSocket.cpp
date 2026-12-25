@@ -23640,15 +23640,9 @@ QoreHashNode* SocketReadHttpBodyPollOperation::continuePoll(ExceptionSink* xsink
         ExceptionSink poll_xsink;
         QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
         if (poll_xsink) {
-            if (body_state == BodyState::RECV_CLOSE) {
-                // Read error in connection-close mode means EOF — body is complete
-                poll_xsink.clear();
-                releaseCurrentOp(&poll_xsink);
-                poll_xsink.clear();
-                body_state = BodyState::DONE;
-                finish_body_recv_scope();
-                return nullptr;
-            }
+            // Clean EOF is reported without an exception (SocketRecvDataPollOperation returns empty data
+            // or closes the socket after returning the final bytes); a read error such as a peer reset
+            // means a close-delimited body is incomplete (RFC 9112 section 8; qore#9962).
             xsink->assimilate(poll_xsink);
             releaseCurrentOp(xsink);
             body_state = BodyState::DONE;
@@ -23886,6 +23880,13 @@ QoreHashNode* SocketReadHttpBodyPollOperation::handleRecvClose(ExceptionSink* xs
                 return nullptr;
             }
         }
+    }
+
+    if (!sock_obj || sock_obj->getPollableDescriptor() < 0) {
+        // SocketRecvPacketPollState closes the socket on clean EOF after returning the final bytes;
+        // a deferred transport error keeps the socket open so the next read raises it (qore#9962).
+        body_state = BodyState::DONE;
+        return nullptr;
     }
 
     if (has_data) {

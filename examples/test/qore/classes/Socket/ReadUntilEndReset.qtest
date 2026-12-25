@@ -1,0 +1,414 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - non-blocking close-delimited HTTP body, PollPipeline, FTP data channel, and TLS transport reset handling
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** Verifies that callers reading until connection close do not mistake a transport reset
+    for a complete transfer:
+    - Socket::startPollReadHttpBody() in connection-close mode (TCP and TLS)
+    - PollPipeline::addReadHttpBody() in connection-close mode (TCP and TLS)
+    - FtpDataPollOperation in-memory receive (TCP and FTPS/TLS)
+    - Socket::recvToOutputStream() (unbounded and fixed-length, TCP and TLS)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestCertificates.qm
+
+%exec-class ReadUntilEndResetTest
+
+class ReadUntilEndResetTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+        const Body = strmul("a", 20000);
+    }
+
+    constructor() : Test("ReadUntilEndResetTest", "1.0", \ARGV) {
+        foreach bool tls in ((False, True)) {
+            string pfx = tls ? "TLS: " : "TCP: ";
+            addTestCase(pfx + "startPollReadHttpBody close-delimited clean EOF (single & split)",
+                \httpBodyCleanCloseTest(), (tls,));
+            addTestCase(pfx + "startPollReadHttpBody close-delimited reset after data",
+                \httpBodyResetAfterDataTest(), (tls,));
+            addTestCase(pfx + "startPollReadHttpBody close-delimited reset without body data",
+                \httpBodyResetNoDataTest(), (tls,));
+            addTestCase(pfx + "startPollReadHttpBody complete Content-Length & chunked then reset after 200ms",
+                \httpBodyCompleteThenResetTest(), (tls,));
+            addTestCase(pfx + "PollPipeline addReadHttpBody close-delimited clean EOF",
+                \pipelineCleanCloseTest(), (tls,));
+            addTestCase(pfx + "PollPipeline addReadHttpBody close-delimited reset after data",
+                \pipelineResetAfterDataTest(), (tls,));
+            addTestCase(pfx + "FtpDataPollOperation clean EOF vs reset after data",
+                \ftpDataResetTest(), (tls,));
+            addTestCase(pfx + "recvToOutputStream clean EOF, premature EOF, and reset after data",
+                \recvToOutputStreamTest(), (tls,));
+        }
+        addTestCase("TCP: PollPipeline addReadHttpBody Content-Length and chunked premature EOF",
+            \pipelinePrematureEofTest());
+        set_return_value(main());
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_reset_socket() is only available in debug builds");
+        }
+    }
+
+    private list<Socket> connectSockets(bool tls) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+
+        Socket client();
+        string target = "127.0.0.1:" + listener.getPort();
+        if (!tls) {
+            client.connect(target, Timeout);
+            return (client, listener.accept(Timeout));
+        }
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        Queue accepted();
+        background sub () {
+            try {
+                accepted.push(listener.acceptSSL(Timeout));
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        client.connectSSL(target, Timeout);
+        auto peer = accepted.get(Timeout);
+        assertEq(NT_OBJECT, peer.typeCode(), sprintf("accepted: %y", peer));
+        return (client, peer);
+    }
+
+    private auto drivePollOp(AbstractPollOperation op, int timeout_ms = 30000) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            if (clock_get_monotonic_us() >= deadline) {
+                op.abort();
+                throw "TEST-POLL-TIMEOUT", sprintf("poll operation %y timed out in state %y",
+                    op.getGoal(), op.getState());
+            }
+            usleep(1ms);
+        }
+        return op.getOutput();
+    }
+
+    private assertReset(bool tls, code call, string msg) {
+        *hash<ExceptionInfo> ex;
+        try {
+            auto rv = call();
+            fail(sprintf("%s: expected reset error, got %y (size %y)", msg, rv.type(),
+                rv.typeCode() == NT_BINARY || rv.typeCode() == NT_STRING ? rv.size() : rv));
+            return;
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq(tls ? "SOCKET-SSL-ERROR" : "SOCKET-RECV-ERROR", ex.err, msg + ": " + ex.desc);
+        assertRegex("reset", ex.desc, msg);
+        assertEq(ECONNRESET, ex.arg, msg + ": errno");
+    }
+
+    httpBodyCleanCloseTest(bool tls) {
+        # 1. Single write + clean close (data and EOF arrive together in one read loop)
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + Body);
+            l[1].shutdown();
+            l[1].close();
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
+            binary got = drivePollOp(op);
+            assertTrue(op.goalReached());
+            assertEq(Body.size(), got.size());
+            assertEq(binary(Body), got);
+        }
+
+        # 2. Split writes + clean close
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            Queue go();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\npart1-");
+                    go.get(Timeout);
+                    l[1].send("part2");
+                    l[1].shutdown();
+                    l[1].close();
+                } catch (hash<ExceptionInfo> ex) {
+                    l[1].close();
+                }
+            }();
+            on_exit {
+                go.push(True);
+                done.waitForZero(Timeout);
+            }
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
+            # Drive first poll until it needs more data, then release second part + EOF
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            go.push(True);
+            if (pi) {
+                drivePollOp(op);
+            }
+            assertTrue(op.goalReached());
+            assertEq(binary("part1-part2"), op.getOutput());
+        }
+
+        # 3. Empty close-delimited body + clean close
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            l[1].shutdown();
+            l[1].close();
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
+            binary got = drivePollOp(op);
+            assertTrue(op.goalReached());
+            assertEq(0, got.size());
+        }
+    }
+
+    httpBodyResetAfterDataTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + Body);
+        call_function("dbg_reset_socket", l[1]);
+
+        l[0].readHTTPHeader(Timeout);
+        AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
+        assertReset(tls, auto sub () { return drivePollOp(op); },
+            "startPollReadHttpBody close-delimited reset after data");
+    }
+
+    httpBodyResetNoDataTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+        call_function("dbg_reset_socket", l[1]);
+
+        l[0].readHTTPHeader(Timeout);
+        AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
+        assertReset(tls, auto sub () { return drivePollOp(op); },
+            "startPollReadHttpBody close-delimited reset without body data");
+    }
+
+    httpBodyCompleteThenResetTest(bool tls) {
+        checkDebug();
+        # 1. Complete Content-Length body, then peer resets 200 ms later -> body is complete
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", Body.size(), Body));
+            usleep(200ms);
+            call_function("dbg_reset_socket", l[1]);
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(Body.size(), False, False);
+            binary got = drivePollOp(op);
+            assertTrue(op.goalReached());
+            assertEq(Body.size(), got.size());
+            assertEq(binary(Body), got);
+        }
+
+        # 2. Complete chunked body, then peer resets 200 ms later -> body is complete
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send(sprintf("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n",
+                Body.size(), Body));
+            usleep(200ms);
+            call_function("dbg_reset_socket", l[1]);
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, True, False);
+            binary got = drivePollOp(op);
+            assertTrue(op.goalReached());
+            assertEq(Body.size(), got.size());
+            assertEq(binary(Body), got);
+        }
+    }
+
+    pipelineCleanCloseTest(bool tls) {
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + Body);
+        l[1].shutdown();
+        l[1].close();
+
+        PollPipeline p(l[0]);
+        p.addReadHttpHeader();
+        p.addReadHttpBody("GET");
+        binary got = drivePollOp(p);
+        assertTrue(p.goalReached());
+        assertEq(Body.size(), got.size());
+        assertEq(binary(Body), got);
+    }
+
+    pipelineResetAfterDataTest(bool tls) {
+        checkDebug();
+        list<Socket> l = connectSockets(tls);
+        on_exit l[0].close();
+        l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + Body);
+        call_function("dbg_reset_socket", l[1]);
+
+        PollPipeline p(l[0]);
+        p.addReadHttpHeader();
+        p.addReadHttpBody("GET");
+        assertReset(tls, auto sub () { return drivePollOp(p); },
+            "PollPipeline addReadHttpBody close-delimited reset after data");
+    }
+
+    ftpDataResetTest(bool tls) {
+        # 1. Clean EOF on FTP/FTPS data channel completes with exact payload
+        {
+            Socket listener();
+            listener.bind("127.0.0.1:0", True);
+            listener.listen();
+            if (tls) {
+                listener.setCertificate(TestCertificates::CertPem);
+                listener.setPrivateKey(TestCertificates::KeyPem);
+            }
+            on_exit listener.close();
+
+            Counter done(1);
+            Queue peer_err();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket peer = tls ? listener.acceptSSL(Timeout) : listener.accept(Timeout);
+                    on_exit peer.close();
+                    peer.send(Body);
+                    peer.shutdown();
+                } catch (hash<ExceptionInfo> ex) {
+                    peer_err.push(ex);
+                }
+            }();
+            on_exit done.waitForZero(Timeout);
+
+            FtpDataPollOperation op("127.0.0.1", listener.getPort(), tls, False);
+            binary got = drivePollOp(op);
+            assertTrue(op.goalReached());
+            assertTrue(peer_err.empty());
+            assertEq(Body.size(), got.size());
+            assertEq(binary(Body), got);
+        }
+
+        # 2. Peer reset after data on FTP/FTPS data channel fails instead of returning truncated data
+        checkDebug();
+        {
+            Socket listener();
+            listener.bind("127.0.0.1:0", True);
+            listener.listen();
+            if (tls) {
+                listener.setCertificate(TestCertificates::CertPem);
+                listener.setPrivateKey(TestCertificates::KeyPem);
+            }
+            on_exit listener.close();
+
+            Counter done(1);
+            Queue peer_err();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket peer = tls ? listener.acceptSSL(Timeout) : listener.accept(Timeout);
+                    peer.send(Body);
+                    call_function("dbg_reset_socket", peer);
+                } catch (hash<ExceptionInfo> ex) {
+                    peer_err.push(ex);
+                }
+            }();
+            on_exit done.waitForZero(Timeout);
+
+            FtpDataPollOperation op("127.0.0.1", listener.getPort(), tls, False);
+            assertReset(tls, auto sub () { return drivePollOp(op); },
+                "FtpDataPollOperation reset after data");
+            assertTrue(peer_err.empty());
+        }
+    }
+
+    recvToOutputStreamTest(bool tls) {
+        # 1. Clean unbounded recvToOutputStream(-1)
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send(Body);
+            l[1].shutdown();
+            l[1].close();
+
+            BinaryOutputStream bos();
+            l[0].recvToOutputStream(bos, -1, Timeout);
+            assertEq(binary(Body), bos.getData());
+        }
+
+        # 2. Premature clean EOF on fixed-length recvToOutputStream(N)
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send("short");
+            l[1].shutdown();
+            l[1].close();
+
+            BinaryOutputStream bos();
+            assertThrows("SOCKET-RECV-ERROR", "Unexpected end of stream",
+                \l[0].recvToOutputStream(), (bos, 100, Timeout));
+        }
+
+        # 3. Reset after data on unbounded recvToOutputStream(-1)
+        checkDebug();
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send(Body);
+            call_function("dbg_reset_socket", l[1]);
+
+            BinaryOutputStream bos();
+            assertReset(tls, auto sub () { l[0].recvToOutputStream(bos, -1, Timeout); return NOTHING; },
+                "recvToOutputStream(-1) reset after data");
+        }
+    }
+
+    pipelinePrematureEofTest() {
+        # 1. Content-Length premature clean EOF -> SOCKET-CLOSED
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial");
+            l[1].shutdown();
+            l[1].close();
+
+            PollPipeline p(l[0]);
+            p.addReadHttpHeader();
+            p.addReadHttpBody("GET");
+            assertThrows("SOCKET-CLOSED", \drivePollOp(), (p,));
+        }
+
+        # 2. Chunked premature clean EOF (missing terminal 0-chunk) -> SOCKET-CLOSED
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n");
+            l[1].shutdown();
+            l[1].close();
+
+            PollPipeline p(l[0]);
+            p.addReadHttpHeader();
+            p.addReadHttpBody("GET");
+            assertThrows("SOCKET-CLOSED", \drivePollOp(), (p,));
+        }
+    }
+}
