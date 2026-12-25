@@ -1718,6 +1718,56 @@ string sql = pk.getTableConstraintSql();
                                 AbstractDataProviderTypeMap."int"));
                     },
                 },
+                # --- Date part extraction (SQLite has no ANSI extract()) ---
+                # SQLite's strftime() converts offset-qualified ISO-8601 strings (such as those written by
+                # Qore's sqlite3 driver via "IF" formatting, e.g. '2026-12-31T23:59:59-05:00') to UTC.
+                # Truncating to the first 19 characters with substr(..., 1, 19) strips any fractional seconds
+                # and UTC offset while leaving plain 'YYYY-MM-DD HH:MM:SS' and date-only 'YYYY-MM-DD' values
+                # intact (and preserving NULL), so all six extractors return the stored wall-clock components
+                # as integers — matching Qore's get_years()..get_seconds() and ANSI extract() on timestamp
+                # columns.
+                DP_FUNC_GET_YEAR: DefaultExpressionMap{DP_FUNC_GET_YEAR} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return sprintf("cast(strftime('%%Y', substr(%s, 1, 19)) as integer)",
+                            info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."date"));
+                    },
+                },
+                DP_FUNC_GET_MONTH: DefaultExpressionMap{DP_FUNC_GET_MONTH} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return sprintf("cast(strftime('%%m', substr(%s, 1, 19)) as integer)",
+                            info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."date"));
+                    },
+                },
+                DP_FUNC_GET_DAY: DefaultExpressionMap{DP_FUNC_GET_DAY} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return sprintf("cast(strftime('%%d', substr(%s, 1, 19)) as integer)",
+                            info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."date"));
+                    },
+                },
+                DP_FUNC_GET_HOUR: DefaultExpressionMap{DP_FUNC_GET_HOUR} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return sprintf("cast(strftime('%%H', substr(%s, 1, 19)) as integer)",
+                            info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."date"));
+                    },
+                },
+                DP_FUNC_GET_MINUTE: DefaultExpressionMap{DP_FUNC_GET_MINUTE} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return sprintf("cast(strftime('%%M', substr(%s, 1, 19)) as integer)",
+                            info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."date"));
+                    },
+                },
+                DP_FUNC_GET_SECOND: DefaultExpressionMap{DP_FUNC_GET_SECOND} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return sprintf("cast(strftime('%%S', substr(%s, 1, 19)) as integer)",
+                            info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."date"));
+                    },
+                },
             };
         }
 

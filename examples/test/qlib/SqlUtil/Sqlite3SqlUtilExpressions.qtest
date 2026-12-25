@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires DbDataProvider
 %requires FsUtil
 %requires Logger
 %requires DataProvider
@@ -116,6 +117,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         addTestCase("expression map keys", \testExpressionMapKeys());
         addTestCase("DPQL select expressions", \testDpqlSelectExpressions());
         addTestCase("DPQL update assignment expressions", \testDpqlUpdateAssignmentExpressions());
+        addTestCase("DP_FUNC_GET_YEAR..SECOND", \testDpFuncDateParts());
 
         # Generic SqlUtil CTAS API
         addTestCase("create as select", \testCreateAsSelect());
@@ -852,6 +854,12 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         assertTrue(emap.hasKey(DP_OP_TO_NUMBER));
         assertTrue(emap.hasKey(DP_OP_LENGTH));
         assertTrue(emap.hasKey(DP_FUNC_FORMAT_DATE));
+        assertTrue(emap.hasKey(DP_FUNC_GET_YEAR));
+        assertTrue(emap.hasKey(DP_FUNC_GET_MONTH));
+        assertTrue(emap.hasKey(DP_FUNC_GET_DAY));
+        assertTrue(emap.hasKey(DP_FUNC_GET_HOUR));
+        assertTrue(emap.hasKey(DP_FUNC_GET_MINUTE));
+        assertTrue(emap.hasKey(DP_FUNC_GET_SECOND));
 
         # verify inherited default operators are present
         assertTrue(emap.hasKey(DP_OP_LIKE));
@@ -1023,5 +1031,240 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         assertThrows("DIGEST-ERROR", sub () {
             selectExprRow("d", expr(DP_FUNC_DIGEST, (fref("name"), "sha256", "hex")), 1);
         });
+    }
+
+    # Date-part extraction in SQLite must preserve the stored wall-clock components (matching Qore's
+    # get_years()..get_seconds() and ANSI extract() on timestamp columns), rather than letting SQLite's
+    # strftime() shift offset-qualified ISO-8601 strings written by the sqlite3 driver to UTC.
+    testDpFuncDateParts() {
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
+
+        # Plain 'YYYY-MM-DD HH:MM:SS' rows (zero-padded single-digit and non-zero components)
+        # row 1: 2026-01-15 10:30:00; row 2: 2026-02-20 14:45:30; row 3: 2026-03-25 08:00:00; row 4: 2026-04-10 16:15:45
+        list<hash<auto>> rows = table.selectRows({
+            "columns": (
+                "id",
+                aliased("yr", expr(DP_FUNC_GET_YEAR, (fref("created_at"),))),
+                aliased("mo", expr(DP_FUNC_GET_MONTH, (fref("created_at"),))),
+                aliased("dy", expr(DP_FUNC_GET_DAY, (fref("created_at"),))),
+                aliased("hr", expr(DP_FUNC_GET_HOUR, (fref("created_at"),))),
+                aliased("mn", expr(DP_FUNC_GET_MINUTE, (fref("created_at"),))),
+                aliased("sc", expr(DP_FUNC_GET_SECOND, (fref("created_at"),))),
+            ),
+            "orderby": "id",
+        });
+        assertEq(4, rows.size());
+
+        list<hash<auto>> expected = (
+            {"id": 1, "yr": 2026, "mo": 1, "dy": 15, "hr": 10, "mn": 30, "sc": 0},
+            {"id": 2, "yr": 2026, "mo": 2, "dy": 20, "hr": 14, "mn": 45, "sc": 30},
+            {"id": 3, "yr": 2026, "mo": 3, "dy": 25, "hr": 8, "mn": 0, "sc": 0},
+            {"id": 4, "yr": 2026, "mo": 4, "dy": 10, "hr": 16, "mn": 15, "sc": 45},
+        );
+        for (int i = 0; i < expected.size(); ++i) {
+            foreach string col in (("yr", "mo", "dy", "hr", "mn", "sc")) {
+                assertEq(NT_INT, rows[i]{col}.typeCode(),
+                    sprintf("row %d %s must be int, got %s", i + 1, col, rows[i]{col}.type()));
+                assertEq(expected[i]{col}, rows[i]{col}, sprintf("row %d %s", i + 1, col));
+            }
+        }
+
+        # WHERE numeric equality & ordering (catches bare strftime() text-vs-int mismatch in SQLite)
+        hash<DataProviderExpression> c_yr = expr(DP_SEARCH_OP_EQ, (expr(DP_FUNC_GET_YEAR, (fref("created_at"),)), 2026));
+        hash<DataProviderExpression> c_mo_eq = expr(DP_SEARCH_OP_EQ, (expr(DP_FUNC_GET_MONTH, (fref("created_at"),)), 1));
+        hash<DataProviderExpression> c_mo_lt = expr(DP_SEARCH_OP_LT, (expr(DP_FUNC_GET_MONTH, (fref("created_at"),)), 3));
+        hash<DataProviderExpression> c_dy = expr(DP_SEARCH_OP_EQ, (expr(DP_FUNC_GET_DAY, (fref("created_at"),)), 25));
+        hash<DataProviderExpression> c_hr_sc = expr(DP_OP_AND, (
+            expr(DP_SEARCH_OP_GE, (expr(DP_FUNC_GET_HOUR, (fref("created_at"),)), 10)),
+            expr(DP_SEARCH_OP_GT, (expr(DP_FUNC_GET_SECOND, (fref("created_at"),)), 0)),
+        ));
+        hash<DataProviderExpression> c_mn = expr(DP_SEARCH_OP_EQ, (expr(DP_FUNC_GET_MINUTE, (fref("created_at"),)), 0));
+
+        assertEq((1, 2, 3, 4), selectWhere(c_yr).id);
+        assertEq((1,), selectWhere(c_mo_eq).id);
+        assertEq((1, 2), selectWhere(c_mo_lt).id);
+        assertEq((3,), selectWhere(c_dy).id);
+        assertEq((2, 4), selectWhere(c_hr_sc).id);
+        assertEq((3,), selectWhere(c_mn).id);
+
+        # DPQL columns_dpql and where_dpql end-to-end
+        hash<SqlResultInfo> dpql_info = table.selectRowsDpqlWithInfo({
+            "columns_dpql": {
+                "id": "@id",
+                "yr": "get_year(@created_at)",
+                "mo": "get_month(@created_at)",
+                "dy": "get_day(@created_at)",
+                "hr": "get_hour(@created_at)",
+                "mn": "get_minute(@created_at)",
+                "sc": "get_second(@created_at)",
+            },
+            "where_dpql": "get_month(@created_at) < 3 && get_hour(@created_at) >= 14",
+            "orderby": "id",
+        });
+        assertEq(-1, dpql_info.sql.lwr().find("extract("));
+        assertEq(1, dpql_info.result.size());
+        assertEq(2, dpql_info.result[0].id);
+        assertEq(2026, dpql_info.result[0].yr);
+        assertEq(2, dpql_info.result[0].mo);
+        assertEq(20, dpql_info.result[0].dy);
+        assertEq(14, dpql_info.result[0].hr);
+        assertEq(45, dpql_info.result[0].mn);
+        assertEq(30, dpql_info.result[0].sc);
+
+        # DbTableDataProvider searchRecords pushdown
+        DbTableDataProvider prov(table);
+        list<hash<auto>> dp_rows = map $1, prov.searchRecords(c_hr_sc, {"orderby": "id"});
+        assertEq((2, 4), (map $1.id, dp_rows));
+
+        # Driver-bound dates with UTC offsets (midnight & year boundaries), Z, fractional seconds
+        # (truncated, never rounded up), date-only text, and NULL.
+        list<hash<auto>> driver_cases = (
+            {
+                "id": 101, "name": "neg-offset-year-end",
+                "dt": 2026-12-31T23:59:59-05:00,
+                "exp": {"yr": 2026, "mo": 12, "dy": 31, "hr": 23, "mn": 59, "sc": 59},
+                "offset_marker": "-05:00",
+            },
+            {
+                "id": 102, "name": "pos-offset-midnight-mar1",
+                "dt": 2026-03-01T00:00:00+01:00,
+                "exp": {"yr": 2026, "mo": 3, "dy": 1, "hr": 0, "mn": 0, "sc": 0},
+                "offset_marker": "+01:00",
+            },
+            {
+                "id": 103, "name": "pos-offset-year-start",
+                "dt": 2026-01-01T00:30:15+02:00,
+                "exp": {"yr": 2026, "mo": 1, "dy": 1, "hr": 0, "mn": 30, "sc": 15},
+                "offset_marker": "+02:00",
+            },
+            {
+                "id": 104, "name": "utc-zero-offset",
+                "dt": 2026-01-01T10:30:15Z,
+                "exp": {"yr": 2026, "mo": 1, "dy": 1, "hr": 10, "mn": 30, "sc": 15},
+                "offset_marker": "+00:00",
+            },
+            {
+                "id": 105, "name": "frac-pos-offset",
+                "dt": 2026-03-05T09:07:04.987654+02:00,
+                "exp": {"yr": 2026, "mo": 3, "dy": 5, "hr": 9, "mn": 7, "sc": 4},
+                "offset_marker": "+02:00",
+            },
+            {
+                "id": 106, "name": "frac-999999-no-round",
+                "dt": 2026-12-31T23:59:59.999999-05:00,
+                "exp": {"yr": 2026, "mo": 12, "dy": 31, "hr": 23, "mn": 59, "sc": 59},
+                "offset_marker": "-05:00",
+            },
+        );
+        foreach hash<auto> dc in (driver_cases) {
+            ds.exec("insert into " + TableName + " values (%v, %v, null, 0.0, 1, %v)",
+                dc.id, dc.name, dc.dt);
+        }
+        ds.execRaw("insert into " + TableName + " values "
+            "(107, 'date-only', null, 0.0, 1, '2026-01-15'), "
+            "(108, 'nulldt', null, 0.0, 1, null), "
+            "(109, 'literal-z', null, 0.0, 1, '2026-01-01T10:30:15Z')");
+        ds.commit();
+        on_exit {
+            ds.execRaw("delete from " + TableName + " where id between 101 and 109");
+            ds.commit();
+        }
+
+        # Control premise: verify the sqlite3 driver actually stored offset-qualified ISO-8601 text
+        foreach hash<auto> dc in (driver_cases) {
+            *hash<auto> raw = table.selectRow({"columns": ("created_at",), "where": {"id": dc.id}});
+            assertTrue(raw.created_at.find(dc.offset_marker) >= 0,
+                sprintf("row %d (%s) stored text %y must contain %y", dc.id, dc.name, raw.created_at,
+                    dc.offset_marker));
+
+            *hash<auto> got = table.selectRow({
+                "columns": (
+                    aliased("yr", expr(DP_FUNC_GET_YEAR, (fref("created_at"),))),
+                    aliased("mo", expr(DP_FUNC_GET_MONTH, (fref("created_at"),))),
+                    aliased("dy", expr(DP_FUNC_GET_DAY, (fref("created_at"),))),
+                    aliased("hr", expr(DP_FUNC_GET_HOUR, (fref("created_at"),))),
+                    aliased("mn", expr(DP_FUNC_GET_MINUTE, (fref("created_at"),))),
+                    aliased("sc", expr(DP_FUNC_GET_SECOND, (fref("created_at"),))),
+                ),
+                "where": {"id": dc.id},
+            });
+            foreach string col in (("yr", "mo", "dy", "hr", "mn", "sc")) {
+                assertEq(NT_INT, got{col}.typeCode(),
+                    sprintf("row %d (%s) %s must be int", dc.id, dc.name, col));
+                assertEq(dc.exp{col}, got{col}, sprintf("row %d (%s) %s", dc.id, dc.name, col));
+            }
+        }
+
+        # WHERE pushdown on driver-bound offset dates must match stored wall-clock components, not UTC
+        hash<SqlResultInfo> offset_where = table.selectRowsDpqlWithInfo({
+            "columns_dpql": {"id": "@id", "yr": "get_year(@created_at)", "hr": "get_hour(@created_at)"},
+            "where_dpql": "@id >= 101 && get_year(@created_at) == 2026 && get_month(@created_at) == 12 "
+                "&& get_day(@created_at) == 31 && get_hour(@created_at) == 23",
+            "orderby": "id",
+        });
+        assertEq((101, 106), (map $1.id, offset_where.result));
+
+        # Date-only string
+        *hash<auto> date_only = table.selectRow({
+            "columns": (
+                aliased("yr", expr(DP_FUNC_GET_YEAR, (fref("created_at"),))),
+                aliased("mo", expr(DP_FUNC_GET_MONTH, (fref("created_at"),))),
+                aliased("dy", expr(DP_FUNC_GET_DAY, (fref("created_at"),))),
+                aliased("hr", expr(DP_FUNC_GET_HOUR, (fref("created_at"),))),
+                aliased("mn", expr(DP_FUNC_GET_MINUTE, (fref("created_at"),))),
+                aliased("sc", expr(DP_FUNC_GET_SECOND, (fref("created_at"),))),
+            ),
+            "where": {"id": 107},
+        });
+        assertEq({"yr": 2026, "mo": 1, "dy": 15, "hr": 0, "mn": 0, "sc": 0}, date_only);
+
+        # NULL date
+        *hash<auto> null_row = table.selectRow({
+            "columns": (
+                aliased("yr", expr(DP_FUNC_GET_YEAR, (fref("created_at"),))),
+                aliased("mo", expr(DP_FUNC_GET_MONTH, (fref("created_at"),))),
+                aliased("dy", expr(DP_FUNC_GET_DAY, (fref("created_at"),))),
+                aliased("hr", expr(DP_FUNC_GET_HOUR, (fref("created_at"),))),
+                aliased("mn", expr(DP_FUNC_GET_MINUTE, (fref("created_at"),))),
+                aliased("sc", expr(DP_FUNC_GET_SECOND, (fref("created_at"),))),
+            ),
+            "where": {"id": 108},
+        });
+        foreach string col in (("yr", "mo", "dy", "hr", "mn", "sc")) {
+            assertEq(NULL, null_row{col}, sprintf("NULL created_at %s must be NULL", col));
+        }
+
+        # Literal 'Z'-suffixed ISO-8601 string
+        *hash<auto> z_row = table.selectRow({
+            "columns": (
+                aliased("yr", expr(DP_FUNC_GET_YEAR, (fref("created_at"),))),
+                aliased("mo", expr(DP_FUNC_GET_MONTH, (fref("created_at"),))),
+                aliased("dy", expr(DP_FUNC_GET_DAY, (fref("created_at"),))),
+                aliased("hr", expr(DP_FUNC_GET_HOUR, (fref("created_at"),))),
+                aliased("mn", expr(DP_FUNC_GET_MINUTE, (fref("created_at"),))),
+                aliased("sc", expr(DP_FUNC_GET_SECOND, (fref("created_at"),))),
+            ),
+            "where": {"id": 109},
+        });
+        assertEq({"yr": 2026, "mo": 1, "dy": 1, "hr": 10, "mn": 30, "sc": 15}, z_row);
+
+        # Verify generated SQL uses cast(strftime('<fmt>', substr(..., 1, 19)) as integer) and never ANSI extract()
+        foreach hash<auto> spec in ((
+            {"op": DP_FUNC_GET_YEAR, "fmt": "%Y"},
+            {"op": DP_FUNC_GET_MONTH, "fmt": "%m"},
+            {"op": DP_FUNC_GET_DAY, "fmt": "%d"},
+            {"op": DP_FUNC_GET_HOUR, "fmt": "%H"},
+            {"op": DP_FUNC_GET_MINUTE, "fmt": "%M"},
+            {"op": DP_FUNC_GET_SECOND, "fmt": "%S"},
+        )) {
+            list<auto> args;
+            string sql = table.getSelectSql({
+                "columns": (aliased("part", expr(spec.op, (fref("created_at"),))),),
+                "where": {"id": 1},
+            }, \args);
+            assertTrue(sql.find(sprintf("cast(strftime('%s', substr(created_at, 1, 19)) as integer)", spec.fmt)) >= 0,
+                sprintf("%s SQL: %s", spec.op, sql));
+            assertEq(-1, sql.lwr().find("extract("), sprintf("%s must not emit extract(): %s", spec.op, sql));
+        }
     }
 }
