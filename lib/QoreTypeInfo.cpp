@@ -78,6 +78,12 @@
 #include <typeinfo>
 #include <unordered_map>
 
+//! The depth to which the walks of a type read the types nested in it, with the type itself at depth 0
+/** A declaration that only a type nested more deeply names is not found: a walk has the declarations found up to this
+    depth then, and addCheckedTargets() reports that it stopped
+*/
+static constexpr int QORE_TYPE_WALK_MAX_DEPTH = 128;
+
 // the builtin types are never destroyed: code run at exit (the Program of a module that a static object deletes
 // at exit()) can still match types (qore#8450); the pointers below are still constant-initialized
 static const QoreNeverDestroyed<QoreAnyTypeInfo> staticAnyTypeInfo;
@@ -6094,7 +6100,7 @@ size_t qore_type_retirement_free(bool drain_all) {
 
 //! Adds the user declarations that a type names to \a owners
 static void type_owner_collect_named(std::vector<QoreTypeOwner*>& owners, const QoreTypeInfo* ti, int depth) {
-    if (!ti || depth > 64) {
+    if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
         return;
     }
     if (QoreTypeOwner* o = qore_user_decl_type_owner(ti)) {
@@ -7885,12 +7891,12 @@ public:
         if (!ti) {
             return 0;
         }
-        if (depth > 64) {
+        if (depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return -1;
         }
         if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
             // a reference of a reference of ...: bounded like the walk
-            if (targets > 64 || addCheckedTargets(p, target, 0, targets + 1)) {
+            if (targets > QORE_TYPE_WALK_MAX_DEPTH || addCheckedTargets(p, target, 0, targets + 1)) {
                 return -1;
             }
             add(p, target, 0);
@@ -7936,7 +7942,7 @@ public:
     */
     DLLLOCAL static void addMortal(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth) {
-        if (!ti || depth > 64) {
+        if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return;
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
@@ -7984,7 +7990,7 @@ public:
     //! Appends the own types of the declarations that \a ti names that are not mortal, as addMortal() walks it; the
     //! caller holds the type lock (qore#7608)
     DLLLOCAL static void getUnmarked(type_vec_t& out, const QoreTypeInfo* ti, int depth) {
-        if (!ti || depth > 64) {
+        if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return;
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
@@ -8066,7 +8072,7 @@ private:
     //! The walk of add() (\a Probe false) and probe() (\a Probe true: no reference is taken, no mark is read or set)
     template <bool Probe>
     DLLLOCAL static bool walk(std::unique_ptr<qore_type_decl_refs_private>* p, const QoreTypeInfo* ti, int depth) {
-        if (!ti || depth > 64) {
+        if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return false;
         }
         if (!Probe && ti->namesNoDeclarations()) {

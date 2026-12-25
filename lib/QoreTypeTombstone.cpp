@@ -98,7 +98,8 @@ static QoreTombstoneRegistry& tombstone_registry() {
 /** A declaration whose tombstone cannot be made is kept until library cleanup (QoreTypeOwner::type_owner_unfreeable),
     as before issue #6419.  A fingerprint that fails stops at once: the declarations on its path are not memoized, so
     a walk that went on would follow every path of a hierarchy that reaches a class by many paths (a chain of
-    diamonds)
+    diamonds).  It is lower than the depth of the walks that find what a type names (QORE_TYPE_WALK_MAX_DEPTH in
+    QoreTypeInfo.cpp) on purpose: those decide which declarations are kept, and this one only what is kept longer
 */
 constexpr int QORE_TOMBSTONE_MAX_DEPTH = 64;
 
