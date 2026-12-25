@@ -49,9 +49,55 @@ class OfflineObjectProvider inherits SalesforceRestObjectDataProvider {
     }
 }
 
+#! Records the queries instead of sending them; each query finds two records
+class OfflineQueryClient inherits RestClientIo {
+    public {
+        list<string> queries = ();
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        push queries, regex_extract(decode_url(path), " where (.*)$")[0];
+        return <RestClient::RestResponseInfo>{"body": {"records": ({"Id": "r1"}, {"Id": "r2"})}};
+    }
+}
+
+#! Creates the queries as with a service, and records the requests that change records
+class OfflineQueryProvider inherits SalesforceRestObjectDataProvider {
+    public {
+        list<string> changes = ();
+    }
+
+    constructor(OfflineQueryClient client) : SalesforceRestObjectDataProvider(client, "Thing",
+            {"queryable": True, "updateable": True, "deletable": True}) {
+    }
+
+    private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
+        if (method == "GET") {
+            return {"body": {"fields": (map (
+                "name": $1.key,
+                "label": $1.key,
+                "type": $1.value,
+                "length": 80,
+                "nillable": True,
+                "updateable": True,
+            ), {"Id": "id", "Name": "string", "Flag": "boolean", "Num": "int", "Amt": "double"}.pairIterator())}};
+        }
+        push changes, method + " " + path;
+        return {};
+    }
+
+    private RestClientIo::RestClientIo getApiRest() {
+        return rest;
+    }
+}
+
 public class SalesforceMutationConditionTest inherits QUnit::Test {
     constructor() : Test("SalesforceMutationConditionTest", "1.0") {
         addTestCase("a record is addressed directly only by its ID alone", \idTest());
+        addTestCase("a value that does not have the type of the field is refused before the query", \valueTest());
         set_return_value(main());
     }
 
@@ -69,5 +115,101 @@ public class SalesforceMutationConditionTest inherits QUnit::Test {
                 assertEq(cond, r.searched);
             }
         }
+    }
+    #! Returns a comparison of a field with a value
+    private hash<DataProviderExpression> expr(string op, string field, auto val) {
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": (<DataProviderFieldReference>{"field": field}, val),
+        };
+    }
+
+    valueTest() {
+        OfflineQueryClient client();
+        OfflineQueryProvider p(client);
+        int resolved = 0;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++resolved;
+            return val == "list" ? (5, 6) : 5;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        # returns the condition of the query, or the error if nothing was sent
+        code run = string sub (bool update, hash<auto> cond) {
+            client.queries = ();
+            p.changes = ();
+            try {
+                int n = update ? p.updateRecords({"Name": "x"}, cond) : p.deleteRecords(cond);
+                assertEq((2, 2), (n, p.changes.size()));
+                assertEq(1, client.queries.size());
+                return client.queries[0];
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(((), ()), (client.queries, p.changes), "nothing is sent or changed");
+                assertEq(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", ex.err);
+                return "refused: " + ex.desc;
+            }
+        };
+
+        # the service compares, so a template reference, which is not resolved here, must not become a value
+        foreach string kind in ("scalar", "list") {
+            hash<DataProviderTemplateReference> ref = <DataProviderTemplateReference>{
+                "tmpl_context": "static",
+                "tmpl_value": kind,
+                "raw": "$static:" + kind,
+            };
+            hash<auto!> untyped = {};
+            untyped += {"tmpl_context": ref.tmpl_context, "tmpl_value": ref.tmpl_value, "raw": ref.raw};
+            foreach string field in ("Id", "Name", "Flag", "Num", "Amt") {
+                foreach auto val in ((ref, untyped)) {
+                    foreach bool update in ((True, False)) {
+                        string label = sprintf("%s: %s reference, typed: %y, update: %y", field, kind,
+                            val instanceof hash<DataProviderTemplateReference>, update);
+                        assertRegex("^refused", run(update, {field: val}), label);
+                        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_IN,
+                                SOQL_OP_NOT_IN) {
+                            assertRegex("^refused: (WHERE-ERROR: field \"" + field + "|DATA-PROVIDER-EXPRESSION-ERROR)",
+                                run(update, expr(op, field, val)), label + " " + op);
+                        }
+                    }
+                }
+            }
+        }
+        assertEq(0, resolved);
+
+        # values in an expression are not converted to the type of the field
+        list<list<auto>> rows = (
+            ("Flag", True, "true"), ("Flag", False, "false"), ("Flag", 1, "true"), ("Flag", 0, "false"),
+            ("Flag", "true", "true"), ("Flag", "false", "false"), ("Flag", "x", NOTHING), ("Flag", 5, NOTHING),
+            ("Flag", NOTHING, NOTHING), ("Flag", NULL, NOTHING), ("Flag", (True,), NOTHING), ("Flag", {}, NOTHING),
+            ("Num", 5, "5"), ("Num", -5, "-5"), ("Num", "5", "5"), ("Num", 5.0, "5"), ("Num", 5n, "5"),
+            ("Num", 5.5, NOTHING), ("Num", 5.5n, NOTHING), ("Num", "5.5", NOTHING), ("Num", "x", NOTHING),
+            ("Num", "5 or 1=1", NOTHING), ("Num", "5\n", NOTHING), ("Num", "", NOTHING), ("Num", True, NOTHING),
+            ("Num", 2026-01-15, NOTHING), ("Num", NOTHING, NOTHING), ("Num", (5,), NOTHING), ("Num", {"x": 5}, NOTHING),
+            ("Amt", 1234567.89, "1234567.89"), ("Amt", 1234567.89n, "1234567.89"), ("Amt", 5, "5"),
+            ("Amt", "-1.5e3", "-1.5e3"), ("Amt", "x", NOTHING), ("Amt", "", NOTHING), ("Amt", True, NOTHING),
+            ("Amt", NOTHING, NOTHING), ("Amt", (1.5,), NOTHING),
+            ("Name", "it's", "'it\\'s'"), ("Name", "", "''"), ("Name", 5, NOTHING), ("Name", True, NOTHING),
+            ("Name", NOTHING, NOTHING), ("Name", ("a",), NOTHING),
+        );
+        foreach list<auto> row in (rows) {
+            foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
+                foreach bool update in ((True, False)) {
+                    string label = sprintf("%s %s %y", row[0], op, row[1]);
+                    string got = run(update, expr(op, row[0], row[1]));
+                    if (exists row[2]) {
+                        assertEq(sprintf("%s %s %s", row[0], op == DP_SEARCH_OP_EQ ? "=" : "!=", row[2]), got, label);
+                    } else {
+                        assertRegex(sprintf("^refused: WHERE-ERROR: field \"%s\".*type", row[0]), got, label);
+                    }
+                }
+            }
+        }
+
+        # the error does not have the value
+        assertNRegex("ZQXMARKERXQZ", run(False, expr(DP_SEARCH_OP_NE, "Num", "ZQXMARKERXQZ")));
+        # a condition without an operator has the type of the field
+        assertEq("Num = 5", run(False, {"Num": 5}));
+        assertEq("(Flag = true and Num = 5)", run(True, {"Flag": True, "Num": "5"}));
     }
 }

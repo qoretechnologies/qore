@@ -263,6 +263,10 @@ module SalesforceRestDataProvider {
 
     @subsection salesforcerestdataprovider_v2_6 SalesforceRestDataProvider v2.6
     - an update or a delete addresses a record directly by its ID only if the ID is the whole condition
+    - a condition with a value that does not have the type of the field, such as text or a list for a number, no value,
+      or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the query is sent; the
+      query was sent with \c 0 or \c true in place of the value
+    - floating-point numbers are written in a query with all their digits
 
     @subsection salesforcerestdataprovider_v2_5 SalesforceRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

@@ -159,6 +159,15 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
         return record_info.record_type;
     }
 
+    #! Returns the value as it is written in the query
+    /** @param key the name of the field
+        @param value the value
+
+        @return the value as it is written in the query
+
+        @throw WHERE-ERROR the value does not have the type of the field, such as a list, a hash, or a template
+        reference, which is not resolved here; a query with another value would find other records
+    */
     string getArgValue(string key, auto value) {
         switch (record_info.field_types{key}) {
             case "datetime":
@@ -167,19 +176,55 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
                 return doDateTimeValue(key, value);
 
             case "int":
-                return sprintf("%d", value);
+                switch (value.typeCode()) {
+                    case NT_INT:
+                        return value.toString();
+                    case NT_FLOAT:
+                    case NT_NUMBER:
+                        if (value == value.toInt()) {
+                            return value.toInt().toString();
+                        }
+                        break;
+                    case NT_STRING:
+                        if (value =~ /^[+-]?[0-9]+\z/) {
+                            return value;
+                        }
+                        break;
+                }
+                break;
 
             case "double":
-                return sprintf("%g", value);
+                switch (value.typeCode()) {
+                    case NT_INT:
+                    case NT_FLOAT:
+                    case NT_NUMBER:
+                        return value.toString();
+                    case NT_STRING:
+                        if (value =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/) {
+                            return value;
+                        }
+                        break;
+                }
+                break;
 
             case "boolean":
-                return value ? "true" : "false";
+                if (value === True || value === 1 || value === "true") {
+                    return "true";
+                }
+                if (value === False || value === 0 || value === "false") {
+                    return "false";
+                }
+                break;
 
             default:
+                if (value.typeCode() == NT_STRING) {
+                    return sprintf("'%s'", soql_escape_string(value));
+                }
                 break;
         }
 
-        return sprintf("'%s'", soql_escape_string(value));
+        throw "WHERE-ERROR", sprintf("field %y of type %y cannot be compared with this value of type %y", key,
+            record_info.field_types{key}, value.type());
     }
 
     private string getOrderBy(softlist<string> coll) {
