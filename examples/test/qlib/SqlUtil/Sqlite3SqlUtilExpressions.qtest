@@ -11,6 +11,7 @@
 %requires DataProvider
 %requires SqlUtil
 %requires Sqlite3SqlUtil
+%requires DbDataProvider
 %requires QUnit
 
 %try-module sqlite3
@@ -108,6 +109,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         # Date/string function tests
         addTestCase("DP_FUNC_FORMAT_DATE", \testDpFuncFormatDate());
         addTestCase("DP_FUNC_SUBSTR", \testDpFuncSubstr());
+        addTestCase("duration functions not pushdownable", \testDurationFunctionsNotPushdownable());
 
         # Test format conversion helper
         addTestCase("convertDateFormat", \testConvertDateFormat());
@@ -825,6 +827,109 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         row = selectExprRow("result",
             expr(DP_FUNC_SUBSTR, (fref("name"), 7)), 1);
         assertEq("World", row.result);
+    }
+
+    testDurationFunctionsNotPushdownable() {
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
+
+        list<string> duration_ops = (
+            DP_FUNC_YEARS,
+            DP_FUNC_MONTHS,
+            DP_FUNC_WEEKS,
+            DP_FUNC_DAYS,
+            DP_FUNC_HOURS,
+            DP_FUNC_MINUTES,
+            DP_FUNC_SECONDS,
+            DP_FUNC_MILLISECONDS,
+            DP_FUNC_MICROSECONDS,
+        );
+
+        hash<auto> emap = table.getExpressionMap();
+        DbTableDataProvider prov(table);
+        hash<string, hash<DataProviderExpressionInfo>> dp_exps = prov.getExpressionsWithOptions();
+
+        # Premise control: native date/arithmetic ops remain pushdownable
+        assertTrue(exists emap{DP_FUNC_NOW}.code);
+        assertTrue(dp_exps{DP_FUNC_NOW}.supports_pushdown);
+        assertTrue(exists emap{DP_OP_PLUS}.code);
+        assertTrue(dp_exps{DP_OP_PLUS}.supports_pushdown);
+        assertTrue(exists emap{DP_OP_MINUS}.code);
+        assertTrue(dp_exps{DP_OP_MINUS}.supports_pushdown);
+
+        foreach string op in (duration_ops) {
+            # Metadata is preserved, but SQL pushdown code is absent because SQLite has no interval type
+            assertTrue(emap.hasKey(op), op + " metadata present in Sqlite3ExpressionMap");
+            assertFalse(exists emap{op}.code, op + " has no SQL pushdown code on SQLite");
+            assertFalse(dp_exps{op}.supports_pushdown, op + " advertises supports_pushdown=False");
+
+            hash<DataProviderExpression> standalone = expr(op, (1,));
+            hash<DataProviderExpression> date_arith = expr(DP_OP_MINUS, (expr(DP_FUNC_NOW, ()), standalone));
+            hash<DataProviderExpression> where_cmp = expr(DP_SEARCH_OP_GT, (fref("created_at"), date_arith));
+
+            assertFalse(AbstractDataProvider::expressionPushdownable(standalone, emap), op + " standalone");
+            assertFalse(AbstractDataProvider::expressionPushdownable(date_arith, emap), op + " in date arithmetic");
+            assertFalse(AbstractDataProvider::expressionPushdownable(where_cmp, emap), op + " in where comparison");
+
+            # Direct SqlUtil queries must fail with exact error code SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE
+            # (never emitting ANSI SQL "interval" syntax that fails with SQLITE3-PREPARE-ERROR)
+            list<auto> args;
+            try {
+                table.getSelectSql({"columns": ("id",), "where": where_cmp}, \args);
+                assertTrue(False, op + " where should have thrown SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", ex.err, op + " where error code");
+            }
+            try {
+                table.getSelectSql({"columns": (aliased("d", date_arith),)}, \args);
+                assertTrue(False, op + " column should have thrown SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", ex.err, op + " column error code");
+            }
+        }
+
+        # DPQL where_dpql / columns_dpql also refuse pushdown with exact error code
+        try {
+            list<auto> args;
+            table.getSelectDpqlSql({"where_dpql": "@created_at > now() - days(7)"}, \args);
+            assertTrue(False, "where_dpql with days() should throw SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", ex.err);
+        }
+        try {
+            list<auto> args;
+            table.getSelectDpqlSql({"columns_dpql": {"shifted": "@created_at + hours(2)"}}, \args);
+            assertTrue(False, "columns_dpql with hours() should throw SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", ex.err);
+        }
+
+        # Conjunction splitting pushes native conjuncts and keeps duration conjunct client-side
+        hash<DataProviderExpression> mixed = expr(DP_OP_AND, (
+            expr(DP_SEARCH_OP_GT, (fref("id"), 1)),
+            expr(DP_SEARCH_OP_GT, (
+                expr(DP_OP_TO_DATE, (fref("created_at"),)),
+                expr(DP_OP_PLUS, (2026-03-01T00:00:00Z, expr(DP_FUNC_DAYS, (10,)))),
+            )),
+        ));
+        hash<auto> split = AbstractDataProvider::splitPushdownableExpression(mixed, emap);
+        assertTrue(exists split.pushdown);
+        assertEq(DP_SEARCH_OP_GT, split.pushdown.exp);
+        assertTrue(exists split.client);
+        assertEq(DP_SEARCH_OP_GT, split.client.exp);
+
+        # End-to-end DbTableDataProvider: refused without allow_client_side_filter, evaluated client-side when enabled
+        try {
+            prov.searchRecords(mixed);
+            assertTrue(False, "searchRecords without allow_client_side_filter should throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CLIENT-SIDE-FILTER-DISABLED", ex.err);
+        }
+
+        list<hash<auto>> rows = map $1, prov.searchRecords(mixed, {
+            "allow_client_side_filter": True,
+            "orderby": ("id",),
+        });
+        assertEq((3, 4), (map $1.id, rows));
     }
 
     # --- Helper tests ---

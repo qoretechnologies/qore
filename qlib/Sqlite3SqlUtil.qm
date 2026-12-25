@@ -271,6 +271,11 @@ hash<auto> desc = {
     - \c getSqlName() of @ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table" is final, so that a subclass does not
       change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - duration functions (\c years(), \c months(), \c weeks(), \c days(), \c hours(), \c minutes(), \c seconds(),
+      \c milliseconds(), and \c microseconds()) are now metadata-only in \c Sqlite3ExpressionMap because SQLite has
+      no interval type; direct SQL generation raises \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE instead of emitting ANSI
+      \c interval literals, and @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" routes predicates
+      containing them to client-side evaluation when \c allow_client_side_filter is enabled
 
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
@@ -1584,6 +1589,20 @@ string sql = pk.getTableConstraintSql();
                         return sprintf("strftime(%s, %s)", Sqlite3Table::getDateFormatLiteral(args[1]), exp0);
                     },
                 },
+                # --- Duration functions ---
+                # SQLite has no interval type, so ANSI SQL interval literals cannot be pushed down; keep
+                # metadata-only entries so direct SqlUtil queries fail with SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE
+                # and DbDataProvider / splitPushdownableExpression() evaluate duration predicates client-side
+                # when permitted.
+                DP_FUNC_YEARS: DefaultExpressionMap{DP_FUNC_YEARS} - "code",
+                DP_FUNC_MONTHS: DefaultExpressionMap{DP_FUNC_MONTHS} - "code",
+                DP_FUNC_WEEKS: DefaultExpressionMap{DP_FUNC_WEEKS} - "code",
+                DP_FUNC_DAYS: DefaultExpressionMap{DP_FUNC_DAYS} - "code",
+                DP_FUNC_HOURS: DefaultExpressionMap{DP_FUNC_HOURS} - "code",
+                DP_FUNC_MINUTES: DefaultExpressionMap{DP_FUNC_MINUTES} - "code",
+                DP_FUNC_SECONDS: DefaultExpressionMap{DP_FUNC_SECONDS} - "code",
+                DP_FUNC_MILLISECONDS: DefaultExpressionMap{DP_FUNC_MILLISECONDS} - "code",
+                DP_FUNC_MICROSECONDS: DefaultExpressionMap{DP_FUNC_MICROSECONDS} - "code",
                 # SQLite LIKE is ASCII-case-insensitive by default. Use GLOB for case-sensitive LIKE semantics and
                 # explicit upper() normalization when ignore-case is requested so behavior matches generic DPQL.
                 DP_OP_LIKE: DefaultExpressionMap{DP_OP_LIKE} + {
