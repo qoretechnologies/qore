@@ -243,6 +243,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         addTestCase("site and drive path segments", \sitePathSegmentTest());
         addTestCase("lists with no columns and sites with no lists", \emptyListTest());
         addTestCase("search limit, offset, and columns with local filtering", \searchLimitOffsetTest());
+        addTestCase("sites boundary pagination at 199, 200, and 201 entries", \sitesBoundaryPaginationTest());
         addTestCase("graph url stripping", \graphUrlStripTest());
         addTestCase("event change filtering", \eventFilterTest());
         addTestCase("live connection ping", \liveConnectionPingTest());
@@ -1243,6 +1244,191 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         assertThrows("SHAREPOINT-ERROR", "pagination loop", sub () {
             list<auto> _ = map $1, ltable.searchRecords({"Title": dp_op_ne("skip")}, {"limit": 1});
         });
+    }
+
+    sitesBoundaryPaginationTest() {
+        checkModule();
+
+        # Helper to build N non-matching site hashes
+        code make_sites = list<hash<auto>> sub (int count, int start_idx = 1) {
+            list<hash<auto>> rv = ();
+            for (int i = 0; i < count; ++i) {
+                int n = start_idx + i;
+                rv += {"id": "s" + string(n), "name": "miss" + string(n), "displayName": "Site " + string(n)};
+            }
+            return rv;
+        };
+
+        # 1. With search term: 199, 200, and 201 entries on page 1 + match on page 2 + unreached page 3
+        foreach int p1_count in ((199, 200, 201)) {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {
+                    "value": make_sites(p1_count, 1),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=2",
+                },
+                {
+                    "value": ({"id": "hit_id", "name": "hit", "displayName": "Hit Site"},),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=3",
+                },
+                {
+                    "value": ({"id": "p3_id", "name": "hit", "displayName": "Page 3 Hit"},),
+                },
+            );
+            SharePointSitesDataProvider sites(rest);
+            list<hash<auto>> rows = map $1, sites.searchRecords({"name": "hit"},
+                {"search": "alpha", "limit": 1, "columns": ("id",)});
+            assertEq(({"id": "hit_id"},), rows,
+                sprintf("search term with %d nonmatches on p1 finds page 2 hit", p1_count));
+            assertEq(2, rest.paths.size(),
+                sprintf("search term with %d nonmatches early-stops after 2 GETs (skips page 3)", p1_count));
+        }
+
+        # 2. With search term: offset 200 + limit 1 across page boundary (200 on page 1 + 1 on page 2 + page 3)
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {
+                    "value": make_sites(200, 1),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=2",
+                },
+                {
+                    "value": ({"id": "s201", "name": "sub201", "displayName": "Site 201"},),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites?search=alpha&page=3",
+                },
+                {
+                    "value": ({"id": "s202", "name": "sub202", "displayName": "Site 202"},),
+                },
+            );
+            SharePointSitesDataProvider sites(rest);
+            list<hash<auto>> rows = map $1, sites.searchRecords(NOTHING,
+                {"search": "alpha", "offset": 200, "limit": 1, "columns": ("id",)});
+            assertEq(({"id": "s201"},), rows, "search term offset 200 limit 1 returns 201st site");
+            assertEq(2, rest.paths.size(), "search term offset 200 limit 1 stops after 2 GETs");
+        }
+
+        # 3. Without search term: root matches where_cond + limit 1 -> 1 GET (never fetches subsites)
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"id": "root", "name": "hit", "displayName": "Root"},
+                {"value": ({"id": "s1", "name": "hit"},)},
+            );
+            SharePointSitesDataProvider sites(rest);
+            list<hash<auto>> rows = map $1, sites.searchRecords({"name": "hit"}, {"limit": 1, "columns": ("id",)});
+            assertEq(({"id": "root"},), rows, "no search term: matching root + limit 1 returns root");
+            assertEq(1, rest.paths.size(), "no search term: matching root + limit 1 stops after 1 GET");
+        }
+
+        # 4. Without search term: root non-match + 199/200/201 non-matching subsites on p1 + match on p2 + unreached p3
+        foreach int p1_count in ((199, 200, 201)) {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"id": "root", "name": "root_miss", "displayName": "Root"},
+                {
+                    "value": make_sites(p1_count, 1),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=2",
+                },
+                {
+                    "value": ({"id": "sub_hit", "name": "hit", "displayName": "Sub Hit"},),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=3",
+                },
+                {
+                    "value": ({"id": "sub_p3", "name": "hit", "displayName": "Sub P3"},),
+                },
+            );
+            SharePointSitesDataProvider sites(rest);
+            list<hash<auto>> rows = map $1, sites.searchRecords({"name": "hit"}, {"limit": 1, "columns": ("id",)});
+            assertEq(({"id": "sub_hit"},), rows,
+                sprintf("no search term with %d nonmatch subsites on p1 finds page 2 hit", p1_count));
+            assertEq(3, rest.paths.size(),
+                sprintf("no search term with %d nonmatch subsites stops after 3 GETs (root + 2 pages)", p1_count));
+        }
+
+        # 5. Without search term: offset 200 + limit 1 (root is 0, s200 is index 200 -> 2 GETs) and
+        #    offset 201 + limit 1 (s201 on page 2 -> 3 GETs)
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"id": "root", "name": "root", "displayName": "Root"},
+                {
+                    "value": make_sites(200, 1),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=2",
+                },
+                {
+                    "value": ({"id": "s201", "name": "sub201", "displayName": "Site 201"},),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=3",
+                },
+            );
+            SharePointSitesDataProvider sites(rest);
+            list<hash<auto>> rows = map $1, sites.searchRecords(NOTHING,
+                {"offset": 200, "limit": 1, "columns": ("id",)});
+            assertEq(({"id": "s200"},), rows, "no search term offset 200 limit 1 returns 200th subsite");
+            assertEq(2, rest.paths.size(), "no search term offset 200 limit 1 stops after 2 GETs");
+
+            rest.paths = ();
+            rows = map $1, sites.searchRecords(NOTHING,
+                {"offset": 201, "limit": 1, "columns": ("id",)});
+            assertEq(({"id": "s201"},), rows, "no search term offset 201 limit 1 returns 201st subsite");
+            assertEq(3, rest.paths.size(), "no search term offset 201 limit 1 stops after 3 GETs");
+        }
+
+        # 6. getReferenceData("sites") returns root + all 201 subsites (not capped at 200)
+        {
+            FakeSharePointPagedRestClientIo rest();
+            rest.pages = (
+                {"id": "root", "name": "root", "displayName": "Root"},
+                {
+                    "value": make_sites(200, 1),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=2",
+                },
+                {
+                    "value": ({"id": "s201", "name": "sub201", "displayName": "Site 201"},),
+                },
+            );
+            SharePointSitesDataProvider sites(rest);
+            *list<hash<AllowedValueInfo>> ref_sites = sites.getReferenceData("sites");
+            assertEq(202, ref_sites.size(), "getReferenceData(sites) includes root + all 201 subsites");
+            assertEq("s201", ref_sites[201].value, "getReferenceData(sites) includes 201st subsite");
+        }
+
+        # 7. SharePointRecordsDataProvider::getChildProviderNames() discovers lists on the 201st subsite
+        {
+            FakeSharePointPagedRestClientIo rest();
+            list<hash<auto>> subs = ();
+            for (int i = 1; i <= 200; ++i) {
+                subs += {
+                    "id": sprintf("contoso.sharepoint.com,11111111-1111-1111-1111-%012d,22222222-2222-2222-2222-%012d", i, i),
+                    "name": "sub" + string(i),
+                    "displayName": "Sub " + string(i),
+                };
+            }
+            list<hash<auto>> pages = (
+                {"id": TestSite, "name": "root", "displayName": "Root"},
+                {
+                    "value": subs,
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=2",
+                },
+                {
+                    "value": ({
+                        "id": "contoso.sharepoint.com,11111111-1111-1111-1111-000000000201,22222222-2222-2222-2222-000000000201",
+                        "name": "sub201",
+                        "displayName": "Site 201",
+                    },),
+                },
+            );
+            # Empty lists for root + first 200 subsites, then 1 table on the 201st subsite
+            for (int i = 0; i < 201; ++i) {
+                pages += {"value": ()};
+            }
+            pages += {
+                "value": ({"id": "list201", "displayName": "Table201", "list": {"template": "genericList"}},),
+            };
+            rest.pages = pages;
+            SharePointRecordsDataProvider rec_dp(rest);
+            assertTrue(inlist("Table201", rec_dp.getChildProviderNames()),
+                "SharePointRecordsDataProvider discovers list on 201st subsite");
+        }
     }
 
     graphUrlStripTest() {

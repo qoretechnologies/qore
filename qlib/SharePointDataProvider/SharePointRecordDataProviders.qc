@@ -518,7 +518,7 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                     + "?$select=id,displayName,name").body;
             } else {
                 rv += doRestCommand("GET", "sites/root?$select=id,displayName,name").body;
-                rv += getAllPages("sites/root/sites?$select=id,displayName,name", MaxPageSize);
+                rv += getAllPages("sites/root/sites?$select=id,displayName,name");
             }
         } catch (hash<ExceptionInfo> ex) {
             # a site option that is not a site is an error of the configuration, not a site out of reach
