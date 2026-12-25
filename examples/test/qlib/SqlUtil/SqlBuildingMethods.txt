@@ -22,6 +22,7 @@ SqlUtil::AbstractTable method getAlignSql(object<::SqlUtil::AbstractTable> t, *h
 SqlUtil::AbstractTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> t, *hash<auto> opt) private
 SqlUtil::AbstractTable method getAlignSqlString(object<::SqlUtil::AbstractTable> t, *hash<auto> opt) public
 SqlUtil::AbstractTable method getAlignSqlUnlocked(object<::SqlUtil::AbstractTable> t, *hash<auto> opt, *hash<string, code<list<auto>(object<::SqlUtil::AbstractTable>, object<::SqlUtil::AbstractColumn>)>> prepared) private
+SqlUtil::AbstractTable method getBulkUpdateSqlImpl(hash<auto> set, hash<auto> cond) private
 SqlUtil::AbstractTable method getColumnSqlName(string col) public
 SqlUtil::AbstractTable method getColumnSqlNames(softlist cols) public
 SqlUtil::AbstractTable method getCreateAsSelectSql(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *hash<auto> opt) public
@@ -261,6 +262,7 @@ OracleSqlUtilBase::OracleTable method getAddPartitionSqlImpl(hash<::SqlUtil::Par
 OracleSqlUtilBase::OracleTable method getAliasSqlName(string alias) public
 OracleSqlUtilBase::OracleTable method getAliasSqlNameIntern(string alias) private
 OracleSqlUtilBase::OracleTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> t, *hash opt) private
+OracleSqlUtilBase::OracleTable method getBulkUpdateSqlImpl(hash<auto> set, hash<auto> cond) private
 OracleSqlUtilBase::OracleTable method getColumnSqlName(string col) public
 OracleSqlUtilBase::OracleTable method getColumnSqlNames(softlist cols) public
 OracleSqlUtilBase::OracleTable method getCreateMiscSqlImpl(*hash opt, bool cache) private
