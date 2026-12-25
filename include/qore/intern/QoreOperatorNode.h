@@ -552,20 +552,33 @@ public:
 
     //! returns true if the right operand can change a value that the left operand gave, so that the left operand's
     //! value is held with a reference of its own (QoreLeftOperandEvalHolder; qore#7722, qore#8997)
-    /** Any right operand that is evaluated can, except the read of a variable: an assignment, a change operator or a
-        call can be nested in any expression (in an argument of a call to a function that has no effect itself, or in
-        an element of a list), so the test is not whether the operand has an effect
+    /** Any right operand that is evaluated can, except the read of a variable that cannot hold a reference: an
+        assignment, a change operator or a call can be nested in any expression (in an argument of a call to a function
+        that has no effect itself, or in an element of a list), so the test is not whether the operand has an effect.
+        A variable that holds a reference is read through it, which can run code
     */
     DLLLOCAL bool snapshotLeft() const {
         // computed when the operator is first evaluated, after its operands have been initialized
         signed char s = snapshot_left.load(std::memory_order_relaxed);
         if (s < 0) {
-            // a variable reference that has an effect is a declaration that constructs its value, whose constructor
-            // and arguments can change a variable
-            s = right.needsEval() && (right.getType() != NT_VARREF || right.hasEffect()) ? 1 : 0;
+            s = right.needsEval() && (right.getType() != NT_VARREF || variableReadCanRunCode()) ? 1 : 0;
             snapshot_left.store(s, std::memory_order_relaxed);
         }
         return s;
+    }
+
+    //! returns true if the evaluation of the right operand, a variable reference, can run code; see snapshotLeft()
+    DLLLOCAL bool variableReadCanRunCode() const {
+        assert(right.getType() == NT_VARREF);
+        // a variable reference that has an effect is a declaration that constructs its value, whose constructor and
+        // arguments can change a variable
+        if (right.hasEffect()) {
+            return true;
+        }
+        // a variable declared without a type (or with one that takes any value) can hold a reference, as can one
+        // declared with a reference type
+        const QoreTypeInfo* ti = right.get<const VarRefNode>()->getTypeInfo();
+        return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::isReference(ti);
     }
 
     DLLLOCAL virtual bool hasEffectAsRoot() const {
