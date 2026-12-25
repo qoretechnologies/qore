@@ -2231,8 +2231,11 @@ public class DataProviderActionCatalog {
         #! Revision of registered inventory callbacks and their producer-owned identity content
         static int discovery_inventory_revision = 0;
 
-        #! Maps apps to the modules that define them: app -> module path -> True
-        static hash<string, hash<string, bool>> appmodmap = {};
+        #! Maps apps to the modules that define them: app -> module path -> module name
+        /** The name is the one that the module loader has for the module (see registrationOwner()): the file of a
+            module can have another name
+        */
+        static hash<string, hash<string, string>> appmodmap = {};
 
         #! The apps with uncontrolled external I/O by the module that registers them: module name -> app -> True
         /** An app is listed if it declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" and not
@@ -2249,8 +2252,8 @@ public class DataProviderActionCatalog {
         */
         static hash<string, bool> app_sandbox_state = {};
 
-        #! Maps actions to the modules that define them: app -> action -> module path -> True
-        static hash<string, hash<string, hash<string, bool>>> actionmodmap = {};
+        #! Maps actions to the modules that define them: app -> action -> module path -> module name
+        static hash<string, hash<string, hash<string, string>>> actionmodmap = {};
 
         #! File API map: app -> file API info
         static hash<string, hash<DataProviderFileApiInfo>> app_fileapimap = {};
@@ -2333,8 +2336,9 @@ public class DataProviderActionCatalog {
     #! Registers an app for deferred initialization / initialization on demand
     /** @param app the application to register
         @param init the initialization code that will register the app
-        @param module_context optional module path to associate with the app while running \a init; only code that no
-        sandbox governs may name a module other than the one that its registration belongs to (since %DataProvider 3.14)
+        @param module_context optional module path to associate with the app while running \a init; with an empty path
+        the app belongs to no module, also when \a init runs while a module is being loaded; only code that no sandbox
+        governs may name a module other than the one that its registration belongs to (since %DataProvider 3.14)
 
         Code that a sandbox governs (also under a policy barrier) cannot register a pending app, as it registers no
         app (see registerApp()); for a sandboxed reader, the registrations that trusted code made run on a catalog
@@ -2372,7 +2376,7 @@ public class DataProviderActionCatalog {
         # registers only an initialization that records no sandbox (qore#7745)
         DataProviderSandboxState::checkDeferredInitOf("application", app, init);
         # the module that the app is attributed to: the caller's own, unless trusted code names another (qore#8245)
-        *string module_path = DataProviderActionCatalog::checkModuleContext(app, module_context);
+        *hash<string, string> owner = DataProviderActionCatalog::checkModuleContext(app, module_context);
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs, the registration runs
         # now, on this thread, so that no code registered under a sandbox runs later on another thread, where it could
         # block other tenants or trusted code; for code that a sandbox governs, detached from it (see runInitNow());
@@ -2382,7 +2386,8 @@ public class DataProviderActionCatalog {
                 "init": init,
                 "kind": "app",
                 "app": app,
-                "module_context": module_path,
+                "module_context": owner.firstKey(),
+                "module_owner": owner.firstValue(),
             });
             return;
         }
@@ -2406,14 +2411,14 @@ public class DataProviderActionCatalog {
             "init": DataProviderActionCatalog::makeLazyCall(init),
             "kind": "app",
             "app": app,
-            "module_context": module_path,
+            "module_context": owner.firstKey(),
+            "module_owner": owner.firstValue(),
             "governed": DataProviderActionCatalog::isGoverned(),
         };
         # its declarations are not known until it is initialized: a sandboxed caller of an object of the module
         # initializes it first (see DataProviderSandboxCheck)
-        if (module_path) {
-            DataProviderSandboxState::setAppPending(DataProviderActionCatalog::moduleNameFromPath(module_path), app,
-                True);
+        if (owner.firstKey().val()) {
+            DataProviderSandboxState::setAppPending(owner.firstValue(), app, True);
         }
         expected_initialization_map{app}{""} = True;
         remove unregistered_init_map{app};
@@ -2448,6 +2453,7 @@ public class DataProviderActionCatalog {
         DataProviderActionCatalog::checkTrustedInit("action", app + "/" + action, init);
         # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
         DataProviderSandboxState::checkDeferredInitOf("action", app + "/" + action, init);
+        *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
         # without a catalog worker, for code that a sandbox governs, and for code with restrictions and no sandbox,
         # the registration runs now, on this thread (see registerPendingApp())
         if (DataProviderActionCatalog::registersNow()) {
@@ -2457,7 +2463,8 @@ public class DataProviderActionCatalog {
                 "kind": "action",
                 "app": app,
                 "action": action,
-                "module_context": DataProviderActionCatalog::registrationModulePath(),
+                "module_context": owner.firstKey(),
+                "module_owner": owner.firstValue(),
             });
             return;
         }
@@ -2482,7 +2489,8 @@ public class DataProviderActionCatalog {
             "kind": "action",
             "app": app,
             "action": action,
-            "module_context": DataProviderActionCatalog::registrationModulePath(),
+            "module_context": owner.firstKey(),
+            "module_owner": owner.firstValue(),
             "governed": DataProviderActionCatalog::isGoverned(),
         };
         expected_initialization_map{app}{action} = True;
@@ -2547,6 +2555,7 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
         DataProviderActionCatalog::checkTrustedInit("lazy action registration", app, init);
         # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
         DataProviderSandboxState::checkDeferredInitOf("lazy action registration", app, init);
+        *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
         # without a catalog worker (see initLazyWorker()) and for code that a sandbox governs (a module that sandboxed
         # code loads, also under a policy barrier), the registration runs now, on this thread, as it did when it was
         # not lazy: no code registered under a sandbox runs later on another thread, where it could block other
@@ -2561,7 +2570,8 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
                 "init": init,
                 "kind": "app",
                 "app": app,
-                "module_context": DataProviderActionCatalog::registrationModulePath(),
+                "module_context": owner.firstKey(),
+                "module_owner": owner.firstValue(),
                 "module_name": DataProviderActionCatalog::registrationModuleName(),
             };
             # as runRegistrationNow(), but the error of a lazy registration that runs now is raised to the caller in
@@ -2589,7 +2599,8 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
             "init": DataProviderActionCatalog::makeLazyCall(init),
             "kind": "app",
             "app": app,
-            "module_context": DataProviderActionCatalog::registrationModulePath(),
+            "module_context": owner.firstKey(),
+            "module_owner": owner.firstValue(),
             "module_name": DataProviderActionCatalog::registrationModuleName(),
             "serial": app_serials{app},
             "governed": DataProviderActionCatalog::isGoverned(),
@@ -2826,11 +2837,22 @@ class MyProvider {
                 "kind=%y app=%y action=%y", kind, app, action);
         }
 
-        DataProviderActionCatalog::recordFailure(kind, app, action, ex, module_context);
+        DataProviderActionCatalog::recordFailure(kind, app, action, ex,
+            module_context ?? DataProviderActionCatalog::failureOwnerPath());
+    }
+
+    #! Returns the module path for a failure of a registration of the catalog: @ref nothing if it belongs to no module
+    /** @param path the path that was kept with the registration, if any: empty if the registration was given to no module
+        explicitly (see registrationOwner()); otherwise the module that a registration belongs to now
+    */
+    private:internal static *string failureOwnerPath(*string path) {
+        *string rv = path ?? DataProviderActionCatalog::registrationModulePath();
+        return rv.val() ? rv : NOTHING;
     }
 
     #! Records an initialization failure (see reportInitializationFailure()); the identity is valid
-    /** @param plain @ref True if \a ex is a copy as plain data already (see runForFailure()), which is not copied
+    /** @param module_context the module path that the failure gives, if any
+        @param plain @ref True if \a ex is a copy as plain data already (see runForFailure()), which is not copied
         again: a stop of the thread that interrupted a second copy would replace the argument by
         \c "<value that cannot be copied>"
         @param stored called just before the failure is stored, with the catalog lock held and the cancellation of the
@@ -2863,7 +2885,7 @@ class MyProvider {
             "error": copy.err,
             "description": copy.desc,
             "argument": copy.arg,
-            "module_context": module_context ?? DataProviderActionCatalog::registrationModulePath(),
+            "module_context": module_context,
         };
 
         # the lock is taken and the failure stored with the cancellation of the thread deferred (one lock, no code of
@@ -4283,7 +4305,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         DataProviderActionCatalog::checkProcessingAndBilling("APP-ERROR", sprintf("application %y", app.name),
             app.processing, app.billing);
         DataProvider::checkPublication(app);
-        *string module_path = DataProviderActionCatalog::registrationModulePath();
+        *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
 
         bool should_auto_register_generic_call = False;
         bool should_load_generic_api_call_builder = False;
@@ -4307,13 +4329,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 hash<auto> existing_cmp = existing_app - AppActionFlags - ("disable_generic_api_call",);
                 hash<auto> incoming_cmp = app - AppActionFlags - ("disable_generic_api_call",);
                 if (existing_cmp == incoming_cmp) {
-                    if (module_path) {
-                        bool new_owner = !appmodmap{app.name}{module_path};
-                        appmodmap{app.name}{module_path} = True;
-                        DataProviderActionCatalog::addExternalIoModuleApp(existing_app, module_path);
+                    if (owner.firstKey().val()) {
+                        bool new_owner = !appmodmap{app.name}{owner.firstKey()};
+                        appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
+                        DataProviderActionCatalog::addExternalIoModuleApp(existing_app, owner.firstValue());
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
-                            actionmodmap{app.name}{mac_name}{module_path} = True;
+                            actionmodmap{app.name}{mac_name}{owner.firstKey()} = owner.firstValue();
                         }
                         if (new_owner) {
                             ++catalog_revision;
@@ -4391,9 +4413,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             ++catalog_revision;
             DataProviderActionCatalog::clearSuccessfulInitializationState(
                 app.name, NOTHING);
-            if (module_path) {
-                appmodmap{app.name}{module_path} = True;
-                DataProviderActionCatalog::addExternalIoModuleApp(app, module_path);
+            if (owner.firstKey().val()) {
+                appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
+                DataProviderActionCatalog::addExternalIoModuleApp(app, owner.firstValue());
             }
             # after its declarations are recorded, so that no check sees the module neither pending nor decided
             DataProviderSandboxState::clearAppPending(app.name);
@@ -4825,12 +4847,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         list<hash<auto>> rv = ();
         foreach hash<DataProviderAppInfo> app in (appcache.values()) {
-            bool include_app = DataProviderActionCatalog::modulePathsContain(
-                appmodmap{app.name}, module_name);
+            bool include_app = inlist(module_name, appmodmap{app.name}.values() ?? ());
             list<hash<DataProviderActionInfo>> actions = map $1,
                 app_actionmap{app.name}.values(),
-                DataProviderActionCatalog::modulePathsContain(
-                    actionmodmap{app.name}{$1.action}, module_name);
+                inlist(module_name, actionmodmap{app.name}{$1.action}.values() ?? ());
             if (include_app || actions) {
                 rv += {
                     "app": app,
@@ -5067,7 +5087,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             });
             return;
         }
-        *string module_path = DataProviderActionCatalog::registrationModulePath();
+        *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
 
         # check for required keys and normalize action fields; the callbacks of the action run now for code that a
         # sandbox governs and without a catalog worker
@@ -5092,7 +5112,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (*hash<DataProviderActionInfo> pub = DataProviderActionCatalog::getActionPublication(entry)) {
             DataProviderActionCatalog::publishForCatalog(action.app, pub);
         }
-        DataProviderActionCatalog::storeAction(app, entry, module_path);
+        DataProviderActionCatalog::storeAction(app, entry, owner);
     }
 
     #! Registers a list of data provider actions in one publication walk
@@ -5241,7 +5261,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (DataProviderSandboxState::inTrustedDeferredInit() || DataProviderSandboxState::inCheckedRegistration()) {
             DataProvider::checkPublication(actions);
         }
-        *string module_path = DataProviderActionCatalog::registrationModulePath();
+        *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
 
         # Validate and normalize every action, grouping by app in declaration order
         hash<string, list<hash<DataProviderPreparedActionInfo>>> by_app = {};
@@ -5319,10 +5339,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         defer_thread_cancel(sub () {
             foreach string app_name in (app_order) {
                 foreach hash<DataProviderPreparedActionInfo> entry in (duplicates{app_name}) {
-                    DataProviderActionCatalog::storeAction(apps{app_name}, entry, module_path);
+                    DataProviderActionCatalog::storeAction(apps{app_name}, entry, owner);
                 }
                 foreach hash<DataProviderPreparedActionInfo> entry in (to_publish{app_name}) {
-                    DataProviderActionCatalog::storeAction(apps{app_name}, entry, module_path);
+                    DataProviderActionCatalog::storeAction(apps{app_name}, entry, owner);
                 }
             }
         });
@@ -5684,10 +5704,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         @param app the application of the action
         @param entry the result of checkActionDestination()
-        @param module_path the path of the registering module, if any
+        @param owner the registering module, if any; see registrationOwner()
     */
     private:internal static storeAction(hash<DataProviderAppInfo> app, hash<DataProviderPreparedActionInfo> entry,
-            *string module_path) {
+            *hash<string, string> owner) {
         hash<DataProviderActionInfo> action = entry.action;
         DataProviderActionCatalog::recordActionRegistration(action);
         if (entry.kind == "replace") {
@@ -5699,7 +5719,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             return;
         }
         if (entry.kind == "duplicate") {
-            DataProviderActionCatalog::storeDuplicateAction(entry, module_path);
+            DataProviderActionCatalog::storeDuplicateAction(entry, owner);
             return;
         }
         top_actionmap{entry.key} = action;
@@ -5710,8 +5730,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (exists _lazy_reg_id) {
             lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
         }
-        if (module_path) {
-            actionmodmap{action.app}{action.action}{module_path} = True;
+        if (owner.firstKey().val()) {
+            actionmodmap{action.app}{action.action}{owner.firstKey()} = owner.firstValue();
         }
         # add to scheme map
         if (app.scheme) {
@@ -5731,13 +5751,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Stores a registration equal to the action registered (see checkActionDestination()); lck is held
     /** What its callbacks built has been published if it is stored (see getActionPublication())
     */
-    private:internal static storeDuplicateAction(hash<DataProviderPreparedActionInfo> entry, *string module_path) {
+    private:internal static storeDuplicateAction(hash<DataProviderPreparedActionInfo> entry,
+            *hash<string, string> owner) {
         hash<DataProviderActionInfo> action = entry.action;
         # set for a duplicate (see checkActionDestination())
         hash<DataProviderActionInfo> act = entry.act;
-        if (module_path) {
-            bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
-            actionmodmap{action.app}{action.action}{module_path} = True;
+        if (owner.firstKey().val()) {
+            bool new_owner = !actionmodmap{action.app}{action.action}{owner.firstKey()};
+            actionmodmap{action.app}{action.action}{owner.firstKey()} = owner.firstValue();
             if (new_owner) {
                 ++catalog_revision;
             }
@@ -6604,37 +6625,51 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Records an app with uncontrolled external I/O under the module that registers it; the catalog lock is held
-    private:internal static addExternalIoModuleApp(hash<DataProviderAppInfo> app, string module_path) {
+    /** @param app the app
+        @param module_name the name that the module loader has for the module, as the classes of the module give it
+    */
+    private:internal static addExternalIoModuleApp(hash<DataProviderAppInfo> app, string module_name) {
         if (!DataProviderActionCatalog::isSandboxAllowed(app)) {
-            string module_name = DataProviderActionCatalog::moduleNameFromPath(module_path);
             external_io_module_apps{module_name}{app.name} = True;
             DataProviderSandboxState::setModuleUncontrolled(module_name, True);
         }
     }
 
-    #! Removes an app from @ref external_io_module_apps; the catalog lock is held, and appmodmap is not changed yet
+    #! Removes an app from @ref external_io_module_apps, whichever modules it is recorded under
+    /** The catalog lock is held
+    */
     private:internal static removeExternalIoModuleApp(string app) {
-        foreach string path in (keys appmodmap{app}) {
-            string module_name = DataProviderActionCatalog::moduleNameFromPath(path);
-            if (exists external_io_module_apps{module_name}{app}) {
-                remove external_io_module_apps{module_name}{app};
-                if (!external_io_module_apps{module_name}) {
-                    remove external_io_module_apps{module_name};
-                    DataProviderSandboxState::setModuleUncontrolled(module_name, False);
-                }
+        foreach string module_name in (keys external_io_module_apps) {
+            if (!exists external_io_module_apps{module_name}{app}) {
+                continue;
+            }
+            remove external_io_module_apps{module_name}{app};
+            if (!external_io_module_apps{module_name}) {
+                remove external_io_module_apps{module_name};
+                DataProviderSandboxState::setModuleUncontrolled(module_name, False);
             }
         }
     }
 
-    #! Returns the name of the module of a module path, as modulePathsContain() matches it
-    private:internal static string moduleNameFromPath(string path) {
+    #! Returns the name of the module of a module path that trusted code gives
+    /** The module loader knows the names of the modules that it loaded; only for another path does the name of the file
+        decide
+
+        @param path the module path; not empty
+    */
+    private:internal static string getModuleNameForPath(string path) {
+        foreach hash<auto> i in (get_module_hash().pairIterator()) {
+            if (i.value.filename === path) {
+                return i.key;
+            }
+        }
         string name = basename(path);
         foreach string suffix in ((".qmod", ".qm")) {
             if (name.length() > suffix.length() && name.substr(-suffix.length()) == suffix) {
                 return name.substr(0, name.length() - suffix.length());
             }
         }
-        return name;
+        return name ?* path;
     }
 
     #! Returns the registered info of an app without initializing anything: the catalog's, else the index's
@@ -9190,24 +9225,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return True;
     }
 
-    #! Returns true when a registration-context path identifies the requested module
-    private:internal static bool modulePathsContain(*hash<string, bool> paths,
-            string module_name) {
-        foreach string path in (keys paths) {
-            string context_name = basename(path);
-            if (context_name == module_name) {
-                return True;
-            }
-            foreach string suffix in ((".qmod", ".qm")) {
-                if (context_name == module_name + suffix) {
-                    return True;
-                }
-            }
-        }
-        return False;
-    }
-
-    #! Returns the module path that a pending app is attributed to (qore#8245)
+    #! Returns the module that a pending app is attributed to (qore#8245)
     /** The module that the caller's registration belongs to (see registrationModulePath()), or the module path that
         the caller gives: the attribution decides the owner of the app (getModulePathsForApp(), the presentation
         contributions of the module) and, for an app with uncontrolled external I/O, the module that is marked as
@@ -9215,24 +9233,30 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         its own
 
         @param app the app, for the error
-        @param module_context the module path that the caller gives, if any
+        @param module_context the module path that the caller gives, if any; an empty one names no module
 
-        @return the module path of the registration
+        @return the module of the registration; see registrationOwner()
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED restricted code, or code that a sandbox governs, names a module that
         is not its own
     */
-    private:internal static *string checkModuleContext(string app, *string module_context) {
-        *string own = DataProviderActionCatalog::registrationModulePath();
-        if (!exists module_context || module_context == own) {
-            return own;
+    private:internal static *hash<string, string> checkModuleContext(string app, *string module_context) {
+        *hash<string, string> owner = DataProviderActionCatalog::registrationOwner();
+        *string own = owner.firstKey();
+        # compared with the type: an empty path equals @ref nothing otherwise
+        if (!exists module_context || module_context === own) {
+            return owner;
         }
-        if (SandboxManager::isSandboxed() || DataProviderSandboxState::isSandboxRestricted()) {
+        if (module_context != own
+            && (SandboxManager::isSandboxed() || DataProviderSandboxState::isSandboxRestricted())) {
             throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or that a sandbox governs "
                 "cannot attribute application %y to module %y, which is not the module of its registration (%y)",
                 app, module_context, own);
         }
-        return module_context;
+        # an empty path: the app belongs to no module, also when it is initialized while a module is being loaded
+        return {module_context: module_context.val()
+            ? DataProviderActionCatalog::getModuleNameForPath(module_context)
+            : ""};
     }
 
     #! Returns the technical owner path for a provider registration
@@ -9263,6 +9287,32 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return path ?? _mod_init_ctx;
     }
 
+    #! Returns the module that a registration belongs to: a hash of its path to its name
+    /** The path is the one of registrationModulePath().  The name is the one that the module loader has for this
+        module: the name of the module being loaded, or, in a deferred initialization, the name that was recorded with
+        the path.  It is the module name of the classes of the module, which the checks for sandboxed callers go by.
+        The name of the file can be another one: the file of a compiled module can have the module API in its name
+        (\c \<module\>-api-\<version\>.qmod), and a module can have a second compiled form without an optional module
+        (\c \<module\>.without-\<name\>.qmod).
+
+        @return a hash with one key; the key and the name are empty if the registration was given to no module
+        explicitly (see registerPendingApp()); @ref nothing if it belongs to no module otherwise
+    */
+    private:internal static *hash<string, string> registrationOwner() {
+        *string path = DataProviderActionCatalog::registrationModulePath();
+        if (!path.val()) {
+            # an empty path was given to registerPendingApp() to name no module: it is kept for what the initialization
+            # registers for later, so that no module being loaded then takes it
+            return exists path ? {"": ""} : NOTHING;
+        }
+        # as registrationModulePath() decides
+        *string load_ctx = get_module_context_path();
+        *string name = exists load_ctx && !(exists _mod_init_ctx && load_ctx == _mod_init_load_ctx)
+            ? get_module_context_name()
+            : _mod_init_owner;
+        return {path: name.val() ? name : DataProviderActionCatalog::getModuleNameForPath(path)};
+    }
+
     #! Makes the framework-injected generic API action part of every app owner's presentation catalog
     private:internal static setGenericApiCallActionOwners(string app) {
         bool needs_lock = !lck.lockOwner();
@@ -9275,7 +9325,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # A dynamically registered app has no module owner.  Qore lvalues are
         # NOTHING until assigned, so normalize that valid state to an empty
         # typed hash before assigning it to the non-null action-owner map.
-        hash<string, bool> owners = appmodmap{app} ?? {};
+        hash<string, string> owners = appmodmap{app} ?? {};
         actionmodmap{app}{AbstractDataProvider::GenericApiCallActionName}
             = owners;
     }
@@ -11070,7 +11120,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         # the registration has ended once its failure is stored: a stop of the thread that the release of the catalog
         # lock raises after the store then does not restore it, which would run it again with its failure retained
-        DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex, h.module_context, True, sub () {
+        *string path = DataProviderActionCatalog::failureOwnerPath(h.module_context);
+        DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex, path, True, sub () {
             settled = True;
         });
     }
@@ -11118,7 +11169,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 throw ex.err, ex.desc, ex.arg;
             }
             # a copy as plain data already
-            DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex, h.module_context, True);
+            DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex,
+                DataProviderActionCatalog::failureOwnerPath(h.module_context), True);
         }
     }
 
@@ -11199,12 +11251,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return;
         }
         *string save = _mod_init_ctx;
+        *string save_owner = _mod_init_owner;
         *string save_load = _mod_init_load_ctx;
         *string save_name = _mod_init_name;
         *int save_reg = _lazy_reg_id;
         *bool save_deferred = _trusted_deferred_init;
         on_exit {
             _mod_init_ctx = save;
+            _mod_init_owner = save_owner;
             _mod_init_load_ctx = save_load;
             _mod_init_name = save_name;
             _lazy_reg_id = save_reg;
@@ -11218,6 +11272,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # set only for lazy action registrations; see replaceAction()
         _lazy_reg_id = h.reg_id;
         _mod_init_ctx = h.module_context;
+        _mod_init_owner = h.module_owner;
         # recorded only for lazy action registrations; see registrationModuleName()
         _mod_init_name = h.module_name;
         # capture the module load context in effect here, so that a module loaded by the
@@ -11287,6 +11342,8 @@ hashdecl DataProviderPreparedActionInfo {
 }
 
 thread_local *string _mod_init_ctx;
+#! The name of the module whose path is in \c _mod_init_ctx; see DataProviderActionCatalog::registrationOwner()
+thread_local *string _mod_init_owner;
 #! The module load context in effect when the deferred initialization in progress was started
 thread_local *string _mod_init_load_ctx;
 #! The name of the module that made the lazy action registration in progress
