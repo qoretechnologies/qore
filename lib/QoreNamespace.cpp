@@ -2410,8 +2410,20 @@ void QoreNamespaceList::parseCommit() {
 }
 
 void QoreNamespaceList::parseCommitRuntimeInit(ExceptionSink* xsink) {
+    // an initializer can load a module, whose namespaces are then added to this list, which can change the order of
+    // the map: the namespaces are listed first, as others would be left out otherwise.  Those that are added here are
+    // not initialized here, as the module's commit has initialized them.  They are listed by name, as an initializer
+    // can also roll back a parse that another one started (with PO_ALLOW_REPARSE), which removes its namespaces
+    std::vector<std::string> l;
+    l.reserve(nsmap.size());
     for (auto& i : nsmap) {
-        i.second->priv->parseCommitRuntimeInit(xsink);
+        l.push_back(i.first);
+    }
+    for (const std::string& name : l) {
+        nsmap_t::iterator i = nsmap.find(name.c_str());
+        if (i != nsmap.end()) {
+            i->second->priv->parseCommitRuntimeInit(xsink);
+        }
     }
 }
 
