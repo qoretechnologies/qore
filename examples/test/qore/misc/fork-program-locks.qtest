@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while another thread holds Program teardown and runtime locks
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ForkProgramLocksTest
+
+class ForkProgramLocksTest inherits QUnit::Test {
+    public {
+        const Timeout = 5s;
+    }
+
+    constructor() : QUnit::Test("ForkProgramLocksTest", "1.0") {
+        addTestCase("Program::del() with vanished values_visitors", \valuesVisitorsTest());
+        addTestCase("~qore_program_private() with vanished process_info_parked_lock", \processInfoParkedLockTest());
+        addTestCase("QoreProgramDestroyedGate held across fork()", \destroyedGateTest());
+        addTestCase("temp_dir_lock reset in fixupAfterFork()", \tempDirLockTest());
+        addTestCase("module_path_lock reset in fixupAfterFork()", \modulePathLockTest());
+        addTestCase("handle_lock reset in fixupAfterFork()", \handleLockTest());
+        addTestCase("aot_without_debugging_lock reset in fixupAfterFork()", \aotWithoutDebuggingLockTest());
+        addTestCase("dset_lock reset in fixupAfterFork()", \dsetLockTest());
+        set_return_value(main());
+    }
+
+    private requireDebugAndFork() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build of libqore");
+        }
+    }
+
+    private string runChildWithHeldProgramLock(Program pgm, string which, code child_action) {
+        Counter held(1);
+        Counter release(1);
+        int holder_tid = background sub () {
+            call_function("dbg_hold_program_fork_lock", pgm, which, held, release);
+        }();
+        on_exit {
+            release.dec();
+            thread_join(holder_tid);
+        }
+        assertEq(0, held.waitForZero(30s), which + ": holder acquired lock");
+        hash<PipeInfo> p = File::getPipe();
+        int pid = fork();
+        if (!pid) {
+            p.read.close();
+            try {
+                child_action();
+                p.write.write("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                p.write.write("ERR:" + ex.err + ":" + ex.desc);
+            }
+            p.write.close();
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        return report;
+    }
+
+    valuesVisitorsTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("int sub f() { return 1; }", "fork-pgm-vv");
+        string report = runChildWithHeldProgramLock(pgm, "values_visitors", sub () {
+            delete pgm;
+        });
+        assertEq("OK", report);
+    }
+
+    processInfoParkedLockTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("int sub f() { return 1; }", "fork-pgm-parked");
+        string report = runChildWithHeldProgramLock(pgm, "process_info_parked_lock", sub () {
+            delete pgm;
+        });
+        assertEq("OK", report);
+    }
+
+    destroyedGateTest() {
+        requireDebugAndFork();
+        hash<auto> rv = call_function("dbg_fork_while_program_destroyed_gate_held", int sub () {
+            Program p(PO_NEW_STYLE);
+            p.parse("int sub f() { return 42; }", "fork-pgm-gate");
+            int id = p.getProgramId();
+            delete p;
+            return call_function("dbg_wait_program_destroyed", id, 5000) ? 0 : 2;
+        });
+        assertTrue(rv.reached, "program_destroyed_gate prepare handler reached");
+        assertTrue(rv.waited, "fork() waited for program_destroyed_gate holder");
+        assertEq(0, rv.status, "child destroyed Program and waited on gate cleanly");
+    }
+
+    tempDirLockTest() {
+        requireDebugAndFork();
+        FsUtil::TmpDir tmp("fork-pgm-");
+        string tmp_dir = tmp.path;
+        Program pgm(PO_NEW_STYLE);
+        string report = runChildWithHeldProgramLock(pgm, "temp_dir_lock", sub () {
+            pgm.setTempDir(tmp_dir);
+            *string td = pgm.getTempDir();
+            if (td != tmp_dir) {
+                throw "TEST-ERROR", sprintf("unexpected temp dir: %y", td);
+            }
+            delete pgm;
+        });
+        assertEq("OK", report, "temp_dir_lock");
+    }
+
+    modulePathLockTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        string report = runChildWithHeldProgramLock(pgm, "module_path_lock", sub () {
+            pgm.parse("Program sub mk() { return new Program(PO_NEW_STYLE); }", "fork-pgm-modpath");
+            Program child_pgm = pgm.callFunction("mk");
+            delete child_pgm;
+            delete pgm;
+        });
+        assertEq("OK", report, "module_path_lock");
+    }
+
+    handleLockTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("our auto x;", "fork-pgm-handle");
+        # Governed code storing a non-scalar object into pgm calls noteGovernedStore(), which locks pgm->handle_lock
+        Program caller(PO_NEW_STYLE);
+        caller.setSandboxManager(new SandboxManager());
+        caller.parse("sub touch(Program target) { target.setGlobalVarValue(\"x\", new Queue()); }",
+            "fork-pgm-handle-caller");
+        string report = runChildWithHeldProgramLock(pgm, "handle_lock", sub () {
+            caller.callFunction("touch", pgm);
+            delete caller;
+            delete pgm;
+        });
+        assertEq("OK", report, "handle_lock");
+    }
+
+    aotWithoutDebuggingLockTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        string report = runChildWithHeldProgramLock(pgm, "aot_without_debugging_lock", sub () {
+            call_function("dbg_note_aot_without_debugging", pgm, "fork-test-aot");
+            delete pgm;
+        });
+        assertEq("OK", report, "aot_without_debugging_lock");
+    }
+
+    dsetLockTest() {
+        requireDebugAndFork();
+        Program pgm(PO_NEW_STYLE);
+        string report = runChildWithHeldProgramLock(pgm, "dset_lock", sub () {
+            pgm.parse("int sub g() { return 7; }", "fork-pgm-dset");
+            if (pgm.callFunction("g") != 7) {
+                throw "TEST-ERROR", "unexpected callFunction result";
+            }
+            delete pgm;
+        });
+        assertEq("OK", report, "dset_lock");
+    }
+}

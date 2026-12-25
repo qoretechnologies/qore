@@ -45,7 +45,7 @@ DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
     if (!ds)
         return;
 
-    dsp.endActionIfHeld(ds, cmd, new_ds, xsink);
+    dsp.endActionIfHeld(ds, cmd, new_ds, hold, xsink);
 }
 
 DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
@@ -719,7 +719,7 @@ void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
     freeDS(xsink);
 }
 
-void DatasourcePool::endActionIfHeld(Datasource* ds, char cmd, bool new_ds, ExceptionSink* xsink) {
+void DatasourcePool::endActionIfHeld(Datasource* ds, char cmd, bool new_ds, bool hold, ExceptionSink* xsink) {
     {
         AutoLocker al((QoreThreadLock*)this);
         // in a child process created with fork(), the connections of the parent are given up first
@@ -740,7 +740,11 @@ void DatasourcePool::endActionIfHeld(Datasource* ds, char cmd, bool new_ds, Exce
     // pool lock is not held while a transaction is rolled back
     const bool end = priv->endObservedAction(new_ds && cmd == DAH_NOCHANGE, xsink);
     const bool keep_lock = priv->keepLock();
-    if (end || cmd == DAH_RELEASE || ds->wasConnectionAborted() || (new_ds && cmd == DAH_NOCHANGE && !keep_lock)) {
+    // a connection that was allocated for the call is also released if the call started no transaction, as its begin
+    // failed or was refused: the thread has nothing to commit or to roll back.  A call that needs the connection to stay
+    // with the thread without a transaction says so (qore#10069)
+    if (end || cmd == DAH_RELEASE || ds->wasConnectionAborted()
+            || (new_ds && !keep_lock && (cmd == DAH_NOCHANGE || (!hold && !ds->isInTransaction())))) {
         freeDS(xsink);
     }
 }
@@ -1601,13 +1605,20 @@ QoreHashNode* DatasourcePool::getMutationDeclaration() const {
 // NOTE: the stream methods acquire and hold the connection (DAH_ACQUIRE) rather than borrowing it
 // temporarily, because the declared size of a stream is per-connection state; a temporary
 // acquisition could report progress for a stream on a different connection than the one it was
-// started on.  The connection is released by the caller's commit or rollback, as with exec().
+// started on.  The connection is released by the caller's commit or rollback, as with exec().  An
+// observer that refuses the begin leaves no stream, and progress or an end that is reported without
+// a begin has no stream either: a connection allocated for such a call is released with it.
 int DatasourcePool::reportMutationStreamBegin(int64 declared_bytes, ExceptionSink* xsink) {
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_ACQUIRE);
     if (!dpah) {
         return -1;
     }
-    return dpah->reportMutationStreamBegin(declared_bytes, xsink);
+    const int rc = dpah->reportMutationStreamBegin(declared_bytes, xsink);
+    if (!rc) {
+        // the stream belongs to the connection until its end
+        dpah.holdConnection();
+    }
+    return rc;
 }
 
 int DatasourcePool::reportMutationStreamProgress(int64 consumed_bytes, ExceptionSink* xsink) {

@@ -128,6 +128,12 @@
     subclass's or unrelated class's non-static method this way is now refused (see @ref private_methods,
     <a href="https://github.com/qoretechnologies/qore/issues/9344">issue 9344</a>).
 
+    @par Public Base Methods Reached Through private:internal Inheritance Take Precedence Over methodGate(), Code Members, and Pseudo-Methods
+    When a class inherits a base class with <tt>private:internal</tt>, calls from the base class to accessible public
+    methods (or intermediate overrides) on \c self resolve to the method instead of @ref methodGate_methods "methodGate()",
+    a code member, or an \c <object> pseudo-method such as \c size() or \c typeCode()
+    (<a href="https://github.com/qoretechnologies/qore/issues/9773">issue 9773</a>).
+
     @par Built-In Hash Methods Take Precedence Over Code Stored Under Their Name
     A method call on a hash whose name is a built-in @ref Qore::zzz8hashzzz9 "<hash>" or
     @ref Qore::zzz8valuezzz9 "<value>" method now always calls that method, not code stored under the key;
@@ -5231,6 +5237,16 @@
     - regular expressions with PCRE2 backtracking control verbs, such as <tt>(*SKIP)</tt> or <tt>(*PRUNE)</tt>, always
       use PCRE2's interpreter, as its JIT gives wrong results before 10.50 and is slow on large strings from 10.50 on
       (<a href="https://github.com/qoretechnologies/qore/issues/9660">issue 9660</a>)
+    - a call that fails to start a transaction no longer leaves the thread with a connection of a
+      @ref datasourcepool_connection_allocations "DatasourcePool", or an @ref Qore::SQL::SQLStatement "SQLStatement"
+      with the transaction lock of its @ref Qore::SQL::Datasource "Datasource"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10069">issue 10069</a>)
+    - the destructor of an object that only a module option (see @ref set_module_option()) holds when the script ends now
+      runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3
+      (<a href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
+    - a destructor that loads a module while its @ref Qore::Program "Program" is deleted no longer crashes the process
+      or leaves the destructors of other variables out
+      (<a href="https://github.com/qoretechnologies/qore/issues/9792">issue 9792</a>)
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
@@ -5263,6 +5279,9 @@
       six fraction digits without asserting, ignores trailing text, applies a leading sign to the fraction, and reads
       8-digit date-only strings with a sign, space, or trailing text as <tt>YYYYMMDD</tt> instead of <tt>HHmmSS</tt>
       (<tt>"1.1234567"</tt>, <tt>"-1.5"</tt> is now -1s -500ms, <tt>"-0.5"</tt>, <tt>"1.5abc"</tt>, <tt>"-00010203"</tt>; <a href="https://github.com/qoretechnologies/qore/issues/9938">issue 9938</a>)
+    - code reads the new value of a @ref local_variables "local variable" of the top-level code after a destructor, a
+      @ref memberGate_methods "memberGate() method", an iterator or an initializer changed it; it could use the old
+      value (<a href="https://github.com/qoretechnologies/qore/issues/9912">issue 9912</a>)
     - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
       host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
       @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly
@@ -5374,6 +5393,10 @@
     - \c qdbg and \c qdbg-remote no longer report an error for a history file that does not exist yet, as before the
       end of their first session (see @ref DebugLinenoiseCmdLine::DebugLinenoiseCommandLine "DebugLinenoiseCmdLine")
       (<a href="https://github.com/qoretechnologies/qore/issues/9496">issue 9496</a>)
+    - the @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module describes declared date and boolean columns with their type,
+      and searches with parts of dates, durations and substrings no longer fail with a syntax error; see
+      @ref sqlite3sqlutilv16 (issues <a href="https://github.com/qoretechnologies/qore/issues/10076">10076</a> to
+      <a href="https://github.com/qoretechnologies/qore/issues/10079">10079</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing

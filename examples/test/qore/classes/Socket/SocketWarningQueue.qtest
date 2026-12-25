@@ -2898,6 +2898,23 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
 
 
+    private Socket peerAcceptInline(Socket listener, int timeout_ms = 5000) {
+        AbstractPollOperation aop = listener.startPollAccept();
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        while (*hash<SocketPollInfo> pi = aop.continuePoll()) {
+            if (clock_get_monotonic_us() >= deadline) {
+                aop.abort();
+                throw "PEER-TIMEOUT", "peerAcceptInline timed out";
+            }
+            usleep(1ms);
+        }
+        *Socket peer = aop.getOutput();
+        if (!peer) {
+            throw "PEER-ACCEPT-ERROR", "peerAcceptInline finished without a socket";
+        }
+        return peer;
+    }
+
     private peerReadHeaderInline(Socket peer, int timeout_ms = 5000) {
         AbstractPollOperation hop = peer.startPollReadHttpHeader();
         int deadline = clock_getmillis() + timeout_ms;
@@ -3055,10 +3072,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
-                    if (!peer) {
-                        return;
-                    }
+                    Socket peer = peerAcceptInline(listener, 5000);
                     peerReadHeaderInline(peer);
                     # Send header only first; wait until client installed SocketRecvPollOperation(8192)
                     # with current_op_recv_accounted == 0 and paused right before first body recv.
@@ -3456,7 +3470,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             Counter duplex_armed(1);
             Counter release(1);
             Queue peer_reset_go();
-            Counter peer_reset_done(1);
+            Queue peer_reset_res();
             Counter server_done(1);
             Counter caller_done(1);
             Queue res();
@@ -3464,25 +3478,42 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
             background sub () {
                 on_exit server_done.dec();
+                *Socket peer;
+                on_exit {
+                    if (peer && peer.isOpen()) {
+                        peer.close();
+                    }
+                }
                 try {
-                    *Socket peer = listener.accept(5s);
-                    if (!peer) {
+                    # Every peer op runs inline (never via AsyncIoController) so a held I/O thread
+                    # can never deadlock the peer regardless of socket-to-thread hashing (qore#10051).
+                    peer = peerAcceptInline(listener, 5000);
+                    peerReadHeaderInline(peer);
+                    string cmd = peer_reset_go.get(5s);
+                    if (cmd != "rst") {
+                        peer_reset_res.push({"ok": False, "err": "PEER-ABORTED",
+                            "desc": sprintf("expected 'rst' signal, got %y", cmd)});
                         return;
                     }
-                    peerReadHeaderInline(peer);
-                    peer_reset_go.get(5s);
                     # Drive startPollLingeringClose(1) directly on the peer thread: with megabytes of
                     # unread request body pending, it hits max_discard=1 and calls closeSocket() inline
                     # (sending TCP RST directly without ever waiting on the held AsyncIoController thread).
                     AbstractPollOperation lc = peer.startPollLingeringClose(1);
+                    int lc_deadline = clock_get_monotonic_us() + 5 * 1000 * 1000;
                     while (*hash<SocketPollInfo> pi = lc.continuePoll()) {
+                        if (clock_get_monotonic_us() >= lc_deadline) {
+                            lc.abort();
+                            throw "PEER-TIMEOUT", "startPollLingeringClose timed out";
+                        }
                         usleep(1ms);
                     }
-                    peer_reset_done.dec();
+                    peer_reset_res.push({
+                        "ok": True,
+                        "output": lc.getOutput(),
+                        "open": peer.isOpen(),
+                    });
                 } catch (hash<ExceptionInfo> ex) {
-                    if (peer_reset_done.getCount()) {
-                        peer_reset_done.dec();
-                    }
+                    peer_reset_res.push({"ok": False, "err": ex.err, "desc": ex.desc});
                 }
             }();
 
@@ -3520,7 +3551,16 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 "M7 premise: startBufferedFullDuplex() must arm req_recv_start_us while send is still unfinished");
             usleep(300ms);
             peer_reset_go.push("rst");
-            assertEq(0, peer_reset_done.waitForZero(5s), "M7 premise: peer must confirm RST before releasing I/O");
+            hash<auto> peer_res = peer_reset_res.get(5s);
+            assertTrue(peer_res.ok, sprintf("M7 premise: peer reset failed: %y", peer_res));
+            assertTrue(peer_res.output.max_discard_reached,
+                sprintf("M7 premise: lingering close must abort with unread request body (RST), got: %y", peer_res));
+            assertFalse(peer_res.output.peer_closed,
+                sprintf("M7 premise: peer must abort before client EOF, got: %y", peer_res));
+            assertFalse(peer_res.open,
+                sprintf("M7 premise: peer socket must be closed after RST, got: %y", peer_res));
+            assertEq(1, release.getCount(),
+                "M7 premise: client I/O thread must still be held when peer confirms RST");
             release.dec();
 
             hash<auto> outcome = res.get(5s);

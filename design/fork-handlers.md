@@ -431,10 +431,15 @@ Besides the locks:
     waiters is initialized again instead of being broadcast to.  The forking thread is in none of these counts, as it is
     not in a scan while it calls `fork()` (asserted in `scan_slots_fork_child()`).  A new lock has no counts, so its
     stamp starts at the current generation: the locks of objects created in a child are never repaired.
-  - The checks are made where a thread counts itself or waits, and where the waiters are woken; only the shared
+  - The checks are made where a thread counts itself or waits, and where the waiters are woken; in a process that has
+    forked, `qore_var_rwlock_priv::tryReadFast()` also checks `qore_fork_vanished_generation` (one load of the global
+    when never forked) and falls back under `l` once on a stale lvalue lock (`lvalue_lock`: `RSectionLock` on objects
+    and closure-bound variables, and `QoreVarRWLock` on global variables `Var::rwl` and static class variables
+    `QoreVarInfo::rwl`, not public `QoreRWLock`) so vanished plain read locks are dropped before any live child reader
+    is counted (qore#10067); only the shared
     acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
-    object in a set (`RObject::checkDeferScan()`) check on a path without contention (a load of the global and one of
-    the stamp).  A writer that cannot take the lock repairs it before it waits
+    object in a set (`RObject::checkDeferScan()`) otherwise check on a path without contention (a load of the global and
+    one of the stamp).  A writer that cannot take the lock repairs it before it waits
     (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a stale
     stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be deleted
     with a scan waiting for its scan lock without anything else waking or counting there (`RObject`), and a deletion,
@@ -474,10 +479,15 @@ Besides the locks:
   - a lock held by a signal handler when a `fork()` that did not stop the signal thread was made (one made by native
     code; Qore's `fork()` stops it): the signal thread has TID 0, which the child's signal thread gets again, so the
     holder is not recognized as vanished (its counts are dropped, as above);
-  - the read locks of vanished threads that are not under a shared r-section (a plain read, a dereference holding the
-    read lock while it waits for the r-section): a write to the object waits for ever; and a write lock of a vanished
-    thread, or the writers and readers waiting for the lock (`write_waiting`, `read_waiting` and their conditions,
-    which every write lock counts): any other read or write of the object waits for ever.
+  - a write lock of a vanished thread, or the writers and readers waiting for the lock (`write_waiting`, `read_waiting`
+    and their conditions `write_cond`/`read_cond`, which every write lock counts): any other read or write of the
+    object waits for ever, and if a vanished parent thread waited on `write_cond` or `read_cond` (for example, a writer
+    waiting for a vanished reader), destroying the lock's `QoreCondition` (`pthread_cond_destroy()`) waits for that
+    vanished waiter for ever on glibc.  Plain read locks of vanished threads on lvalue locks (`RSectionLock` on
+    `QoreObject::rml` and `ClosureVarValue::rwl`, and `QoreVarRWLock` on `Var::rwl` and `QoreVarInfo::rwl`) are
+    repaired (qore#10067, `examples/test/qore/misc/fork-vanished-plain-reader.qtest`,
+    `examples/test/qore/misc/fork-vanished-var-reader.qtest`); public `QoreRWLock` (`lvalue_lock == false`) is left
+    alone so a read lock held by the forking thread across `fork()` is preserved.
 
   The counts that only change what scans do (`scan_awaiting`, `private_scan_tries`, `collect_pending`) make the child
   advance generations, rescan or take the locking path more often than needed, and nothing else.

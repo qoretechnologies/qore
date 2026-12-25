@@ -164,6 +164,7 @@
 #include "qore/intern/QoreDebugLiveCount.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/ConnectionPool.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -41344,6 +41345,216 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: holds QoreProgramDestroyedGate's mutex in another thread while fork() runs (qore#10067)
+/** Runs \a child_code in the child if the lock is not inherited held (otherwise exits with 98). */
+static QoreValue f_dbg_fork_while_program_destroyed_gate_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* child_code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    std::mutex* lock = &qore_program_private::dbgGetDestroyedGateMutex();
+    ForkHoldTest t;
+    t.target = "program_destroyed_gate";
+    t.target_lock = lock;
+    t.wait_for_contention = true;
+    std::thread holder([&t, lock]() {
+        std::unique_lock<std::mutex> held(*lock);
+        std::unique_lock<std::mutex> ul(t.m);
+        t.held = true;
+        t.cv.notify_all();
+        t.cv.wait(ul, [&t] { return t.release; });
+        ul.unlock();
+        held.unlock();
+    });
+    {
+        std::unique_lock<std::mutex> ul(t.m);
+        t.cv.wait(ul, [&t] { return t.held; });
+    }
+    fork_hold_test = &t;
+    qore_fork_prepare_hook = fork_hold_hook;
+    qore_fork_contended_hook = fork_contended_hook;
+    pid_t pid = fork();
+    if (!pid) {
+        if (!lock->try_lock()) {
+            _exit(98);
+        }
+        lock->unlock();
+        int status = 0;
+        if (child_code) {
+            ExceptionSink child_xsink;
+            ValueHolder rv(child_code->invoke(nullptr, &child_xsink), &child_xsink);
+            status = child_xsink ? 99 : static_cast<int>(rv->getAsBigInt());
+            child_xsink.clear();
+        }
+        _exit(status);
+    }
+    int fork_errno = errno;
+    qore_fork_contended_hook = nullptr;
+    qore_fork_prepare_hook = nullptr;
+    fork_hold_test = nullptr;
+    bool was_contended = false;
+    {
+        std::lock_guard<std::mutex> lg(t.m);
+        was_contended = t.contended;
+        t.release = true;
+        t.cv.notify_all();
+    }
+    holder.join();
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    int status = ut_wait_child(pid);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("status", status, xsink);
+    rv->setKeyValue("waited", t.hook_saw_held && was_contended, xsink);
+    rv->setKeyValue("reached", t.hook_saw_held, xsink);
+    return rv.release();
+}
+
+//! Debug-only: holds a per-Program lock or waiter count until \a release reaches zero (qore#10067)
+static QoreValue f_dbg_hold_program_fork_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* pgm_obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(
+        static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)), xsink);
+    if (*xsink || !pgm) {
+        return QoreValue();
+    }
+    QoreStringNodeValueHelper which(get_param_value(params, 1));
+    ReferenceHolder<Counter> held(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 3, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_program_private* pp = qore_program_private::get(**pgm);
+    const char* name = which->c_str();
+    if (!strcmp(name, "values_visitors")) {
+        {
+            AutoLocker al(pp->tlock);
+            ++pp->values_visitors;
+        }
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+        AutoLocker al(pp->tlock);
+        if (!--pp->values_visitors && pp->values_closed) {
+            pp->values_cond.broadcast();
+        }
+    } else if (!strcmp(name, "process_info_parked_lock")) {
+        std::lock_guard<std::mutex> lg(pp->process_info_parked_lock);
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+    } else if (!strcmp(name, "handle_lock")) {
+        std::lock_guard<std::mutex> lg(pp->handle_lock);
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+    } else if (!strcmp(name, "module_path_lock")) {
+        AutoLocker al(pp->module_path_lock);
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+    } else if (!strcmp(name, "temp_dir_lock")) {
+        std::lock_guard<std::mutex> lg(pp->temp_dir_lock);
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+    } else if (!strcmp(name, "aot_without_debugging_lock")) {
+        std::lock_guard<std::mutex> lg(pp->dbgGetAotWithoutDebuggingLock());
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+    } else if (!strcmp(name, "dset_lock")) {
+        std::lock_guard<std::mutex> lg(pp->dbgGetDsetLock());
+        held->dec(xsink);
+        if (!*xsink) {
+            release->waitForZero(xsink);
+        }
+    } else {
+        xsink->raiseException("DBG-FORK-ERROR", "unknown Program fork lock '%s'", name);
+    }
+    return QoreValue();
+}
+
+//! Debug-only: calls noteAotCodeWithoutDebugging() on \a pgm so tests can exercise aot_without_debugging_lock
+static QoreValue f_dbg_note_aot_without_debugging(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* pgm_obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(
+        static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)), xsink);
+    if (*xsink || !pgm) {
+        return QoreValue();
+    }
+    QoreStringNodeValueHelper label(get_param_value(params, 1));
+    qore_program_private::get(**pgm)->noteAotCodeWithoutDebugging(label->c_str());
+    return QoreValue();
+}
+
+//! Debug-only: holds a plain read lock on a global variable (Var::rwl) or static class variable (QoreVarInfo::rwl)
+static QoreValue f_dbg_hold_var_read_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* pgm_obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(
+        static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)), xsink);
+    if (*xsink || !pgm) {
+        return QoreValue();
+    }
+    QoreStringNodeValueHelper var_name(get_param_value(params, 1));
+    QoreValue cls_val = get_param_value(params, 2);
+    ReferenceHolder<Counter> held(get_counter_arg(params, 3, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 4, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_program_private* pp = qore_program_private::get(**pgm);
+    QoreVarRWLock* rwl = nullptr;
+    {
+        ProgramRuntimeParseAccessHelper pah(xsink, *pgm);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (cls_val.isNullOrNothing()) {
+            const qore_ns_private* vns = nullptr;
+            Var* v = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, var_name->c_str(), vns);
+            if (!v) {
+                xsink->raiseException("DBG-FORK-ERROR", "global variable '%s' not found", var_name->c_str());
+                return QoreValue();
+            }
+            rwl = &v->dbgGetRWLock();
+        } else {
+            QoreStringNodeValueHelper cls_name(cls_val);
+            const qore_ns_private* cns = nullptr;
+            const QoreClass* cls = qore_root_ns_private::runtimeFindClass(*pp->RootNS, cls_name->c_str(), cns);
+            if (!cls) {
+                xsink->raiseException("DBG-FORK-ERROR", "class '%s' not found", cls_name->c_str());
+                return QoreValue();
+            }
+            const QoreVarInfo* vi = qore_class_private::get(*cls)->vars.find(const_cast<char*>(var_name->c_str()));
+            if (!vi) {
+                xsink->raiseException("DBG-FORK-ERROR", "static class variable '%s::%s' not found",
+                    cls_name->c_str(), var_name->c_str());
+                return QoreValue();
+            }
+            rwl = &vi->rwl;
+        }
+    }
+    QoreAutoVarRWReadLocker al(rwl);
+    held->dec(xsink);
+    if (!*xsink) {
+        release->waitForZero(xsink);
+    }
+    return QoreValue();
+}
+
 //! Debug-only: returns True if libqore was built with ThreadSanitizer
 static QoreValue f_dbg_is_tsan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef QORE_UT_TSAN
@@ -55773,6 +55984,35 @@ static QoreValue f_dbg_rsection_state(const QoreListNode* params, RuntimeConfig&
     return rv.release();
 }
 
+//! holds a plain read lock on the RSectionLock of an object or closure-bound variable until \a release reaches zero
+/** Used to test that a child of fork() does not hang when writing to or deleting an object or closure-bound variable
+    whose plain read lock another thread of the parent held at fork() (qore#10067).
+
+    @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
+    @param held decremented once the read lock is held
+    @param release the read lock is released when this Counter reaches zero
+*/
+static QoreValue f_dbg_hold_rsection_read_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreAutoVarRWReadLocker al(o->rml);
+    held->dec(xsink);
+    if (!*xsink) {
+        release->waitForZero(xsink);
+    }
+    return QoreValue();
+}
+
 //! scans the graph reachable from an object in a list, as a dereference that has to rescan does
 /** The object is taken from the list so that the call holds no real reference to it, which would defer the scan.
 
@@ -63857,6 +64097,21 @@ static QoreValue f_dbg_attest_set_creation_hook(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Makes the next connection pool that releases its lock at a stage call code there (qore#9792)
+/** See qore_dbg_connection_pool_set_hook(); a stage of -1 or no code removes the hook
+*/
+static QoreValue f_dbg_connection_pool_set_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const int stage = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    const QoreValue c = get_param_value(params, 1);
+    if (stage < QCPS_OWN || stage > QCPS_RELEASE || c.isNothing()) {
+        qore_dbg_connection_pool_set_hook(-1, nullptr, xsink);
+        return QoreValue();
+    }
+    qore_dbg_connection_pool_set_hook(stage, c.get<const ResolvedCallReferenceNode>(), xsink);
+    return QoreValue();
+}
+
 //! Returns the state of the publication of a host attestation that is being created (qore#8257)
 /** For the creation hook (dbg_attest_set_creation_hook()): \c tagged: the lookup gives the call reference the host
     attestation's tag (qore_get_call_reference_provenance()); \c mask: the attestation mask of the current Program;
@@ -66612,6 +66867,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_attest_set_creation_hook", f_dbg_attest_set_creation_hook,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
         codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_connection_pool_set_hook", f_dbg_connection_pool_set_hook,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
+        codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_thread_origin_facts", f_dbg_thread_origin_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_thread_origin_facts_inherited", f_dbg_thread_origin_facts_inherited, QCF_NO_FLAGS,
@@ -67667,6 +67925,23 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 2, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i");
     qns.addBuiltinVariant("dbg_rsection_state", f_dbg_rsection_state, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h");
+    qns.addBuiltinVariant("dbg_hold_rsection_read_lock", f_dbg_hold_rsection_read_lock, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+    qns.addBuiltinVariant("dbg_hold_program_fork_lock", f_dbg_hold_program_fork_lock, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "which", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_fork_while_program_destroyed_gate_held",
+        f_dbg_fork_while_program_destroyed_gate_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "child_code");
+    qns.addBuiltinVariant("dbg_note_aot_without_debugging", f_dbg_note_aot_without_debugging, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "label");
+    qns.addBuiltinVariant("dbg_hold_var_read_lock", f_dbg_hold_var_read_lock, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 5, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "var_name", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cls_name", QC_COUNTER->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
     qns.addBuiltinVariant("dbg_rset_scan_locked", f_dbg_rset_scan_locked, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 5, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i",
         boolTypeInfo, QORE_PARAM_NO_ARG, "exclusive", objectTypeInfo, QORE_PARAM_NO_ARG, "lock_obj",

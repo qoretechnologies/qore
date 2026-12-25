@@ -4556,6 +4556,19 @@ struct QoreSandboxSuperCallPending {
 //! qore#8155); see QoreNamespaceIntern.h
 class QoreNamespaceEntry;
 
+//! Sentinel passed as fallback_ctx to getMethodForEval()/evalMethodFallback()/evalMethodGivenArgs() meaning
+//! "derive the hidden-base fallback caller from class_ctx or runtime_get_class_if_any()"
+DLLLOCAL inline const qore_class_private* qore_fallback_current_class() {
+    return reinterpret_cast<const qore_class_private*>(static_cast<uintptr_t>(1));
+}
+
+//! Tags \a ctx as a public-only hidden-base fallback caller (used by call_object_method() / call_object_method_args(),
+//! which refuse private overrides with METHOD-IS-PRIVATE, #9773)
+DLLLOCAL inline const qore_class_private* qore_fallback_public_only(const qore_class_private* ctx) {
+    return ctx ? reinterpret_cast<const qore_class_private*>(reinterpret_cast<uintptr_t>(ctx) | static_cast<uintptr_t>(1))
+        : nullptr;
+}
+
 class qore_class_private {
     template <class> friend class QoreTypeOwnerOf;
 public:
@@ -6671,6 +6684,7 @@ public:
     // returns -1 if a recursive inheritance list was found, 0 if not
     DLLLOCAL int initializeIntern();
     DLLLOCAL int initializeHierarchy(qcp_set_t& qcp_set);
+    DLLLOCAL void updateInternalInheritanceFlag();
     DLLLOCAL int initializeMembers();
     DLLLOCAL int initialize();
 
@@ -8223,7 +8237,20 @@ public:
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink,
         struct QoreMethodDispatchEntry* dispatch_entry = nullptr,
-        QoreProgram* explicit_pgm_ctx = nullptr) const;
+        QoreProgram* explicit_pgm_ctx = nullptr,
+        const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
+
+    //! On a virtual lookup miss only, finds the most-derived concrete normal method overriding a public (concrete or
+    //! abstract) method of \a caller_ctx when this class inherits \a caller_ctx (membership by identity, #9344),
+    //! honoring public and private overrides in intermediate classes and ignoring private:internal non-overrides (#9773)
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* findHiddenPublicMethod(const char* nme,
+        const qore_class_private* caller_ctx, ClassAccess& access) const;
+
+    //! On a virtual lookup miss only, finds the most-derived static method overriding a public static method of
+    //! \a caller_ctx when this class inherits \a caller_ctx (membership by identity, #9344), honoring public and
+    //! private overrides in intermediate classes and ignoring private:internal non-overrides (#9773)
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* findHiddenPublicStaticMethod(const char* nme,
+        const qore_class_private* caller_ctx, ClassAccess& access) const;
 
     //! Returns true if a call of a method through an object of this class can be made without further checks
     /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
@@ -8517,6 +8544,19 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             QoreProgram* pgm_ctx = nullptr) const;
 
+    //! as evalMethod() without explicit type arguments, with the caller of the hidden-base fallback of the lookup (see
+    //! getMethodForEval())
+    /** Functions of their own and not a parameter of evalMethod(): the frame of each caller of evalMethod() holds the
+        arguments that do not fit in registers, and each level of a recursion pays for it
+    */
+    DLLLOCAL QoreValue evalMethodFallback(QoreObject* self, const char* nme, const QoreListNode* args,
+            const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+            QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const;
+
+    DLLLOCAL QoreValue evalMethodFallback(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+            QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const;
+
     //! calls method \a w that a lookup by name found for \a self, as evalMethod() calls it
     template <bool Lexical>
     DLLLOCAL QoreValue evalFoundMethod(LexicalSemanticPolicy policy, QoreObject* self, const QoreMethod& w,
@@ -8527,7 +8567,8 @@ public:
     DLLLOCAL QoreValue evalMethodImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
-            QoreProgram* pgm_ctx = nullptr) const;
+            QoreProgram* pgm_ctx = nullptr,
+            const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
 
     //! returns the pseudo-method that evalMethod() calls for a name that is not a method of this class, if the
     //! choice depends only on the class and the class context, otherwise nullptr (qore#8144)
@@ -8582,7 +8623,8 @@ public:
     //! a method found take over, as the AST interpreter's call moves its evaluated arguments into the parameters
     //! (issue #5882)
     DLLLOCAL QoreValue evalMethodGivenArgs(QoreObject* self, const char* nme, QoreListNode* args,
-            const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx) const;
+            const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx,
+            const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
 
     //! as evalMethod() by name, with method \a w that getMethodForEval() found with \a entry for the call (qore#8395)
     /** The call adopts the Program entry of the lookup (see getMethodForEval()) instead of entering the method's

@@ -347,6 +347,8 @@ size_t qore_thread_stack_limit = 0;
 
 constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls{0};
 
+constinit thread_local uint64_t q_user_code_runs = 0;
+
 constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE_PARSE_STACK_RESERVE};
 
 constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls{QORE_IR_LOWERING_STACK_RESERVE};

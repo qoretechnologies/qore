@@ -204,8 +204,25 @@ void parseErrorsKeepNames() {
     require(!uri.uri, "an invalid tls value is accepted");
     QoreMongoErrorMask mask(str.c_str(), nullptr);
     std::string desc = describe(mask, "parse", uri.error, true);
-    require(desc.find("\"tls\"") != std::string::npos, "the option name is masked: " + desc);
+    require(!containsNoCase(desc, sentinel), "the invalid tls description has the sentinel: " + desc);
+    // libmongoc 1.30.17+ omits the option name ("Unsupported value for URI option"); older releases include "\"tls\""
+    if (std::string(uri.error.message).find("\"tls\"") != std::string::npos) {
+        require(desc.find("\"tls\"") != std::string::npos, "the option name is masked: " + desc);
+    }
     require(desc.find("Unsupported value") != std::string::npos, "the driver's text is masked: " + desc);
+
+    // Always verify option-name preservation and value redaction on a synthetic driver error containing "\"tls\""
+    // even when the installed libmongoc omits the option name from its own parse error.
+    bson_error_t synth_err = {};
+    synth_err.domain = uri.error.domain;
+    synth_err.code = uri.error.code;
+    std::string synth_msg = std::string("Unsupported value for \"tls\": ") + sentinel;
+    std::snprintf(synth_err.message, sizeof(synth_err.message), "%s", synth_msg.c_str());
+    std::string synth_desc = describe(mask, "parse", synth_err, true);
+    require(!containsNoCase(synth_desc, sentinel), "synthetic tls error has the sentinel: " + synth_desc);
+    require(synth_desc.find("\"tls\"") != std::string::npos, "synthetic tls option name is masked: " + synth_desc);
+    require(synth_desc.find("Unsupported value") != std::string::npos,
+        "synthetic tls driver text is masked: " + synth_desc);
 
     str = withSentinel("mongodb://host/?sslClientCertificateKeyPassword=<S>&tlsCertificateKeyFilePassword=other");
     Uri uri2(str);

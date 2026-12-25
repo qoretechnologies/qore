@@ -215,10 +215,15 @@ int sub run(string f) {
             # build.sh as build-alpine-arm64 runs it, QoreIRInterpreter::execute 3600 B): ast 2464, 2399, 2384; ir
             # 4433, 4593, 4433 (the largest of 4 runs; the ir method recursion gave 4588-4593); the budgets were
             # 391-1407 bytes per level over them (measured before: ast 2752, 2608, 2608; ir 4686, 5614, 4655); the
-            # measured values plus 56 bytes per level, as for x86_64-linux-gnu release
+            # measured values plus 56 bytes per level, as for x86_64-linux-gnu release.
+            # Recalibrated for qore#9912, whose count of the user code runs of a thread takes one more saved register in
+            # UserVariantBase::evalIntern() (144 -> 160 B, -fstack-usage; the access to a thread-local variable is a
+            # call in a shared library here), as the values had grown in steps of 15-17 bytes per level since the
+            # calibration (ast function 2464, 2496, 2511, and 2528 with qore#9912): ast 2528, 2448, 2432; ir 4462,
+            # 4639, 4447 (CI's test-alpine-arm64); the measured values plus 56 bytes per level
             "aarch64-alpine-linux-musl release": {
-                "ast": {"function": 2520, "method": 2455, "static method": 2440},
-                "ir": {"function": 4489, "method": 4649, "static method": 4489},
+                "ast": {"function": 2584, "method": 2504, "static method": 2488},
+                "ir": {"function": 4518, "method": 4695, "static method": 4503},
             },
             # not checked in CI since qore#8725 (build-alpine-arm64 makes a Release build; there is no aarch64 musl
             # debug test job): kept for manual runs

@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while another thread holds a plain read lock on an object or closure-bound variable
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkVanishedPlainReaderTest
+
+class PlainReaderObj {
+    public {
+        int v = 1;
+    }
+}
+
+class ForkVanishedPlainReaderTest inherits QUnit::Test {
+    public {
+        const Timeout = 5s;
+    }
+
+    constructor() : QUnit::Test("ForkVanishedPlainReaderTest", "1.0") {
+        addTestCase("object plain read lock held at fork() does not hang child delete", \objectPlainReaderTest());
+        addTestCase("closure-bound variable plain read lock held at fork() does not hang child delete",
+            \closureVarPlainReaderTest());
+        addTestCase("live child reader is preserved when child spawns its own reader thread",
+            \multiThreadedChildReaderTest());
+        addTestCase("child-created object is not repaired and grandchild repairs child reader",
+            \childCreatedAndDoubleForkTest());
+        set_return_value(main());
+    }
+
+    private requireDebugAndFork() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build of libqore");
+        }
+    }
+
+    private string runChildWithHeldReadLock(int handle, code child_action) {
+        Counter held(1);
+        Counter release(1);
+        int holder_tid = background sub () {
+            call_function("dbg_hold_rsection_read_lock", handle, held, release);
+        }();
+        on_exit {
+            release.dec();
+            thread_join(holder_tid);
+        }
+        assertEq(0, held.waitForZero(30s), "holder acquired plain read lock");
+        hash<PipeInfo> p = File::getPipe();
+        int pid = fork();
+        if (!pid) {
+            p.read.close();
+            try {
+                child_action();
+                p.write.write("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                p.write.write("ERR:" + ex.err + ":" + ex.desc);
+            }
+            p.write.close();
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        return report;
+    }
+
+    objectPlainReaderTest() {
+        requireDebugAndFork();
+        list<auto> holder = (new PlainReaderObj(),);
+        int h = call_function("dbg_object_handle", holder, 0);
+        string report = runChildWithHeldReadLock(h, sub () {
+            PlainReaderObj o = holder[0];
+            # read works before delete
+            if (o.v != 1) {
+                throw "TEST-ERROR", sprintf("unexpected member value: %y", o.v);
+            }
+            # write and delete both take wrlock() on o->priv->rml
+            o.v = 2;
+            delete o;
+        });
+        assertEq("OK", report);
+    }
+
+    closureVarPlainReaderTest() {
+        requireDebugAndFork();
+        *PlainReaderObj captured = new PlainReaderObj();
+        code c = sub () {
+            # capture `captured` as a ClosureVarValue
+            int x = captured.v;
+            delete x;
+        };
+        int h = call_function("dbg_closure_var_handle", c, "captured");
+        string report = runChildWithHeldReadLock(h, sub () {
+            # delete takes wrlock() on captured's ClosureVarValue::rwl
+            delete captured;
+            if (exists captured) {
+                throw "TEST-ERROR", "captured variable was not deleted";
+            }
+        });
+        assertEq("OK", report);
+    }
+
+    multiThreadedChildReaderTest() {
+        requireDebugAndFork();
+        list<auto> holder = (new PlainReaderObj(),);
+        int h = call_function("dbg_object_handle", holder, 0);
+        string report = runChildWithHeldReadLock(h, sub () {
+            # Spawn a live reader in the child BEFORE any writer runs.
+            # The vanished parent reader must be dropped when the live reader enters,
+            # leaving readers == 1 (only the live child reader), and a concurrent writer
+            # MUST wait for the live child reader instead of dropping it.
+            Counter c2_held(1);
+            Counter c2_release(1);
+            Counter c2_done(1);
+            background sub () {
+                on_exit c2_done.dec();
+                call_function("dbg_hold_rsection_read_lock", h, c2_held, c2_release);
+            }();
+            if (c2_held.waitForZero(5s) != 0) {
+                throw "TEST-ERROR", "child reader did not acquire read lock";
+            }
+            hash<auto> st = call_function("dbg_rsection_state", h);
+            if (st.readers != 1 || st.stale) {
+                c2_release.dec();
+                c2_done.waitForZero(5s);
+                throw "TEST-ERROR", sprintf("expected readers=1 stale=False with live child reader, got %y", st);
+            }
+            # Start a writer thread that deletes the object; it must block while c2 holds the read lock.
+            Counter writer_started(1);
+            Counter writer_done(1);
+            bool deleted_while_held = False;
+            background sub () {
+                on_exit writer_done.dec();
+                PlainReaderObj o = holder[0];
+                writer_started.dec();
+                delete o;
+            }();
+            if (writer_started.waitForZero(5s) != 0) {
+                c2_release.dec();
+                c2_done.waitForZero(5s);
+                throw "TEST-ERROR", "writer did not start";
+            }
+            # Give the writer a brief moment to reach wrlock() and verify it has NOT completed while c2 holds the read lock
+            if (writer_done.waitForZero(100ms) == 0) {
+                deleted_while_held = True;
+            }
+            c2_release.dec();
+            if (c2_done.waitForZero(5s) != 0) {
+                throw "TEST-ERROR", "child reader did not finish";
+            }
+            if (writer_done.waitForZero(5s) != 0) {
+                throw "TEST-ERROR", "writer did not finish after child reader released";
+            }
+            if (deleted_while_held) {
+                throw "TEST-ERROR", "writer bypassed live child reader";
+            }
+        });
+        assertEq("OK", report);
+    }
+
+    childCreatedAndDoubleForkTest() {
+        requireDebugAndFork();
+        list<auto> holder = (new PlainReaderObj(),);
+        int h = call_function("dbg_object_handle", holder, 0);
+        string report = runChildWithHeldReadLock(h, sub () {
+            # 1. Object created in child must never be repaired
+            int before = call_function("dbg_get_fork_repair_count");
+            PlainReaderObj fresh();
+            fresh.v = 9;
+            delete fresh;
+            int after = call_function("dbg_get_fork_repair_count");
+            if (after != before) {
+                throw "TEST-ERROR", sprintf("child-created object was repaired: %d -> %d", before, after);
+            }
+
+            # 2. Repair holder[0] in child 1, then hold a plain read lock in child 1 and fork grandchild 2
+            PlainReaderObj o = holder[0];
+            o.v = 3;
+            Counter g_held(1);
+            Counter g_release(1);
+            Counter g_done(1);
+            background sub () {
+                on_exit g_done.dec();
+                call_function("dbg_hold_rsection_read_lock", h, g_held, g_release);
+            }();
+            on_exit {
+                g_release.dec();
+                g_done.waitForZero(5s);
+            }
+            if (g_held.waitForZero(5s) != 0) {
+                throw "TEST-ERROR", "child 1 reader did not acquire lock";
+            }
+            hash<PipeInfo> gp = File::getPipe();
+            int gpid = fork();
+            if (!gpid) {
+                gp.read.close();
+                try {
+                    delete o;
+                    gp.write.write("GOK");
+                } catch (hash<ExceptionInfo> ex) {
+                    gp.write.write("GERR:" + ex.err);
+                }
+                gp.write.close();
+                Qore::exit(0);
+            }
+            gp.write.close();
+            string greport;
+            try {
+                while (*binary gb = gp.read.readBinary(4096, Timeout)) {
+                    greport += gb.toString();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                kill(gpid, SIGKILL);
+                rethrow;
+            }
+            if (greport != "GOK") {
+                throw "TEST-ERROR", sprintf("grandchild failed: %y", greport);
+            }
+        });
+        assertEq("OK", report);
+    }
+}

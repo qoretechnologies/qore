@@ -465,6 +465,14 @@ void qore_cleanup() {
     // The singleton itself is left alive — actual stop happens below.
     qore_async_io_controller_pre_cleanup();
 
+    // the objects that only the application registry or the module options hold are released while the Programs of the
+    // modules that define their classes exist (qore#9830); those stored before the script's Program ended have been
+    // released with it already (see qore_program_private::waitForTerminationAndClear())
+    {
+        ExceptionSink xsink;
+        qore_release_stored_objects(&xsink);
+    }
+
     // first delete all user modules (runs module del handlers, stops ThreadPools)
     QMM.delUser();
 

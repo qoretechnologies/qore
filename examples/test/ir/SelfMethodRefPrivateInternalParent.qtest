@@ -101,15 +101,13 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
                 assertLine(out, sprintf("%s %s: MR-BOOM: the argument raised", kind, name));
             }
         }
-        # a public method of the base class is not found by name from its code on an object of a class that inherits
-        # it private:internal, before the arguments that would delete the object
+        # a public method of the base class is found by name from its code on an object of a class that inherits it
+        # private:internal (qore#9773), before the arguments that delete the object
         foreach string kind in (("internal", "internal child", "internal child private")) {
-            string cls = kind == "internal" ? "MrInternal" : (kind == "internal child" ? "MrInternalChild"
-                : "MrInternalChildPrivate");
-            assertLine(out, sprintf("%s pub args: METHOD-DOES-NOT-EXIST: no method %s::pub() has been defined and no "
-                "pseudo-method <object>::pub() is available (class lang: Qore)", kind, cls));
-            assertLine(out, sprintf("%s pub named args: METHOD-DOES-NOT-EXIST: no method %s::pub() has been defined",
-                kind, cls));
+            assertLine(out, sprintf("%s pub args: OBJECT-ALREADY-DELETED: cannot call MrBase::pub() on an object "
+                "that has already been deleted", kind));
+            assertLine(out, sprintf("%s pub named args: OBJECT-ALREADY-DELETED: cannot call MrBase::pub() on an "
+                "object that has already been deleted", kind));
         }
         foreach hash<auto> k in (kinds) {
             string kind = k.kind;
@@ -149,14 +147,17 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
                     string label = sprintf("site %d %s ref %s", round, kind, form);
                     assertLine(out, label + ": \"MrBase::pin 1\"");
                     assertLine(out, label + " side effects: 1");
-                    foreach string m in (("pub", "prv")) {
-                        label = sprintf("site %d %s %s ref %s", round, kind, m, form);
-                        assertLine(out, sprintf("%s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined%s",
-                            label, cls, m, form == "positional"
-                                ? sprintf(" and no pseudo-method <object>::%s() is available (class lang: Qore)", m)
-                                : ""));
-                        assertLine(out, label + " side effects: 0");
-                    }
+                    # public method of the base class is found via the saved reference (qore#9773)
+                    label = sprintf("site %d %s pub ref %s", round, kind, form);
+                    assertLine(out, label + ": \"MrBase::pub 1\"");
+                    assertLine(out, label + " side effects: 1");
+                    # private method of the base class is still not found (qore#8359)
+                    label = sprintf("site %d %s prv ref %s", round, kind, form);
+                    assertLine(out, sprintf("%s: METHOD-DOES-NOT-EXIST: no method %s::prv() has been defined%s",
+                        label, cls, form == "positional"
+                            ? " and no pseudo-method <object>::prv() is available (class lang: Qore)"
+                            : ""));
+                    assertLine(out, label + " side effects: 0");
                 }
                 string label = sprintf("site %d internal child private ref %s", round, form);
                 assertLine(out, label + ": METHOD-IS-PRIVATE: MrInternalChildPrivate::pin() is private and cannot be "

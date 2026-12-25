@@ -481,9 +481,10 @@ class LinuxScanAndHelperTest(StacksCase):
     """The limit of the scan of /proc, and the captures through the CI job's root helper (here run as the user of the
     harness, which the helper then answers without gosu)"""
 
-    def start_helper(self, directory, env=None):
+    def start_helper(self, directory, env=None, log=None):
         """Starts the helper in a session of its own; returns its request FIFO.  Its tools are stand-ins in a bin
-        directory of its own, which print that they ran in the helper"""
+        directory of its own, which print that they ran in the helper.  Its messages go to the given file, or to
+        self.helper_log"""
         directory = Path(directory)
         tools = directory / "helper-bin"
         tools.mkdir()
@@ -500,7 +501,7 @@ class LinuxScanAndHelperTest(StacksCase):
         self.addCleanup(self.helper_log.close)
         helper = start_in_session(["sh", str(HELPER), "serve", subprocess.run(
             ["id", "-un"], capture_output=True, text=True).stdout.strip(), str(directory)], env=helper_env,
-            stdin=subprocess.DEVNULL, stdout=self.helper_log, stderr=subprocess.STDOUT)
+            stdin=subprocess.DEVNULL, stdout=log or self.helper_log, stderr=subprocess.STDOUT)
         self.addCleanup(end_session, helper)
         # an open for writing returns once the helper has opened its FIFO (it holds it open from then on, so the writes
         # of send() never meet a FIFO without a reader); limited, for a helper that does not start
@@ -726,7 +727,14 @@ class LinuxScanAndHelperTest(StacksCase):
 
     def test_the_helper_refuses_any_request_but_a_test_s_process(self):
         with tempfile.TemporaryDirectory(prefix="qore-runner-helper-") as directory:
-            fifo = self.start_helper(directory)
+            # the helper answers each request in a process of its own, so nothing tells when the message on a request
+            # without an answer is in a file: the messages are read from a pipe
+            log_read, log_write = os.pipe()
+            self.addCleanup(os.close, log_read)
+            try:
+                fifo = self.start_helper(directory, log=log_write)
+            finally:
+                os.close(log_write)
             # a process of the user without a test's mark: this harness
             me = os.getpid()
             # a process that has ended (and been reaped), and a zombie, which are no restriction of ptrace
@@ -764,11 +772,15 @@ class LinuxScanAndHelperTest(StacksCase):
                 self.send(fifo, request)
             answer = self.ask(fifo, "%d 5 1.1 sh {reply}" % me, directory)
             self.assertIn("refused", answer)
-            self.helper_log.seek(0)
-            log = self.helper_log.read()
-            self.assertIn("a request whose reply is not an absolute path is ignored", log)
-            self.assertIn("a request whose reply has other characters is ignored", log)
-            self.assertIn("a request that is not five fields is ignored", log)
+            # in any order; the read ends with the third line
+            log = subprocess.run(["timeout", "30", "sh", "-c",
+                                  'for i in 1 2 3; do IFS= read -r line && printf "%s\\n" "$line"; done'],
+                                 stdin=log_read, capture_output=True, text=True).stdout
+            self.assertEqual([
+                "ci-stack-capture: a request that is not five fields is ignored",
+                "ci-stack-capture: a request whose reply has other characters is ignored",
+                "ci-stack-capture: a request whose reply is not an absolute path is ignored",
+            ], sorted(log.splitlines()))
 
     def test_a_helper_that_ptrace_restricts_is_reported_once(self):
         # A helper without CAP_SYS_PTRACE (a pod that is not privileged) may not read the environment of the test's

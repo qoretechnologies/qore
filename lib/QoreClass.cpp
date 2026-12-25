@@ -3491,6 +3491,21 @@ int qore_class_private::initializeHierarchy(qcp_set_t& qcp_set) {
     return 0;
 }
 
+void qore_class_private::updateInternalInheritanceFlag() {
+    if (!scl) {
+        return;
+    }
+    bool internal = false;
+    for (auto& i : *scl) {
+        const qore_class_private* bc = i->sclass ? i->sclass->priv : nullptr;
+        if (i->access == Internal || (bc && bc->scl && bc->scl->has_internal_inheritance)) {
+            internal = true;
+            break;
+        }
+    }
+    scl->has_internal_inheritance = internal;
+}
+
 bool qore_class_private::checkInheritedInternalMemberContext(const qore_class_private* class_ctx,
         const qore_class_private* decl) const {
     if (class_ctx == this) {
@@ -4213,6 +4228,7 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
     // parse writes it while the class is in use; its hierarchy is marked initialized here, as initializeHierarchy()
     // does not write the parse state of a builtin class (issue #6106)
     if (!parseResolveHierarchy()) {
+        updateInternalInheritanceFlag();
         hierarchy_initialized = true;
     }
     parseResolveAbstract();
@@ -4628,6 +4644,7 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
         if (decl_cls && decl_cls->hasTypeParams() && info.initIsCode()) {
             receiver.emplace(qore_get_object_receiver_type_info(&o));
         }
+        ++q_user_code_runs;
         QoreScopedEvalHolder val(info.exp, true, xsink);
         receiver.reset();
         init_cls_ctx.reset();
@@ -7962,8 +7979,92 @@ QoreProgram* QoreClass::getSourceProgram() const {
     return priv->spgm;
 }
 
+// Walks intermediate classes strictly between cur and caller_ctx across all inheritance edges (including
+// private:internal) to find the most-derived concrete override (public or private) of caller_ctx's public method.
+// Classes that do not inherit caller_ctx (membership by identity, #9344) are pruned, and private:internal methods of
+// intermediate classes are ignored as non-overrides (#9773).
+template <bool Static>
+static const QoreMethod* find_hidden_public_method_walk(const qore_class_private* cur, const char* nme,
+        const qore_class_private* caller_ctx, std::unordered_set<const qore_class_private*>& visited) {
+    if (!cur->scl) {
+        return nullptr;
+    }
+    for (const auto& bc : *cur->scl) {
+        if (!bc || !bc->sclass) {
+            continue;
+        }
+        const qore_class_private* parent = qore_class_private::get(*bc->sclass);
+        if (!visited.insert(parent).second) {
+            continue;
+        }
+        if (!caller_ctx->runtimeCheckSelfClassMembership(parent)) {
+            continue;
+        }
+        if (parent->sameClass(*caller_ctx)) {
+            continue;
+        }
+        const QoreMethod* m = Static ? parent->findLocalCommittedStaticMethod(nme)
+            : parent->findLocalCommittedMethod(nme);
+        if (m) {
+            ClassAccess ma = m->getAccess();
+            if (ma != Internal && (Static || !qore_method_private::get(*m)->isAbstract())) {
+                return m;
+            }
+        }
+        if (const QoreMethod* sub = find_hidden_public_method_walk<Static>(parent, nme, caller_ctx, visited)) {
+            return sub;
+        }
+    }
+    return nullptr;
+}
+
+template <bool Static>
+static const QoreMethod* find_hidden_public_method_intern(const qore_class_private* self, const char* nme,
+        const qore_class_private* caller_ctx, ClassAccess& access) {
+    if (!caller_ctx || caller_ctx == self || caller_ctx->ownerDeleted()) {
+        return nullptr;
+    }
+    if (!caller_ctx->runtimeCheckSelfClassMembership(self)) {
+        return nullptr;
+    }
+    ClassAccess base_access = Public;
+    const QoreMethod* base_method = Static
+        ? caller_ctx->runtimeFindCommittedStaticMethod(nme, base_access, caller_ctx)
+        : caller_ctx->runtimeFindCommittedMethod(nme, base_access, caller_ctx);
+    if (!base_method || base_method->getAccess() != Public) {
+        return nullptr;
+    }
+    std::unordered_set<const qore_class_private*> visited;
+    if (const QoreMethod* ovr = find_hidden_public_method_walk<Static>(self, nme, caller_ctx, visited)) {
+        access = ovr->getAccess();
+        return ovr;
+    }
+    if (!Static && qore_method_private::get(*base_method)->isAbstract()) {
+        return nullptr;
+    }
+    access = Public;
+    return base_method;
+}
+
+// A private:internal inheritance edge hides a base class from ordinary virtual lookup on the receiver.
+// On a miss only, code of that base class (caller_ctx) can still reach a public method accessible in caller_ctx
+// (its own public method or a public method inherited through public/private/private:internal inheritance, or the
+// most-derived public/private override or abstract implementation in an intermediate class between the receiver and
+// caller_ctx) on an object whose class inherits caller_ctx (membership by identity, #9344), without granting private
+// access to the receiver or to non-public methods (#8359) or bypassing intermediate overrides (#9773).
+QORE_INTERN_NOINLINE const QoreMethod* qore_class_private::findHiddenPublicMethod(const char* nme,
+        const qore_class_private* caller_ctx, ClassAccess& access) const {
+    return find_hidden_public_method_intern<false>(this, nme, caller_ctx, access);
+}
+
+QORE_INTERN_NOINLINE const QoreMethod* qore_class_private::findHiddenPublicStaticMethod(const char* nme,
+        const qore_class_private* caller_ctx, ClassAccess& access) const {
+    return find_hidden_public_method_intern<true>(this, nme, caller_ctx, access);
+}
+
 const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
-    const qore_class_private* class_ctx = runtime_get_class_if_any();
+    const qore_class_private* caller_ctx = runtime_get_class_if_any();
+    const qore_class_private* class_ctx = caller_ctx;
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -7977,11 +8078,16 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
     }
     ns_pgm_helper.lockRootOf(n);
     ClassAccess access;
-    return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
+    const QoreMethod* m = priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
+    if (!m) {
+        m = priv->findHiddenPublicStaticMethod(nme, caller_ctx, access);
+    }
+    return m;
 }
 
 const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& access) const {
-    const qore_class_private* class_ctx = runtime_get_class_if_any();
+    const qore_class_private* caller_ctx = runtime_get_class_if_any();
+    const qore_class_private* class_ctx = caller_ctx;
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -7993,24 +8099,42 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
         return nullptr;
     }
     ns_pgm_helper.lockRootOf(n);
-    return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
+    const QoreMethod* m = priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
+    if (!m && (m = priv->findHiddenPublicStaticMethod(nme, caller_ctx, access))) {
+        if (access > Public && qore_class_private::runtimeContextCanCallMethod(*m, caller_ctx)) {
+            access = Public;
+        }
+    }
+    return m;
 }
 
 const QoreMethod* QoreClass::findMethod(const char* nme) const {
-    const qore_class_private* class_ctx = runtime_get_class_if_any();
+    const qore_class_private* caller_ctx = runtime_get_class_if_any();
+    const qore_class_private* class_ctx = caller_ctx;
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
     ClassAccess access = Public;
-    return priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    const QoreMethod* m = priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    if (!m) {
+        m = priv->findHiddenPublicMethod(nme, caller_ctx, access);
+    }
+    return m;
 }
 
 const QoreMethod* QoreClass::findMethod(const char* nme, ClassAccess& access) const {
-    const qore_class_private* class_ctx = runtime_get_class_if_any();
+    const qore_class_private* caller_ctx = runtime_get_class_if_any();
+    const qore_class_private* class_ctx = caller_ctx;
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
-    return priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    const QoreMethod* m = priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    if (!m && (m = priv->findHiddenPublicMethod(nme, caller_ctx, access))) {
+        if (access > Public && qore_class_private::runtimeContextCanCallMethod(*m, caller_ctx)) {
+            access = Public;
+        }
+    }
+    return m;
 }
 
 const QoreMethod* QoreClass::findLocalStaticMethod(const char* nme) const {
@@ -13097,7 +13221,8 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
     if (!initialized) {
         return false;
     }
-    const qore_class_private* class_ctx = runtime_get_class_if_any();
+    const qore_class_private* caller_ctx = runtime_get_class_if_any();
+    const qore_class_private* class_ctx = caller_ctx;
     if (class_ctx && !runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -13119,6 +13244,18 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
 
     if (!w && (mask & QCCM_STATIC)) {
         w = runtimeFindCommittedStaticMethod(m, access, class_ctx);
+    }
+
+    if (!w && (mask & QCCM_NORMAL)) {
+        if ((w = findHiddenPublicMethod(m, caller_ctx, access))) {
+            return access == Public || runtimeContextCanCallMethod(*w, caller_ctx);
+        }
+    }
+
+    if (!w && (mask & QCCM_STATIC)) {
+        if ((w = findHiddenPublicStaticMethod(m, caller_ctx, access))) {
+            return access == Public || runtimeContextCanCallMethod(*w, caller_ctx);
+        }
     }
 
     if (!w) {
@@ -13206,9 +13343,14 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
             return m;
         }
         if (ma == Private) {
-            // as for a caller outside the hierarchy for the code of a class that sandboxed code declared, if trusted
-            // code declared this class (qore#6843)
-            if (!class_ctx || (class_ctx->sandbox_ctx && sandboxDeniesPrivateAccess(this, class_ctx))) {
+            // Only a class with a private:internal edge in its hierarchy (or in the caller's) can hide a calling
+            // class from a private method of an object that inherits it (#9773); other hierarchies skip the walk so
+            // normal private method calls pay no extra overhead. Unrelated callers already arrive with class_ctx == nullptr.
+            bool may_hide = (scl && (!hierarchy_initialized || scl->has_internal_inheritance))
+                || (class_ctx && class_ctx->scl
+                    && (!class_ctx->hierarchy_initialized || class_ctx->scl->has_internal_inheritance));
+            if (!class_ctx || (may_hide && !runtimeCheckPrivateClassAccess(class_ctx))
+                    || (class_ctx->sandbox_ctx && sandboxDeniesPrivateAccess(this, class_ctx))) {
                 access = Private;
             }
             return m;
@@ -13375,7 +13517,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::handOverDispatchEntry(QoreMet
 
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink,
-        QoreMethodDispatchEntry* dispatch_entry, QoreProgram* explicit_pgm_ctx) const {
+        QoreMethodDispatchEntry* dispatch_entry, QoreProgram* explicit_pgm_ctx,
+        const qore_class_private* fallback_ctx) const {
     if (!initialized) {
         return nullptr;
     }
@@ -13477,8 +13620,29 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         }
         ns_pgm_helper.lockRootOf(n);
 
+        bool hidden_fallback = false;
+        const qore_class_private* fallback_caller = nullptr;
+        bool allow_private_override = true;
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
             && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
+            if (fallback_ctx == qore_fallback_current_class()) {
+                fallback_caller = class_ctx ? class_ctx : runtime_get_class_if_any();
+            } else if (fallback_ctx) {
+                uintptr_t raw = reinterpret_cast<uintptr_t>(fallback_ctx);
+                if (raw & static_cast<uintptr_t>(1)) {
+                    fallback_caller = reinterpret_cast<const qore_class_private*>(raw & ~static_cast<uintptr_t>(1));
+                    allow_private_override = false;
+                } else {
+                    fallback_caller = fallback_ctx;
+                }
+            }
+            if (fallback_caller
+                    && ((w = findHiddenPublicMethod(nme, fallback_caller, access))
+                        || (w = findHiddenPublicStaticMethod(nme, fallback_caller, access)))) {
+                hidden_fallback = true;
+            }
+        }
+        if (!w) {
             failed_lookup_release.set(entry);
             if (isolation_refused) {
                 return raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, false, xsink);
@@ -13490,42 +13654,61 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
             failed_lookup_release.set(entry);
             return raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, true, xsink);
         }
-        // the access of the method found includes its own: a private method has it as well (it is private when all
-        // its variants are, see QoreMethod::isPrivate())
-        assert(class_ctx || access > Public || !w->isPrivate());
-        // a caller outside the class hierarchy calls the method that it can call, as the parse-time lookup finds it
-        // (qore#6704), and code of a class context the method that it can call (qore#6759); one test in the common
-        // case
-        if (access > Public) {
-            if (!class_ctx) {
-                w = runtimeFindCallableCommittedMethod(nme, w, access, class_ctx);
-                // a method that the caller cannot call: no method of the name can be called from outside the class
-                // hierarchy
-                if (access > Public) {
-                    inaccessible = true;
-                }
-            } else {
-                // a private method of the class context itself or of the object's class does not raise the access
-                // (see runtimeFindCommittedMethodForEval()): the common case of a private method called in its class
-                // hierarchy, such as the implementation of a private abstract method, is not looked up again
-                w = runtimeFindCallableCommittedMethod(nme, w, access, class_ctx);
-                // the code of a class that sandboxed code declared cannot call a private method of a class that
-                // trusted code declared, as from outside the class hierarchy (qore#6843)
-                if (class_ctx->sandbox_ctx && w->getAccess() == Private
-                        && sandboxDeniesPrivateAccess(get(*w->getClass()), class_ctx)) {
-                    inaccessible = true;
-                }
-                // nor a public method that the object's class reaches only through the private inheritance of a
-                // class that trusted code declared
-                if (class_ctx->sandbox_ctx && access > Public && w->getAccess() == Public
-                        && sandboxPathAccess(*get(*w->getClass()), false) == 1) {
-                    inaccessible = true;
-                }
+        if (hidden_fallback) {
+            if (access > Public
+                    && (!allow_private_override
+                        || (!runtimeContextCanCallMethod(*w, fallback_caller)
+                            && !qore_method_private::get(*w)->getFunction()->hasInheritedPublicVariant()))) {
+                inaccessible = true;
             }
         } else {
-            // a public method found through private inheritance that the context's own hierarchy overrides
-            // (qore#6798)
-            w = runtimeCheckPublicContextOverride(nme, w, access, class_ctx);
+            // the access of the method found includes its own: a private method has it as well (it is private when all
+            // its variants are, see QoreMethod::isPrivate())
+            assert(class_ctx || access > Public || !w->isPrivate());
+            // a caller outside the class hierarchy calls the method that it can call, as the parse-time lookup finds it
+            // (qore#6704), and code of a class context the method that it can call (qore#6759); one test in the common
+            // case
+            if (access > Public) {
+                if (!class_ctx) {
+                    w = runtimeFindCallableCommittedMethod(nme, w, access, class_ctx);
+                    // a method that the caller cannot call: no method of the name can be called from outside the class
+                    // hierarchy
+                    if (access > Public) {
+                        inaccessible = true;
+                    }
+                } else {
+                    // a private method of the class context itself or of the object's class does not raise the access
+                    // (see runtimeFindCommittedMethodForEval()): the common case of a private method called in its class
+                    // hierarchy, such as the implementation of a private abstract method, is not looked up again
+                    w = runtimeFindCallableCommittedMethod(nme, w, access, class_ctx);
+                    // restrict the extra private-override refusal strictly to when class_ctx is hidden behind
+                    // private:internal in this class (#9773), leaving ordinary multiple-inheritance semantics untouched
+                    bool may_hide = (scl && (!hierarchy_initialized || scl->has_internal_inheritance))
+                        || (class_ctx->scl
+                            && (!class_ctx->hierarchy_initialized || class_ctx->scl->has_internal_inheritance));
+                    if (may_hide && !runtimeCheckPrivateClassAccess(class_ctx) && w->getAccess() == Private
+                            && !runtimeCheckPrivateClassAccess(*w->getClass(), class_ctx)
+                            && !qore_method_private::get(*w)->getFunction()->hasInheritedPublicVariant()) {
+                        inaccessible = true;
+                    }
+                    // the code of a class that sandboxed code declared cannot call a private method of a class that
+                    // trusted code declared, as from outside the class hierarchy (qore#6843)
+                    if (class_ctx->sandbox_ctx && w->getAccess() == Private
+                            && sandboxDeniesPrivateAccess(get(*w->getClass()), class_ctx)) {
+                        inaccessible = true;
+                    }
+                    // nor a public method that the object's class reaches only through the private inheritance of a
+                    // class that trusted code declared
+                    if (class_ctx->sandbox_ctx && access > Public && w->getAccess() == Public
+                            && sandboxPathAccess(*get(*w->getClass()), false) == 1) {
+                        inaccessible = true;
+                    }
+                }
+            } else {
+                // a public method found through private inheritance that the context's own hierarchy overrides
+                // (qore#6798)
+                w = runtimeCheckPublicContextOverride(nme, w, access, class_ctx);
+            }
         }
     }
 
@@ -14378,7 +14561,8 @@ int qore_class_private::checkMissingMethodForEval(const QoreObject* self, const 
 }
 
 QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* nme, QoreListNode* args,
-        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx) const {
+        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx,
+        const qore_class_private* fallback_ctx) const {
     assert(self);
     qore_object_private* self_priv = qore_object_private::get(*self);
     if (self_priv->status != OS_DELETED && strcmp(nme, "copy")) {
@@ -14387,7 +14571,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
             dispatch_entry.emplace(xsink);
         }
         const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink,
-            dispatch_entry ? &*dispatch_entry : nullptr, pgm_ctx);
+            dispatch_entry ? &*dispatch_entry : nullptr, pgm_ctx, fallback_ctx);
         if (*xsink) {
             return QoreValue();
         }
@@ -14405,7 +14589,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         }
     }
     // anything else is called as evalMethod() calls it
-    return evalMethod(self, nme, args, class_ctx, rc, xsink, nullptr, pgm_ctx);
+    return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
 }
 
 QoreValue qore_class_private::getMemberCode(QoreObject* self, const char* nme, const qore_class_private* class_ctx,
@@ -14620,7 +14804,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalFoundMethod(LexicalS
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const {
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx,
+        const qore_class_private* fallback_ctx) const {
     QORE_TRACE("qore_class_private::evalMethod()");
     assert(self);
 
@@ -14647,7 +14832,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
         dispatch_entry.emplace(xsink);
     }
     const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink,
-        dispatch_entry ? &*dispatch_entry : nullptr, pgm_ctx);
+        dispatch_entry ? &*dispatch_entry : nullptr, pgm_ctx, fallback_ctx);
     if (*xsink) {
         return QoreValue();
     }
@@ -14690,7 +14875,20 @@ QoreValue qore_class_private::evalMethod(QoreObject* self, const char* nme, cons
 QoreValue qore_class_private::evalMethod(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const {
-    return evalMethodImpl<true>(policy, self, nme, args, class_ctx, rc, xsink, explicit_type_param_instantiation, pgm_ctx);
+    return evalMethodImpl<true>(policy, self, nme, args, class_ctx, rc, xsink, explicit_type_param_instantiation,
+        pgm_ctx);
+}
+
+QoreValue qore_class_private::evalMethodFallback(QoreObject* self, const char* nme, const QoreListNode* args,
+        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const {
+    return evalMethodImpl<false>({}, self, nme, args, class_ctx, rc, xsink, nullptr, pgm_ctx, fallback_ctx);
+}
+
+QoreValue qore_class_private::evalMethodFallback(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+        const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const {
+    return evalMethodImpl<true>(policy, self, nme, args, class_ctx, rc, xsink, nullptr, pgm_ctx, fallback_ctx);
 }
 
 template <bool Lexical>
@@ -14720,15 +14918,17 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
         dispatch_entry.emplace(xsink);
     }
     const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink,
-        dispatch_entry ? &*dispatch_entry : nullptr);
+        dispatch_entry ? &*dispatch_entry : nullptr, nullptr, nullptr);
     if (*xsink) {
         return QoreValue();
     }
     if (!w) {
         // a public method that the class context reaches through a private:internal parent class of its own, which
         // a lookup without a class context does not follow and which only the code of the class context can follow
-        // (qore#6859); a method that is not public is not called
-        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, dispatch_entry ? &*dispatch_entry : nullptr);
+        // (qore#6859); a method that is not public is not called, and a private override found via hidden-base
+        // fallback is refused with METHOD-IS-PRIVATE (qore#9773)
+        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, dispatch_entry ? &*dispatch_entry : nullptr,
+            nullptr, qore_fallback_public_only(caller_ctx));
         if (*xsink) {
             return QoreValue();
         }
@@ -21994,6 +22194,7 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
             init_rc_po.emplace(rc_get_tls_ref(), decl_pwo.parse_options);
         }
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md)
+        ++q_user_code_runs;
         QoreScopedEvalHolder val(exp, true, &init_xsink);
         if (!init_xsink) {
             assignInitFiltered(name, val.takeReferencedValue(), &init_xsink, true);

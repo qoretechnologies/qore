@@ -22879,6 +22879,7 @@ void QoreAOTBinaryDeserializer::commitClassPrepareOf(uint32_t i) {
         for (auto& mi : priv->shm) {
             priv->parseAddStaticAncestors(mi.second, &ancestor_access);
         }
+        priv->updateInternalInheritanceFlag();
     }
     // The hierarchy is resolved above, as initializeHierarchy() resolves it in source parsing, so the class is
     // marked as resolved like a parsed one; otherwise the first later parse that resolves it - a Program
@@ -24216,6 +24217,8 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
     const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
     // another thread can search the module path for the Program or copy its lists meanwhile
     AutoLocker al(pp->module_path_lock);
+    // fork() waits for the change (see recordLock(); qore#10067)
+    std::lock_guard<std::mutex> rl(pp->threadContainerLock());
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
             if (tenant) {

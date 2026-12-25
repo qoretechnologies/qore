@@ -11998,6 +11998,15 @@ static bool qore_aot_validate_aggregate_select_value(
     }
 }
 
+//! Returns true if only the code of the function sees what is stored in the local variable
+/** The summary of a function replaces its call and drops its stores, and the projection of an object to its members
+    gives the values of the constructor call for them, so both can have only stores to such variables: other functions read and write a top-level
+    variable, and a closure one that it captures
+*/
+static bool qore_aot_is_private_local(const LocalVar* local) {
+    return local && !local->closureUse() && !local->isTopLevel();
+}
+
 static int8_t qore_aot_get_boxed_return_param(const QoreIRFunction& func,
         const UserSignature& sig) {
     // the code without the paths of a debugger's flow requests (#6201)
@@ -12171,7 +12180,7 @@ static int8_t qore_aot_get_forwarded_return_param(const QoreIRFunction& func,
             case QoreIROpcode::StoreLocal: {
                 const auto* store =
                     static_cast<const QoreIRLocalInstruction*>(inst);
-                if (!store->local || inst->operands.size() != 1
+                if (!qore_aot_is_private_local(store->local) || inst->operands.size() != 1
                         || func.param_local_vars.end()
                             != std::find_if(func.param_local_vars.begin(),
                                 func.param_local_vars.end(),
@@ -12444,7 +12453,7 @@ static int8_t qore_aot_get_composed_boxed_return_param(
                     case QoreIROpcode::StoreLocal: {
                         const auto* store =
                             static_cast<const QoreIRLocalInstruction*>(inst);
-                        if (!store->local || inst->operands.size() != 1) {
+                        if (!qore_aot_is_private_local(store->local) || inst->operands.size() != 1) {
                             return -1;
                         }
                         auto source =
@@ -13747,7 +13756,7 @@ static bool qore_aot_collect_int_expression_summaries(
         std::unordered_map<uint32_t, HashStringValue> hash_string_values;
         std::unordered_map<const LocalVar*, int> local_values;
         auto is_exact_int_local = [](const LocalVar* local) {
-            return local && !local->closureUse()
+            return qore_aot_is_private_local(local)
                 && !QoreTypeInfo::isReference(local->getTypeInfo())
                 && local->getTypeInfo() == bigIntTypeInfo;
         };
@@ -16726,8 +16735,8 @@ bool qore_ir_resolve_batch_function_summaries(
                 case QoreIROpcode::StoreLocal: {
                     const auto* store =
                         static_cast<const QoreIRLocalInstruction*>(inst);
-                    if (!store->local || store->local == self
-                            || store->local->closureUse() || store->mode != AssignmentMode::Normal
+                    if (!qore_aot_is_private_local(store->local) || store->local == self
+                            || store->mode != AssignmentMode::Normal
                             || inst->operands.size() != 1) {
                         return false;
                     }
@@ -16868,7 +16877,7 @@ bool qore_ir_resolve_batch_function_summaries(
                 case QoreIROpcode::StoreLocal: {
                     const auto* store =
                         static_cast<const QoreIRLocalInstruction*>(inst);
-                    if (!store->local || store->local->closureUse()
+                    if (!qore_aot_is_private_local(store->local)
                             || store->mode != AssignmentMode::Normal || inst->operands.size() != 1
                             || store->local == self) {
                         return false;
@@ -18074,6 +18083,35 @@ static bool resolveAOTBatchFunctionEffectSummaries(bool preserve_debug_calls,
         functions, batch_callees, true, preserve_debug_calls);
 }
 
+//! Returns true if the body of a class's own constructor is the only code that runs when an object is created
+/** The constructor of a parent class and the initializer of a member can give the object to other code
+*/
+static bool qore_aot_only_constructor_body_runs(const QoreClass* qc) {
+    // the parent classes found, each one once: a class can be reached on many paths
+    std::vector<const QoreClass*> classes = {qc};
+    std::unordered_set<const QoreClass*> seen = {qc};
+    for (size_t n = 0; n < classes.size(); ++n) {
+        if (n % 100 == 99 && qore_check_cancel(nullptr, "AOT class constructor check")) {
+            return false;
+        }
+        const qore_class_private* cls = qore_class_private::get(*classes[n]);
+        if ((n && cls->constructor) || cls->getMemberInitCode()) {
+            return false;
+        }
+        if (cls->scl) {
+            for (const auto& i : *cls->scl) {
+                if (!i->sclass) {
+                    return false;
+                }
+                if (seen.insert(i->sclass).second) {
+                    classes.push_back(i->sclass);
+                }
+            }
+        }
+    }
+    return true;
+}
+
 static size_t projectAOTNonescapingObjectScalars(
         QoreIRFunction& func,
         const std::unordered_map<const AbstractQoreFunctionVariant*,
@@ -18209,7 +18247,8 @@ static size_t projectAOTNonescapingObjectScalars(
                         != constructor->second
                             .object_constructor_params.size()
                     || object->operands.size()
-                        != constructor->second.num_params) {
+                        != constructor->second.num_params
+                    || !qore_aot_only_constructor_body_runs(object->qc)) {
                 continue;
             }
 
@@ -18224,8 +18263,8 @@ static size_t projectAOTNonescapingObjectScalars(
                 object_uses->second.front());
             const LocalVar* local = store->local;
             auto store_position = positions.find(store);
-            if (!local || store->mode != AssignmentMode::Normal || store->is_ref || store->is_closure
-                    || local->closureUse()
+            if (!qore_aot_is_private_local(local) || store->mode != AssignmentMode::Normal || store->is_ref
+                    || store->is_closure
                     || func.isAstVisibleLocal(
                         reinterpret_cast<const void*>(local))
                     // a block exit handler can use the local where it is stored, or assign it, out of line (qore#9875)

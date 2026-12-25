@@ -364,7 +364,8 @@ class FailedTransactionEndTest inherits QUnit::Test {
             assertEq(i.closes, Qore::DbiTest::get_call_stats().closes - closes, kind + " " + i.fault);
             assertFalse(ds.currentThreadInTransaction(), kind + " " + i.fault);
             assertThrows("DBI-TEST-BEGIN-ERROR", \ds.exec(), "tx:1");
-            # a failed exec() keeps the connection for the thread until the rollback, which starts a transaction, too
+            assertFalse(ds.currentThreadInTransaction(), kind + " " + i.fault);
+            # a rollback outside a transaction starts one, too
             assertThrows("DBI-TEST-BEGIN-ERROR", \ds.rollback());
             assertFalse(ds.currentThreadInTransaction(), kind + " " + i.fault);
             assertEq((), Qore::DbiTest::take_committed(), kind + " " + i.fault);

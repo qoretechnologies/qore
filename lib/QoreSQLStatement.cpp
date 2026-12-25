@@ -160,11 +160,16 @@ public:
         }
         assert(ds == action_ds);
 
+        // the action acquired the datasource, but it failed before a transaction was started, ex: the begin failed: the
+        // thread has nothing to commit or to roll back, so the datasource is released.  In autocommit mode there is no
+        // transaction to start, and the statement keeps the datasource until it is closed with its owner
+        const bool not_started = nt && cmd == DAH_ACQUIRE && *xsink && !ds->getAutoCommit() && !ds->isInTransaction();
+
         // the statements of a connection that was lost are closed with it
-        if (close && ds->isOpen()) {
+        if ((close || not_started) && ds->isOpen()) {
             assert(cmd == DAH_ACQUIRE);
-            // the close after a describe() keeps the values bound to the statement, which are bound again when it is
-            // prepared again (issue #6690)
+            // the close after a describe() or a failed action keeps the values bound to the statement, which are bound
+            // again when it is prepared again (issue #6690)
             stmt.closeIntern(xsink, true);
         }
 
@@ -173,10 +178,13 @@ public:
             or
             2) the Datasource was acquired for this call, and
                 the command was NOCHANGE, meaning, leave the Datasource in the same state it was before the call
+            or
+            3) the Datasource was acquired for this call, and the call failed before a transaction was started
         */
         if (qore_ds_private::get(*ds)->endObservedAction(nt && cmd == DAH_NOCHANGE, xsink)
-                || ds->wasConnectionAborted() || !ds->isOpen() || (nt && (cmd == DAH_NOCHANGE)))
+                || ds->wasConnectionAborted() || !ds->isOpen() || (nt && (cmd == DAH_NOCHANGE)) || not_started) {
             cmd = DAH_RELEASE;
+        }
 
         //printd(5, "DBActionHelper::~DBActionHelper() ds: %p cmd: %s nt: %d xsink: %d stmt: %p status: %d data: %p\n", stmt.priv->ds, DAH_TEXT(cmd), nt, xsink->isEvent(), &stmt, stmt.status, stmt.priv->data);
 

@@ -257,8 +257,8 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
 
     #! The parent forks while scan A holds the rsection of X in shared mode and dereference D, which decides X's fate,
     #! waits for it
-    /** D holds a read lock of X while it waits, which the child cannot tell from others and keeps (see
-        design/fork-handlers.md), so the child checks only scans, which take no write lock.
+    /** D holds a plain read lock of X while it waits; both A's shared hold and D's vanished plain read lock are
+        dropped in the child (qore#10067; see design/fork-handlers.md).
     */
     rsectionDerefWaiterTest() {
         checkHooks();
@@ -284,9 +284,9 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
                 if (err != "ok") {
                     return err;
                 }
-                # D's read lock stays counted; A's, under its shared hold, was dropped
+                # both A's shared hold and D's vanished plain read lock were dropped (qore#10067)
                 hash<auto> st = call_function("dbg_rsection_state", xh);
-                if (st.readers != 1) {
+                if (st.readers != 0) {
                     return sprintf("X's read locks: %y", st);
                 }
                 return "ok";

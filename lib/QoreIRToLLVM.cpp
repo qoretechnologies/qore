@@ -6287,6 +6287,7 @@ bool QoreIRToLLVM::publishLocalsViaTable(llvm::Module& module) {
             // the epoch of the local that the helper compares (ensureLocalCacheFresh() makes it); a local that no
             // native code loads or stores has none otherwise
             getOrCreateLocalValidEpoch(key, llvm_func);
+            markTopLevelCacheStaleIfUserCodeRan(key, module, llvm_func);
         }
         entries.push_back(getObeEntryIndex(key) | (fresh ? QORE_OBE_TABLE_FRESH : 0));
     }
@@ -12382,11 +12383,41 @@ void QoreIRToLLVM::ensureLocalReloadStorage(const void* key, llvm::Function* llv
     }
 }
 
+void QoreIRToLLVM::markTopLevelCacheStaleIfUserCodeRan(const void* key, llvm::Module& module,
+        llvm::Function* llvm_func) {
+    const LocalVar* local = reinterpret_cast<const LocalVar*>(key);
+    if (!checks_user_code || !local || !local->isTopLevel() || !local_reload_epoch
+            || !canReloadLocalFromRuntime(key)) {
+        return;
+    }
+    if (!user_code_runs_ptr) {
+        // at the start of the function, before the caches are loaded
+        llvm::IRBuilder<> entry(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+        user_code_runs_ptr = entry.CreateCall(module.getOrInsertFunction("qore_rt_user_code_runs",
+            llvm::FunctionType::get(ptr_type, {}, false)), {}, "user_code_runs");
+        user_code_runs_at_entry = entry.CreateLoad(i64_type, user_code_runs_ptr, "user_code_runs_at_entry");
+    }
+    llvm::AllocaInst*& seen = local_user_code_runs[key];
+    if (!seen) {
+        llvm::IRBuilder<> entry(user_code_runs_at_entry->getNextNode());
+        seen = entry.CreateAlloca(i64_type, nullptr, "user_code_runs_seen");
+        entry.CreateStore(user_code_runs_at_entry, seen);
+    }
+    llvm::AllocaInst* valid_epoch = getOrCreateLocalValidEpoch(key, llvm_func);
+    llvm::Value* runs = builder->CreateLoad(i64_type, user_code_runs_ptr);
+    llvm::Value* ran = builder->CreateICmpNE(runs, builder->CreateLoad(i64_type, seen));
+    builder->CreateStore(runs, seen);
+    // the current epoch only grows, so it never reaches the value of a stale cache (see markLocalCacheStale())
+    builder->CreateStore(builder->CreateSelect(ran, llvm::ConstantInt::get(i64_type, UINT64_MAX),
+        builder->CreateLoad(i64_type, valid_epoch)), valid_epoch);
+}
+
 void QoreIRToLLVM::ensureLocalCacheFresh(const void* key, llvm::Module& module,
         llvm::Function* llvm_func) {
     if (!local_reload_epoch || !canReloadLocalFromRuntime(key)) {
         return;
     }
+    markTopLevelCacheStaleIfUserCodeRan(key, module, llvm_func);
 
     auto alloca_it = local_allocas.find(key);
     if (alloca_it == local_allocas.end()) {
@@ -24321,6 +24352,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     block_reachability.reset();
     local_reload_epoch = nullptr;
     local_valid_epochs.clear();
+    checks_user_code = qore_ir_function_may_run_user_code(func);
+    user_code_runs_ptr = nullptr;
+    user_code_runs_at_entry = nullptr;
+    local_user_code_runs.clear();
     local_reload_boundary_cleanup_pending = false;
     error_return_block = nullptr;
     cancel_poll_func = nullptr;
@@ -27993,7 +28028,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
     // string is
     auto load_local_int_for_fused = [&](LocalVar* local, const void* key,
             LocalAllocaMap::iterator alloca_it,
-            const char* name, const char* to_int_helper = "qore_rt_to_int") -> llvm::Value* {
+            const char* name, const char* to_int_helper = "qore_rt_to_int",
+            llvm::Value** release_after = nullptr) -> llvm::Value* {
         // a local whose type allows a reference reads the referenced lvalue if it holds one, which raises an
         // exception if the lvalue is gone: the runtime reads below are followed by the check that takes the fused
         // instruction's exception edge, as for LoadLocal; a local of another type cannot raise, and is not checked
@@ -28003,6 +28039,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (may_hold_reference) {
                 emitExceptionCheck(module, llvm_func, inst);
             }
+        };
+        // releases an owned value read, or leaves it to the caller, which releases it after it has stored the result
+        auto release_read = [&](llvm::Value* value) {
+            if (release_after) {
+                *release_after = value;
+                return;
+            }
+            auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
+                    llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+            builder->CreateCall(decref_fn, {value, xsink_arg});
         };
         if (local && local->closureUse()) {
             llvm::Value* boxed;
@@ -28024,9 +28070,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto to_int = module.getOrInsertFunction(to_int_helper,
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
             llvm::Value* rv = builder->CreateCall(to_int, {boxed});
-            auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
-                    llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-            builder->CreateCall(decref_fn, {boxed, xsink_arg});
+            release_read(boxed);
             check_reference_read();
             return rv;
         }
@@ -28056,6 +28100,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto to_int = module.getOrInsertFunction(to_int_helper,
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
             llvm::Value* rv = builder->CreateCall(to_int, {loaded});
+            if (release_after) {
+                *release_after = builder->CreateSelect(builder->CreateICmpNE(
+                    builder->CreateLoad(i8_type, owned_flag), llvm::ConstantInt::get(i8_type, 0)), loaded,
+                    llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+                check_reference_read();
+                return rv;
+            }
             llvm::BasicBlock* release_bb = llvm::BasicBlock::Create(ctx, "fused_weak_release", llvm_func);
             llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "fused_weak_done", llvm_func);
             builder->CreateCondBr(builder->CreateICmpNE(builder->CreateLoad(i8_type, owned_flag),
@@ -28117,9 +28168,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         auto to_int = module.getOrInsertFunction(to_int_helper,
                 llvm::FunctionType::get(i64_type, {i64_type}, false));
         llvm::Value* rv = builder->CreateCall(to_int, {boxed});
-        auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
-                llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-        builder->CreateCall(decref_fn, {boxed, xsink_arg});
+        release_read(boxed);
         check_reference_read();
         return rv;
     };
@@ -28254,7 +28303,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
 
     auto add_assign_runtime_local_int = [&](LocalVar* local, const void* key,
             LocalAllocaMap::iterator alloca_it,
-            llvm::Value* delta, const QoreIRInstruction* source_inst) -> llvm::Value* {
+            llvm::Value* delta, const QoreIRInstruction* source_inst,
+            llvm::Value* release_after = nullptr) -> llvm::Value* {
         llvm::Value* result;
         if (aot_mode) {
             auto helper = module.getOrInsertFunction("qore_rt_add_assign_local_int_aot",
@@ -28275,6 +28325,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         if (alloca_it != local_allocas.end() && !readsTopLevelFromRuntime(local)) {
             publish_fused_int(key, alloca_it, result,
                 fast_entry_param_allocas_by_local.count(key) > 0);
+        }
+        if (release_after) {
+            release_fused_boxed_int(release_after);
         }
         emitExceptionCheck(module, llvm_func, source_inst);
         return result;
@@ -32299,19 +32352,27 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto source_key = reinterpret_cast<const void*>(fused->source);
             auto target_it = local_allocas.find(target_key);
             auto source_it = local_allocas.find(source_key);
+            // the value read, if it is owned: its release can run a destructor that reads the target or raises an
+            // exception, so it is released after the store, as in the AST (qore#9912)
+            llvm::Value* source_release = nullptr;
             // a char that a local of no type holds is added as its one-character string is
             llvm::Value* source_int = load_local_int_for_fused(
-                    fused->source, source_key, source_it, "add.source", "qore_rt_plus_equals_operand_to_int");
+                    fused->source, source_key, source_it, "add.source", "qore_rt_plus_equals_operand_to_int",
+                    QoreTypeInfo::hasType(fused->source->getTypeInfo()) ? nullptr : &source_release);
             bool target_ir_only = ir_only_locals_set && ir_only_locals_set->count(target_key);
             llvm::Value* result;
             if (fused->target && !fused->target->closureUse() && !target_ir_only) {
                 result = add_assign_runtime_local_int(
-                        fused->target, target_key, target_it, source_int, inst);
+                        fused->target, target_key, target_it, source_int, inst, source_release);
             } else {
                 llvm::Value* target_int = load_local_int_for_fused(
                         fused->target, target_key, target_it, "add.target");
                 result = builder->CreateAdd(target_int, source_int, "add.result");
                 assign_local_int_for_fused(fused->target, target_key, target_it, result);
+                if (source_release) {
+                    release_fused_boxed_int(source_release);
+                    emitExceptionCheck(module, llvm_func, inst);
+                }
             }
             if (inst->result.isValid()) {
                 values[inst->result.id] = result;

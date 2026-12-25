@@ -797,6 +797,12 @@ void qore_rt_clear_arg_cleanups(uint64_t** arg_cleanups, int32_t count, Exceptio
 uint64_t qore_rt_clear_given_arg_cleanups_value(uint64_t** arg_cleanups, int32_t count, uint64_t value,
         ExceptionSink* xsink);
 
+//! Returns the address of the thread's count of user code runs (q_user_code_runs)
+/** Native code calls it once, at its entry, and reads the count there to find out if user code has run since it last
+    read a top-level local that it caches (qore#9912)
+*/
+const uint64_t* qore_rt_user_code_runs();
+
 //! Refresh a compiled local cache from the Qore runtime stack if its valid
 //! epoch is stale.  Used by LLVM lowering to keep cache invalidation compact.
 void qore_rt_reload_local_if_stale(LocalVar* var, uint64_t* cache, uint64_t* tracker,

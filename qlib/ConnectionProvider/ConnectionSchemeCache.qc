@@ -476,6 +476,16 @@ public class ConnectionSchemeCache {
         #! Pending connection provider init handler map: scheme -> init handler
         static hash<string, code> initmap = {};
 
+        #! runs a pending initialization with the authority of the host, for runPendingInit() only (qore#9620)
+        /** Not set if sandboxed code that parse options restrict from the \c UNCONTROLLED_API functional domain was the
+            first to load the module, by its path: the module is not library code then, has the restriction itself and
+            cannot make the capability.  The sandbox of a caller then governs the initialization
+
+            @warning it runs any code that it is given: it must never leave the class, and never be given code of a
+            lookup, only an initialization that code which no sandbox governed registered
+        */
+        static *code host_authority_call = ConnectionSchemeCache::createHostAuthorityCall();
+
         #! The pending schemes in @ref initmap whose initialization code that a sandbox governs registered
         /** Code that a sandbox governs when it registers (sandboxed code, the host's code that it calls, a
             registration that runs detached from its sandbox, and the host's initialization that runs for a sandboxed
@@ -801,16 +811,18 @@ public class ConnectionSchemeCache {
         trustedSchemeInit()).  On the thread of a caller that a trusted (governed) sandbox governs without an isolation
         domain, it also runs detached from that sandbox (see runDetached()), so that objects and closures created by it
         do not record the caller's sandbox provenance (qore#7838, qore#8245).  On the thread of a caller that an
-        isolation domain governs, which cannot run code detached, it runs with the authority of the host, in
-        Qore::SandboxManager::callWithSystemPolicy(): the code under a domain cannot change what the code of other
-        domains uses, such as the variables that the host's initialization captured, which its registration marks
-        (qore#6948), while the initialization is the host's code; the code of a sandboxed %Program that it calls back,
-        and code that sandboxed code created, is under the domain again, and a lookup made on a thread that sandboxed
-        code started, or by an object or a closure that sandboxed code created, whose provenance the barrier does not
-        lift, runs it governed by the domain (qore#9620).  Only the initialization that code which no sandbox governed
-        registered (\a host_registrant) runs with the authority of the host: one that code a sandbox governs
-        registered, such as a closure of the host that a trusted (governed) sandbox registers (qore#7838), runs
-        governed by the domain, so that sandboxed code cannot choose which code of the host runs with its authority
+        isolation domain governs, which cannot run code detached, it runs with the authority of the host (see
+        @ref host_authority_call): the code under a domain cannot change what the code of other domains uses, such as
+        the variables that the host's initialization captured, which its registration marks (qore#6948), while the
+        initialization is the host's code; the code of a sandboxed %Program that it calls back, and code that sandboxed
+        code created, is under the domain again.  It is the same for each lookup of the tenant: one that its Program
+        makes, also with parse options that restrict it from the \c UNCONTROLLED_API functional domain, and one that a
+        closure or an object that it created makes, as the tenant chooses nothing but the name of the scheme
+        (qore#9620); a lookup made on a thread that sandboxed code started runs it governed by the domain.  Only the
+        initialization that code which no sandbox governed registered (\a host_registrant) runs with the authority of
+        the host: one that code a sandbox governs registered, such as a closure of the host that a trusted (governed)
+        sandbox registers (qore#7838), runs governed by the domain, so that sandboxed code cannot choose which code of
+        the host runs with its authority
         (qore#9620).
 
         @param init the initialization
@@ -831,29 +843,27 @@ public class ConnectionSchemeCache {
                 ConnectionSchemeCache::runDetached(sub () { init(); });
                 return;
             }
-            if (host_registrant && ConnectionSchemeCache::callerUnderIsolationDomain()
-                    && ConnectionSchemeCache::canUseHostAuthority()) {
-                # called by name, so that any Program can load the module
-                call_static_method("SandboxManager", "callWithSystemPolicy", init);
+            if (host_registrant && host_authority_call && ConnectionSchemeCache::callerUnderIsolationDomain()) {
+                call_function(host_authority_call, init);
                 return;
             }
         }
         init();
     }
 
-    #! Returns @ref True if Qore::SandboxManager::callWithSystemPolicy() may be called for the current caller (qore#9620)
-    /** It may not if the Program of the caller is restricted from the \c UNCONTROLLED_API functional domain with parse
-        options: the initialization then runs as it is called, governed by the caller's sandbox.  Asked with a call that
-        does nothing, so that no exception of an initialization is taken for the refusal
+    #! Creates the capability that runs a pending initialization with the authority of the host (qore#9620)
+    /** @return the capability, or @ref NOTHING if it cannot be made (see @ref host_authority_call)
     */
-    private:internal static bool canUseHostAuthority() {
+    private:internal static *code createHostAuthorityCall() {
         try {
-            return call_static_method("SandboxManager", "callWithSystemPolicy", bool sub () { return True; });
+            # called by name, so that any Program can load the module
+            return call_static_method("SandboxManager", "createSystemPolicyCall", sub (code init) { init(); });
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "INVALID-FUNCTION-ACCESS") {
-                return False;
+            # only the two refusals: any other error, such as a cancellation of the thread, fails the load of the module
+            # and does not make the initializations run without the authority of the host
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
             }
-            rethrow;
         }
     }
 

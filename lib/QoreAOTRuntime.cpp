@@ -11325,6 +11325,8 @@ static void inheritAOTModulePathLists(QoreProgram* local_pgm, QoreProgram* paren
     }
 
     AutoLocker al(local_priv->module_path_lock);
+    // fork() waits for the change (see recordLock(); qore#10067)
+    std::lock_guard<std::mutex> rl(local_priv->threadContainerLock());
     local_priv->tenant_module_paths.insert(local_tenant.begin(), local_tenant.end());
 
     // Source modules inherit the importing Program's path lists, then apply

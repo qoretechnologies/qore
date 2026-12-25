@@ -8817,6 +8817,14 @@ DLLLOCAL int check_stack(ExceptionSink* xsink);
 */
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls;
 
+//! The number of times that the current thread has started user code: the body of a function, method, destructor or
+//! closure, or the initializer of a member, a static variable or a default argument
+/** A frame that caches top-level locals, which any user code can change, compares it where it reads a cached value with
+    the number that it saw before, and reads the variable again if it is another (qore#9912).  Native code reads it
+    through its address (qore_rt_user_code_runs())
+*/
+DLLLOCAL extern constinit thread_local uint64_t q_user_code_runs;
+
 //! The parse stack reserve of the current thread (see qore_parse_stack_reserve())
 /** Set from the stack that the thread can use when its data is bound (ThreadData::setStackReserves()), so that
     q_thread_parse_stack_reserve_exceeded() is two TLS reads and a comparison inline; atomic and constant-initialized

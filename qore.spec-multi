@@ -113,9 +113,11 @@ BuildRequires: onnxruntime-devel >= 1.22.2
 %if 0%{?suse_version}
 BuildRequires: libbz2-devel
 BuildRequires: protobuf-devel
+BuildRequires: ca-certificates-mozilla
 %else
 BuildRequires: bzip2-devel
 BuildRequires: protobuf-compiler
+BuildRequires: ca-certificates
 %endif
 %if %{with docs}
 BuildRequires: doxygen

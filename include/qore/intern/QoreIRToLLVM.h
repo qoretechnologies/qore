@@ -1058,6 +1058,14 @@ private:
     // the function epoch; LoadLocal reloads only the specific stale local it
     // reads. This keeps LLVM IR size O(calls + local reads), not O(calls * locals).
     llvm::AllocaInst* local_reload_epoch = nullptr;
+    //! if user code can run in the function, which can change a top-level local (qore_ir_function_may_run_user_code())
+    bool checks_user_code = false;
+    //! the address of the thread's q_user_code_runs; null if the function reads no cached top-level local (qore#9912)
+    llvm::Value* user_code_runs_ptr = nullptr;
+    //! q_user_code_runs at the entry of the function
+    llvm::Instruction* user_code_runs_at_entry = nullptr;
+    //! q_user_code_runs when the function last read the cache of each top-level local
+    llvm::MapVector<const void*, llvm::AllocaInst*> local_user_code_runs;
     llvm::MapVector<const void*, llvm::AllocaInst*> local_valid_epochs;
     bool local_reload_boundary_cleanup_pending = false;
 
@@ -4798,6 +4806,12 @@ private:
     // Marks the cache of a local stale, so that the next ensureLocalCacheFresh() reloads it from the runtime stack
     // on every path (see clearLocalCachedValue())
     void markLocalCacheStale(const void* key, llvm::Function* llvm_func);
+    //! Marks the cache of a top-level local stale if user code has run in the thread since the cache was last read
+    /** A function, a method or a destructor can change a top-level local without a reference to it, and it does not run
+        only in calls, which raise the epoch, but also in a member gate, a user iterator, the initializer of a member or
+        a release (qore#9912).  Without effect for any other local
+    */
+    void markTopLevelCacheStaleIfUserCodeRan(const void* key, llvm::Module& module, llvm::Function* llvm_func);
     void ensureLocalCacheFresh(const void* key, llvm::Module& module,
             llvm::Function* llvm_func);
 

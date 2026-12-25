@@ -97,7 +97,7 @@
 6 D6 outside untyped: METHOD-DOES-NOT-EXIST
 6 D6 outside ref: OBJECT-METHOD-REFERENCE-ERROR
 6 D6 outside com: METHOD-DOES-NOT-EXIST
-6 D6 P6 code: METHOD-DOES-NOT-EXIST
+6 D6 P6 code: "P6::m"
 6 D6 own code: "P6::m"
 6 SD6 outside untyped: METHOD-DOES-NOT-EXIST
 6 SD6 outside ref: OBJECT-METHOD-REFERENCE-ERROR

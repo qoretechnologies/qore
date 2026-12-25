@@ -33,11 +33,54 @@
 #include "qore/intern/QC_AbstractConnectionPool.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 
 const TypedHashDecl* hashdeclConnectionPoolOptions = nullptr;
 const TypedHashDecl* hashdeclConnectionPoolStats = nullptr;
+
+#ifdef DEBUG
+namespace {
+// the hook of qore_dbg_connection_pool_set_hook(): its stage, or -1, and its code
+QoreNeverDestroyed<std::mutex> dbg_pool_hook_lock_storage;
+std::mutex& dbg_pool_hook_lock = dbg_pool_hook_lock_storage.value;
+int dbg_pool_hook_stage = -1;
+ResolvedCallReferenceNode* dbg_pool_hook = nullptr;
+}
+
+void qore_dbg_connection_pool_set_hook(int stage, const ResolvedCallReferenceNode* call, ExceptionSink* xsink) {
+    ResolvedCallReferenceNode* old;
+    {
+        std::lock_guard<std::mutex> lock(dbg_pool_hook_lock);
+        old = dbg_pool_hook;
+        dbg_pool_hook = call ? call->refRefSelf() : nullptr;
+        dbg_pool_hook_stage = call ? stage : -1;
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+}
+
+// runs the hook once if it is set for the stage; its exceptions are ignored
+static void qore_dbg_connection_pool_unlocked(int stage, ExceptionSink* xsink) {
+    ReferenceHolder<ResolvedCallReferenceNode> call(xsink);
+    {
+        std::lock_guard<std::mutex> lock(dbg_pool_hook_lock);
+        if (dbg_pool_hook_stage != stage) {
+            return;
+        }
+        call = dbg_pool_hook;
+        dbg_pool_hook = nullptr;
+        dbg_pool_hook_stage = -1;
+    }
+    call->invoke(nullptr, xsink).discard(xsink);
+    xsink->clear();
+}
+#define QORE_DBG_CONNECTION_POOL_UNLOCKED(stage) qore_dbg_connection_pool_unlocked(stage, xsink)
+#else
+#define QORE_DBG_CONNECTION_POOL_UNLOCKED(stage)
+#endif
 
 ConnectionPool::ConnectionPool(QoreObject& obj, int min, int max,
     int64 timeout, int64 idle_timeout)
@@ -77,6 +120,18 @@ void ConnectionPool::init(ExceptionSink* xsink) {
     }
 }
 
+QoreObject* ConnectionPool::getOwnResourceIntern(int tid) {
+    auto it = tmap.find(tid);
+    if (it == tmap.end()) {
+        return nullptr;
+    }
+    ++total_acquires;
+    assert(pool[it->second]);
+    return pool[it->second]->objectRefSelf();
+}
+
+// the reference for the caller is taken with the lock held everywhere: another thread can delete the pool, which
+// releases its resources, as soon as the lock is released (qore#9792)
 QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
     int tid = q_gettid();
 
@@ -87,13 +142,10 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
     }
 
     // Check if this thread already has a resource
-    auto it = tmap.find(tid);
-    if (it != tmap.end()) {
-        ++total_acquires;
-        QoreObject* resource = pool[it->second];
-        assert(resource);
+    if (QoreObject* resource = getOwnResourceIntern(tid)) {
         sl.unlock();
-        return resource->objectRefSelf();
+        QORE_DBG_CONNECTION_POOL_UNLOCKED(QCPS_OWN);
+        return resource;
     }
 
     // the cleanup of the pool as a thread resource runs Qore code (resetResource()), which can come back here each time
@@ -113,14 +165,14 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
             if (!pool[idx]) {
                 continue;
             }
-            QoreObject* resource = pool[idx];
             tmap[tid] = idx;
-            ++total_acquires;
+            QoreObject* resource = getOwnResourceIntern(tid);
             sl.unlock();
+            QORE_DBG_CONNECTION_POOL_UNLOCKED(QCPS_FREE);
 
             set_thread_resource(this);
 
-            return resource->objectRefSelf();
+            return resource;
         }
 
         // Try to create a new resource (if under max, including being-created resources)
@@ -174,12 +226,13 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
             if (live_count > peak_size) {
                 peak_size = live_count;
             }
-            ++total_acquires;
+            resource = getOwnResourceIntern(tid);
             sl.unlock();
+            QORE_DBG_CONNECTION_POOL_UNLOCKED(QCPS_NEW);
 
             set_thread_resource(this);
 
-            return resource->objectRefSelf();
+            return resource;
         }
 
         // Pool exhausted -- wait for a free resource
@@ -238,6 +291,17 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
                 }
 
                 sl.lock();
+
+                // the callback can have shut down or deleted the pool, after which nothing would wake this thread, or
+                // have acquired a resource in this thread (qore#9792)
+                if (!valid) {
+                    xsink->raiseException("CONNECTIONPOOL-ERROR",
+                        "connection pool shut down while waiting");
+                    return nullptr;
+                }
+                if (QoreObject* resource = getOwnResourceIntern(tid)) {
+                    return resource;
+                }
             }
         }
     }
@@ -258,8 +322,16 @@ void ConnectionPool::release(ExceptionSink* xsink) {
         assert(idx >= 0 && idx < (int)pool.size());
         resource = pool[idx];
         assert(resource);
+        // both are kept until the end: another thread can delete the pool as soon as the lock is released, and the code
+        // called below can do so; the deletion releases the pool's resources and its weak reference to its object, which
+        // is the last one when this is the cleanup of a thread that ends (qore#9792)
+        resource->ref();
+        obj.tRef();
         tmap.erase(it);
     }
+    ON_BLOCK_EXIT_OBJ(obj, &QoreObject::tDeref);
+    ReferenceHolder<QoreObject> resource_holder(resource, xsink);
+    QORE_DBG_CONNECTION_POOL_UNLOCKED(QCPS_RELEASE);
 
     remove_thread_resource(this);
 
@@ -272,6 +344,11 @@ void ConnectionPool::release(ExceptionSink* xsink) {
 
     {
         AutoLocker al(this);
+        // the pool's resources are gone if it was deleted meanwhile
+        if ((size_t)idx >= pool.size()) {
+            return;
+        }
+        assert(pool[idx] == resource);
         last_released[idx] = q_get_monotonic_us();
         free_list.push_back(idx);
         if (wait_count_val > 0) {
@@ -409,15 +486,21 @@ int ConnectionPool::cleanupIdle(ExceptionSink* xsink) {
 
 void ConnectionPool::setWarningCallback(int64 wms, ResolvedCallReferenceNode* cb,
     QoreValue arg, ExceptionSink* xsink) {
-    // the old values are released after the lock, as a destructor that they run can use the pool
-    ReferenceHolder<ResolvedCallReferenceNode> old_callback(xsink);
-    ValueHolder old_arg(xsink);
+    // the values that are not kept are released after the lock, as a destructor that they run can use the pool
+    ReferenceHolder<ResolvedCallReferenceNode> old_callback(cb, xsink);
+    ValueHolder old_arg(arg, xsink);
     AutoLocker al(this);
-    old_callback = warning_callback;
-    old_arg = warning_arg;
-    warning_ms = wms;
-    warning_callback = cb;
-    warning_arg = arg;
+    // a pool that has been shut down calls no callback, and nothing would release a new one after its deletion; the
+    // callback can still be cleared (qore#9792)
+    if (valid || (!cb && !arg)) {
+        warning_ms = wms;
+        ResolvedCallReferenceNode* prev_callback = warning_callback;
+        warning_callback = old_callback.release();
+        old_callback = prev_callback;
+        QoreValue prev_arg = warning_arg;
+        warning_arg = old_arg.release();
+        old_arg = prev_arg;
+    }
 }
 
 void ConnectionPool::clearWarningCallback(ExceptionSink* xsink) {

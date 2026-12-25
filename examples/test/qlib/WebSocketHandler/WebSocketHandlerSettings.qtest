@@ -83,20 +83,29 @@ class HostHandler inherits WebSocketHandler {
         #! the number of calls of each method
         hash<string, int> calls();
         Mutex lck();
+        #! signaled at each call of a method
+        Condition called();
     }
 
     constructor(hash<auto> opts, *hash<auto> fixed) : WebSocketHandler(NOTHING, opts) {
         self.fixed = fixed ?? {};
     }
 
-    int getCalls(string name) {
+    #! Waits until the method has been called; returns False if it is not called in time
+    bool waitForCall(string name, timeout to) {
         AutoLock al(lck);
-        return calls{name} ?? 0;
+        while (!calls{name}) {
+            if (called.wait(lck, to)) {
+                return False;
+            }
+        }
+        return True;
     }
 
     private auto setting(string name, auto dflt) {
         AutoLock al(lck);
         calls{name} = (calls{name} ?? 0) + 1;
+        called.broadcast();
         return fixed{name} ?? dflt;
     }
 
@@ -255,7 +264,8 @@ class WebSocketHandlerSettingsTest inherits QUnit::Test {
             assertEq("SIZE:3", queue.get(HangGuard), "the connection is set up");
             foreach string name in (("heartbeat", "send_min_rate", "send_min_rate_window", "idle_timeout",
                     "close_timeout")) {
-                assertTrue(handler.getCalls(name) > 0, "the method is called: " + name);
+                # with HTTP/2 and HTTP/3, a message can be answered before the timers of the connection are started
+                assertTrue(handler.waitForCall(name, HangGuard), "the method is called: " + name);
             }
         });
     }

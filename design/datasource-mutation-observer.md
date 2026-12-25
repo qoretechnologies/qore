@@ -465,7 +465,9 @@ limit means.
 On a `DatasourcePool` the stream methods acquire and hold the connection, as `exec()` does, rather
 than borrowing it temporarily.  The declared size of a stream is per-connection state, so a
 temporary acquisition could report progress against a different connection than the one the stream
-was started on.  The connection is released by the caller's commit or rollback.
+was started on.  The connection is released by the caller's commit or rollback.  A begin that the
+observer refuses starts no stream, and progress or an end without a begin belongs to none: a connection
+allocated for such a call goes back to the pool when the call ends.
 
 ### Native bulk-load ownership
 

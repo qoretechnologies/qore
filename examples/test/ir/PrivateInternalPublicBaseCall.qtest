@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - JIT and AOT code generation of method lookups, call references, and .qmod modules
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class PrivateInternalPublicBaseCallTest
+
+#! A class calls its own public method on an object inheriting it private:internal across all call forms and modes (qore#9773)
+class PrivateInternalPublicBaseCallTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string script_dir = get_script_dir();
+        string fixture = script_dir + "/PrivateInternalPublicBaseCall.qr";
+        string mod_src = script_dir + "/PrivateInternalPublicBaseMod.qm";
+        string timeout_prefix;
+        *string expected;
+        TmpDir dir("qore-private-internal-public-base-");
+    }
+
+    constructor() : Test("public base method call through private:internal inheritance", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("interpreter results (source module)", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("qcc executables match the interpreter", \aot());
+        addTestCase("compiled .qmod module matches the interpreter across modes", \qmod());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env(*string extra_mod_dir) {
+        string mod_path = (extra_mod_dir ? extra_mod_dir + ":" : "") + script_dir
+            + (ENV.QORE_MODULE_DIR.val() ? ":" + ENV.QORE_MODULE_DIR : "");
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " QORE_MODULE_DIR=" + quote(mod_path) + " ";
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = ExecModeHarness::run_stdout(env() + timeout_prefix + quote(qore)
+            + " --exec-mode=ast " + quote(fixture)));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    interpreter() {
+        string out = getExpected();
+
+        # 1. Direct private:internal child and grandchild: Base's own public methods succeed across all call forms
+        foreach string kind in (("direct", "grand")) {
+            string cls = kind == "direct" ? "DirectChild" : "GrandChild";
+            assertLine(out, kind + " plain: \"Base::pub 2\"");
+            assertLine(out, kind + " plain_named: \"Base::pubNamed 2 p\"");
+            assertLine(out, kind + " qual: \"Base::pub 2\"");
+            assertLine(out, kind + " self: \"Base::pub 2\"");
+            assertLine(out, kind + " self_named: \"Base::pubNamed 2 s\"");
+            assertLine(out, kind + " pi: \"Base::pi 2\"");
+            assertLine(out, kind + " stat: \"Base::stat\"");
+            assertLine(out, kind + " member: \"M\"");
+            assertLine(out, kind + " bare_ref: \"Base::pub 2\"");
+            assertLine(out, kind + " bare_ref_named: \"Base::pubNamed 2 br\"");
+            assertLine(out, kind + " self_ref: \"Base::pub 2\"");
+            assertLine(out, kind + " self_ref_named: \"Base::pubNamed 2 sr\"");
+            assertLine(out, kind + " hash_ref: \"Base::pub 2\"");
+            assertLine(out, kind + " self_hash_ref: \"Base::pub 2\"");
+            assertLine(out, kind + " bare_del: OBJECT-ALREADY-DELETED: cannot call Base::pub() on an object that has already been deleted");
+            assertLine(out, kind + " bare_named_del: OBJECT-ALREADY-DELETED: cannot call Base::pubNamed() on an object that has already been deleted");
+            assertLine(out, kind + " self_del: OBJECT-ALREADY-DELETED: cannot call Base::pub() on an object that has already been deleted");
+            assertLine(out, kind + " self_named_del: OBJECT-ALREADY-DELETED: cannot call Base::pubNamed() on an object that has already been deleted");
+            assertLine(out, kind + " call_name: \"Base::pub 2\"");
+            assertLine(out, kind + " call_name_args: \"Base::pub 2\"");
+            assertLine(out, kind + " call_name_stat: \"Base::stat\"");
+            assertLine(out, kind + " has_pub: True");
+            assertLine(out, kind + " has_priv: False");
+            assertLine(out, kind + " auto_obj: \"Base::pub 2\"");
+            assertLine(out, kind + " auto_stat: \"Base::stat\"");
+            assertLine(out, kind + " auto_ref: \"Base::pub 2\"");
+            assertLine(out, kind + " auto_named_ref: \"Base::pubNamed 2 anr\"");
+            assertLine(out, kind + " auto_call_name: \"Base::pub 2\"");
+            if (kind == "direct") {
+                assertLine(out, "direct typed_obj: \"Base::pub 2\"");
+                assertLine(out, "direct typed_named: \"Base::pubNamed 2 tn\"");
+            } else {
+                # GrandChild cannot bind to a Base parameter (private:internal is not visible to child classes)
+                assertTrue(out.find("grand typed_obj: RUNTIME-OVERLOAD-ERROR:") >= 0, "grand typed_obj overload error");
+                assertTrue(out.find("grand typed_named: RUNTIME-OVERLOAD-ERROR:") >= 0, "grand typed_named overload error");
+            }
+            # Negative #8359: private method is NOT reached via fallback
+            assertLine(out, sprintf("%s priv: METHOD-DOES-NOT-EXIST: no method %s::priv() has been defined and no pseudo-method <object>::priv() is available (class lang: Qore)", kind, cls));
+            assertLine(out, sprintf("%s self_priv: METHOD-DOES-NOT-EXIST: no method %s::priv() has been defined and no pseudo-method <object>::priv() is available (class lang: Qore)", kind, cls));
+            assertLine(out, sprintf("%s call_name_priv: METHOD-DOES-NOT-EXIST: no method %s::priv() has been defined and no pseudo-method <object>::priv() is available (class lang: Qore)", kind, cls));
+        }
+
+        # 2. Public override on subclass: override wins everywhere (except Base::pub() qualified call)
+        assertLine(out, "pub_ovr plain: \"PublicOverride::pub 2\"");
+        assertLine(out, "pub_ovr plain_named: \"PublicOverride::pubNamed 2 p\"");
+        assertLine(out, "pub_ovr qual: \"Base::pub 2\"");
+        assertLine(out, "pub_ovr self: \"PublicOverride::pub 2\"");
+        assertLine(out, "pub_ovr self_named: \"PublicOverride::pubNamed 2 s\"");
+        assertLine(out, "pub_ovr bare_ref: \"PublicOverride::pub 2\"");
+        assertLine(out, "pub_ovr bare_ref_named: \"PublicOverride::pubNamed 2 br\"");
+        assertLine(out, "pub_ovr self_ref: \"PublicOverride::pub 2\"");
+        assertLine(out, "pub_ovr self_ref_named: \"PublicOverride::pubNamed 2 sr\"");
+        assertLine(out, "pub_ovr call_name: \"PublicOverride::pub 2\"");
+        assertLine(out, "pub_ovr auto_obj: \"PublicOverride::pub 2\"");
+        assertLine(out, "pub_ovr auto_named_ref: \"PublicOverride::pubNamed 2 anr\"");
+
+        # 3. Private shadow on object's class: NEVER falls back to Base::pub(), raises METHOD-IS-PRIVATE / ILLEGAL-CALL-REFERENCE before args
+        assertLine(out, "priv_shd qual: \"Base::pub 2\"");
+        assertLine(out, "priv_shd plain: METHOD-IS-PRIVATE: PrivateShadow::pub() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd plain_named: METHOD-IS-PRIVATE: PrivateShadow::pubNamed() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd self: METHOD-IS-PRIVATE: PrivateShadow::pub() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd self_named: METHOD-IS-PRIVATE: PrivateShadow::pubNamed() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd bare_ref: METHOD-IS-PRIVATE: PrivateShadow::pub() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd bare_ref_named: METHOD-IS-PRIVATE: PrivateShadow::pubNamed() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd self_ref: ILLEGAL-CALL-REFERENCE: cannot create a call reference to private PrivateShadow::pub() from outside the class");
+        assertLine(out, "priv_shd self_ref_named: ILLEGAL-CALL-REFERENCE: cannot create a call reference to private PrivateShadow::pubNamed() from outside the class");
+        assertLine(out, "priv_shd call_name: METHOD-IS-PRIVATE: PrivateShadow::pub() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd auto_obj: METHOD-IS-PRIVATE: PrivateShadow::pub() is private and cannot be accessed externally");
+        assertLine(out, "priv_shd auto_named_ref: ILLEGAL-CALL-REFERENCE: cannot create a call reference to private PrivateShadow::pubNamed() from outside the class");
+        foreach string op in (("plain_se", "plain_named_se", "self_se", "self_named_se")) {
+            assertLine(out, sprintf("priv_shd %s se: 0", op));
+        }
+
+        # 4. Saved references called AFTER creator returned (both rounds, testing QoreCallRefLookupCache)
+        for (int round = 0; round < 2; ++round) {
+            foreach string kind in (("direct", "grand")) {
+                foreach string mk in (("mk_bare", "mk_self")) {
+                    assertLine(out, sprintf("saved %d %s %s pos: \"Base::pub 5\"", round, kind, mk));
+                    assertLine(out, sprintf("saved %d %s %s pos se: 1", round, kind, mk));
+                }
+                foreach string mk in (("mk_bare_named", "mk_self_named")) {
+                    assertLine(out, sprintf("saved %d %s %s named: \"Base::pubNamed 5 sn\"", round, kind, mk));
+                    assertLine(out, sprintf("saved %d %s %s named se: 1", round, kind, mk));
+                }
+                assertLine(out, sprintf("saved %d %s auto_pos: \"Base::pub 5\"", round, kind));
+                assertLine(out, sprintf("saved %d %s auto_pos se: 1", round, kind));
+                assertLine(out, sprintf("saved %d %s auto_named: \"Base::pubNamed 5 sn\"", round, kind));
+                assertLine(out, sprintf("saved %d %s auto_named se: 1", round, kind));
+                assertLine(out, sprintf("saved %d %s priv_bare se: 0", round, kind));
+            }
+            assertLine(out, sprintf("saved %d pub_ovr mk_bare pos: \"PublicOverride::pub 5\"", round));
+            assertLine(out, sprintf("saved %d pub_ovr mk_self_named named: \"PublicOverride::pubNamed 5 sn\"", round));
+            assertLine(out, sprintf("saved %d priv_shd mk_bare pos: METHOD-IS-PRIVATE: PrivateShadow::pub() is private and cannot be accessed externally", round));
+            assertLine(out, sprintf("saved %d priv_shd mk_bare pos se: 0", round));
+            assertLine(out, sprintf("saved %d priv_shd mk_bare_named named: METHOD-IS-PRIVATE: PrivateShadow::pubNamed() is private and cannot be accessed externally", round));
+            assertLine(out, sprintf("saved %d priv_shd mk_bare_named named se: 0", round));
+        }
+
+        assertLine(out, "saved deleted bare: OBJECT-ALREADY-DELETED: cannot call Base::pub() on an object that has already been deleted");
+        assertLine(out, "saved deleted self: OBJECT-ALREADY-DELETED: cannot call Base::pub() on an object that has already been deleted");
+
+        # 5. Direct override, inherited public base method, abstract concrete override
+        assertLine(out, "direct_pub_ovr: \"DirectPublicOverride::pub 2|DirectPublicOverride::pub 2|DirectPublicOverride::pub 2\"");
+        assertLine(out, "inherited_mid: \"Base::pub 3|Base::pub 4|Base::pub 5|Base::pub 6|Base::pub 7\"");
+        assertLine(out, "abstract_concrete: \"ConcreteChild::impl|ConcreteChild::impl|ConcreteChild::impl\"");
+
+        # 6. Unrelated object, external callers, and adversarial external ref inside Base
+        assertLine(out, "unrelated auto: METHOD-DOES-NOT-EXIST: no method Unrelated::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "unrelated auto_ref: OBJECT-METHOD-REFERENCE-ERROR: cannot resolve reference to Unrelated::pub(): unknown method");
+        assertLine(out, "unrelated auto_named_ref: OBJECT-METHOD-REFERENCE-ERROR: cannot resolve reference to Unrelated::pubNamed(): unknown method");
+        assertLine(out, "unrelated call_name: METHOD-DOES-NOT-EXIST: no method Unrelated::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+
+        assertLine(out, "outside direct dot: METHOD-DOES-NOT-EXIST: no method DirectChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "outside direct ref: OBJECT-METHOD-REFERENCE-ERROR: cannot resolve reference to DirectChild::pub(): unknown method");
+        assertLine(out, "outside direct call_name: METHOD-DOES-NOT-EXIST: no method DirectChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "outside direct has_pub: False");
+        assertLine(out, "outside grand dot: METHOD-DOES-NOT-EXIST: no method GrandChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "outside grand call_name: METHOD-DOES-NOT-EXIST: no method GrandChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "grandchild self auto_dot: METHOD-DOES-NOT-EXIST: no method GrandChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "grandchild self call_name: METHOD-DOES-NOT-EXIST: no method GrandChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "grandchild self call_name_args: METHOD-DOES-NOT-EXIST: no method GrandChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "grandchild self has_pub: False");
+        assertLine(out, "grandchild self auto_ref: OBJECT-METHOD-REFERENCE-ERROR: cannot resolve reference to GrandChild::pub(): unknown method");
+        assertLine(out, "grandchild other auto_dot: METHOD-DOES-NOT-EXIST: no method DirectChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "grandchild other call_name: METHOD-DOES-NOT-EXIST: no method DirectChild::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+        assertLine(out, "grandchild other auto_ref: OBJECT-METHOD-REFERENCE-ERROR: cannot resolve reference to DirectChild::pub(): unknown method");
+        assertLine(out, "adversarial external brace: OBJECT-METHOD-REFERENCE-ERROR: cannot resolve reference to DirectChild::pub(): unknown method");
+        assertLine(out, "adversarial external ref inside base: METHOD-DOES-NOT-EXIST: no method DirectChildWithMember::pub() has been defined and no pseudo-method <object>::pub() is available (class lang: Qore)");
+
+        # 7. Module-imported class inherited private:internal
+        foreach string mt in (("mod_child", "mod_grand")) {
+            string cls = mt == "mod_child" ? "ModChild" : "ModGrandChild";
+            assertLine(out, mt + " direct: \"ModBase::pub 2|ModBase::pub 2|ModBase::pubNamed 2 m|ModBase::pubNamed 2 ms|ModBase::pub 2\"");
+            assertLine(out, mt + " saved_bare: \"ModBase::pub 3\"");
+            assertLine(out, mt + " saved_self: \"ModBase::pub 4\"");
+            assertLine(out, mt + " saved_bare_named: \"ModBase::pubNamed 5 bn\"");
+            assertLine(out, mt + " saved_self_named: \"ModBase::pubNamed 6 sn\"");
+            assertLine(out, sprintf("%s priv: METHOD-DOES-NOT-EXIST: no method %s::priv() has been defined and no pseudo-method <object>::priv() is available (class lang: Qore)", mt, cls));
+        }
+
+        # 8. Intermediate overrides across all 13 call forms + saved refs (qore#9773 B1)
+        foreach hash<auto> tc in ((
+            {"name": "xp_pub", "cls": "MP_Pub", "rcls": "XP_Pub", "priv": False},
+            {"name": "xp_priv", "cls": "MP_Priv", "rcls": "XP_Priv", "priv": True},
+            {"name": "xp_pi", "cls": "MidBase", "rcls": "XP_PI", "priv": False},
+            {"name": "xp_piedge_pub", "cls": "MP_PIEdge_Pub", "rcls": "XP_PIEdge_Pub", "priv": False},
+            {"name": "xp_piedge_priv", "cls": "MP_PIEdge_Priv", "rcls": "XP_PIEdge_Priv", "priv": True},
+            {"name": "xp_piedge_pi", "cls": "MidBase", "rcls": "XP_PIEdge_PI", "priv": False},
+        )) {
+            string c = tc.cls;
+            string rc = tc.rcls;
+            foreach string f in (("plain", "self", "ref_bare", "ref_self", "auto")) {
+                assertLine(out, sprintf("%s %s: \"%s::pub 2\"", tc.name, f, c));
+            }
+            if (tc.priv) {
+                assertLine(out, sprintf("%s com: METHOD-IS-PRIVATE: %s::pub() is private and cannot be accessed externally", tc.name, rc));
+                assertLine(out, sprintf("%s coma: METHOD-IS-PRIVATE: %s::pub() is private and cannot be accessed externally", tc.name, rc));
+                assertLine(out, sprintf("%s static_com: METHOD-IS-PRIVATE: %s::spub() is private and cannot be accessed externally", tc.name, rc));
+            } else {
+                assertLine(out, sprintf("%s com: \"%s::pub 2\"", tc.name, c));
+                assertLine(out, sprintf("%s coma: \"%s::pub 2\"", tc.name, c));
+                assertLine(out, sprintf("%s static_com: \"%s::spub 4\"", tc.name, c));
+            }
+            assertLine(out, sprintf("%s plain_n: \"%s::pubN 3 p\"", tc.name, c));
+            assertLine(out, sprintf("%s self_n: \"%s::pubN 3 s\"", tc.name, c));
+            assertLine(out, sprintf("%s auto_n: \"%s::pubN 3 a\"", tc.name, c));
+            assertLine(out, sprintf("%s ref_bare_n: \"%s::pubN 3 rb\"", tc.name, c));
+            assertLine(out, sprintf("%s ref_self_n: \"%s::pubN 3 rs\"", tc.name, c));
+            assertLine(out, sprintf("%s static_auto: \"%s::spub 4\"", tc.name, c));
+            assertLine(out, sprintf("%s has_pub: \"True\"", tc.name));
+            assertLine(out, sprintf("%s has_spub: \"True\"", tc.name));
+            assertLine(out, sprintf("%s saved_pos: \"%s::pub 9\"", tc.name, c));
+            assertLine(out, sprintf("%s saved_named: \"%s::pubN 9 sv\"", tc.name, c));
+        }
+
+        assertLine(out, "xp_deep_priv plain: METHOD-IS-PRIVATE: XP_DeepPriv::pub() is private and cannot be accessed externally");
+        assertLine(out, "xp_deep_priv self: METHOD-IS-PRIVATE: XP_DeepPriv::pub() is private and cannot be accessed externally");
+        assertLine(out, "xp_deep_priv com: METHOD-IS-PRIVATE: XP_DeepPriv::pub() is private and cannot be accessed externally");
+        assertLine(out, "xp_deep_priv ref_self: ILLEGAL-CALL-REFERENCE: cannot create a call reference to private XP_DeepPriv::pub() from outside the class");
+        assertLine(out, "xp_deep_priv auto: METHOD-IS-PRIVATE: XP_DeepPriv::pub() is private and cannot be accessed externally");
+        assertLine(out, "xp_deep_priv has_pub: \"False\"");
+
+        assertLine(out, "xp_diamond plain: \"MD2::pub 2\"");
+        assertLine(out, "xp_diamond self: \"MD2::pub 2\"");
+        assertLine(out, "xp_diamond com: \"MD2::pub 2\"");
+
+        assertLine(out, "xp_abs_pub: \"MP_AbsPub::absPub 7|MP_AbsPub::absPub 7|MP_AbsPub::absPub 7|MP_AbsPub::absPub 7|MP_AbsPub::absPub 7|True\"");
+        assertLine(out, "xp_abs_priv: \"MP_AbsPriv::absPub 7|MP_AbsPriv::absPub 7|MP_AbsPriv::absPub 7|MP_AbsPriv::absPub 7|METHOD-IS-PRIVATE|True\"");
+
+        # 9. Behaviour changes vs pre-#9773 (Ruling 4): methodGate(), code member, pseudo-method
+        assertLine(out, "beh_gate_pub: \"BehBase::pub\"");
+        assertLine(out, "beh_gate_missing: \"XP_Gate::gate:noSuchMethod\"");
+        assertLine(out, "beh_code_member_pub: \"BehBase::pub\"");
+        assertLine(out, "beh_pseudo_size: 42");
+
+        # 10. F2: caller inherits public method via private or private:internal edge, receiver hides caller
+        assertLine(out, "f2_pi dot: \"F2_A::m 2 dot\"");
+        assertLine(out, "f2_pi self: \"F2_A::m 3 self\"");
+        assertLine(out, "f2_pi com: \"F2_A::m 4 com\"");
+        assertLine(out, "f2_pi ref: \"F2_A::m 5 ref\"");
+        assertLine(out, "f2_pi named: \"F2_A::m 6 nm\"");
+        assertLine(out, "f2_pi static: \"F2_A::sm\"");
+        assertLine(out, "f2_pi priv: METHOD-DOES-NOT-EXIST: no method F2_C_PI::p() has been defined and "
+            "no pseudo-method <object>::p() is available (class lang: Qore)");
+        assertLine(out, "f2_pi saved: \"F2_A::m 11 sv\"");
+        assertLine(out, "f2_pi has: True");
+
+        assertLine(out, "f2_priv dot: \"F2_A::m 7 dot\"");
+        assertLine(out, "f2_priv com: \"F2_A::m 8 com\"");
+        assertLine(out, "f2_priv ref: \"F2_A::m 9 ref\"");
+        assertLine(out, "f2_priv named: \"F2_A::m 10 nm\"");
+        assertLine(out, "f2_priv has: True");
+
+        assertLine(out, "f2_blocked: METHOD-DOES-NOT-EXIST: no method F2_C_Blocked::m() has been defined and "
+            "no pseudo-method <object>::m() is available (class lang: Qore)");
+
+        # 11. F3 negative control: unrelated class without private:internal parents still refused private method
+        assertLine(out, "f3_unrelated dot: METHOD-IS-PRIVATE: F3_Target::secret() is private and cannot be "
+            "accessed externally");
+        assertLine(out, "f3_unrelated com: METHOD-IS-PRIVATE: F3_Target::secret() is private and cannot be "
+            "accessed externally");
+        assertLine(out, "f3_unrelated ref: ILLEGAL-CALL-REFERENCE: cannot create a call reference to private "
+            "F3_Target::secret() from outside the class");
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + timeout_prefix + quote(qore) + " --exec-mode=" + mode
+                + " " + quote(fixture)), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(env() + timeout_prefix + quote(qore) + " --exec-mode=tiered "
+            + quote(fixture)), "IR tier");
+    }
+
+    aot() {
+        string ast = getExpected();
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("-O0", "-O3")) {
+            string executable = dir.path + "/aot" + opt;
+            int status;
+            string out = backquote(env() + timeout_prefix + quote(qcc) + " " + opt + " -o "
+                + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
+            assertEq(0, status, opt + ": " + out);
+            hash<ModeRunResult> r = ExecModeHarness::run_command(env() + timeout_prefix + quote(executable));
+            assertEq(0, r.rc, opt + ": " + r.out);
+            assertEq("", r.stderr, opt);
+            assertEq(ast, r.stdout, opt);
+        }
+    }
+
+    qmod() {
+        string ast = getExpected();
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string qmod_dir = dir.path + "/qmod";
+        mkdir(qmod_dir);
+        string qmod_file = qmod_dir + "/PrivateInternalPublicBaseMod.qmod";
+        int status;
+        string out = backquote(env() + timeout_prefix + quote(qcc) + " -O3 -m -o "
+            + quote(qmod_file) + " " + quote(mod_src) + " 2>&1", \status);
+        assertEq(0, status, "qcc --module: " + out);
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ModeRunResult> r = ExecModeHarness::run_command(env(qmod_dir) + timeout_prefix + quote(qore)
+                + " --exec-mode=" + mode + " " + quote(fixture));
+            assertEq(0, r.rc, "qmod " + mode + ": " + r.out);
+            assertEq("", r.stderr, "qmod " + mode + " stderr");
+            assertEq(ast, r.stdout, "qmod " + mode);
+        }
+        # Also compile executable linking against the .qmod
+        string executable = dir.path + "/aot-qmod";
+        out = backquote(env(qmod_dir) + timeout_prefix + quote(qcc) + " -O3 -o "
+            + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
+        assertEq(0, status, "qcc with qmod: " + out);
+        hash<ModeRunResult> r = ExecModeHarness::run_command(env(qmod_dir) + timeout_prefix + quote(executable));
+        assertEq(0, r.rc, "aot-qmod: " + r.out);
+        assertEq("", r.stderr, "aot-qmod stderr");
+        assertEq(ast, r.stdout, "aot-qmod");
+    }
+}

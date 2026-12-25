@@ -788,6 +788,13 @@ public:
         return val.v.getPtr();
     }
 
+#ifdef DEBUG
+    //! Returns the variable's lock for fork tests (qore#10067)
+    DLLLOCAL QoreVarRWLock& dbgGetRWLock() const {
+        return rwl;
+    }
+#endif
+
     //! Returns true if this is a reference to a trusted module's public variable (or to such a reference)
     DLLLOCAL bool isTrustedModuleVarImport() const {
         return (bool)module_import;

@@ -1126,6 +1126,20 @@ bool qore_ir_order_exception_release(const std::vector<uint32_t>& groups, const 
     return false;
 }
 
+//! Returns true for an instruction that releases temporaries, which can run the destructor of an object
+static bool qore_ir_releases_temps(const QoreIRInstruction* inst) {
+    switch (inst->opcode) {
+        case QoreIROpcode::DiscardTemps:
+        case QoreIROpcode::DiscardTempsKeep:
+        case QoreIROpcode::UnwindTemps:
+        case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleasePlainLocalRead:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // documented in QoreIRAnalysis.h
 bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
         std::unordered_set<uint32_t>& result) {
@@ -1157,8 +1171,8 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
     std::unordered_map<const LocalVar*, std::vector<Position>> writes;
     // the instructions that can write any variable through a reference (only in a function that creates one)
     std::vector<Position> any_writes;
-    // the instructions that can write a top-level local (calls and cache-invalidating instructions; used only for
-    // reads of top-level locals when creates_reference is false, since any_writes already includes them otherwise)
+    // the instructions that can write a top-level local: all those that can run user code, also outside of a call (used
+    // only for reads of top-level locals)
     std::vector<Position> top_level_writes;
     bool creates_reference = false;
     bool has_top_level_read = false;
@@ -1196,9 +1210,13 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                         || qore_ir_instruction_may_invalidate_caller_caches(func, inst)) {
                     any_writes.push_back({b, i});
                 }
-            } else if (has_top_level_read && (qore_ir_call_arg_start(inst) >= 0
-                    || qore_ir_instruction_may_invalidate_caller_caches(func, inst))) {
-                // a callee or destructor can clear or replace any top-level local even when no reference is created
+            }
+            // a callee, a destructor, a gate, an iterator or an initializer can clear or replace any top-level local
+            // even when no reference is created: a read of the local after it makes the engine drop the value that it
+            // cached, which a value read before can still borrow (qore#9912)
+            if (has_top_level_read && (qore_ir_call_arg_start(inst) >= 0
+                    || qore_ir_instruction_may_invalidate_caller_caches(func, inst)
+                    || qore_ir_releases_temps(inst) || !qore_ir_runs_no_user_code(func, *inst))) {
                 top_level_writes.push_back({b, i});
             }
             if (!inst->result.isValid()) {
@@ -9453,6 +9471,168 @@ static bool qore_ir_is_hoistable_query_load(
                     func, &inst, {inst.result})));
 }
 
+//! Returns true if a store to an element of a local container is known to run no user code
+/** The value replaced decides, as for a store to the local (ex: a <tt>hash<string, int></tt> cannot hold an object).  A
+    store can also make hashdecls when it converts the value to the type of the element (ex: a \c list<auto> stored in
+    a <tt>list<hash<MyHash>></tt>), which runs the initializers of their members: a container whose type can hold a
+    hashdecl therefore counts as one that may hold an object
+*/
+template <typename T>
+static bool qore_ir_container_store_runs_no_user_code(const T& store) {
+    const LocalVar* local = store.container_lv;
+    if (!local && store.container && store.container->getType() == VT_LOCAL) {
+        local = store.container->ref.id;
+    }
+    return local && !QoreTypeInfo::getReferenceTarget(local->getTypeInfo())
+        && !qore_ir_instruction_may_release_object(&store);
+}
+
+//! Returns true if reading a variable of the given type is known to run no user code
+/** A variable without a type, or of a reference type, can hold a reference, also one that was assigned to it (ex:
+    <tt>auto r = \\o.m</tt>); the read then evaluates the lvalue that it refers to, which can run a member gate.
+
+    @param ti the type of the variable
+    @param shared true if other threads can access the variable; another thread can then replace its value while the
+    value read is in use, so that its release here is the last one, and runs the destructor of an object
+*/
+static bool qore_ir_variable_read_runs_no_user_code(const QoreTypeInfo* ti, bool shared) {
+    return !QoreTypeInfo::parseAcceptsReturns(ti, NT_REFERENCE) && !(shared && qore_ir_type_may_hold_object(ti));
+}
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_runs_no_user_code(const QoreIRFunction& func, const QoreIRInstruction& inst) {
+    if (qore_ir_is_native_scalar_pure_opcode(inst.opcode) || qore_ir_is_hoistable_read_only_query(func, inst)) {
+        return true;
+    }
+    switch (inst.opcode) {
+        case QoreIROpcode::ConstInt:
+        case QoreIROpcode::ConstFloat:
+        case QoreIROpcode::ConstBool:
+        case QoreIROpcode::ConstBoolBoxed:
+        case QoreIROpcode::ConstChar:
+        case QoreIROpcode::ConstNothing:
+        case QoreIROpcode::ConstNull:
+        case QoreIROpcode::ConstString:
+        case QoreIROpcode::ConstDate:
+        case QoreIROpcode::ConstEnum:
+        case QoreIROpcode::LoadConstant:
+        case QoreIROpcode::InstantiateLocal:
+        case QoreIROpcode::IncrementLocalInt:
+        // operations on native numbers, which take their values and give the result
+        case QoreIROpcode::AddAssignInt:
+        case QoreIROpcode::AddAssignFloat:
+        case QoreIROpcode::SubAssignInt:
+        case QoreIROpcode::SubAssignFloat:
+        case QoreIROpcode::MulAssignInt:
+        case QoreIROpcode::MulAssignFloat:
+        case QoreIROpcode::DivAssignInt:
+        case QoreIROpcode::DivAssignFloat:
+        case QoreIROpcode::ModAssignInt:
+        case QoreIROpcode::AndAssignInt:
+        case QoreIROpcode::OrAssignInt:
+        case QoreIROpcode::XorAssignInt:
+        case QoreIROpcode::ShlAssignInt:
+        case QoreIROpcode::ShrAssignInt:
+        case QoreIROpcode::DivInt:
+        case QoreIROpcode::DivFloat:
+        case QoreIROpcode::ModInt:
+        case QoreIROpcode::EqString:
+        case QoreIROpcode::NeString:
+        case QoreIROpcode::LtString:
+        case QoreIROpcode::LeString:
+        case QoreIROpcode::GtString:
+        case QoreIROpcode::GeString:
+        case QoreIROpcode::AddString:
+        case QoreIROpcode::StringConcat:
+        case QoreIROpcode::ListSize:
+        case QoreIROpcode::ListGetInt:
+        case QoreIROpcode::ListGetFloat:
+        case QoreIROpcode::Phi:
+        case QoreIROpcode::Br:
+        case QoreIROpcode::BrIf:
+        case QoreIROpcode::BranchIfLtLocalInt:
+        case QoreIROpcode::SwitchInt:
+        case QoreIROpcode::SwitchString:
+        case QoreIROpcode::IsNullOrNothing:
+        case QoreIROpcode::GuardInt:
+        case QoreIROpcode::GuardFloat:
+        case QoreIROpcode::GuardType:
+        case QoreIROpcode::GuardNotNothing:
+        case QoreIROpcode::CheckException:
+        case QoreIROpcode::CheckCancelEvery:
+        case QoreIROpcode::DebugStatement:
+        case QoreIROpcode::DebugBlock:
+        case QoreIROpcode::ScopeEnter:
+        case QoreIROpcode::PushTempMark:
+        case QoreIROpcode::PushTempMarkPair:
+        case QoreIROpcode::DiscardTemps:
+        case QoreIROpcode::DiscardTempsKeep:
+        case QoreIROpcode::UnwindTemps:
+        case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleasePlainLocalRead:
+        case QoreIROpcode::RefSelf:
+        // what these release is released as the function ends
+        case QoreIROpcode::Return:
+        case QoreIROpcode::ReturnNothing:
+            return true;
+        // a call without side effects runs no user code
+        case QoreIROpcode::CallDirect:
+        case QoreIROpcode::CallMethodDirect:
+        case QoreIROpcode::InvokeMethodDirect:
+        case QoreIROpcode::CallStaticDirect:
+        case QoreIROpcode::DotEvalMethodDirect:
+        case QoreIROpcode::InvokeDotEvalMethodDirect:
+            return qore_ir_call_has_no_side_effects(inst);
+        // the type of the variable decides
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::LoadClosure: {
+            const LocalVar* local = static_cast<const QoreIRLocalInstruction&>(inst).local;
+            return local && qore_ir_variable_read_runs_no_user_code(local->getTypeInfo(), local->closureUse());
+        }
+        // the instruction reads its source as a load does; the target is an int
+        case QoreIROpcode::AddAssignLocalInt: {
+            const LocalVar* source = static_cast<const QoreIRAddAssignLocalIntInstruction&>(inst).source;
+            return source && qore_ir_variable_read_runs_no_user_code(source->getTypeInfo(), source->closureUse());
+        }
+        case QoreIROpcode::LoadGlobal:
+        case QoreIROpcode::LoadThreadLocal: {
+            const Var* var = static_cast<const QoreIRVarInstruction&>(inst).var;
+            return var && qore_ir_variable_read_runs_no_user_code(var->getTypeInfo(),
+                inst.opcode == QoreIROpcode::LoadGlobal);
+        }
+        // the value replaced decides; a store through a reference can run user code whatever the type is
+        case QoreIROpcode::StoreLocal:
+        case QoreIROpcode::UninstantiateLocal: {
+            const LocalVar* local = static_cast<const QoreIRLocalInstruction&>(inst).local;
+            return local && !QoreTypeInfo::parseAcceptsReturns(local->getTypeInfo(), NT_REFERENCE)
+                && !qore_ir_instruction_may_release_object(&inst);
+        }
+        case QoreIROpcode::HashKeyStore:
+            return qore_ir_container_store_runs_no_user_code(static_cast<const QoreIRHashKeyStoreInstruction&>(inst));
+        case QoreIROpcode::HashKeyStoreDynamic:
+            return qore_ir_container_store_runs_no_user_code(
+                static_cast<const QoreIRHashKeyStoreDynamicInstruction&>(inst));
+        case QoreIROpcode::ListIndexStore:
+            return qore_ir_container_store_runs_no_user_code(
+                static_cast<const QoreIRListIndexStoreInstruction&>(inst));
+        default:
+            return false;
+    }
+}
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_function_may_run_user_code(const QoreIRFunction& func) {
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst->opcode == QoreIROpcode::DebugStatement || inst->opcode == QoreIROpcode::DebugBlock
+                    || !qore_ir_runs_no_user_code(func, *inst)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool qore_ir_is_borrowed_list_element_consumer(const QoreIRInstruction& inst,
         uint32_t value_id) {
     if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_STRING_PSEUDO_READS")
@@ -14632,6 +14812,8 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
         bool loop_may_invalidate_loads = false;
         bool loop_may_invalidate_query_loads = false;
+        // whether user code can run in the loop, which can change any top-level variable (qore#9912)
+        bool loop_may_run_user_code = false;
         for (size_t block_id : loop.blocks) {
             for (const auto& inst : cfg.blocks[block_id]->instructions) {
                 if (qore_ir_analysis_cancelled(check_count,
@@ -14640,6 +14822,9 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                         *stats = local_stats;
                     }
                     return;
+                }
+                if (!loop_may_run_user_code && !qore_ir_runs_no_user_code(func, *inst)) {
+                    loop_may_run_user_code = true;
                 }
                 if (qore_ir_may_mutate_unknown_local(*inst)
                         && !qore_ir_is_hoistable_read_only_query(
@@ -14714,7 +14899,9 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                     if (!candidate
                             || (inst->opcode == QoreIROpcode::LoadLocal && loop_may_invalidate_loads)
                             || (inst->opcode == QoreIROpcode::LoadLocal
-                                && loop_may_invalidate_query_loads
+                                && (loop_may_invalidate_query_loads
+                                    || (loop_may_run_user_code
+                                        && static_cast<const QoreIRLocalInstruction*>(inst)->local->isTopLevel()))
                                 && qore_ir_is_hoistable_query_load(
                                     func, *inst, mutated))
                             || !safe_repeated_values.count(inst->result.id)) {

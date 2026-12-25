@@ -2204,8 +2204,8 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchValue(const QoreListNode* ar
     QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
     QoreProgram* pgm_ctx = pgm != rc_get_current_program(rc) ? pgm : nullptr;
     return evalInContext([&] () {
-        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethod(obj, method.c_str(),
-            args, getLookupContext(), rc, xsink, nullptr, pgm_ctx);
+        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethodFallback(obj,
+            method.c_str(), args, getLookupContext(), rc, xsink, pgm_ctx, qc);
     });
 }
 
@@ -2224,7 +2224,7 @@ QoreValue RunTimeObjectMethodReferenceNode::execValueTmpArgs(QoreListNode* args,
     QoreProgram* pgm_ctx = pgm != rc_get_current_program(rc) ? pgm : nullptr;
     return evalInContext([&] () {
         return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethodGivenArgs(obj,
-            method.c_str(), args, getLookupContext(), rc, xsink, pgm_ctx);
+            method.c_str(), args, getLookupContext(), rc, xsink, pgm_ctx, qc);
     });
 }
 
@@ -2292,8 +2292,8 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchLexicalValue(const QoreListN
     QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
     QoreProgram* pgm_ctx = pgm != rc_get_current_program(rc) ? pgm : nullptr;
     return evalInContext([&] () {
-        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethod(policy, obj,
-            method.c_str(), args, getLookupContext(), rc, xsink, nullptr, pgm_ctx);
+        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethodFallback(policy, obj,
+            method.c_str(), args, getLookupContext(), rc, xsink, pgm_ctx, qc);
     });
 }
 
@@ -2540,7 +2540,16 @@ QoreProgram* RunTimeObjectMethodReferenceNode::getProgram() const {
 }
 
 const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
-    return obj ? obj->getClass()->findMethod(method.c_str()) : nullptr;
+    if (!obj) {
+        return nullptr;
+    }
+    const qore_class_private* cls = qore_class_private::get(*obj->getClass());
+    ClassAccess access = Public;
+    const QoreMethod* m = cls->runtimeFindCommittedMethod(method.c_str(), access, getLookupContext());
+    if (!m) {
+        m = cls->findHiddenPublicMethod(method.c_str(), qc, access);
+    }
+    return m;
 }
 
 // the checks of a fast call are those of any call of the reference (checkObject(), inline above; qore#5725)
@@ -2557,7 +2566,7 @@ int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
         // class context of the code that made it (qore#8371); the object's class if there is none
         ExceptionSink lookup_xsink;
         const QoreMethod* m = qore_class_private::get(*obj->getClass())->getMethodForEval(method.c_str(),
-            obj->getProgram(), getLookupContext(), &lookup_xsink);
+            obj->getProgram(), getLookupContext(), &lookup_xsink, nullptr, nullptr, qc);
         // an error of the lookup is the call's own, which is not made
         lookup_xsink.clear();
         qore_object_private::get(*obj)->raiseDeletedCall(m ? qore_class_private::get(*m->getClass()) : nullptr,
@@ -2603,11 +2612,12 @@ int RunTimeObjectMethodReferenceNode::checkCallLookup(ExceptionSink* xsink, bool
     const QoreClass* cls = obj->getClass();
     const qore_class_private* cls_priv = qore_class_private::get(*cls);
     const qore_class_private* lookup_ctx = getLookupContext();
-    // the call site found the method of the same name for an object of the class from the same lookup context: a
-    // reference made for each call, whose own entry is empty; the name is compared, as a call site can be given
-    // references to methods of different names
+    // the call site found the method of the same name for an object of the class from the same creator context: a
+    // reference made for each call, whose own entry is empty; keyed by qc (the creator class, which also governs
+    // the hidden-base fallback on a miss, #9773), and the name is compared as a call site can receive references to
+    // methods of different names
     if (cacheable && call_cache) {
-        const QoreMethod* m = call_cache->get(cls, lookup_ctx);
+        const QoreMethod* m = call_cache->get(cls, qc);
         if (m && !strcmp(m->getName(), method.c_str())) {
             lookup_found_epoch.store(epoch + 1, std::memory_order_relaxed);
             return 0;
@@ -2627,7 +2637,7 @@ int RunTimeObjectMethodReferenceNode::checkCallLookup(ExceptionSink* xsink, bool
         if (!strcmp(method.c_str(), "copy")) {
             return 0;
         }
-        m = cls_priv->getMethodForEval(method.c_str(), obj->getProgram(), lookup_ctx, xsink);
+        m = cls_priv->getMethodForEval(method.c_str(), obj->getProgram(), lookup_ctx, xsink, nullptr, nullptr, qc);
         if (*xsink) {
             return -1;
         }
@@ -2640,7 +2650,7 @@ int RunTimeObjectMethodReferenceNode::checkCallLookup(ExceptionSink* xsink, bool
     if (m && cacheable) {
         lookup_found_epoch.store(epoch + 1, std::memory_order_relaxed);
         if (call_cache) {
-            call_cache->set(cls, lookup_ctx, m, epoch);
+            call_cache->set(cls, qc, m, epoch);
         }
     }
     return 0;
@@ -2680,7 +2690,7 @@ const QoreMethod* RunTimeObjectMethodReferenceNode::lookupNamed(QoreMethodDispat
     pseudo = nullptr;
     const qore_class_private* cls = qore_class_private::get(*qore_object_private::get(*obj)->theclass);
     const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink,
-        dispatch_entry, pgm_ctx);
+        dispatch_entry, pgm_ctx, qc);
     if (*xsink || m) {
         return m;
     }

@@ -160,16 +160,16 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                 assertLine(out, sprintf("%s %s deleted: OBJECT-ALREADY-DELETED: cannot call %s::%s() on an object "
                     "that has already been deleted", kind, m, k.cls, m));
             }
+            # a public final method of the parent class is found from the parent's own code even when inherited
+            # private:internal (qore#9773)
+            assertLine(out, sprintf("%s fin: \"CmAccess::fin %d\"", kind, k.v));
             if (kind =~ /^private/) {
-                assertLine(out, sprintf("%s fin: \"CmAccess::fin %d\"", kind, k.v));
                 assertLine(out, sprintf("%s prv: \"CmAccess::prv %d\"", kind, k.v));
             } else {
-                # negative: from the code of the parent class, the public and private methods of the class are not
-                # found by name on an object of a class that inherits it private:internal, a final one neither
-                foreach string m in (("fin", "prv")) {
-                    assertLine(out, sprintf("%s %s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined and "
-                        "no pseudo-method <object>::%s() is available (class lang: Qore)", kind, m, k.cls, m, m));
-                }
+                # negative: from the code of the parent class, a private method of the class is still not found by
+                # name on an object of a class that inherits it private:internal (qore#8359)
+                assertLine(out, sprintf("%s prv: METHOD-DOES-NOT-EXIST: no method %s::prv() has been defined and "
+                    "no pseudo-method <object>::prv() is available (class lang: Qore)", kind, k.cls));
             }
         }
         # negative: the exceptions
@@ -305,7 +305,8 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                     control.name + " " + method);
             }
             # negative: a final method that is not private:internal is found by name on an object of another class,
-            # which can miss it (a class that inherits its class private:internal): the call target is checked
+            # whose runtime class may differ (for example a class that inherits its class private:internal, resolved
+            # via the hidden-base fallback): the call target is checked
             foreach string method in (("accFin", "privFin", "internalFin")) {
                 assertEq(1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
                     control.name + " " + method);

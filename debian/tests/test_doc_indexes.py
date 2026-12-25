@@ -13,6 +13,23 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def subtest_env(selector, base_env=None):
+    """Build a clean debhelper environment for a selector subtest, stripping DH_INTERNAL_OPTIONS leaked by an outer
+    dpkg-buildpackage -B/-A run."""
+    env = dict(os.environ if base_env is None else base_env)
+    env.pop("DH_INTERNAL_OPTIONS", None)
+    env["DH_OPTIONS"] = selector
+    return env
+
+
+class DocIndexesEnvTest(unittest.TestCase):
+    def test_dh_internal_options_stripped(self):
+        env = subtest_env("-i", {"DH_INTERNAL_OPTIONS": "-a", "PATH": "/usr/bin"})
+        self.assertNotIn("DH_INTERNAL_OPTIONS", env)
+        self.assertEqual("-i", env["DH_OPTIONS"])
+        self.assertEqual("/usr/bin", env["PATH"])
+
+
 @unittest.skipUnless(shutil.which("dh_install"), "requires debhelper")
 class DocIndexesTest(unittest.TestCase):
     def test_optional_indexes_are_packaged_without_unclaimed_files(self):
@@ -41,7 +58,7 @@ class DocIndexesTest(unittest.TestCase):
                             path = debian / "tmp/usr/share/qore" / name
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(data)
-                    env = dict(os.environ, DH_OPTIONS=selector)
+                    env = subtest_env(selector)
                     for command in (["make", "-f", "debian/rules", "override_dh_install"],
                                     ["dh_missing", "--fail-missing"]):
                         result = subprocess.run(command, cwd=root, env=env, capture_output=True,

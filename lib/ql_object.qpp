@@ -38,19 +38,12 @@
 // q_get_runtime_call_program() is declared DLLLOCAL in qore_program_private.h and defined
 // once in ql_misc.cpp; the calls below resolve to that single definition.
 
-// returns the class context of a call of a method of the object of the class \a cls by name in a builtin function:
+// calls the method of the name of an object as code of the caller's class context calls it:
 // in a builtin function, the class context of the code that called the function is the caller class, not the current
-// one (which a builtin function does not have), as for call_static_method() (issue #5767); it is only used to reach
-// the public methods of the private:internal parent classes of the class context (see
-// qore_class_private::evalMethodFromCallerImpl(); qore#6859); a class context outside the class hierarchy of the object
-// has no more access than code without a class context, as for a call reference (qore#6782)
-static const qore_class_private* q_call_object_method_ctx(const qore_class_private* cls) {
-    const qore_class_private* class_ctx = runtime_get_caller_class();
-    return class_ctx && cls->runtimeCheckPrivateClassAccess(class_ctx) ? class_ctx : nullptr;
-}
-
-// calls the method of the name of an object as code of the caller's class context calls it (see
-// q_call_object_method_ctx())
+// one (which a builtin function does not have), as for call_static_method() (issue #5767); when the caller has
+// private access to the object's class it uses evalMethodFromCaller() (qore#6859), otherwise evalMethod() with
+// class_ctx=nullptr and fallback_ctx=caller_ctx so a base inherited private:internal can still call its own public
+// method on a miss without gaining private access to the receiver (qore#9773)
 static QoreValue q_call_object_method_intern(QoreObject* obj, const QoreStringNode* method, const QoreListNode* args,
         ExceptionSink* xsink) {
     TempEncodingHelper name(method, QCS_DEFAULT, xsink);
@@ -64,9 +57,12 @@ static QoreValue q_call_object_method_intern(QoreObject* obj, const QoreStringNo
             "by name")) {
         return QoreValue();
     }
-    const qore_class_private* class_ctx = q_call_object_method_ctx(cls);
+    const qore_class_private* caller_ctx = runtime_get_caller_class();
+    const qore_class_private* class_ctx = caller_ctx && cls->runtimeCheckPrivateClassAccess(caller_ctx)
+        ? caller_ctx : nullptr;
     return class_ctx ? cls->evalMethodFromCaller(obj, name->c_str(), args, class_ctx, rc, xsink)
-        : cls->evalMethod(obj, name->c_str(), args, nullptr, rc, xsink);
+        : cls->evalMethodFallback(obj, name->c_str(), args, nullptr, rc, xsink, nullptr,
+            qore_fallback_public_only(caller_ctx));
 }
 
 template <bool Lexical>
@@ -626,9 +622,12 @@ static QoreValue q_call_object_lexical(const QoreListNode* args, RuntimeConfig& 
         QoreObject* obj = HARD_QORE_VALUE_OBJECT(args, 0);
         // as code of the caller's class context calls it (see q_call_object_method_intern())
         const qore_class_private* cls = qore_class_private::get(*obj->getClass());
-        const qore_class_private* class_ctx = q_call_object_method_ctx(cls);
+        const qore_class_private* caller_ctx = runtime_get_caller_class();
+        const qore_class_private* class_ctx = caller_ctx && cls->runtimeCheckPrivateClassAccess(caller_ctx)
+            ? caller_ctx : nullptr;
         return class_ctx ? cls->evalMethodFromCaller(policy, obj, name->c_str(), forwarded_args, class_ctx, rc, xsink)
-            : cls->evalMethod(policy, obj, name->c_str(), forwarded_args, nullptr, rc, xsink);
+            : cls->evalMethodFallback(policy, obj, name->c_str(), forwarded_args, nullptr, rc, xsink, nullptr,
+                qore_fallback_public_only(caller_ctx));
     }
 }
 

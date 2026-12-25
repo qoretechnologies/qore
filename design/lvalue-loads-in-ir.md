@@ -161,6 +161,43 @@ reads the variable, at depths 2 to 4, for local, reference, closure-bound, list,
 top-level roots, and checks that a container that another variable holds is still copied; every execution
 mode and a compiled module must report the AST's counts and values.
 
+## Top-Level Variables Changed by User Code
+
+A local variable of the top-level code can be changed by any function, method or closure body, without a reference to
+it.  Containers, objects and values without a type are read from the runtime variable, but a value that is copied
+(a number, a string, a date, a binary) is cached by the interpreter and by native code.
+
+Not only calls run user code: a store or the end of a temporary that releases the last reference to an object runs its
+destructor, and there are member and method gates (a read of a variable that holds a reference to a member runs one,
+too), user iterators, and the initializers of members, hashdecl members and parameters.  A list of such operations
+would have to be complete, and one that is forgotten gives a wrong value without an error, so the engines do not use
+one: they check a cached value where they read it.
+
+- `q_user_code_runs` (`lib/thread.cpp`) counts, for each thread, the bodies and initializers of user code that were
+  entered.  Code that evaluates a user expression outside of `UserVariantBase::evalIntern()` must raise it.
+  A direct call that runs the callee's IR or native code without `UserVariantBase::evalIntern()` does not raise the
+  count: the calling frame drops its cached values at the call instruction (`invalidateExternalCaches()`), so neither
+  of the two mechanisms can replace the other.
+- The interpreter compares it with the count that the frame saw last before it reads a value from the slot cache of a
+  local that is not IR-only (`checkCachedLocal()`), and drops the cached values if it changed.
+- Native code does the same for each cached top-level local before it reads the cache
+  (`QoreIRToLLVM::markTopLevelCacheStaleIfUserCodeRan()`); the address of the count is read once, at the entry of the
+  function.
+
+Two decisions still need a static answer, which `qore_ir_runs_no_user_code()` gives with a list of the operations that
+are known to be safe.  A new opcode that is not in it costs time, not a wrong value; one that is wrongly in it gives a
+wrong value.  The read of a variable is safe only if its type can hold no reference and, for a global or a
+closure-bound variable, no object: another thread can replace the object while the value read is in use, and its
+destructor then runs in the reading thread.
+
+- the optimizer moves the read of a top-level variable out of a loop only if no operation of the loop can run user code;
+  a store to an element of a local container counts as safe if the container cannot hold an object (ex:
+  `hash<string, int>`, but not `hash<auto>`), so the types of the variables decide the speed of such a loop;
+- a value read from a top-level variable borrows the cached value, which a later read of the variable can replace.  If
+  an operation that can run user code comes before the last use of the value, the read takes a reference of its own
+  (`qore_ir_find_local_reads_overwritten_before_use()`), as in `f(str, obj.a, str, obj.b, str)` with a member gate that
+  changes `str`.
+
 ## Current Mutation Families
 
 The rule applies to:

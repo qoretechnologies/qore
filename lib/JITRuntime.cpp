@@ -574,6 +574,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_reload_chain_rotate", reinterpret_cast<void*>(&qore_rt_reload_chain_rotate) },
     { "qore_rt_reload_chain_clear", reinterpret_cast<void*>(&qore_rt_reload_chain_clear) },
     { "qore_rt_reload_chain_flush", reinterpret_cast<void*>(&qore_rt_reload_chain_flush) },
+    { "qore_rt_user_code_runs", reinterpret_cast<void*>(&qore_rt_user_code_runs) },
     { "qore_rt_reload_local_if_stale", reinterpret_cast<void*>(&qore_rt_reload_local_if_stale) },
     { "qore_rt_reload_local_if_stale_aot", reinterpret_cast<void*>(&qore_rt_reload_local_if_stale_aot) },
     { "qore_rt_obe_publish", reinterpret_cast<void*>(&qore_rt_obe_publish) },
@@ -4340,6 +4341,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_element_local_replace_real(uint64_t old_va
     }
     qore_rt_object_slot_replace(old_value, value, xsink);
     return value;
+}
+
+//! Returns the address of the thread's count of user code runs (q_user_code_runs, qore#9912)
+extern "C" DLLEXPORT const uint64_t* qore_rt_user_code_runs() {
+    return &q_user_code_runs;
 }
 
 //! As qore_rt_reload_local_if_stale(), loading the value with qore_rt_load_local_raw()

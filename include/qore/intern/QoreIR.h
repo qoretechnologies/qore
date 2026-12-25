@@ -6634,6 +6634,9 @@ public:
     mutable std::vector<const QoreIRCallDirectInstruction*> interpreter_direct_calls;
     mutable bool interpreter_needs_slot_cache_tls = false;
     mutable bool interpreter_has_non_ir_only_locals = false;
+    //! if the function has a top-level local and user code can run in it, which can change the local (see
+    //! qore_ir_function_may_run_user_code())
+    mutable bool interpreter_checks_user_code = false;
     mutable bool interpreter_local_may_invalidate_external_caches = true;
     mutable std::atomic<bool> interpreter_may_invalidate_external_caches{true};
     mutable std::atomic<bool> interpreter_effect_summary_ready{false};

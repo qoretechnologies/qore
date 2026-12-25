@@ -2157,6 +2157,8 @@ public:
         // the copy is made before the lock: it can throw std::bad_alloc, and the swap cannot
         std::string n(dir ? dir : "");
         std::lock_guard<std::mutex> lg(temp_dir_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
         temp_dir.swap(n);
         has_temp_dir = dir != nullptr;
     }
@@ -3684,6 +3686,16 @@ public:
     DLLLOCAL static bool dbgWaitProgramDestroyed(qore_program_id_t id, int64 timeout_ms);
     //! signals the destruction of a Program to dbgWaitProgramDestroyed(); called with the registry lock held
     DLLLOCAL static void dbgProgramDestroyed();
+    //! returns the mutex of QoreProgramDestroyedGate, for fork tests (qore#10067)
+    DLLLOCAL static std::mutex& dbgGetDestroyedGateMutex();
+    //! returns aot_without_debugging_lock, for fork tests (qore#10067)
+    DLLLOCAL std::mutex& dbgGetAotWithoutDebuggingLock() {
+        return aot_without_debugging_lock;
+    }
+    //! returns dset_lock, for fork tests (qore#10067)
+    DLLLOCAL std::mutex& dbgGetDsetLock() {
+        return dset_lock;
+    }
 #endif
 
     //! Marks the user variants of the Program's code when its deletion starts (UserVariantBase::FAST_CALL_BLOCK_PGM_DELETED)
@@ -5310,6 +5322,12 @@ public:
             // 0 means no bound
             foreign_wait_deadline_us = 1;
         }
+    }
+
+    //! Returns true if the process ends with the Program (see setProcessEndForeignWait())
+    DLLLOCAL bool endsProcess() const {
+        AutoLocker al(plock);
+        return foreign_wait_deadline_us != 0;
     }
 
     // called only with plock held
@@ -9393,6 +9411,8 @@ public:
             {
                 std::lock_guard<std::mutex> l(aot_without_debugging_lock);
                 if (aot_without_debugging_label.empty()) {
+                    // fork() waits for the change (see recordLock())
+                    std::lock_guard<std::mutex> rl(threadContainerLock());
                     aot_without_debugging_label = label && *label ? label : "<unknown>";
                 }
             }
@@ -10116,6 +10136,8 @@ public:
 
     DLLLOCAL void deferCodeInitialization(DeferredCodeObject* o) {
         std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
         dset.insert(o);
     }
 
@@ -10130,6 +10152,8 @@ public:
         std::lock_guard<std::mutex> lg(dset_lock);
         dset_t::iterator i = dset.find(o);
         if (i != dset.end()) {
+            // fork() waits for the change (see recordLock())
+            std::lock_guard<std::mutex> rl(threadContainerLock());
             dset.erase(i);
         }
     }
