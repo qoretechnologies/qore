@@ -5256,7 +5256,8 @@ while (have < content_length) {
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-CLOSED another thread closed the socket while the read was waiting
     @throw SOCKET-RECV-ERROR the variable for the data has a value of another type, \a max_size is not greater than zero,
-    there was an error receiving the data, or the memory for the data could not be allocated
+    there was an error receiving the data, or the memory for the data could not be allocated; if the call had already
+    received data then, that data is lost, and the connection is closed
     @throw SOCKET-TIMEOUT no data arrived in the timeout period
     @throw SOCKET-SSL-ERROR there was an SSL error while reading data from the socket
 

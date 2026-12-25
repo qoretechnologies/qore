@@ -12108,9 +12108,15 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
         size_t read_size = getReadSize(realsize);
         // ensure space in the binary object to write the socket data
         if (!retrying && bin->preallocate(getAllocSize(realsize + read_size))) {
-            // the size depends on the data of the peer: only this read fails; the buffer has been freed
+            // the size depends on the data of the peer, so the read fails without ending the process; the buffer is freed
+            bool lost = realsize > start_size;
             xsink->raiseException("SOCKET-RECV-ERROR", "the memory for the data to receive could not be allocated "
-                "(%zu bytes)", getAllocSize(realsize + read_size));
+                "(%zu bytes)%s", getAllocSize(realsize + read_size),
+                lost ? "; the data that this read had received is lost, so the connection has been closed" : "");
+            if (lost) {
+                // the next read would go on behind a gap
+                qore_socket_close_private_from_controller(sock);
+            }
             return -1;
         }
 

@@ -15,6 +15,8 @@
 class RecvAvailableBinaryTest inherits QUnit::Test {
     private {
         const Guard = 20s;
+        #! the memory that a read into an empty value allocates first; it is doubled for the data that follows
+        const FirstPart = 64 * 1024;
 
         *binary member;
     }
@@ -31,6 +33,10 @@ class RecvAvailableBinaryTest inherits QUnit::Test {
         addTestCase("TLS: the start of the next record is always there", \steadyRecordsTest());
         addTestCase("a variable without a value, or with another type", \variableTest());
         addTestCase("memory that cannot be allocated", \memoryTest());
+        foreach bool tls in ((False, True)) {
+            addTestCase((tls ? "TLS" : "plain") + ": memory that cannot be allocated after data was received",
+                \lostDataTest(), (tls,));
+        }
         addTestCase("invalid arguments", \argumentTest());
         addTestCase("the poll operation", \pollTest());
         addTestCase("the time for a trailer section", \trailerTest());
@@ -205,6 +211,37 @@ class RecvAvailableBinaryTest inherits QUnit::Test {
             assertEq(size, other.size());
             data += binary("y");
             assertEq("y", data.toString());
+            # the read had taken nothing from the connection
+            data = binary();
+            assertEq(3, s.recvAvailableBinary(\data, 3, Guard));
+            assertEq("abc", data.toString());
+        }
+    }
+
+    #! a read that loses data that it had received closes the connection: the next one would go on behind a gap
+    lostDataTest(bool tls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        # "buffer": the data that the read of a header left in the buffer of the socket is lost
+        foreach string from in (("connection", "buffer")) {
+            (Socket client, Socket s) = connect(tls);
+            on_exit { client.close(); s.close(); }
+            client.send((from == "buffer" ? "POST / HTTP/1.1\r\nHost: x\r\n\r\n" : "") + "abc");
+            if (from == "buffer") {
+                assertEq("POST", s.readHTTPHeader(Guard).method);
+            }
+            binary data = binary();
+            {
+                # the first part of the memory can be allocated, and the next one cannot
+                call_function("dbg_fail_binary_reserve_over", FirstPart);
+                on_exit call_function("dbg_fail_binary_reserve_over", 0);
+                assertThrows("SOCKET-RECV-ERROR", "the connection has been closed",
+                    sub () { s.recvAvailableBinary(\data, 1000000, Guard); });
+            }
+            assertEq(0, data.size(), from);
+            assertFalse(s.isOpen(), from);
+            assertThrows("SOCKET-NOT-OPEN", sub () { s.recvAvailableBinary(\data, 1, Guard); });
         }
     }
 
