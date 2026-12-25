@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires QoreModelRegistry
+
+%exec-class ModelRegistryDeleteConditionGuardTest
+
+public class ModelRegistryDeleteConditionGuardTest inherits QUnit::Test {
+    constructor() : Test("ModelRegistryDeleteConditionGuardTest", "1.0") {
+        addTestCase("any delete condition (including {}) or filter option is refused; only NOTHING deletes model",
+            \testDeleteGuard());
+        addTestCase("searchRecords applies version_id and algorithm search_options", \testSearchOptions());
+        addTestCase("FilesystemBackend listModels/deleteModel/deleteTenantStorage refuse non-model dirs, symlinks, and traversal names",
+            \testFilesystemBackendNonModelAndSymlink());
+        addTestCase("model/version/tenant name validation across backends", \testBackendNameValidation());
+        addTestCase("chmod 0555 deletion failure raises ML-REGISTRY-ERROR and preserves registry.json",
+            \testReadOnlyDeleteFailure());
+        addTestCase("RestBackend::invalidateCache() validates model, version, and artifact names",
+            \testRestBackendInvalidateCacheValidation());
+        set_return_value(main());
+    }
+
+    testDeleteGuard() {
+        TmpDir tmp("mr-del-guard-");
+        string reg_path = tmp.path + "/registry";
+        mkdir(reg_path);
+
+        ModelRegistry reg({"path": reg_path});
+        string pkg_dir = tmp.path + "/pkg";
+        mkdir(pkg_dir);
+        {
+            File f();
+            f.open2(pkg_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<01020304>);
+        }
+        string vid = reg.registerPackage(pkg_dir, {
+            "name": "m1",
+            "algorithm": "KMeans",
+        });
+
+        ModelRegistryDataProvider root({"path": reg_path});
+        AbstractDataProvider m1 = root.getChildProvider("m1");
+
+        # Every non-empty condition must be refused without deleting the model
+        list<hash<auto>> refused = (
+            {"label": "version_id present", "cond": {"version_id": vid}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "version_id empty string", "cond": {"version_id": ""}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "version_id NOTHING (rejected by StringType)", "cond": {"version_id": NOTHING},
+                "re": "TYPE-VALUE-ERROR"},
+            {"label": "description NOTHING (optional field)", "cond": {"description": NOTHING},
+                "re": "ML-REGISTRY-ERROR"},
+            {"label": "dotted version_id.x NOTHING", "cond": {"version_id.x": NOTHING}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "dotted version_id.x value", "cond": {"version_id.x": vid}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "algorithm plain", "cond": {"algorithm": "KMeans"}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "algorithm operator", "cond": {"algorithm": dp_op_eq("KMeans")}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "algorithm template ref", "cond": {"algorithm": <DataProviderTemplateReference>{
+                "tmpl_context": "static", "tmpl_value": "k", "raw": "$static:k"}}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "description NULL", "cond": {"description": NULL}, "re": "ML-REGISTRY-ERROR"},
+            {"label": "description empty hash", "cond": {"description": {}}, "re": "TYPE-VALUE-ERROR|ML-REGISTRY-ERROR"},
+        );
+
+        foreach hash<auto> rc in (refused) {
+            assertThrows("DELETE-RECORDS-ERROR", rc.re, sub () {
+                m1.deleteRecords(rc.cond);
+            }, NOTHING, "delete refused: " + rc.label);
+            assertTrue(reg.listModels().contains("m1"), "model still exists after refused delete: " + rc.label);
+        }
+
+        # Empty hash {} as where_cond must ALSO be refused (only NOTHING deletes the whole model)
+        assertThrows("DELETE-RECORDS-ERROR", "ML-REGISTRY-ERROR", sub () {
+            m1.deleteRecords({});
+        }, NOTHING, "delete refused: empty hash {}");
+        assertTrue(reg.listModels().contains("m1"), "model still exists after {} delete");
+
+        # Search options version_id and algorithm (including empty strings) must be refused on delete
+        foreach hash<auto> bad_opt in (({"version_id": "nope"}, {"version_id": ""}, {"algorithm": "Other"},
+                {"algorithm": ""})) {
+            assertThrows("DELETE-RECORDS-ERROR", "ML-REGISTRY-ERROR", sub () {
+                m1.deleteRecords(NOTHING, bad_opt);
+            }, NOTHING, sprintf("delete refused: search_options %y", bad_opt));
+            assertTrue(reg.listModels().contains("m1"),
+                sprintf("model still exists after search_options %y delete", bad_opt));
+        }
+
+        # Deleting with NO condition (NOTHING) and no filter options deletes the whole model
+        assertEq(1, m1.deleteRecords(), "delete with NOTHING deletes whole model");
+        assertFalse(reg.listModels().contains("m1"), "model removed after unconditional delete");
+    }
+
+    testSearchOptions() {
+        TmpDir tmp("mr-search-opts-");
+        string reg_path = tmp.path + "/registry";
+        mkdir(reg_path);
+
+        ModelRegistry reg({"path": reg_path});
+        string pkg_dir = tmp.path + "/pkg";
+        mkdir(pkg_dir);
+        {
+            File f();
+            f.open2(pkg_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<01020304>);
+        }
+        string v1 = reg.registerPackage(pkg_dir, {"name": "m1", "algorithm": "KMeans"});
+        string v2 = reg.registerPackage(pkg_dir, {"name": "m1", "algorithm": "LinearRegression"});
+
+        ModelRegistryDataProvider root({"path": reg_path});
+        AbstractDataProvider m1 = root.getChildProvider("m1");
+
+        # Filter by version_id
+        list<hash<auto>> r1 = map $1, m1.searchRecords(NOTHING, {"version_id": v1});
+        assertEq(1, r1.size(), "search_options.version_id returns 1 matching version");
+        assertEq(v1, r1[0].version_id, "search_options.version_id returns v1");
+
+        list<hash<auto>> r_none = map $1, m1.searchRecords(NOTHING, {"version_id": "nope"});
+        assertEq(0, r_none.size(), "search_options.version_id non-matching returns 0");
+
+        # Filter by algorithm
+        list<hash<auto>> r_alg = map $1, m1.searchRecords(NOTHING, {"algorithm": "LinearRegression"});
+        assertEq(1, r_alg.size(), "search_options.algorithm returns 1 matching version");
+        assertEq(v2, r_alg[0].version_id, "search_options.algorithm returns v2");
+
+        list<hash<auto>> r_alg_none = map $1, m1.searchRecords(NOTHING, {"algorithm": "Other"});
+        assertEq(0, r_alg_none.size(), "search_options.algorithm non-matching returns 0");
+
+        # Empty-string search_options use hasKey() (not .val()) so they filter to 0 instead of returning all versions
+        list<hash<auto>> r_empty_vid = map $1, m1.searchRecords(NOTHING, {"version_id": ""});
+        assertEq(0, r_empty_vid.size(), "search_options.version_id empty string returns 0");
+        list<hash<auto>> r_empty_alg = map $1, m1.searchRecords(NOTHING, {"algorithm": ""});
+        assertEq(0, r_empty_alg.size(), "search_options.algorithm empty string returns 0");
+    }
+
+    testFilesystemBackendNonModelAndSymlink() {
+        TmpDir tmp("mr-fs-guard-");
+        string reg_path = tmp.path + "/registry";
+        mkdir(reg_path);
+
+        ModelRegistry reg({"path": reg_path});
+        string pkg_dir = tmp.path + "/pkg";
+        mkdir(pkg_dir);
+        {
+            File f();
+            f.open2(pkg_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<01020304>);
+        }
+        reg.registerPackage(pkg_dir, {"name": "real_model", "algorithm": "KMeans"});
+
+        # 1. Plain directory without registry.json, containing a file
+        string plain_dir = reg_path + "/plain_dir";
+        mkdir(plain_dir);
+        string plain_file = plain_dir + "/keep.txt";
+        {
+            File f();
+            f.open2(plain_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("do not delete");
+        }
+
+        # 2. Symlink in place of a model pointing to an external directory with a file
+        string ext_dir = tmp.path + "/external_target";
+        mkdir(ext_dir);
+        string ext_file = ext_dir + "/secret.txt";
+        {
+            File f();
+            f.open2(ext_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("outside registry");
+        }
+        # Even if the external directory happens to have a registry.json, the symlink must be refused
+        {
+            File f();
+            f.open2(ext_dir + "/registry.json", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("{}");
+        }
+        string link_path = reg_path + "/linked_model";
+        symlink(ext_dir, link_path);
+
+        # listModels() lists ONLY real_model (not plain_dir, not linked_model)
+        list<string> models = reg.listModels();
+        assertEq(("real_model",), models, "listModels omits plain directory and symlink");
+
+        # deleteModel() refuses plain_dir and leaves plain_dir + keep.txt intact
+        assertThrows("ML-REGISTRY-ERROR", sub () {
+            reg.deleteModel("plain_dir");
+        }, NOTHING, "deleteModel refuses plain directory without registry.json");
+        assertTrue(is_dir(plain_dir), "plain_dir still exists");
+        assertTrue(is_file(plain_file), "plain_dir/keep.txt still exists");
+
+        # deleteModel() refuses symlink and leaves symlink + external target + secret.txt untouched
+        assertThrows("ML-REGISTRY-ERROR", sub () {
+            reg.deleteModel("linked_model");
+        }, NOTHING, "deleteModel refuses symbolic link");
+        assertEq("SYMBOLIC-LINK", hlstat(link_path).type, "symlink still exists");
+        assertTrue(is_dir(ext_dir), "external target directory still exists");
+        assertTrue(is_file(ext_file), "external target file still exists");
+
+        # Traversal / trailing-slash names that would follow symlinks or escape tenant must be refused
+        foreach string bad_name in (("linked_model/", "linked_model/.", "../external_target", "..", ".")) {
+            assertThrows("ML-REGISTRY-ERROR", sub () {
+                reg.deleteModel(bad_name);
+            }, NOTHING, "deleteModel refuses invalid name: " + bad_name);
+            assertTrue(is_file(ext_file), "external target file untouched after: " + bad_name);
+        }
+
+        # deleteTenantStorage() with a symlink as the tenant directory must raise ML-REGISTRY-ERROR
+        # and listTenants() must not return symlinked tenant directories (even if target has model subdirs)
+        string ext_tenant = tmp.path + "/ext_tenant";
+        mkdir(ext_tenant);
+        mkdir(ext_tenant + "/m1");
+        {
+            File f();
+            f.open2(ext_tenant + "/m1/registry.json", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("{}");
+        }
+        string tenant_link = reg_path + "/tenant_link";
+        symlink(ext_tenant, tenant_link);
+        assertEq((), reg.listTenants(), "listTenants ignores symlinked tenant directory");
+        assertThrows("ML-REGISTRY-ERROR", "symbolic link", sub () {
+            reg.deleteTenantStorage("tenant_link");
+        }, NOTHING, "deleteTenantStorage refuses symbolic link");
+        assertEq("SYMBOLIC-LINK", hlstat(tenant_link).type, "tenant symlink still exists");
+        assertTrue(is_file(ext_tenant + "/m1/registry.json"),
+            "external target untouched after deleteTenantStorage on symlink");
+
+        # Real model is still deleted normally
+        reg.deleteModel("real_model");
+        assertFalse(is_dir(reg_path + "/real_model"), "real_model directory removed");
+        assertEq((), reg.listModels(), "listModels empty after deleting real_model");
+    }
+
+    testBackendNameValidation() {
+        TmpDir tmp("mr-name-val-");
+        string reg_path = tmp.path + "/registry";
+        mkdir(reg_path);
+        FilesystemBackend fs(reg_path);
+
+        foreach string bad in (("", ".", "..", ".hidden", "a..b", "..foo", "-bad", "_bad",
+                "abc\n", "../other", "a/b", "link/", "link/.")) {
+            string nm_re = "invalid model name|model name must not be empty";
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.listVersions(bad); }, NOTHING, "listVersions bad name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.deleteModel(bad); }, NOTHING, "deleteModel bad name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.prune(bad); }, NOTHING, "prune bad name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.loadArtifact(bad, "v1"); }, NOTHING, "loadArtifact bad name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.getVersionMetadata(bad, "v1"); }, NOTHING, "getVersionMetadata bad name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.tag(bad, "v1", "prod"); }, NOTHING, "tag bad name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", nm_re, sub () { fs.untag(bad, "v1", "prod"); }, NOTHING, "untag bad name: " + bad);
+        }
+        foreach string bad_vid in (("", ".", "..", ".v1", "v1..2", "-v1", "v1\n", "../v1", "a/b")) {
+            string vid_re = "invalid version_id|version_id must not be empty";
+            assertThrows("ML-REGISTRY-ERROR", vid_re, sub () { fs.loadArtifact("m1", bad_vid); }, NOTHING, "loadArtifact bad vid: " + bad_vid);
+            assertThrows("ML-REGISTRY-ERROR", vid_re, sub () { fs.getVersionMetadata("m1", bad_vid); }, NOTHING, "getVersionMetadata bad vid: " + bad_vid);
+            assertThrows("ML-REGISTRY-ERROR", vid_re, sub () { fs.listArtifacts("m1", bad_vid); }, NOTHING, "listArtifacts bad vid: " + bad_vid);
+        }
+        foreach string bad_tid in (("", "../escape", "t1\n", "a/b")) {
+            assertThrows("ML-REGISTRY-ERROR", sub () { new FilesystemBackend(reg_path, bad_tid); }, NOTHING,
+                "FilesystemBackend constructor refuses invalid tenant_id: " + bad_tid);
+            assertThrows("ML-REGISTRY-ERROR", sub () { fs.deleteTenantStorage(bad_tid); }, NOTHING,
+                "deleteTenantStorage refuses invalid tenant_id: " + bad_tid);
+        }
+    }
+
+    testReadOnlyDeleteFailure() {
+        if (geteuid() == 0) {
+            testSkip("running as root bypasses chmod 0555");
+        }
+        TmpDir tmp("mr-ro-del-");
+        string reg_path = tmp.path + "/registry";
+        mkdir(reg_path);
+
+        ModelRegistry reg({"path": reg_path});
+        string pkg_dir = tmp.path + "/pkg";
+        mkdir(pkg_dir);
+        {
+            File f();
+            f.open2(pkg_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<01020304>);
+        }
+        string vid = reg.registerPackage(pkg_dir, {"name": "ro_model", "algorithm": "KMeans"});
+
+        string model_dir = reg_path + "/ro_model";
+        string idx_file = model_dir + "/registry.json";
+        string manifest_file = model_dir + "/v_" + vid + "/manifest.json";
+        assertTrue(is_file(idx_file), "precondition: registry.json exists");
+        assertTrue(is_file(manifest_file), "precondition: version manifest.json exists");
+
+        # 1. Read-only model_dir: deleteModel checks writability before recursing into writable child dirs,
+        #    so both registry.json and child version files stay intact
+        chmod(model_dir, 0555);
+        on_exit chmod(model_dir, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteModel("ro_model");
+        }, NOTHING, "deleteModel raises ML-REGISTRY-ERROR on chmod 0555 model_dir");
+        assertTrue(is_file(idx_file), "registry.json preserved after failed deletion on read-only model_dir");
+        assertTrue(is_file(manifest_file),
+            "version manifest.json preserved after failed deletion on read-only model_dir");
+        chmod(model_dir, 0755);
+
+        # 2. Read-only parent reg_path: deleteModel checks parent writability before removing any files,
+        #    so registry.json stays intact and retry succeeds after restoring 0755
+        chmod(reg_path, 0555);
+        on_exit chmod(reg_path, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteModel("ro_model");
+        }, NOTHING, "deleteModel raises ML-REGISTRY-ERROR on chmod 0555 parent reg_path");
+        assertTrue(is_file(idx_file), "registry.json preserved after failed deletion on read-only parent reg_path");
+        assertTrue(is_file(manifest_file),
+            "version manifest.json preserved after failed deletion on read-only parent reg_path");
+        chmod(reg_path, 0755);
+
+        # Once permissions are restored, deletion succeeds cleanly
+        reg.deleteModel("ro_model");
+        assertFalse(is_dir(model_dir), "ro_model deleted after restoring permissions");
+
+        # 3. Read-only tenant_dir with writable child model_dir: deleteTenantStorage checks writability
+        #    before recursing, so child model registry.json stays intact and retry succeeds after chmod 0755
+        ModelRegistry ro_tenant_reg({"path": reg_path, "tenant_id": "ro_tenant"});
+        ro_tenant_reg.registerPackage(pkg_dir, {"name": "m1", "algorithm": "KMeans"});
+        string ro_tenant_dir = reg_path + "/ro_tenant";
+        string ro_tenant_idx = ro_tenant_dir + "/m1/registry.json";
+        assertTrue(is_file(ro_tenant_idx), "precondition: tenant model registry.json exists");
+        chmod(ro_tenant_dir, 0555);
+        on_exit chmod(ro_tenant_dir, 0755);
+        assertThrows("ML-REGISTRY-ERROR", "not writable", sub () {
+            reg.deleteTenantStorage("ro_tenant");
+        }, NOTHING, "deleteTenantStorage raises ML-REGISTRY-ERROR on chmod 0555 tenant_dir");
+        assertTrue(is_file(ro_tenant_idx),
+            "child model registry.json preserved after failed deleteTenantStorage on read-only tenant_dir");
+        chmod(ro_tenant_dir, 0755);
+        reg.deleteTenantStorage("ro_tenant");
+        assertFalse(is_dir(ro_tenant_dir), "ro_tenant deleted after restoring permissions");
+
+        # 4. A model literally named "registry.json" inside a tenant is deleted cleanly by deleteTenantStorage()
+        #    (deleteDirRecursive must recurse into directories named "registry.json", not unlink them)
+        ModelRegistry tenant_reg({"path": reg_path, "tenant_id": "test1"});
+        tenant_reg.registerPackage(pkg_dir, {"name": "registry.json", "algorithm": "KMeans"});
+        tenant_reg.registerPackage(pkg_dir, {"name": "sibling_model", "algorithm": "KMeans"});
+        assertEq(("registry.json", "sibling_model"), tenant_reg.listModels(),
+            "model named registry.json registered and listed in tenant test1");
+        reg.deleteTenantStorage("test1");
+        assertFalse(is_dir(reg_path + "/test1"), "deleteTenantStorage removed tenant test1 including registry.json model");
+    }
+
+    testRestBackendInvalidateCacheValidation() {
+        # Construct RestBackend with a dummy client object (no network call made by invalidateCache)
+        RestBackend rb(new Mutex(), "/api/models");
+        foreach string bad in (("", ".", "..", ".hidden", "a..b", "../escape", "a/b")) {
+            assertThrows("ML-REGISTRY-ERROR", sub () { rb.invalidateCache(bad); }, NOTHING,
+                "RestBackend::invalidateCache refuses invalid model name: " + bad);
+            assertThrows("ML-REGISTRY-ERROR", sub () { rb.invalidateCache("m1", bad); }, NOTHING,
+                "RestBackend::invalidateCache refuses invalid version_id: " + bad);
+        }
+        foreach string bad_art in (("", ".", "..", "a/b", "a\\b")) {
+            assertThrows("ML-REGISTRY-ERROR", sub () { rb.invalidateCache("m1", "v1", bad_art); }, NOTHING,
+                "RestBackend::invalidateCache refuses invalid artifact_name: " + bad_art);
+        }
+        # Valid names succeed without error
+        assertNothing(rb.invalidateCache("m1", "v1.0", "model.onnx"),
+            "RestBackend::invalidateCache accepts valid model, version, and artifact names");
+    }
+}

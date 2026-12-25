@@ -670,6 +670,14 @@ public class ModelVersionsDataProvider inherits AbstractDataProvider {
             push versions, ModelRegistryDataProviderHelper::makeVersionRecord(version);
         }
 
+        # Apply search_options filters (version_id, algorithm) if provided
+        if (search_options.hasKey("version_id")) {
+            versions = select versions, $1.version_id == search_options.version_id;
+        }
+        if (search_options.hasKey("algorithm")) {
+            versions = select versions, $1.algorithm == search_options.algorithm;
+        }
+
         # Apply simple where filtering if provided
         if (where_cond) {
             list<hash<auto>> filtered();
@@ -696,15 +704,44 @@ public class ModelVersionsDataProvider inherits AbstractDataProvider {
         return ModelRegistryDataProviderHelper::registerPackageRecord(registry, model_name, rec);
     }
 
+    #! Deletes the entire model when called without a condition or filter search options
+    /** Conditional deletion (including deleting individual versions) is not supported via the
+        DataProvider API; any \a where_cond (including an empty hash \c {}, optional-field
+        \c NOTHING such as \c {"description": NOTHING}, and any condition without \c version_id
+        such as \c {"algorithm": "KMeans"}) or filter search option (\c version_id or
+        \c algorithm) raises \c ML-REGISTRY-ERROR before any modification is made (note that
+        \c {"version_id": NOTHING} is rejected earlier by \c StringType validation with
+        \c TYPE-VALUE-ERROR wrapped in \c DELETE-RECORDS-ERROR). Pass no condition (@ref nothing)
+        and no filter search options to delete the entire model, or use
+        @ref ModelRegistry::prune() to remove individual versions.
+
+        @param where_cond must be @ref nothing; any hash (including \c {}) is rejected
+        @param search_options must not include \c version_id or \c algorithm
+
+        @return \c 1 if the model was deleted
+
+        @throw ML-REGISTRY-ERROR if \a where_cond is present or \a search_options contains filter options
+    */
     private int deleteRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (where_cond.version_id) {
-            # Delete specific version via prune — we don't have a direct
-            # version delete in the registry API, so we delete the whole model
-            # only if explicitly requested
+        if (exists where_cond) {
+            if (where_cond.size() == 1 && where_cond.hasKey("version_id") && where_cond.version_id.val()) {
+                throw "ML-REGISTRY-ERROR",
+                    "individual version deletion not supported via DataProvider; "
+                    "use prune() or deleteModel() instead";
+            }
             throw "ML-REGISTRY-ERROR",
-                "individual version deletion not supported via DataProvider; "
-                "use prune() or deleteModel() instead";
+                sprintf("conditional deletion is not supported by ModelVersionsDataProvider "
+                    "(got condition keys: %y); omit where_cond (pass NOTHING) to delete "
+                    "the entire model, or use prune() to remove individual versions",
+                    keys where_cond);
+        }
+        if (search_options.hasKey("version_id") || search_options.hasKey("algorithm")) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("conditional deletion via search options (%y) is not supported by "
+                    "ModelVersionsDataProvider; omit where_cond and filter search options to delete "
+                    "the entire model, or use prune() to remove individual versions",
+                    keys search_options);
         }
         # Delete the entire model
         registry.deleteModel(model_name);
