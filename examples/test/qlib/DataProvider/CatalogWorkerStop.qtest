@@ -169,7 +169,9 @@ public class CatalogWorkerStopTest inherits QUnit::Test {
         queued = DataProviderActionCatalog::getLazyInitsQueued();
         *bool requeued;
         *bool registered;
+        Counter hook_done(1);
         DataProviderActionCatalog::dbgSetWorkerStopHook(sub () {
+            on_exit hook_done.dec();
             # the hook runs after the readers were released
             registered = inlist(gettid(), DataProviderActionCatalog::getLazyWorkers());
             requeued = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, StopWait);
@@ -180,6 +182,8 @@ public class CatalogWorkerStopTest inherits QUnit::Test {
         for (int i = 0; i < 3; ++i) {
             assertEq(0, done[i].waitForZero(StopWait), sprintf("reader %d gets a result", i));
         }
+        # the readers can get their results from the other worker before the hook has stored what it saw
+        assertEq(0, hook_done.waitForZero(StopWait), "the hook of the stopped worker ended");
         assertTrue(requeued, "the second reader queued its job again");
         assertEq(False, registered, "the stopped worker ended before its readers were released");
         assertEq({"err": "DATA-PROVIDER-LAZY-WORKER-STOPPED"}, res[0],
