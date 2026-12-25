@@ -44,8 +44,10 @@
 
 #include <cassert>
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <cctype>
 #include <string>
 
@@ -200,17 +202,50 @@ static int get_json_string_token(QoreString& str, const char*& buf, int& line_nu
     return -1;
 }
 
+int json_get_nesting_limit(int max_depth, const QoreSandboxManager* sm) {
+    return sm && max_depth > JSON_MAX_NESTING_DEPTH ? JSON_MAX_NESTING_DEPTH : max_depth;
+}
+
+const char* json_get_nesting_hint(int limit, const QoreSandboxManager* sm) {
+    return sm && limit >= JSON_MAX_NESTING_DEPTH
+        ? "the \"max_depth\" option cannot raise it in a sandbox"
+        : "it can be raised with the \"max_depth\" option";
+}
+
+int json_get_max_depth_option(const QoreHashNode* options, const char* err, int& max_depth, ExceptionSink* xsink) {
+    QoreValue v = options->getKeyValue("max_depth");
+    if (v.isNothing()) {
+        return 0;
+    }
+    if (v.getType() != NT_INT || v.getAsBigInt() < 1 || v.getAsBigInt() > INT_MAX) {
+        xsink->raiseException(err, "'max_depth' option must be an integer between 1 and %d", INT_MAX);
+        return -1;
+    }
+    max_depth = static_cast<int>(v.getAsBigInt());
+    return 0;
+}
+
+int json_get_parse_options(const QoreHashNode* options, const char* err, int& max_depth, ExceptionSink* xsink) {
+    ConstHashIterator i(options);
+    while (i.next()) {
+        if (strcmp(i.getKey(), "max_depth")) {
+            xsink->raiseException(err, "unknown option '%s'; the option supported is 'max_depth'", i.getKey());
+            return -1;
+        }
+    }
+    return json_get_max_depth_option(options, err, max_depth, xsink);
+}
+
 static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEncoding* enc, bool& empty,
-        int depth, QoreSandboxManager* sm, ExceptionSink* xsink);
+        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink);
 
 // '{' has already been read and the buffer is set to this character
 static QoreHashNode* get_json_object(const char*& buf, int& line_number, const QoreEncoding* enc,
-        int depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
-    // Check sandbox-conditional depth limit
-    if (sm && depth >= JSON_MAX_NESTING_DEPTH) {
-        xsink->raiseException("JSON-PARSE-ERROR",
-            "maximum nesting depth (%d) exceeded at line %d",
-            JSON_MAX_NESTING_DEPTH, line_number);
+        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
+    // the depth is limited in every Program
+    if (depth >= max_depth) {
+        xsink->raiseException("JSON-PARSE-ERROR", "maximum nesting depth (%d) exceeded at line %d; %s", max_depth,
+            line_number, json_get_nesting_hint(max_depth, sm));
         return nullptr;
     }
     // each nested object or array uses stack space
@@ -276,7 +311,7 @@ static QoreHashNode* get_json_object(const char*& buf, int& line_number, const Q
 
         // get value
         bool empty = false;
-        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, sm, xsink);
+        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, max_depth, sm, xsink);
         if (*xsink) {
             break;
         }
@@ -315,12 +350,11 @@ static QoreHashNode* get_json_object(const char*& buf, int& line_number, const Q
 
 // '[' has already been read and the buffer is set to this character
 static AbstractQoreNode* get_json_array(const char*& buf, int& line_number, const QoreEncoding* enc,
-        int depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
-    // Check sandbox-conditional depth limit
-    if (sm && depth >= JSON_MAX_NESTING_DEPTH) {
-        xsink->raiseException("JSON-PARSE-ERROR",
-            "maximum nesting depth (%d) exceeded at line %d",
-            JSON_MAX_NESTING_DEPTH, line_number);
+        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
+    // the depth is limited in every Program
+    if (depth >= max_depth) {
+        xsink->raiseException("JSON-PARSE-ERROR", "maximum nesting depth (%d) exceeded at line %d; %s", max_depth,
+            line_number, json_get_nesting_hint(max_depth, sm));
         return nullptr;
     }
     // each nested object or array uses stack space
@@ -349,7 +383,7 @@ static AbstractQoreNode* get_json_array(const char*& buf, int& line_number, cons
         }
         //printd(5, "before get_json_value() buf=%s\n", buf);
         bool empty = false;
-        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, sm, xsink);
+        QoreValue val = get_json_value(buf, line_number, enc, empty, depth + 1, max_depth, sm, xsink);
         if (*xsink) {
             break;
         }
@@ -472,7 +506,7 @@ static QoreValue get_json_number(const char*& buf, int line_number, ExceptionSin
 }
 
 static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEncoding* enc, bool& empty,
-        int depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
+        int depth, int max_depth, QoreSandboxManager* sm, ExceptionSink* xsink) {
     assert(!empty);
     // skip whitespace
     skip_whitespace(buf, line_number);
@@ -483,11 +517,11 @@ static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEn
 
     // can expect: 't'rue, 'f'alse, 'n'ull, '{', '[', '"'string...", or a number
     if (*buf == '{') {
-        return get_json_object(buf, line_number, enc, depth, sm, xsink);
+        return get_json_object(buf, line_number, enc, depth, max_depth, sm, xsink);
     }
 
     if (*buf == '[') {
-        return get_json_array(buf, line_number, enc, depth, sm, xsink);
+        return get_json_array(buf, line_number, enc, depth, max_depth, sm, xsink);
     }
 
     if (*buf == '"') {
@@ -1023,7 +1057,8 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
     return -1;
 }
 
-QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* where, const char* what) {
+QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* where, const char* what,
+        int max_depth) {
     const QoreEncoding* enc = str->getEncoding();
     size_t skip = 0;
     if (str->size() >= 2) {
@@ -1078,13 +1113,13 @@ QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* wh
         buf += 3;
     }
 
-    // Get sandbox manager for depth checks
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
 
     // ignore empty values; return NOTHIN in this case
     bool empty = false;
-    ValueHolder rv(get_json_value(buf, line_number, str->getEncoding(), empty, 0, smh.get(), xsink), xsink);
+    ValueHolder rv(get_json_value(buf, line_number, str->getEncoding(), empty, 0,
+        json_get_nesting_limit(max_depth, smh.get()), smh.get(), xsink), xsink);
     // a value that is false, such as null, 0 or false, is checked too; so is an empty value: the text up to its end
     // is whitespace, and a NUL byte is not JSON whitespace (RFC 8259 section 2), so that the text after a NUL byte is
     // extra text as any other (issue #6718)

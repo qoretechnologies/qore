@@ -43,7 +43,9 @@
 // symbols.  JGF_NONE and JGF_ADD_FORMATTING are declared with that struct, since consumers need
 // them; the limits below are implementation details and stay here.
 
-//! maximum JSON nesting depth (enforced in sandbox mode only)
+//! maximum nesting depth of a document that is read, if no other limit is given; the greatest limit in a sandbox
+/** the serializers enforce it in a sandbox only
+*/
 #define JSON_MAX_NESTING_DEPTH 256
 
 //! iterations between cancellation checks when serializing or parsing containers
@@ -84,7 +86,28 @@ DLLLOCAL void json_dbg_interrupt_reverse_pass(int64 check);
     @param what what the text is, for an \c INVALID-ENCODING exception
 */
 DLLLOCAL QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* where = "parse_json()",
-        const char* what = "JSON text");
+        const char* what = "JSON text", int max_depth = JSON_MAX_NESTING_DEPTH);
+
+//! returns the nesting depth that a parser allows: a sandbox does not allow more than @ref JSON_MAX_NESTING_DEPTH
+DLLLOCAL int json_get_nesting_limit(int max_depth, const QoreSandboxManager* sm);
+
+//! returns the end of the text of an exception for a document that is nested too deeply: how the limit can be raised
+DLLLOCAL const char* json_get_nesting_hint(int limit, const QoreSandboxManager* sm);
+
+//! reads the \c max_depth option of a parser
+/** @param options the options
+    @param err the code of the exception for a value that is not valid
+    @param max_depth set to the value of the option, if present
+    @param xsink %Qore-language exceptions are raised here
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int json_get_max_depth_option(const QoreHashNode* options, const char* err, int& max_depth,
+        ExceptionSink* xsink);
+
+//! reads the options of a parser that has the \c max_depth option only; other keys are refused
+DLLLOCAL int json_get_parse_options(const QoreHashNode* options, const char* err, int& max_depth,
+        ExceptionSink* xsink);
 
 //! serializes a %Qore value to a new JSON string
 /** @param data the value to serialize
