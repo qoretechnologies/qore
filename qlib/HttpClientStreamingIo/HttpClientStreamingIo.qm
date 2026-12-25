@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.2";
+    version = "1.3";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -52,6 +52,11 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_3 HttpClientStreamingIo v1.3
+    - a subclass of @ref HttpClientStreamingIo::SseObservable "SseObservable" can start the stream itself; see
+      @ref HttpClientStreamingIo::SseObservable::startStream() "SseObservable::startStream()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @subsection httpclientstreamingio_v1_2 HttpClientStreamingIo v1.2
     - @ref HttpClientStreamingIo::SseObservable::setAsyncApiValidator() "SseObservable::setAsyncApiValidator()" and

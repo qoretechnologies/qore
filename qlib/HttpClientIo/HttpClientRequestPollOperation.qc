@@ -320,8 +320,12 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 
     # not for subclasses: it decides what the request may do (see HttpClientRequestScope)
     private:internal {
-        #! The code that started the operation with @ref startAsync() (qore#9992)
+        #! Whom the request is made for; see HttpClientOwnerIdentity::getStarter() (qore#9992)
+        /** An I/O thread acts for this code only once it started the operation with @ref startAsync() */
         *HttpClientOwnerIdentity starter;
+
+        #! The code that made the operation, and so chose its request
+        HttpClientOwnerIdentity maker();
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
@@ -343,6 +347,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
+        starter = HttpClientOwnerIdentity::getStarter(maker, self, True, False);
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
         # a negative redirect limit is refused before any I/O; the limit is capped at the manager's limit when the
         # redirect follower is created (getFollower()), so that a value that a subclass changes in the options after
@@ -513,6 +518,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         instead of being raised.
     */
     *hash<SocketPollInfo> continuePoll() {
+        # restricted code that had a part in the request can have methods of its own called in every step (qore#9992)
+        return HttpClientOwnerIdentity::callLimited(starter, *hash<SocketPollInfo> sub () {
+            return continuePollStep();
+        });
+    }
+
+    #! Continues the operation; see @ref continuePoll()
+    private:internal *hash<SocketPollInfo> continuePollStep() {
         # the Future is settled last, once the lock is released, and nothing of the operation is used then: the
         # caller that it wakes can delete the operation at once (qore#9101)
         *hash<HttpClientRequestSettlement> s;
@@ -561,7 +574,10 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
     }
 
     #! Starts the operation in the background with the async I/O controller of the connection manager
-    /** @return a Future for the output of the operation; canceling the Future cancels the request
+    /** The request may go to another origin than that of the client of the connection manager, for example to follow a
+        redirect, only if the calling code may do so and also made the operation (qore#9992)
+
+        @return a Future for the output of the operation; canceling the Future cancels the request
 
         @par Example:
         @code{.py}
@@ -577,9 +593,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             if (promise) {
                 throw "HTTPCLIENT-STATE-ERROR", sprintf("operation %y was already started", opts.goal);
             }
+            starter = HttpClientOwnerIdentity::getStarter(maker, self);
             promise = new Promise();
             f = promise.getFuture();
-            starter = new HttpClientOwnerIdentity();
         }
         # nobody gets the Future if the caller is stopped here, and its request can be sent already (qore#9806)
         on_error endRequest(True, HttpClientRequestPollOperation::getCanceledError(opts.goal));
@@ -798,13 +814,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Returns @ref True if the connection manager decides that the failed request is sent again
     private:internal bool resendAfter(hash<ExceptionInfo> ex) {
-        HttpClientRequestScope scope(starter);
+        HttpClientRequestScope scope(mgr, starter);
         return mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend);
     }
 
     #! Returns the headers of the next request, for the code that started the operation
     private:internal hash<auto> prepareHeaders() {
-        HttpClientRequestScope scope(starter);
+        HttpClientRequestScope scope(mgr, starter);
         return HttpClientIoSocketAccess::prepareRequestHeaders(mgr, rf, auth, \auth_state, !opts.keep_stream);
     }
 
@@ -838,7 +854,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     bool verify_tls = mgr.verifiesRedirectTarget(rf);
                     *EventNotifier notifier;
                     {
-                        HttpClientRequestScope scope(starter);
+                        HttpClientRequestScope scope(mgr, starter);
                         notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked, verify_tls,
                             alpn_h1_fallback_done);
                     }
@@ -862,7 +878,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                         # the operation's deadline bounds the acquisition too (#6429); checkDeadline() above raised
                         # the timeout if it has passed
                         {
-                            HttpClientRequestScope scope(starter);
+                            HttpClientRequestScope scope(mgr, starter);
                             stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
                         }
                         # the stream's wait for its connection ends at the operation's deadline as well
@@ -888,7 +904,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                                 };
                                 bool again;
                                 {
-                                    HttpClientRequestScope scope(starter);
+                                    HttpClientRequestScope scope(mgr, starter);
                                     again = mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend);
                                 }
                                 if (!again) {
@@ -1001,7 +1017,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         response.processed = True;
         # cookies set by a response are stored before a redirect is followed
         {
-            HttpClientRequestScope scope(starter);
+            HttpClientRequestScope scope(mgr, starter);
             HttpClientIoSocketAccess::storeStateCookies(mgr, auth_state, rf, response.headers);
         }
         # an authentication challenge is answered once for each request; the body of the response is discarded

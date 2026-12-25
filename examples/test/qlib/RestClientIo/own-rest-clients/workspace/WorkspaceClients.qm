@@ -1,0 +1,44 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that a workspace loads itself; for RequestStarter.qtest (qore#9992)
+
+%modern
+
+%requires RestClientIo
+
+module WorkspaceClients {
+    version = "1.0";
+    desc = "a client class of a workspace";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace WorkspaceClients {
+#! A client class that a workspace has from its module
+public class ModuleClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr)
+            : RestClientIo::RestClientIo(opts, mgr) {
+    }
+}
+
+#! Makes objects of library classes, for any code that calls it
+public class Maker {
+    object client(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
+        return new RestClientIo::RestClientIo(opts, mgr);
+    }
+
+    object operation(HttpClientIo::HttpClientConnectionManager mgr, string url) {
+        return new HttpClientIo::HttpClientRequestPollOperation(mgr, url);
+    }
+
+    object stream(RestClientIo::RestClientIo rest, string path) {
+        return rest.restObserveSse("GET", path);
+    }
+
+    object request(RestClientIo::RestClientIo rest, string path) {
+        return rest.startPollRequest("GET", path);
+    }
+}
+}

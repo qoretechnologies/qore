@@ -814,7 +814,7 @@ public class OwnRestClientsTest inherits QUnit::Test {
             }
         }
 
-        # the code that starts an operation counts, not the code that made it
+        # an operation that the owner's code made: the code that starts it counts
         foreach bool own_code in ((True, False)) {
             Promise p();
             Future f = p.getFuture();
@@ -873,7 +873,7 @@ public class OwnRestClientsTest inherits QUnit::Test {
         }).error, "class of the tenant");
 
         # the code of a Program cannot say for whom it sends a request
-        HttpClientRequestScope scope(new HttpClientOwnerIdentity());
+        HttpClientRequestScope scope(mgr, new HttpClientOwnerIdentity());
         assertThrows("COPY-ERROR", sub () { scope.copy(); });
     }
 

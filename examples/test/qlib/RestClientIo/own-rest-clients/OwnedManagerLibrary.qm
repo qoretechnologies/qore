@@ -44,6 +44,17 @@ public class ManagerKeeper inherits HttpClientIo::AbstractOwnedObjects {
     }
 }
 
+#! Makes an operation for the code that calls it
+public class OperationMaker {
+    object make(HttpClientIo::HttpClientConnectionManager mgr, string url) {
+        return new HttpClientIo::HttpClientRequestPollOperation(mgr, url);
+    }
+
+    object start(object op) {
+        return op.startAsync();
+    }
+}
+
 #! Gives the error that ends it
 public class ReportingOperation inherits HttpClientIo::HttpClientRequestPollOperation {
     public {
@@ -174,7 +185,7 @@ public class ScopedOperation inherits Qore::AbstractPollOperation {
 
     *hash<SocketPollInfo> continuePoll() {
         {
-            HttpClientIo::HttpClientRequestScope scope(id);
+            HttpClientIo::HttpClientRequestScope scope(mgr, id);
             call();
             {
                 HttpClientIo::HttpClientRequestScope nobody();
@@ -201,6 +212,115 @@ public class ScopedOperation inherits Qore::AbstractPollOperation {
     bool goalReached() { return results.size() > 0; }
 
     auto getOutput() {}
+}
+
+#! Calls connection managers in an I/O thread in the scope of a starter
+public class ScopeProbe inherits Qore::AbstractPollOperation {
+    public {
+        #! one hash with the result of each call
+        Queue results();
+    }
+
+    private {
+        HttpClientIo::HttpClientConnectionManager mgr;
+        HttpClientIo::HttpClientConnectionManager other;
+        string url;
+        HttpClientIo::HttpClientOwnerIdentity id();
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnectionManager other,
+            string url) {
+        self.mgr = mgr;
+        self.other = other;
+        self.url = url;
+    }
+
+    submit() {
+        EventNotifier start();
+        start.notify();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{"sock": start, "spop": self, "to": 30s,
+            "owner": "RequestStarter"});
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        hash<auto> rv;
+        {
+            HttpClientIo::HttpClientRequestScope scope(mgr, id);
+            rv.named = call(mgr);
+            rv."other manager" = call(other);
+            {
+                HttpClientIo::HttpClientRequestScope nobody(mgr);
+                rv."without a starter" = call(mgr);
+            }
+            rv."after the inner scope" = call(mgr);
+            # the other thread gets the only reference
+            object lent = new HttpClientIo::HttpClientRequestScope(mgr, id);
+            Queue q();
+            Queue give();
+            background sub () {
+                object o = give.get(30s);
+                delete o;
+                q.push(call(mgr));
+            }();
+            give.push(remove lent);
+            rv."other thread" = q.get(30s);
+            rv."after the other thread" = call(mgr);
+        }
+        rv.afterwards = call(mgr);
+        results.push(rv);
+    }
+
+    private string call(HttpClientIo::HttpClientConnectionManager m) {
+        try {
+            m.acquireStream(url);
+            return "allowed";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    string getGoal() { return "call"; }
+
+    string getState() { return "calling"; }
+
+    bool goalReached() { return results.size() > 0; }
+
+    auto getOutput() {}
+}
+
+#! Calls the method that follows a redirect twice
+public class TwiceClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the error of the second call, or "allowed"
+        Queue second();
+    }
+
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path, *hash<auto> hdr,
+            *data body, EventNotifier notifier) {
+        hash<auto> rv = RestClientIo::submitRedirectAttemptWithNotifier(origin, method, path, hdr, body, notifier);
+        try {
+            RestClientIo::submitRedirectAttemptWithNotifier(origin, method, path, hdr, body, new EventNotifier());
+            second.push("allowed");
+        } catch (hash<ExceptionInfo> ex) {
+            second.push(ex.err + ": " + ex.desc);
+        }
+        return rv;
+    }
+
+    hash<auto> submitRedirectFollowerAttemptWithNotifier(HttpUtil::HttpRedirectFollower follower,
+            EventNotifier notifier) {
+        hash<auto> rv = RestClientIo::submitRedirectFollowerAttemptWithNotifier(follower, notifier);
+        try {
+            RestClientIo::submitRedirectFollowerAttemptWithNotifier(follower, new EventNotifier());
+            second.push("allowed");
+        } catch (hash<ExceptionInfo> ex) {
+            second.push(ex.err + ": " + ex.desc);
+        }
+        return rv;
+    }
 }
 
 #! Drives an operation of another class in an I/O thread

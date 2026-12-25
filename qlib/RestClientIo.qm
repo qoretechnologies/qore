@@ -28,10 +28,10 @@
 
 %requires Logger >= 1.8
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.24
+%requires(reexport) RestClient >= 2.32
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.26
-%requires(reexport) HttpClientStreamingIo
+%requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
@@ -255,6 +255,12 @@ resp = rc.restGet("/api/data");
     - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
       another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
       it; requires HttpClientIo 1.26
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - an asynchronous request or event stream in which restricted code had a part, for example as the code that made the
+      client, only goes to the origin of the client that its connection manager belongs to, whoever starts it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - the operation of an asynchronous request or of the start of an event stream that is started a second time raises
+      \c RESTCLIENT-STATE-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @subsection restclientio_v1_18 Version 1.18
@@ -1232,6 +1238,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 it, the host that the creator proof is of; see setUpdateOptionsCode()
             */
             transient *int owner_pgm_id;
+
+            #! The restricted code that made the client, and that made the clients that it is a copy of (qore#9992)
+            /** A copy has the owner of the original, whoever made it, but the code that made it chose its URL.  A
+                client that is made from the options and the connection manager of another one has the makers of that
+                one too
+            */
+            transient list<HttpClientIo::HttpClientOwnerIdentity> restricted_makers = ();
 
             #! Shared lifetime owner for an internally created connection manager
             /** This reference is copied to every @ref copyWithUrl() sibling so destruction of
@@ -2268,6 +2281,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             owner_pgm_id = creator_proof
                 ? creator_proof.getOwnerProgramId()
                 : HttpClientIo::HttpClientOwnerIdentity::getCurrentProgramId();
+            HttpClientIo::HttpClientOwnerIdentity maker();
+            if (maker.isRestricted()) {
+                restricted_makers = (maker,);
+            }
+            if (mask_source instanceof RestClientIo) {
+                addRestrictedMakers(cast<RestClientIo>(mask_source).restricted_makers);
+                addRestrictedMakers(HttpClientIo::HttpClientOwnerIdentity::getClassOwner(mask_source));
+            }
 
             # the mask of the client that the client is derived from, before the first request (qore#8810): with the
             # manager that the client created, it is registered when the manager is created (see below)
@@ -2635,6 +2656,21 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             return rv;
         }
 
+        #! Returns @ref True if a copy of this client can be kept and used for all code that uses this client
+        /** The asynchronous requests of a copy that restricted code made are limited to the origin of the copy for all
+            code, also its redirects and the token requests before them (qore#9992)
+
+            @param copy a copy of this client, as from @ref copyForOtherOrigin()
+
+            @return @ref False if restricted code that did not make this client made the copy
+
+            @since RestClientIo 1.19
+        */
+        bool mayKeepCopy(RestClient::AbstractRestClient copy) {
+            return !(copy instanceof RestClientIo)
+                || cast<RestClientIo>(copy).restricted_makers.size() <= restricted_makers.size();
+        }
+
         #! Returns a new RestClientIo pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
         private:internal RestClient::AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin,
                 *RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
@@ -2737,7 +2773,9 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 copy.setCreatorProof(creator_proof);
             }
             # the options of the copy are the original's: it has the same owner, whoever made the copy (qore#7861)
-            copy.setOwnerProgramId(owner_pgm_id);
+            copy.setOwnerProgramId(owner_pgm_id, restricted_makers);
+            # the methods of this client gave the copy its options and its manager (qore#9992)
+            copy.addRestrictedMakers(HttpClientIo::HttpClientOwnerIdentity::getClassOwner(self));
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
             # the copy with another validator is used in place of this client: it has its current state (qore#9686)
@@ -2974,8 +3012,45 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         }
 
         #! Gives a copied client the owner of the original (qore#7861)
-        private setOwnerProgramId(*int owner_pgm_id) {
+        /** Not visible to subclasses, which can be code that the client's options are not of (qore#9992) */
+        private:internal setOwnerProgramId(*int owner_pgm_id,
+                list<HttpClientIo::HttpClientOwnerIdentity> makers) {
             self.owner_pgm_id = owner_pgm_id;
+            addRestrictedMakers(makers);
+        }
+
+        #! Adds the restricted code that made another client that this one is made from (qore#9992)
+        private:internal addRestrictedMakers(softlist<HttpClientIo::HttpClientOwnerIdentity> makers) {
+            foreach HttpClientIo::HttpClientOwnerIdentity maker in (makers) {
+                if (!(map True, restricted_makers, $1.isSameCode(maker))) {
+                    restricted_makers += maker;
+                }
+            }
+        }
+
+        #! Returns whom the calling code starts a request of the client for (qore#9992)
+        /** Reserved for the code of this module; see RestClientIoCookieAccess::getStarter() */
+        final *HttpClientIo::HttpClientOwnerIdentity getRequestStarter(object access,
+                softlist<HttpClientIo::HttpClientOwnerIdentity> makers, object op, bool acts) {
+            RestClientIoCookieAccess::check(access);
+            return getRequestStarterIntern(makers, (self, op), acts);
+        }
+
+        #! The body of getRequestStarter(), for the callers that were checked
+        private:internal *HttpClientIo::HttpClientOwnerIdentity getRequestStarterIntern(
+                softlist<HttpClientIo::HttpClientOwnerIdentity> makers, softlist<object> objects, bool acts) {
+            *int id = HttpClientIo::HttpClientOwnerIdentity::getCurrentProgramId();
+            return HttpClientIo::HttpClientOwnerIdentity::getStarter(makers + restricted_makers, objects,
+                owner_pgm_id === id, acts);
+        }
+
+        #! Gets a token for an asynchronous request, if necessary, before its operation is made (qore#9992)
+        /** The token request is a part of the request that it is made for, and goes to a server that the options of the
+            client name
+        */
+        private:internal ensureRequestToken() {
+            HttpClientIo::HttpClientOwnerIdentity::callLimited(
+                getRequestStarterIntern(rest_client_io_stream_maker, self, False), sub () { ensureToken(); });
         }
 
         #! Shares the internally created manager's lifetime owner with a copied client
@@ -4821,7 +4896,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
             if (!skip_ensure_token) {
-                ensureToken();
+                ensureRequestToken();
             }
 
             Promise p();
@@ -4881,7 +4956,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the cookie jar of the connection manager supplies cookies as with synchronous requests
             hash<auto> request_hdr;
             {
-                HttpClientIo::HttpClientRequestScope scope(RestClientIoStarterScope::take());
+                HttpClientIo::HttpClientRequestScope scope(mgr, RestClientIoStarterScope::take());
                 stream = mgr.acquireStream(url);
                 request_hdr = addClientCookiesIntern(url, path, hdr);
             }
@@ -4961,7 +5036,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             HttpClientIo::HttpClientStreamHandle stream;
             hash<auto> request_hdr;
             {
-                HttpClientIo::HttpClientRequestScope scope(RestClientIoStarterScope::take());
+                HttpClientIo::HttpClientRequestScope scope(mgr, RestClientIoStarterScope::take());
                 stream = rf ? mgr.acquireRedirectStream(rf) : mgr.acquireStream(origin);
                 request_hdr = addClientCookiesIntern(origin, path, hdr);
             }
@@ -5172,7 +5247,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             if (!skip_ensure_token) {
-                ensureToken();
+                ensureRequestToken();
             }
 
             Promise p();
@@ -5367,6 +5442,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @throw OAUTH2-ERROR if no OAuth2 token endpoint URL (\c oauth2_token_url or
             \c oauth2_alt_token_url) is configured for the connection
+
+            @throw PERMISSION-DENIED the calling thread is in a limited step of a request, and the token URL is on
+            another origin than the client that the connection manager belongs to; see
+            @ref HttpClientIo::HttpClientConnectionManager::checkLimitedTarget() "checkLimitedTarget()"
         */
         hash<auto> startOAuth2PollRefreshToken() {
             # Read OAuth2 config under lock — mirrors doOAuth2TokenRequest() setup
@@ -5419,6 +5498,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             # Token endpoints are complete origin-relative targets, independent of the API namespace.
             req_path = RestClient::rest_request_path(<RestClient::RestRequestTarget>{"path": req_path}, NOTHING);
+
+            # also if the request is made by a client of its own (qore#9992)
+            mgr.checkLimitedTarget(base_url_str);
 
             # Build request headers — same logic as doOAuth2TokenRequest()
             hash<auto> auth_hdr = {
@@ -7922,6 +8004,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 base_url = url;
                 req_path = token_url;
             }
+            # also if the request is made by a client of its own (qore#9992)
+            mgr.checkLimitedTarget(base_url);
             req_path = RestClient::rest_request_path(<RestClient::RestRequestTarget>{"path": req_path}, NOTHING);
 
             # Build headers (lowercase for HTTP/2/3)
@@ -8800,14 +8884,16 @@ obs.observersReady();
                 obs_opts.serialization = "none";
             }
             *int start_timeout_ms = remove obs_opts.start_timeout;
-            obs_opts.startup_callback =
-                auto sub (HttpClientStreamingIo::SseObservable obs) {
-                    return startSseObservableOperation(obs, method, path, body, hdr, request_context, format, raw,
-                        start_timeout_ms);
-                };
-
-            return new HttpClientStreamingIo::SseObservable(mgr, url, method, path, hdr,
-                NOTHING, obs_opts);
+            return new RestClientIoSseObservable(self, mgr, url, <RestClientIoStreamRequest>{
+                "method": method,
+                "path": path,
+                "body": body,
+                "hdr": hdr,
+                "request_context": request_context,
+                "format": format,
+                "raw": raw,
+                "start_timeout_ms": start_timeout_ms,
+            }, obs_opts);
         }
 
         #! Creates an SSE observable with explicit path semantics
@@ -8825,13 +8911,26 @@ obs.observersReady();
             return restObserveSse(method, target.path, body, hdr, opts, resolveRequestTarget(target, method));
         }
 
+        #! Starts an event stream of this client that the given code made (qore#9992)
+        /** For the code of this module only; see RestClientIoCookieAccess
+        */
+        final *code<bool()> startStreamFor(object access, HttpClientIo::HttpClientOwnerIdentity maker,
+                HttpClientStreamingIo::SseObservable obs, hash<RestClientIoStreamRequest> req) {
+            RestClientIoCookieAccess::check(access);
+            *HttpClientIo::HttpClientOwnerIdentity previous = rest_client_io_stream_maker;
+            rest_client_io_stream_maker = maker;
+            on_exit rest_client_io_stream_maker = previous;
+            return startSseObservableOperation(obs, req.method, req.path, req.body, req.hdr, req.request_context,
+                req.format, req.raw, req.start_timeout_ms);
+        }
+
         #! Starts an event-driven RestClientIo SSE observable connection
         private *code<bool()> startSseObservableOperation(
                 HttpClientStreamingIo::SseObservable obs, string method, string path,
                 auto body, *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context,
                 RestClientIoStreamFormat format = RestClientIoStreamFormat::Sse, bool raw = False,
                 *int start_timeout_ms) {
-            ensureToken();
+            ensureRequestToken();
             RestClientIoSseObservableStartOperation op(self, obs, method, path,
                 body, hdr, request_context, format, raw, start_timeout_ms);
             op.start();
@@ -9144,6 +9243,57 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
         }
     }
 
+#! The request of an event stream; see RestClientIoSseObservable (qore#9992)
+hashdecl RestClientIoStreamRequest {
+    string method;
+    string path;
+    auto body;
+    *hash<auto> hdr;
+    *hash<RestClient::RestRequestContext> request_context;
+    RestClientIoStreamFormat format;
+    bool raw;
+    *int start_timeout_ms;
+}
+
+#! The observable of an event stream of a client (qore#9992)
+/** The client starts the stream, in this class's method and not in a closure: library code that serves a workspace
+    makes observables too, and its closures would count as the workspace's code when the stream is started.
+
+    The observable does not keep the client, which must exist when the stream is started.
+*/
+class RestClientIoSseObservable inherits HttpClientStreamingIo::SseObservable {
+    private:internal {
+        #! the client
+        RestClientIo rcio;
+
+        #! the request
+        hash<RestClientIoStreamRequest> req;
+
+        #! other code can start the stream than the code that made it
+        HttpClientIo::HttpClientOwnerIdentity maker();
+    }
+
+    constructor(RestClientIo rcio, HttpClientIo::HttpClientConnectionManager mgr, string url,
+            hash<RestClientIoStreamRequest> req, hash<auto> opts)
+            : HttpClientStreamingIo::SseObservable(mgr, url, req.method, req.path, req.hdr, NOTHING, opts) {
+        self.rcio := rcio;
+        self.req = req;
+    }
+
+    private bool startsStream() {
+        return True;
+    }
+
+    private *code<bool()> startStream() {
+        *RestClientIo client = rcio;
+        if (!client) {
+            throw "OBJECT-ALREADY-DELETED", "the REST client of the event stream was deleted before the stream was "
+                "started";
+        }
+        return RestClientIoCookieAccess::startStream(client, maker, self, req);
+    }
+}
+
 #! The access of this module's code to the cookies of its clients (qore#7837)
 /** Not exported: only this module's code can name it, and so get its token.  The cookie jar of a client that owns its
     connection manager is the manager's, whose cookies the requests of every caller of the manager send: the public
@@ -9181,6 +9331,26 @@ class RestClientIoCookieAccess {
     static setValidator(RestClientIo client, RestSchemaValidator::AbstractRestSchemaValidator validator,
             *string base_path) {
         client.setValidatorFor(token, validator, base_path);
+    }
+
+    #! Returns whom the calling code starts a request for; see HttpClientOwnerIdentity::getStarter() (qore#9992)
+    /** The client can be of a class of the code that made it, whose methods give another connection manager, and the
+        request can be one of code that the client is lent to
+
+        @param client the client
+        @param makers the code that made the request
+        @param op the operation of the request
+        @param acts @ref False if an I/O thread must not act for the calling code
+    */
+    static *HttpClientIo::HttpClientOwnerIdentity getStarter(RestClientIo client,
+            softlist<HttpClientIo::HttpClientOwnerIdentity> makers, object op, bool acts = True) {
+        return client.getRequestStarter(token, makers, op, acts);
+    }
+
+    #! Starts an event stream; see RestClientIo::startStreamFor() (qore#9992)
+    static *code<bool()> startStream(RestClientIo client, HttpClientIo::HttpClientOwnerIdentity maker,
+            HttpClientStreamingIo::SseObservable obs, hash<RestClientIoStreamRequest> req) {
+        return client.startStreamFor(token, maker, obs, req);
     }
 
     #! Validates a ping response in the client's validator view (qore#9708)
@@ -9232,6 +9402,11 @@ class RestClientIoAsyncConnector {
         mgr = rcio.getConnectionManager();
         self.url = rf ? rf.getOrigin() : (url ?? rcio.getUrl());
         self.rf = rf;
+    }
+
+    #! Returns the connection manager that the connection is acquired from
+    HttpClientIo::HttpClientConnectionManager getManager() {
+        return mgr;
     }
 
     #! Advances connection acquisition
@@ -9396,11 +9571,17 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
 #! The code that started the request that the current thread submits; see RestClientIoStarterScope (qore#9992)
 thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_starter;
 
+#! The code that made the event stream that the current thread starts (qore#9992)
+thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_stream_maker;
+
 #! Tells the submit methods of a client for whom an I/O thread submits a request (qore#9992)
 /** Those methods can be overridden and are public, so they have no argument for it.  They take it with take(), which
     also removes it, for their own calls of the connection manager; nothing else that they call after that can use it.
-    So if an override calls the method of the client twice, only the first call is made for that code, and it must not
-    call other code before it calls the method of the client: a submit method that this code called would take it
+    So if an override calls the method of the client twice, only the first call is made for that code.
+
+    An override in trusted code must not call other code before it calls the method of the client: a submit method that
+    this code called would take the identity.  This is a rule for trusted subclasses only: the code of a workspace is
+    known in its overrides, so its calls are its own whatever the identity is
 */
 class RestClientIoStarterScope {
     private:internal {
@@ -9446,9 +9627,15 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     }
 
     private:internal {
-        #! The code that called start(), which need not have made the object (qore#9992)
-        /** Not set for an operation that its caller drives */
+        #! Whom the request is started for; see RestClientIoCookieAccess::getStarter() (qore#9992)
+        /** Until start() is called, and for an operation that its caller drives, no I/O thread acts for anyone */
         *HttpClientIo::HttpClientOwnerIdentity starter;
+
+        #! The code that made the object, and so chose the request
+        HttpClientIo::HttpClientOwnerIdentity maker();
+
+        #! @ref True once the operation was started: another start would change the starter of a running request
+        bool started = False;
     }
 
     private {
@@ -9596,11 +9783,19 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         self.signer = signer;
         connector = new RestClientIoAsyncConnector(rcio);
         state = SPS_CONNECTING;
+        starter = RestClientIoCookieAccess::getStarter(rcio, maker, self, False);
     }
 
     #! Starts the operation on the global async-I/O controller
+    /** @throw RESTCLIENT-STATE-ERROR the operation was already started, also if that start failed */
     start() {
-        starter = new HttpClientIo::HttpClientOwnerIdentity();
+        setStarted();
+        starter = RestClientIoCookieAccess::getStarter(rcio, maker, self);
+        HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
+    }
+
+    #! Starts the operation; see start()
+    private:internal startStep() {
         # Let synchronous preparation errors, such as signer failures, propagate
         # from the public async call before a Future is returned.
         prepareAttempt();
@@ -9626,6 +9821,14 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         });
     }
 
+    private:internal setStarted() {
+        AutoLock al(m);
+        if (started) {
+            throw "RESTCLIENT-STATE-ERROR", "the request was already started";
+        }
+        started = True;
+    }
+
     #! Keeps the Promise's Future alive for the life of the operation
     /** @since %RestClientIo 1.0
     */
@@ -9643,10 +9846,11 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         governs it there, it does not follow a redirect to another origin (qore#9992)
     */
     startCallerDriven() {
+        setStarted();
         caller_driven = True;
         # let synchronous preparation errors, such as signer failures, propagate from the call that returns
         # the poller rather than from the first poll
-        prepareAttempt();
+        HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { prepareAttempt(); });
     }
 
     string getGoal() {
@@ -9670,6 +9874,14 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     }
 
     *hash<SocketPollInfo> continuePoll() {
+        # restricted code that had a part in the request can have methods of its own called in every step (qore#9992)
+        return HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, *hash<SocketPollInfo> sub () {
+            return continuePollStep();
+        });
+    }
+
+    #! Continues the operation; see continuePoll()
+    private:internal *hash<SocketPollInfo> continuePollStep() {
         while (True) {
             try {
                 return continuePollIntern();
@@ -9721,7 +9933,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
         string url = isRedirected() ? rf.getOrigin() : rcio.getUrl();
         {
-            HttpClientIo::HttpClientRequestScope scope(starter);
+            HttpClientIo::HttpClientRequestScope scope(mgr, starter);
             if (!mgr.resendRequest(url, isRedirected() ? rf.getMethod() : method, pending_stream, ex, \resend)) {
                 return False;
             }
@@ -9898,7 +10110,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 # cookies set by a response are stored before a redirect is followed, like with synchronous requests
                 HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
                 {
-                    HttpClientIo::HttpClientRequestScope scope(starter);
+                    HttpClientIo::HttpClientRequestScope scope(mgr, starter);
                     RestClientIoCookieAccess::storeClientCookies(rcio, rf ? rf.getOrigin() : rcio.getUrl(),
                         rf ? rf.getPath() : path, resp.headers);
                 }
@@ -9952,7 +10164,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     private doStartConnecting() {
         self_signaled_notifier = False;
         {
-            HttpClientIo::HttpClientRequestScope scope(starter);
+            HttpClientIo::HttpClientRequestScope scope(connector.getManager(), starter);
             connection_ready_notifier = connector.acquire();
         }
         if (connection_ready_notifier) {
@@ -10151,8 +10363,16 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     }
 
     private:internal {
-        #! The code that called start(), which need not have made the object (qore#9992)
+        #! Whom the event stream is started for; see RestClientIoCookieAccess::getStarter() (qore#9992)
         *HttpClientIo::HttpClientOwnerIdentity starter;
+
+        #! The code that made the event stream, and so chose the request
+        /** Both the code that made the observable and the code that makes this object, which can be an override */
+        list<HttpClientIo::HttpClientOwnerIdentity> makers = (new HttpClientIo::HttpClientOwnerIdentity(),)
+            + (rest_client_io_stream_maker ? (rest_client_io_stream_maker,) : ());
+
+        #! @ref True once the operation was started: another start would change the starter of a running request
+        bool started = False;
     }
 
     private {
@@ -10237,10 +10457,25 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         self.body = body;
         self.hdr = hdr;
         connector = new RestClientIoAsyncConnector(rcio);
+        starter = RestClientIoCookieAccess::getStarter(rcio, makers, self, False);
     }
 
+    #! Starts the request of the event stream
+    /** @throw RESTCLIENT-STATE-ERROR the operation was already started, also if that start failed */
     start() {
-        starter = new HttpClientIo::HttpClientOwnerIdentity();
+        {
+            AutoLock al(m);
+            if (started) {
+                throw "RESTCLIENT-STATE-ERROR", "the event stream was already started";
+            }
+            started = True;
+        }
+        starter = RestClientIoCookieAccess::getStarter(rcio, makers, self);
+        HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
+    }
+
+    #! Starts the request; see start()
+    private:internal startStep() {
         try {
             prepareAttempt();
             *hash<SocketPollInfo> poll_info = continuePollIntern();
@@ -10301,6 +10536,14 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     }
 
     *hash<SocketPollInfo> continuePoll() {
+        # restricted code that had a part in the request can have methods of its own called in every step (qore#9992)
+        return HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, *hash<SocketPollInfo> sub () {
+            return continuePollStep();
+        });
+    }
+
+    #! Continues the operation; see continuePoll()
+    private:internal *hash<SocketPollInfo> continuePollStep() {
         try {
             return continuePollIntern();
         } catch (hash<ExceptionInfo> ex) {
@@ -10410,7 +10653,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     private doStartConnecting() {
         self_signaled_notifier = False;
         {
-            HttpClientIo::HttpClientRequestScope scope(starter);
+            HttpClientIo::HttpClientRequestScope scope(connector.getManager(), starter);
             connection_ready_notifier = connector.acquire();
         }
         if (connection_ready_notifier) {
@@ -10442,7 +10685,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124)
             hash<auto> redirect_hdr;
             {
-                HttpClientIo::HttpClientRequestScope scope(starter);
+                HttpClientIo::HttpClientRequestScope scope(mgr, starter);
                 setPendingStream(mgr.acquireRedirectStream(rf));
                 redirect_hdr = RestClientIoCookieAccess::addClientCookies(rcio, rf.getOrigin(), rf.getPath(),
                     rf.getHeaders());
@@ -10460,7 +10703,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         # The cookie jar of the connection manager supplies cookies as with other requests.
         hash<auto> request_hdr;
         {
-            HttpClientIo::HttpClientRequestScope scope(starter);
+            HttpClientIo::HttpClientRequestScope scope(mgr, starter);
             setPendingStream(mgr.acquireStream(rcio.getUrl()));
             request_hdr = RestClientIoCookieAccess::addClientCookies(rcio, rcio.getUrl(), path, hdr);
         }
@@ -10569,7 +10812,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         # cookies set by a response are stored before a redirect is followed
         HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
         {
-            HttpClientIo::HttpClientRequestScope scope(starter);
+            HttpClientIo::HttpClientRequestScope scope(mgr, starter);
             RestClientIoCookieAccess::storeClientCookies(rcio, rf ? rf.getOrigin() : rcio.getUrl(),
                 rf ? rf.getPath() : path, response_headers);
         }

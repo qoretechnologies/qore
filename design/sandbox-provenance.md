@@ -166,12 +166,46 @@ says who the owner is: `HttpClientOwnerIdentity` takes the ID of the Program tha
 `HttpClientOwnerScope`, which only library code in a build can create, gives it to the clients that are made while the
 scope exists (qore#9899).  Without a scope, the owner is `HttpClientOwnerIdentity::TrustedOwnerId`, which no caller is.
 An I/O thread that continues a request has no caller either. The operation of an asynchronous request keeps the
-`HttpClientOwnerIdentity` of the code that started it (not of the code that made the object, which can be lent), and
-makes a `HttpClientRequestScope` for its own calls of the connection manager, which then decides as for that code
-(qore#9992). The scope lasts only for those calls: a callback or another method that runs in it would have the rights
-of that code. Where the call is made by a method that a subclass can override, `RestClientIoStarterScope` hands the
-identity over, and the method takes it for its own calls. Code that is known gets nothing from either scope: it is
-judged as itself.
+`HttpClientOwnerIdentity` of the code that started it, if that code also made the operation (and, for a REST client,
+owns the client), and makes a `HttpClientRequestScope` for its own calls of the connection manager, which then decides
+as for that code (qore#9992). The scope names its manager, and no other manager decides with it. It lasts only for the
+calls: a callback or another method that runs in it and calls that manager would have the rights of that code. Where
+the call is made by a method that a trusted subclass can override, `RestClientIoStarterScope` hands the identity over,
+and the method takes it once, for its own calls. Code that is known gets no rights from either scope.
+
+Code that starts or continues a request does not choose it: another Program can have made the operation, its client or a
+client that this one is a copy of, or can declare the class of one of them, whose methods can give any connection
+manager that this Program was lent. `HttpClientOwnerIdentity::getStarter()` compares them all with the calling code. If
+one of them is other code that a sandbox restricts, the identity that it returns takes rights away: during a call of
+`callLimited()` with it, every manager that belongs to a client is bound to the origin of that client, also in a thread
+whose caller is known and could go further itself, so the first step, which the starting thread takes, is limited like
+the others. A client that library code makes from the options and the connection manager of another one gets its makers
+with the `url_path_mask_source` option, which such code sets anyway. The token request that comes before a request of
+`RestClientIo` is part of it, also if it is made by a client of its own (`checkLimitedTarget()`).
+
+The scope and the limit are separate on purpose. A scope gives rights and lasts for one call of the manager; a limit
+takes rights away and lasts for the whole step (`start()`, `continuePoll()`), because methods of the restricted code
+run between the calls of the manager and can change its target, the manager itself or the identity that is handed over.
+The limit is a call and not an object, so that no code can end it early or keep it.
+
+Restricted code is also the code of a module that a workspace loaded by its path when trusted code calls it: the ID of
+the calling Program is that of the trusted code then, and `HttpClientOwnerIdentity::hasCallersId()` tells the two apart,
+so a request that such a module made and trusted code starts, or the reverse, is limited. Trusted code that restricted
+code calls is not restricted code. Code that is restricted only while restricted code calls it (that of a sandbox that
+trusts its code, or of a Program with a restricting parse option) is the same code at any time, so participants are
+compared by `isSameCode()` and not by whether they were restricted. A module that is no library module counts as the
+code that called it. Closures that library code creates while restricted code calls count as restricted code, so an
+identity must not be taken inside of one if it is compared with one taken outside: `RestClientIo` starts its event
+streams in a method of an observable class for this reason. Two pieces of code of one sandboxed Program, such as that
+Program and a module that it loaded, are the same code here, whoever wrote them.
+
+Library code that keeps a copy of a client for later calls asks `mayKeepCopy()` first: the asynchronous requests,
+redirects and token requests of a copy that it made for restricted code are limited for the owner as well, so it is
+used for the current call only. A client that is made while restricted code calls keeps the older rule of its
+connection manager, for all requests: it has the provenance of that call.
+
+These rules hold for `HttpClientRequestPollOperation` and the asynchronous requests and event streams of `RestClientIo`.
+
 Classes that make a client (or a model) for the first request and keep it inherit `HttpClientIo::AbstractOwnedObjects`,
 which does both: `makeOwned()` runs in a build for the creator of the object, with the policy of the caller.  Without
 it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not

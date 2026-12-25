@@ -336,9 +336,8 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_26 Version 1.26
-    - a request that the owner of a connection manager starts with
-      @ref HttpClientIo::HttpClientRequestPollOperation::startAsync() "HttpClientRequestPollOperation::startAsync()"
-      may also go to another origin, for example to follow a redirect, when an I/O thread continues it; added
+    - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another
+      origin; one that restricted code had a part in goes only to the origin of the client; see
       @ref HttpClientIo::HttpClientRequestScope "HttpClientRequestScope"
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 

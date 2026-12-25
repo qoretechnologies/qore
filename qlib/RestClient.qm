@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.31";
+    version = "2.32";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_32 RestClient v2.32
+    - added @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()", which tells library
+      code whether a copy of a client can be used for all code that uses the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
 
     @section restclientv2_31 RestClient v2.31
     - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
@@ -4767,6 +4772,23 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     */
     AbstractRestClient copyForOtherOrigin(string new_url) {
         return copyWithUrl(new_url);
+    }
+
+    #! Returns @ref True if a copy of this client can be kept and used for all code that uses this client
+    /** Library code that makes a copy of a client for the code that needs it first calls this method before it keeps
+        the copy for later calls, which can be those of other code: a client can have limits that come from the code
+        that made it.  A copy that cannot be kept is used only for the current call
+
+        The default implementation returns @ref True; \c RestClientIo overrides it
+
+        @param copy a copy of this client, as from @ref copyForOtherOrigin()
+
+        @return @ref True if the copy can be kept
+
+        @since %RestClient 2.32
+    */
+    bool mayKeepCopy(AbstractRestClient copy) {
+        return True;
     }
 
     #! Sets the data serialization format
