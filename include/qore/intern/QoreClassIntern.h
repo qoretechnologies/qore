@@ -4556,7 +4556,7 @@ struct QoreSandboxSuperCallPending {
 //! qore#8155); see QoreNamespaceIntern.h
 class QoreNamespaceEntry;
 
-//! Sentinel passed as fallback_ctx to getMethodForEval()/evalMethod()/evalMethodGivenArgs() meaning
+//! Sentinel passed as fallback_ctx to getMethodForEval()/evalMethodFallback()/evalMethodGivenArgs() meaning
 //! "derive the hidden-base fallback caller from class_ctx or runtime_get_class_if_any()"
 DLLLOCAL inline const qore_class_private* qore_fallback_current_class() {
     return reinterpret_cast<const qore_class_private*>(static_cast<uintptr_t>(1));
@@ -8537,14 +8537,25 @@ public:
     DLLLOCAL QoreValue evalMethod(QoreObject* self, const char* nme, const QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
-            QoreProgram* pgm_ctx = nullptr,
-            const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
+            QoreProgram* pgm_ctx = nullptr) const;
 
     DLLLOCAL QoreValue evalMethod(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
-            QoreProgram* pgm_ctx = nullptr,
-            const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
+            QoreProgram* pgm_ctx = nullptr) const;
+
+    //! as evalMethod() without explicit type arguments, with the caller of the hidden-base fallback of the lookup (see
+    //! getMethodForEval())
+    /** Functions of their own and not a parameter of evalMethod(): the frame of each caller of evalMethod() holds the
+        arguments that do not fit in registers, and each level of a recursion pays for it
+    */
+    DLLLOCAL QoreValue evalMethodFallback(QoreObject* self, const char* nme, const QoreListNode* args,
+            const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+            QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const;
+
+    DLLLOCAL QoreValue evalMethodFallback(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+            QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const;
 
     //! calls method \a w that a lookup by name found for \a self, as evalMethod() calls it
     template <bool Lexical>

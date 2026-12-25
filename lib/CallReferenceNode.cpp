@@ -2204,8 +2204,8 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchValue(const QoreListNode* ar
     QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
     QoreProgram* pgm_ctx = pgm != rc_get_current_program(rc) ? pgm : nullptr;
     return evalInContext([&] () {
-        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethod(obj, method.c_str(),
-            args, getLookupContext(), rc, xsink, nullptr, pgm_ctx, qc);
+        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethodFallback(obj,
+            method.c_str(), args, getLookupContext(), rc, xsink, pgm_ctx, qc);
     });
 }
 
@@ -2292,8 +2292,8 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchLexicalValue(const QoreListN
     QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
     QoreProgram* pgm_ctx = pgm != rc_get_current_program(rc) ? pgm : nullptr;
     return evalInContext([&] () {
-        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethod(policy, obj,
-            method.c_str(), args, getLookupContext(), rc, xsink, nullptr, pgm_ctx, qc);
+        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->evalMethodFallback(policy, obj,
+            method.c_str(), args, getLookupContext(), rc, xsink, pgm_ctx, qc);
     });
 }
 

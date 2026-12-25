@@ -14589,7 +14589,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         }
     }
     // anything else is called as evalMethod() calls it
-    return evalMethod(self, nme, args, class_ctx, rc, xsink, nullptr, pgm_ctx, fallback_ctx);
+    return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
 }
 
 QoreValue qore_class_private::getMemberCode(QoreObject* self, const char* nme, const qore_class_private* class_ctx,
@@ -14868,18 +14868,27 @@ QoreValue qore_class_private::evalResolvedMethodGivenArgs(QoreObject* self, cons
 
 QoreValue qore_class_private::evalMethod(QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx,
-        const qore_class_private* fallback_ctx) const {
-    return evalMethodImpl<false>({}, self, nme, args, class_ctx, rc, xsink, explicit_type_param_instantiation, pgm_ctx,
-        fallback_ctx);
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const {
+    return evalMethodImpl<false>({}, self, nme, args, class_ctx, rc, xsink, explicit_type_param_instantiation, pgm_ctx);
 }
 
 QoreValue qore_class_private::evalMethod(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx,
-        const qore_class_private* fallback_ctx) const {
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const {
     return evalMethodImpl<true>(policy, self, nme, args, class_ctx, rc, xsink, explicit_type_param_instantiation,
-        pgm_ctx, fallback_ctx);
+        pgm_ctx);
+}
+
+QoreValue qore_class_private::evalMethodFallback(QoreObject* self, const char* nme, const QoreListNode* args,
+        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const {
+    return evalMethodImpl<false>({}, self, nme, args, class_ctx, rc, xsink, nullptr, pgm_ctx, fallback_ctx);
+}
+
+QoreValue qore_class_private::evalMethodFallback(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+        const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreProgram* pgm_ctx, const qore_class_private* fallback_ctx) const {
+    return evalMethodImpl<true>(policy, self, nme, args, class_ctx, rc, xsink, nullptr, pgm_ctx, fallback_ctx);
 }
 
 template <bool Lexical>

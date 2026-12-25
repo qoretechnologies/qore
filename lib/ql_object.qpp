@@ -61,7 +61,7 @@ static QoreValue q_call_object_method_intern(QoreObject* obj, const QoreStringNo
     const qore_class_private* class_ctx = caller_ctx && cls->runtimeCheckPrivateClassAccess(caller_ctx)
         ? caller_ctx : nullptr;
     return class_ctx ? cls->evalMethodFromCaller(obj, name->c_str(), args, class_ctx, rc, xsink)
-        : cls->evalMethod(obj, name->c_str(), args, nullptr, rc, xsink, nullptr, nullptr,
+        : cls->evalMethodFallback(obj, name->c_str(), args, nullptr, rc, xsink, nullptr,
             qore_fallback_public_only(caller_ctx));
 }
 
@@ -626,7 +626,7 @@ static QoreValue q_call_object_lexical(const QoreListNode* args, RuntimeConfig& 
         const qore_class_private* class_ctx = caller_ctx && cls->runtimeCheckPrivateClassAccess(caller_ctx)
             ? caller_ctx : nullptr;
         return class_ctx ? cls->evalMethodFromCaller(policy, obj, name->c_str(), forwarded_args, class_ctx, rc, xsink)
-            : cls->evalMethod(policy, obj, name->c_str(), forwarded_args, nullptr, rc, xsink, nullptr, nullptr,
+            : cls->evalMethodFallback(policy, obj, name->c_str(), forwarded_args, nullptr, rc, xsink, nullptr,
                 qore_fallback_public_only(caller_ctx));
     }
 }
