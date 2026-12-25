@@ -68,6 +68,30 @@ hash<auto> sub autoHashProducer(int value) {
     return values;
 }
 
+# the members are assigned results of int additions, whose type is known without a check
+ReturnPair sub assignedHashdeclProducer(int value) {
+    ReturnPair values((\"left\": value, \"right\": value + 1));
+    values.left = value + 1;
+    values.right = value + 3;
+    return values;
+}
+
+int sub assignedKernel(int rounds) {
+    int checksum = 0;
+    for (int i = 0; i < rounds; ++i) {
+        checksum += assignedHashdeclProducer(i).left + assignedHashdeclProducer(i).right;
+    }
+    return checksum;
+}
+
+int sub changedKernel(int rounds) {
+    int checksum = 0;
+    for (int i = 0; i < rounds; ++i) {
+        checksum += hashdeclProducer(i).left + hashdeclProducer(i).right;
+    }
+    return checksum;
+}
+
 int sub aggregateKernel(int rounds) {
     int checksum = 0;
     for (int i = 0; i < rounds; ++i) {
@@ -87,8 +111,8 @@ int sub maybeAssignedKernel(bool assign, int value) {
     return hashProducer(candidate).left;
 }
 
-printf(\"%d:%d\\n\", aggregateKernel(1000),
-    maybeAssignedKernel(True, 7));
+printf(\"%d:%d:%d:%d\\n\", aggregateKernel(1000),
+    maybeAssignedKernel(True, 7), assignedKernel(1000), changedKernel(1000));
 ";
 
 string src = tmp.path + "/scalarized-aggregate-return.qr";
@@ -112,7 +136,7 @@ string sub compile(string out, string env) {
     return compile_out;
 }
 
-string expected = "4013000:8\n";
+string expected = "4013000:8:1003000:1003000\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf(
         "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
@@ -139,16 +163,25 @@ string native_projection_disabled_compile = compile(
     " QORE_DISABLE_AOT_OPTIONAL_SCALAR_SPECIALIZATION=1");
 # the sum of two members of the projected hashes is lowered to the generic + operation, as a member can have no value
 # and two members without a value give NOTHING (qore#5937); the aggregate projections prove both, so AOT specializes it
-# to the native int operation as well
+# to the native int operation as well.  The two reads of hashdeclProducer() are not projected: the result of += does not
+# prove the type that a member of the hashdecl needs, so the construction checks the values
 if (enabled_compile
-        !~ /IR-OPT-AOT-EFFECTS: aggregateKernel[^:]*:.*aggregate-projections=6.*native-specializations=3/) {
+        !~ /IR-OPT-AOT-EFFECTS: aggregateKernel[^:]*:.* aggregate-projections=6\b.* native-specializations=3\b/) {
     printf("missing scalarized aggregate-return projections:\n%s", enabled_compile);
     test_exit(2);
 }
 if (native_projection_disabled_compile
-        !~ /IR-OPT-AOT-EFFECTS: aggregateKernel[^:]*:.*aggregate-projections=6.*native-specializations=1/) {
+        !~ /IR-OPT-AOT-EFFECTS: aggregateKernel[^:]*:.* aggregate-projections=6\b.* native-specializations=1\b/) {
     printf("native scalar projection disable control mismatch:\n%s",
         native_projection_disabled_compile);
+    test_exit(2);
+}
+# the hashdecl of values whose types are known is projected, and the one changed with += is not
+if (enabled_compile
+        !~ /IR-OPT-AOT-EFFECTS: assignedKernel[^:]*:.* aggregate-projections=2\b.* native-specializations=1\b/
+        || enabled_compile
+        !~ /IR-OPT-AOT-EFFECTS: changedKernel[^:]*:.* aggregate-projections=0\b/) {
+    printf("the projection of a hashdecl follows the types of its values:\n%s", enabled_compile);
     test_exit(2);
 }
 if (enabled_compile

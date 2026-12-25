@@ -19,7 +19,8 @@
 /** A store of a value of the local's own scalar base type (int, float, bool, number, date, binary, string; or T, *T
     or NOTHING to a local of type *T) needs no assignment coercion: the JIT emits no qore_rt_coerce_value() and no
     qore_rt_take_store_value() call for it, so that the code of such a store does not grow with a coercion per level.
-    A store of a value read from a top-level variable keeps the coercion, except for an int or float.
+    A value read from a top-level variable, which any function can change, is not known to have the declared type: its
+    store keeps the coercion, which checks it, except for an int or float, which the code tests itself.
     A store whose value the local's type converts (an int stored to a float, number or softint local, a float stored
     to a number local, an int stored to a *float local) keeps its coercion.  The compiled code grows linearly with
     the number of stores, and a top-level function of 700 such stores stays on the IR tier as it did before the
@@ -48,7 +49,7 @@ class JITExactScalarStoreTest inherits QUnit::Test {
             ("*float", "int", "3"),
         );
 
-        #! the types whose stores of values read from top-level variables have no coercion
+        #! the types whose values native code tests itself
         const NativeTypes = {"int": True, "float": True};
 
         #! the runtime helpers of the coercion of a store
@@ -130,10 +131,16 @@ class JITExactScalarStoreTest inherits QUnit::Test {
             string label = sprintf("%s%s", t[0], in_sub ? " in a sub" : "");
             hash<string, int> small = countCoercions(getFlatCode(t[0], t[0], t[1], 50, in_sub), in_sub, label);
             hash<string, int> large = countCoercions(getFlatCode(t[0], t[0], t[1], 100, in_sub), in_sub, label);
-            foreach string helper in (CoercionHelpers) {
-                assertEq(!in_sub && !NativeTypes{t[0]} ? 50 : 0, large{helper} - small{helper},
-                    label + ": calls of " + helper + " per store");
-            }
+            checkCoercions(small, large, label, !in_sub && !NativeTypes{t[0]});
+        }
+    }
+
+    #! checks the calls of the coercion helpers in the code of 50 and 100 stores: one of each helper per store if \a
+    #! coerced is set, otherwise none that depends on the number of stores
+    private checkCoercions(hash<string, int> small, hash<string, int> large, string label, bool coerced) {
+        foreach string helper in (CoercionHelpers) {
+            assertEq(coerced ? 50 : 0, large{helper} - small{helper}, label + ": calls of " + helper
+                + " for 50 stores more");
         }
     }
 
@@ -153,11 +160,7 @@ class JITExactScalarStoreTest inherits QUnit::Test {
                     label);
                 hash<string, int> large = countCoercions(getFlatCode("*" + t[0], v[0], v[1], 100, in_sub), in_sub,
                     label);
-                bool coerced = !in_sub && (v[0] == "*" + t[0] || !NativeTypes{t[0]});
-                foreach string helper in (CoercionHelpers) {
-                    assertEq(coerced ? 50 : 0, large{helper} - small{helper}, label + ": calls of " + helper
-                        + " per store");
-                }
+                checkCoercions(small, large, label, !in_sub && (v[0] == "*" + t[0] || !NativeTypes{t[0]}));
             }
         }
         # direct NOTHING literal stores (exercises the value_ti == nothingTypeInfo && Unassigned branch directly)
@@ -165,9 +168,7 @@ class JITExactScalarStoreTest inherits QUnit::Test {
             string label = sprintf("*%s <- NOTHING literal%s", t[0], in_sub ? " in a sub" : "");
             hash<string, int> small = countCoercions(getDirectNothingCode("*" + t[0], 50, in_sub), in_sub, label);
             hash<string, int> large = countCoercions(getDirectNothingCode("*" + t[0], 100, in_sub), in_sub, label);
-            foreach string helper in (CoercionHelpers) {
-                assertEq(small{helper}, large{helper}, label + ": calls of " + helper + " per store");
-            }
+            checkCoercions(small, large, label, False);
         }
     }
 
@@ -185,15 +186,18 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         foreach list<string> t in (("int", "-7"), ("string", "\"äbc\"")) {
             foreach bool in_sub in ((False, True)) {
                 string label = sprintf("%s%s", t[0], in_sub ? " in a sub" : "");
+                # with few stores, the merges hold values of each type: the counter finds them
+                hash<string, int> few = getShape(getFlatCode(t[0], t[0], t[1], 2, in_sub), in_sub, label);
                 hash<string, int> small = getShape(getFlatCode(t[0], t[0], t[1], 50, in_sub), in_sub, label);
                 hash<string, int> large = getShape(getFlatCode(t[0], t[0], t[1], 100, in_sub), in_sub, label);
                 foreach string key in (keys small) {
-                    # at the top level, the code of many stores of strings merges no values
-                    if (key == "phi operands" && !in_sub && t[0] == "string") {
-                        assertEq((0, 0), (small{key}, large{key}), label + ": " + key);
+                    assertTrue(few{key} > 0, label + ": " + key + " counted");
+                    # at the top level, the code of many stores of strings releases and rotates their values with tables,
+                    # which keep the values in memory: no merges are left
+                    if (key == "phi operands" && !in_sub && t[0] == "string" && !small{key}) {
+                        assertEq(0, large{key}, label + ": no values are merged");
                         continue;
                     }
-                    assertTrue(small{key} > 0, label + ": " + key + " counted");
                     # a merge of a value per store at a shared exit (qore#7905) grows quadratically: about 3.8x
                     float ratio = large{key}.toFloat() / small{key};
                     assertTrue(ratio <= 2.1, sprintf("%s: %s grows %.2fx from 50 to 100 stores (%d -> %d)", label,

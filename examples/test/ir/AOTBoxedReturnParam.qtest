@@ -359,7 +359,8 @@ string disabled_compile = backquote(sprintf(
         + " %s -O3 -c -L %s --output-dir=%s %s 2>&1",
     libqore_dir, qcc_bin, provider_dir, disabled_dir, consumer_path));
 foreach string function in (("localCalls", "temporaryCall", "chainedCall",
-        "aliasing", "multiParamCall", "multiParamOptionalNothing",
+        "aliasing", "multiParamCall",
+        "multiParamOptionalNothing",
         "wrapperCalls", "staticCall", "invokeCall", "selfCall")) {
     if (!enabled_compile.regex(sprintf(
             "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]",
@@ -369,8 +370,22 @@ foreach string function in (("localCalls", "temporaryCall", "chainedCall",
         test_exit(2);
     }
 }
+# the type of an argument that is an assignment, or a hash with one, is not proven when the
+# code is compiled, so the call binds the argument, which checks it
+foreach string function in (("sideEffectArgument", "multiParamSideEffect")) {
+    if (!enabled_compile.regex(sprintf(
+            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.* boxed-return-calls=0[ \\n]",
+            function))
+            || enabled_compile.regex(sprintf(
+            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]",
+            function))) {
+        printf("unexpected boxed return-parameter fold for %s:\n%s",
+            function, enabled_compile);
+        test_exit(2);
+    }
+}
 if (enabled_compile
-            =~ /IR-OPT-AOT-EFFECTS: (sideEffectArgument|multiParamSideEffect|unassignedRejected|removedRejected|multiParamUnassignedRejected|main)[^\n]*:.*boxed-return-calls=[1-9]/
+            =~ /IR-OPT-AOT-EFFECTS: (unassignedRejected|removedRejected|multiParamUnassignedRejected|main)[^\n]*:.*boxed-return-calls=[1-9]/
         || disabled_compile =~ /boxed-return-calls=[1-9]/) {
     printf("unsafe or disabled boxed return-parameter fold:\n%s",
         enabled_compile + disabled_compile);

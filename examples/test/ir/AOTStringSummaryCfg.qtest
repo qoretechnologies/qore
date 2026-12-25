@@ -105,6 +105,16 @@ bool sub repeatedEffectLocal() {
         && pair_effects == 2;
 }
 
+# the arguments are variables whose declared type every store checks
+bool sub repeatedCheckedLocal() {
+    pair_effects = 0;
+    string left = pairEffect(\"left\");
+    string right = pairEffect(\"right\");
+    string value = pair(left, right);
+    return value.size() == 9 && value.strlen() == 9
+        && pair_effects == 2;
+}
+
 bool sub repeatedSearchLocal(string prefix) {
     string value = pair(prefix, \"right\");
     return value.startsWith(prefix) && value.endsWith(\"right\");
@@ -147,11 +157,12 @@ int sub mixedPhi(bool first) {
         : convert_encoding(\"latin\", \"ISO-8859-1\")).size();
 }
 
-printf(\"%d:%d:%d:%d:%d:%d:%y:%y:%y:%d:%d:%d:%y:%d\\n\", localSize(True),
+printf(\"%d:%d:%d:%d:%d:%d:%y:%y:%y:%d:%d:%d:%y:%d:%y\\n\", localSize(True),
     localLength(False), phiSize(False), phiLength(True), repeatedLocal(),
     repeatedUtf8Local(), repeatedEffectLocal(), repeatedSearchLocal(\"left\"),
     repeatedCalleeEffectLocal(), reassignedLocal(True), removedLocal(),
-    optionalLocal(), searchedLocal(), mixedPhi(False));
+    optionalLocal(), searchedLocal(), mixedPhi(False),
+    repeatedCheckedLocal());
 ";
 
 string root = tmp.path + "/string-summary-cfg";
@@ -163,7 +174,7 @@ source.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
 source.write(code);
 source.close();
 
-string expected = "10:10:11:6:18:806:True:True:True:1:0:9:True:5\n";
+string expected = "10:10:11:6:18:806:True:True:True:1:0:9:True:5:True\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf(
         "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
@@ -197,7 +208,7 @@ foreach string function in (("localSize", "phiSize", "searchedLocal")) {
         test_exit(2);
     }
 }
-foreach string function in (("repeatedLocal", "repeatedSearchLocal")) {
+foreach string function in (("repeatedLocal", "repeatedCheckedLocal", "repeatedSearchLocal")) {
     if (!enabled_compile.regex(sprintf(
             "IR-OPT-AOT-EFFECTS: %s[^\\n]*:.*string-consumers=2",
             function))) {
@@ -206,6 +217,8 @@ foreach string function in (("repeatedLocal", "repeatedSearchLocal")) {
         test_exit(2);
     }
 }
+# repeatedEffectLocal() gives results of calls to pair(): a call does not prove the type of its result to the caller, so
+# the parameters check them and the call is not fused
 if (enabled_compile
             =~ /IR-OPT-AOT-EFFECTS: (localLength|phiLength|repeatedUtf8Local|repeatedEffectLocal|repeatedCalleeEffectLocal|reassignedLocal|removedLocal|optionalLocal|mixedPhi)[^\n]*:.*string-consumers=[1-9]/
         || disabled_compile =~ /string-consumers=[1-9]/) {
