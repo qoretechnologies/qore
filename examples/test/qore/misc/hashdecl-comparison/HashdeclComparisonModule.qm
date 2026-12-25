@@ -21,4 +21,9 @@ public namespace HashdeclComparisonModule {
         list<hash<ModuleInfo>> parts();
         *hash<ModuleInfo> next;
     }
+
+    #! has a parent that refers to itself
+    public hashdecl ModuleChild inherits ModuleInfo {
+        *hash<ModuleChild> child;
+    }
 }

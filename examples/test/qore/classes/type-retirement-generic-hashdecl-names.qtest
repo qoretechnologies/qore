@@ -57,13 +57,13 @@ hashdecl Inner<T> { *T v; int i = 1; }
             "a hashdecl that inherits it": {
                 "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }
 hashdecl Child inherits Outer<int> { int c = 1; }",
-                "type": "Child", "inherits": True, "part": "o", "part_type": "Inner<int>",
+                "type": "Child", "part": "o", "part_type": "Inner<int>",
             },
             "a generic hashdecl that inherits it": {
                 "src": "hashdecl Outer<T> { *T v; *hash<Inner<T>> o; %s other; }
 hashdecl Child<T> inherits Outer<list<T>> { *T c; }
 hashdecl Last inherits Child<int> { int d = 1; }",
-                "type": "Last", "inherits": True, "part": "o", "part_type": "Inner<list<int>>",
+                "type": "Last", "part": "o", "part_type": "Inner<list<int>>",
             },
             "three generic hashdecls": {
                 "src": "hashdecl Middle<T> { *hash<Inner<T>> m; %s other; }
@@ -161,13 +161,10 @@ hash<auto> sub use() {
     otherDeclarations() {
         foreach hash<auto> i in (Forms.pairIterator()) {
             hash<auto> before = useForm(i.value, "string", False);
-            if (!i.value.inherits) {
-                # hashdecls that inherit other declarations are only compared with the results after the deletion
-                assertEq({
-                    "assign": i.value.part_type =~ /^Inner/ ? "ok" : "RUNTIME-TYPE-ERROR",
-                    "list": "RUNTIME-TYPE-ERROR", "list in": "RUNTIME-TYPE-ERROR", "hash": "RUNTIME-TYPE-ERROR",
-                }, before{"assign", "list", "list in", "hash"}, i.key + ": the Program exists");
-            }
+            assertEq({
+                "assign": i.value.part_type =~ /^Inner/ ? "ok" : "RUNTIME-TYPE-ERROR",
+                "list": "RUNTIME-TYPE-ERROR", "list in": "RUNTIME-TYPE-ERROR", "hash": "RUNTIME-TYPE-ERROR",
+            }, before{"assign", "list", "list in", "hash"}, i.key + ": the Program exists");
             assertEq(before, useForm(i.value, "string", True), i.key + ": the Program is deleted");
         }
     }

@@ -76,6 +76,63 @@ list<hash<A>> sub listReturn(auto v) {
     return v;
 }
 
+# the same for a hashdecl of this script that has a parent; not public either
+hashdecl Parent {
+    int p = 1;
+}
+
+hashdecl Child inherits Parent {
+    int i = 1;
+}
+
+class ChildHolder {
+    public {
+        *hash<Child> m;
+    }
+}
+
+int sub childArgument(hash<Child> h) {
+    return h.p + 1;
+}
+
+hash<Child> sub childReturn(auto v) {
+    return v;
+}
+
+string sub storeChild(string op, auto v) {
+    try {
+        switch (op) {
+            case "assign": {
+                hash<Child> h = v;
+                return "yes" + (h.p + 1);
+            }
+            case "argument": {
+                return "yes" + childArgument(v);
+            }
+            case "return": {
+                return "yes" + (childReturn(v).p + 1);
+            }
+            case "member": {
+                ChildHolder holder();
+                holder.m = v;
+                return "yes" + (holder.m.p + 1);
+            }
+            case "list": {
+                list<hash<Child>> l = (v,);
+                return "yes" + (l[0].p + 1);
+            }
+            case "push": {
+                list<hash<Child>> l();
+                push l, v;
+                return "yes" + (l[0].p + 1);
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "?";
+}
+
 string sub store(string op, auto v, auto vl) {
     try {
         switch (op) {
@@ -243,6 +300,9 @@ public string sub store(string op, auto v, auto vl) {
 }
 ";
 
+# a hashdecl A with a parent
+const ParentSource = "public hashdecl P { int p; }\npublic hashdecl A inherits P { int i = 1; }\n";
+
 const Stores = ("assign",
     "member",
     "push",
@@ -262,6 +322,12 @@ const Stores = ("assign",
 # the hashdecl A of this script
 const OwnSource = "public hashdecl A { int i = 1; *list<hash<A>> l; }\n";
 
+# the operations of storeChild()
+const ChildStores = ("assign", "argument", "return", "member", "list", "push");
+
+# the hashdecls Parent and Child of this script
+const ChildSource = "public hashdecl Parent { int p = 1; }\npublic hashdecl Child inherits Parent { int i = 1; }\n";
+
 # the threads of the case of the same name
 const Threads = 6;
 
@@ -276,10 +342,10 @@ string sub refused(string err) {
     return err == "RUNTIME-OVERLOAD-ERROR" || err == "RUNTIME-TYPE-ERROR" ? "no" : err;
 }
 
-# gives the value that make() of one Program returns to take() of the other one
-string sub pass(Program from, Program to) {
+# gives the value that make() of one Program returns to take() of the other one; the names can have a suffix
+string sub pass(Program from, Program to, string suffix = "") {
     try {
-        return "yes" + to.callFunction("take", from.callFunction("make"));
+        return "yes" + to.callFunction("take" + suffix, from.callFunction("make" + suffix));
     } catch (hash<ExceptionInfo> ex) {
         return refused(ex.err);
     }
@@ -384,14 +450,64 @@ sub different_declarations() {
         "public hashdecl A { union<string, hash<A>, int> u = 1; int i = 1; }"));
 }
 
-# inherited members are members, too: the parents of hashdecls are compared
+# a chain of parents: A inherits P0, which inherits P1, and so on to the last one, which has the given member
+string sub parents(int size, string last) {
+    list<string> l = ("public hashdecl A inherits P0 { int i = 1; }\n",);
+    for (int i = 0; i < size; ++i) {
+        push l, i == size - 1 ? sprintf("public hashdecl P%d { %s }\n", i, last)
+            : sprintf("public hashdecl P%d inherits P%d { int m%d; }\n", i, i + 1, i);
+    }
+    return l.join("");
+}
+
+# inherited members are members, too: the parents are compared as the hashdecls that the members name are
 sub inherited_declarations() {
-    string a = "public hashdecl A inherits P { *hash<A> a; int i = 1; }";
-    result("parent-type", compare_sources("public hashdecl P { int p; }\n" + a,
-        "public hashdecl P { string p; }\n" + a));
-    string p = "public hashdecl P { *hash<A> x; int p; }\n";
-    result("parent-names-child", compare_sources(p + "public hashdecl A inherits P { *hash<P> y; int i = 1; }",
-        "public hashdecl P { *hash<A> x; string p; }\npublic hashdecl A inherits P { *hash<P> y; int i = 1; }"));
+    string a = "public hashdecl A inherits P { int i = 1; }";
+    string p = "public hashdecl P { int p; }\n";
+    result("parent-same", same(p + a));
+    result("parent-type", compare_sources(p + a, "public hashdecl P { string p; }\n" + a));
+    result("parent-member", compare_sources(p + a, "public hashdecl P { int q; }\n" + a));
+    result("parent-more-members", compare_sources(p + a, "public hashdecl P { int p; int q; }\n" + a));
+    result("parent-name", compare_sources(p + a,
+        "public hashdecl Q { int p; }\npublic hashdecl A inherits Q { int i = 1; }"));
+    result("parent-none", compare_sources(p + a, p + "public hashdecl A { int i = 1; }"));
+    result("parent-as-member", compare_sources(p + a, "public hashdecl A { int p; int i = 1; }"));
+    string ns = "public namespace %s { public hashdecl P { int p; } }\n"
+        "public hashdecl A inherits %s::P { int i = 1; }\n";
+    result("parent-namespace-same", same(sprintf(ns, "N", "N")));
+    result("parent-namespace", compare_sources(sprintf(ns, "N", "N"), sprintf(ns, "M", "M")));
+    # the members of the child name its parent and itself
+    string self = "public hashdecl P { int p; }\n"
+        "public hashdecl A inherits P { *hash<P> x; *hash<A> y; int i = 1; }";
+    result("parent-self-same", same(self));
+    result("parent-self", compare_sources(self, replace(self, "int p;", "string p;")));
+    # the members of the parent name the child
+    p = "public hashdecl P { *hash<A> x; int p; }\n";
+    result("parent-names-child-same", same(p + a));
+    result("parent-names-child", compare_sources(p + a, replace(p, "int p;", "string p;") + a));
+    # two hashdecls with the same parent
+    string twice = "public hashdecl P { int p; }\npublic hashdecl B inherits P { int b; }\n"
+        "public hashdecl A inherits P { *hash<B> b; int i = 1; }";
+    result("parent-twice-same", same(twice));
+    result("parent-twice", compare_sources(twice, replace(twice, "int p;", "string p;")));
+    # the parent of a hashdecl that a member names
+    string behind = "public hashdecl P { int p; }\npublic hashdecl B inherits P { int b; }\n"
+        "public hashdecl A { *hash<B> b; int i = 1; }";
+    result("parent-behind-same", same(behind));
+    result("parent-behind", compare_sources(behind, replace(behind, "int p;", "string p;")));
+    # a concrete declaration of a generic hashdecl as the parent
+    string generic = "public hashdecl G<T> { T p; }\npublic hashdecl A inherits G<int> { int i = 1; }";
+    result("parent-generic-same", same(generic));
+    result("parent-generic", compare_sources(generic, replace(generic, "G<int>", "G<string>")));
+    # chains of parents
+    result("parents-same", same(parents(3, "int p;")));
+    result("parents-last", compare_sources(parents(3, "int p;"), parents(3, "string p;")));
+    result("parents-middle", compare_sources(parents(3, "int p;"), replace(parents(3, "int p;"), "int m1;",
+        "string m1;")));
+    result("parents-less", compare_sources(parents(3, "int m2;"), parents(4, "int p;")));
+    result("parents-many-same", same(parents(500, "int p;")));
+    result("parents-many", compare_sources(parents(500, "int p;"), parents(500, "string p;")));
+    result("parents-many-back", same(parents(500, "*hash<A> p;")));
 }
 
 # a hashdecl that is equal and one that is not, of the same two Programs, in each order
@@ -510,6 +626,14 @@ public int sub take(hash<ModuleInfo> h) {
 public hash<ModuleInfo> sub make() {
     return <ModuleInfo>{\"parts\": (<ModuleInfo>{},)};
 }
+
+public int sub takeChild(hash<ModuleChild> h) {
+    return h.parts.size();
+}
+
+public hash<ModuleChild> sub makeChild() {
+    return <ModuleChild>{\"parts\": (<ModuleInfo>{},)};
+}
 ", "module");
         return p;
     };
@@ -526,6 +650,9 @@ public hash<ModuleInfo> sub make() {
     load();
     Program c = get();
     result("module-again", pass(a, c) + "," + pass(c, a));
+    # the same for a hashdecl with a parent
+    result("module-child", pass(a, b, "Child") + "," + pass(b, a, "Child"));
+    result("module-child-again", pass(a, c, "Child") + "," + pass(c, a, "Child"));
 }
 
 # a hash of a hashdecl of one Program stored in typed values of another one in different ways
@@ -551,6 +678,59 @@ sub stores() {
     foreach string src in (OwnSource, replace(OwnSource, "l; }", "l; int z; }")) {
         auto v = get_program(src, make).callFunction("make");
         result("stores-own" + ($# ? "-difference" : ""), (map store($1, v, (v,)), Stores).join(","));
+    }
+    # a hash of a hashdecl whose parent is the same or differs
+    foreach string src in (ParentSource, replace(ParentSource, "int p;", "string p;")) {
+        Program a = get_program(src, make);
+        Program b = get_program(ParentSource, StoreFunctions + make);
+        Program c = get_program(src, StoreFunctions);
+        auto v = a.callFunction("make");
+        string name = "stores-parent" + ($# ? "-difference" : "");
+        result(name, (map b.callFunction("store", $1, v, (v,)), Stores).join(","));
+        v = b.callFunction("make");
+        result(name + "-back", (map c.callFunction("store", $1, v, (v,)), Stores).join(","));
+    }
+    make = "public hash<Child> sub make() { return <Child>{}; }\n";
+    foreach string src in (ChildSource, replace(ChildSource, "int p = 1;", "string p = \"1\";")) {
+        auto v = get_program(src, make).callFunction("make");
+        result("stores-child" + ($# ? "-difference" : ""), (map storeChild($1, v), ChildStores).join(","));
+    }
+}
+
+# the type of a list of a Program that was deleted is compared with that of a hash of another Program: the comparison
+# reads the hashdecls that the members name, and the parents
+sub deleted_programs() {
+    string functions = "public list<hash<A>> sub makeList() { list<hash<A>> l = (); return l; }
+public hash<A> sub make() { return <A>{}; }
+";
+    string rest = "public class C { public { int x = 1; } }
+public hashdecl G<T> { *T v; int g = 1; }
+public hashdecl B { *hash<D> d; }
+public hashdecl D { int z; }
+";
+    foreach hash<auto> i in ({
+        "members": "public hashdecl A { int i = 1; *hash<B> b; *hash<G<C>> c; }\n" + rest,
+        "parent": "public hashdecl P { *hash<B> b; int p; }\npublic hashdecl A inherits P { int i = 1; }\n" + rest,
+        "parents": "public hashdecl P inherits D { int p; }\npublic hashdecl A inherits P { int i = 1; }\n" + rest,
+        "parent-generic": "public hashdecl A inherits G<int> { int i = 1; }\n" + rest,
+    }.pairIterator()) {
+        list<string> l = ();
+        # the member that differs belongs to a hashdecl that the comparison reaches
+        string other = i.key == "parent-generic"
+            ? replace(i.value, "int g = 1;", "string g = \"1\";")
+            : replace(i.value, "int z;", "string z;");
+        foreach string src in (i.value, other) {
+            # the first Program is deleted when its list has been made
+            list<auto> hashes = get_program(i.value, functions).callFunction("makeList");
+            Program p = get_program(src, functions);
+            try {
+                hashes += p.callFunction("make");
+                push l, "yes" + hashes.size();
+            } catch (hash<ExceptionInfo> ex) {
+                push l, refused(ex.err);
+            }
+        }
+        result("deleted-" + i.key, l.join(","));
     }
 }
 
@@ -591,4 +771,5 @@ ways();
 classes();
 modules(ARGV[0]);
 stores();
+deleted_programs();
 threads();
