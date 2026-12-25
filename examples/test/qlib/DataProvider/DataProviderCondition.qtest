@@ -150,6 +150,8 @@ public class DataProviderConditionTest inherits QUnit::Test {
         addTestCase("no value in an error", \markerTest());
         addTestCase("lists", \listTest());
         addTestCase("numbers, booleans and dates", \scalarTest());
+        addTestCase("the text of numbers", \numberTextTest());
+        addTestCase("numbers and text fields", \numberTextFieldTest());
         addTestCase("searches", \searchTest());
         set_return_value(main());
     }
@@ -802,6 +804,114 @@ public class DataProviderConditionTest inherits QUnit::Test {
         assertThrows("DELETE-RECORDS-ERROR", "must not be greater", sub () {
             p.deleteRecords({"count": dp_op_between(6, 4)});
         });
+    }
+
+    #! Checks the text of numbers that is written in a query
+    private checkNumberText() {
+        float inf = 1e308 * 10;
+        # the value, the text of a float, the digits, and the digits of an integer
+        list<list<auto>> rows = (
+            (123456789.12, "123456789.12", "123456789.12", NOTHING),
+            (123456789.13, "123456789.13", "123456789.13", NOTHING),
+            (-123456789.12, "-123456789.12", "-123456789.12", NOTHING),
+            (0.1, "0.1", "0.1", NOTHING),
+            (1.0 / 3, "0.3333333333333333", "0.3333333333333333", NOTHING),
+            # 16 digits would be 91234567.81299999
+            (91234567.813, "91234567.813", "91234567.813", NOTHING),
+            # 17 digits are needed
+            (0.1 + 0.2, "0.30000000000000004", "0.30000000000000004", NOTHING),
+            (5.0, "5.0", "5", "5"),
+            (0.0, "0.0", "0", "0"),
+            (1234567890.0, "1.23456789e+09", "1234567890", "1234567890"),
+            (1e15, "1e+15", "1000000000000000", "1000000000000000"),
+            (1.5e20, "1.5e+20", "150000000000000000000", NOTHING),
+            (1.5e-7, "1.5e-07", "0.00000015", NOTHING),
+            (9223372036854775808.0, "9.223372036854776e+18", "9223372036854776000", NOTHING),
+            (-9223372036854775808.0, "-9.223372036854776e+18", "-9223372036854776000", "-9223372036854775808"),
+            (36028797018963968.0, "3.602879701896397e+16", "36028797018963970", "36028797018963968"),
+            (inf, "inf.0", NOTHING, NOTHING),
+            (-inf, "-inf.0", NOTHING, NOTHING),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y", row[1]);
+            assertEq(row[1], DataProvider::getFloatText(row[0]), label);
+            assertEq(row[2], DataProvider::getNumberText(row[0]), label);
+            assertEq(row[3], DataProvider::getIntegerText(row[0]), label);
+        }
+        assertEq((inf - inf).toString(), DataProvider::getFloatText(inf - inf));
+        # other types
+        rows = (
+            (7, "7", "7"), (-7, "-7", "-7"), (123456789.12n, "123456789.12", NOTHING), (5n, "5", "5"),
+            (9007199254740993n, "9007199254740993", "9007199254740993"),
+            (9223372036854775807n, "9223372036854775807", "9223372036854775807"),
+            (9223372036854775808n, "9223372036854775808", NOTHING),
+            (-9223372036854775809n, "-9223372036854775809", NOTHING), (0n, "0", "0"),
+            (1e400n, NOTHING, NOTHING), (1e-400n, NOTHING, NOTHING), (number(inf), NOTHING, NOTHING),
+            (number(inf - inf), NOTHING, NOTHING), (inf - inf, NOTHING, NOTHING),
+            ("-1.5e3", "-1500", NOTHING), ("+5", "5", NOTHING), ("5.", "5", NOTHING), (".5", "0.5", NOTHING),
+            ("-12.5e-3", "-0.0125", NOTHING), ("12.5e1", "125", NOTHING), ("007.50", "7.5", NOTHING),
+            ("0e1000000000", "0", NOTHING), ("-0.0", "0", NOTHING), (1e300n, "1" + strmul("0", 300), NOTHING),
+            (".", NOTHING, NOTHING), ("e5", NOTHING, NOTHING), ("1e-1000000", NOTHING, NOTHING),
+            ("1e1000000", NOTHING, NOTHING), ("x", NOTHING, NOTHING), ("", NOTHING, NOTHING), ("5\n", NOTHING, NOTHING),
+            ("1,5", NOTHING, NOTHING), (True, NOTHING, NOTHING), (NOTHING, NOTHING, NOTHING), ((5,), NOTHING, NOTHING),
+        );
+        foreach list<auto> row in (rows) {
+            assertEq(row[1], DataProvider::getNumberText(row[0]), sprintf("%y", row[0]));
+            assertEq(row[2], DataProvider::getIntegerText(row[0]), sprintf("%y", row[0]));
+        }
+        # each text is read back as the same float
+        float f = 1.0 / 7;
+        for (int i = -300; i <= 300; i += 7) {
+            foreach float v in ((f * pow(10.0, i), -f * pow(10.0, i), 1.1 * pow(10.0, i),
+                    1.9999999999999998 * pow(10.0, i))) {
+                assertEq(v, DataProvider::getFloatText(v).toFloat());
+                string digits = DataProvider::getNumberText(v);
+                assertEq(v, digits.toFloat());
+                assertNRegex("[^-0-9.]", digits);
+                assertEq(v, DataProvider::getNumberText(number(v)).toFloat());
+            }
+        }
+    }
+
+    numberTextTest() {
+        checkNumberText();
+        # the text does not depend on the locale; the locale can be set with a debug library only
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        # debug-builtin-guard: returned above without library debugging
+        on_exit call_function("dbg_set_numeric_locale", "C");
+        foreach string name in ("de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8") {
+            # debug-builtin-guard: returned above without library debugging
+            *hash<auto> h = call_function("dbg_set_numeric_locale", name);
+            if (h.decimal_point == ",") {
+                checkNumberText();
+                break;
+            }
+        }
+    }
+
+    #! A text field that accepts numbers compares the text of a number with all its digits
+    numberTextFieldTest() {
+        hash<string, AbstractDataField> fields = {
+            "ref": new QoreDataField("ref", "ref", AbstractDataProviderType::get(SoftStringOrNothingType)),
+        };
+        code fits = bool sub (hash<auto> cond, auto val) {
+            return DataProviderCondition::prepare(cond, fields).fits({"ref": val});
+        };
+        foreach auto val in ((123456789.12, 123456789.12n, "123456789.12")) {
+            string label = val.type();
+            assertTrue(fits({"ref": dp_op_eq(123456789.12)}, val), label);
+            assertTrue(fits({"ref": dp_op_eq("123456789.12")}, val), label);
+            assertFalse(fits({"ref": dp_op_eq(123456789.13)}, val), label);
+            assertFalse(fits({"ref": dp_op_in(123456789.11, 123456789.13)}, val), label);
+            assertTrue(fits({"ref": {"op": DP_SEARCH_OP_REGEX, "arg": "\\.12$"}}, val), label);
+            assertFalse(fits({"ref": {"op": DP_SEARCH_OP_REGEX, "arg": "\\.0$"}}, val), label);
+        }
+        # other text is as before
+        assertTrue(fits({"ref": dp_op_eq(5.0)}, "5.0"));
+        assertTrue(fits({"ref": dp_op_eq(5)}, "5"));
+        assertTrue(fits({"ref": dp_op_eq(1.5)}, 1.5));
     }
 
     searchTest() {

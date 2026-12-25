@@ -704,6 +704,11 @@ public final class DataProviderCondition {
             op, val.type(), val === "" ? " that is empty" : "");
     }
 
+    #! Returns the text of a string or a number; the text of a float has all its digits
+    private static string getNumericText(auto val) {
+        return val.typeCode() == NT_FLOAT ? DataProvider::getFloatText(val) : val.toString();
+    }
+
     #! Checks a value that is not a hash against the type of the field and returns it in the type to compare
     private static auto checkValue(string field, string op, auto val, *AbstractDataProviderType type) {
         if (DataProviderCondition::isUnset(val)) {
@@ -739,7 +744,7 @@ public final class DataProviderCondition {
                 }
                 # a text field that accepts numbers holds them as text
                 if (codes{NT_STRING} && type.getAcceptTypeHash(){val.type()}) {
-                    return val.toString();
+                    return DataProviderCondition::getNumericText(val);
                 }
                 break;
             case NT_LIST:
@@ -876,7 +881,7 @@ public final class DataProviderCondition {
                     case NT_INT:
                     case NT_FLOAT:
                     case NT_NUMBER: {
-                        string text = val.toString();
+                        string text = DataProviderCondition::getNumericText(val);
                         if (!text.isEncodingValid()) {
                             throw "WHERE-ERROR", sprintf("field %y: the record has text with an invalid encoding",
                                 term.field);

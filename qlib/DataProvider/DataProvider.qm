@@ -2343,6 +2343,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       a delete that is compared with the records locally, once and before anything is read or changed, and refuses a
       condition that cannot be evaluated; searches are not changed.  "in" with an empty list is such a condition: skip
       the operation if the selection is empty
+    - added @ref DataProvider::DataProvider::getFloatText() "DataProvider::getFloatText()",
+      @ref DataProvider::DataProvider::getIntegerText() "DataProvider::getIntegerText()", and
+      @ref DataProvider::DataProvider::getNumberText() "DataProvider::getNumberText()", which write a number
+      with all its digits for a query or a filter that is sent as text
 
     @section dataprovider_v3_40 DataProvider v3.40
     - a \c get_output_type callback that the \c get_dynamic_options callback of an action adds is called for every
