@@ -6203,6 +6203,9 @@ void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const Q
         owners.push_back(generic);
     }
     type_owner_collect_named(owners, types);
+    // each declaration once, however many of the types name it: type_owner_keep() searches what is kept already
+    std::sort(owners.begin(), owners.end(), std::less<QoreTypeOwner*>());
+    owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
     for (QoreTypeOwner* o : owners) {
         type_owner_keep(keeper, o);
     }

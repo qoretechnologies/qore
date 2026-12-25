@@ -86,6 +86,12 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
                 "before": 2,
                 "kept": 3,
             },
+            # nothing else names B, as the class is named without type arguments
+            "a class with a bound of a type parameter": {
+                "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *C c; }\nclass C<T: B> [legacy_raw] { }\n"
+                    "class B { }\n",
+                "kept": 3,
+            },
             "a class with a generic base class": {
                 "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *D d; }\nclass D inherits Box<B> { }\n"
                     "class Box<T> { }\nclass B { }\n",

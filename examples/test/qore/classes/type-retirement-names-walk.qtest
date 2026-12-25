@@ -68,6 +68,7 @@ hashdecl M<T> { *hash<A> a; *list<union<int, C>> l; *T v; }
         addTestCase("the base set of a type gives the declarations of the types nested in it", \baseSetTest());
         addTestCase("the number of types read grows with the number of types", \readTest());
         addTestCase("a wildcard type and its bound are one level", \wildcardLevelTest());
+        addTestCase("a type of 128 levels is read whole", \levelsTest());
         set_return_value(main());
     }
 
@@ -132,6 +133,20 @@ hashdecl M<T> { *hash<A> a; *list<union<int, C>> l; *T v; }
             int all = names(type).read;
             assertEq(all, names(type, 4).read, key + ": 4 levels");
             assertLt(all, names(type, 3).read, key + ": 3 levels");
+        }
+    }
+
+    levelsTest() {
+        # the type of the declaration A is at the level given, with code types above it, as a container type has 64 levels
+        # at most; the numbers of types read show how deep the walk goes: A is found at any depth, as it is in the base
+        # set of each code type
+        foreach int n in (64, 65, 100, 128) {
+            string type = "G<" + strmul("code<", n) + "hash<A>" + strmul("()>", n) + ">";
+            hash<auto> h = names(type);
+            assertEq("A G", str(h.kept), sprintf("%d levels: kept", n));
+            assertEq("A", str(h.named), sprintf("%d levels: named", n));
+            assertEq(names(type, n).read, h.read, sprintf("%d levels: all types are read", n));
+            assertEq(h.read - 1, names(type, n - 1).read, sprintf("%d levels: the last one is a type", n));
         }
     }
 }
