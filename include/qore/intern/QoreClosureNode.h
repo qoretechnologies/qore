@@ -75,6 +75,45 @@ public:
 
 DLLLOCAL bool qore_closure_self_context(const QoreObject* obj);
 
+//! Holds the object of a closure created in a method for the length of a call of the closure
+/** Such a closure keeps its object through a weak reference, and runs whether or not the object has been deleted
+    (issue #1303): the reference is taken here, if the object has not been deleted, in one step with the test, and not
+    by the helper of the call's frame, whose reference raises \c OBJECT-ALREADY-DELETED for a deleted object
+    (qore#7555).  A call on the current object takes none, as the helper of a frame takes none: its caller holds it.
+
+    Every path that runs a closure needs it: UserClosureVariant::evalClosure(), and the fast paths of the IR interpreter
+    and of JIT and AOT code (qore#10050).  It is created before the helper that makes the object the current one, and
+    released after it is destroyed.
+*/
+class QoreClosureObjectRefHelper {
+public:
+    DLLLOCAL QoreClosureObjectRefHelper(QoreObject* self, ExceptionSink* xsink) : xsink(xsink) {
+        if (self && self != runtime_get_stack_object() && qore_object_private::get(*self)->tryStartCall(xsink)) {
+            obj = self;
+        }
+    }
+
+    DLLLOCAL ~QoreClosureObjectRefHelper() {
+        release();
+    }
+
+    //! Releases the object, which can run its destructor
+    DLLLOCAL void release() {
+        if (obj) {
+            QoreObject* o = obj;
+            obj = nullptr;
+            qore_object_private::get(*o)->endCall(xsink);
+        }
+    }
+
+    QoreClosureObjectRefHelper(const QoreClosureObjectRefHelper&) = delete;
+    QoreClosureObjectRefHelper& operator=(const QoreClosureObjectRefHelper&) = delete;
+
+private:
+    QoreObject* obj = nullptr;
+    ExceptionSink* xsink;
+};
+
 class CVecInstantiator {
 protected:
     cvv_vec_t* cvec;

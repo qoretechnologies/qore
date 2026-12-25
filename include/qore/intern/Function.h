@@ -37,6 +37,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "qore/intern/ParseWarnOptions.h"
+
 #include <memory>
 #include <mutex>
 #include <string>
@@ -722,6 +724,8 @@ public:
     int default_value_pflag = 0;
 
 private:
+    //! the parse options and warnings of the declaration, if a parameter has a default value (see resolve())
+    std::unique_ptr<ParseWarnOptions> default_value_pwo;
     LexicalSemanticPolicy declaration_policy;
     std::vector<LexicalSemanticPolicy> parameter_policies;
 

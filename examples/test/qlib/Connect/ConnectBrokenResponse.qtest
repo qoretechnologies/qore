@@ -1,0 +1,217 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A streaming response that breaks off does not look complete: ConnectClientStream::finish() returns an error when the
+    response has no end-of-stream record, or ends within a message (qore#10016); an empty message (null) is a message,
+    and does not hide what follows it
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires Connect
+%requires yaml
+%requires ../../TestCertificates.qm
+
+%exec-class ConnectBrokenResponseTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! Answers with the bytes that belong to the method in the request's path
+class BytesHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the protocol of each request
+        Queue protocols();
+    }
+
+    private {
+        hash<string, binary> answers;
+    }
+
+    constructor(hash<string, binary> answers) {
+        self.answers = answers;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> info = cx."header-info";
+        protocols.push(info.http3 ? "h3" : (info.http2 ? "h2" : "h1"));
+        return makeResponse(200, answers{basename(cx.url.path)}, {
+            "Content-Type": "application/connect+yaml",
+        });
+    }
+}
+
+public class ConnectBrokenResponseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        BytesHandler handler;
+        string url;
+
+        const Messages = ({"n": 1}, {"n": 2});
+
+        # the end of the response after the messages: the code and the message of the error that the client must report
+        const Ends = {
+            "noRecord": (Connect::CONNECT_ERROR_INTERNAL, "the stream ended without an end-of-stream record"),
+            "withinHead": (Connect::CONNECT_ERROR_INTERNAL, "the stream ended within a message"),
+            "withinData": (Connect::CONNECT_ERROR_INTERNAL, "the stream ended within a message"),
+            "withinRecord": (Connect::CONNECT_ERROR_INTERNAL, "the stream ended within a message"),
+            "failed": ("aborted", "source failed"),
+            "noCode": (Connect::CONNECT_ERROR_UNKNOWN, "source failed"),
+            "emptyError": (Connect::CONNECT_ERROR_UNKNOWN, NOTHING),
+            "complete": NOTHING,
+        };
+
+        const NoRecord = "the stream ended without an end-of-stream record";
+        const WithinMessage = "the stream ended within a message";
+
+        # responses with empty messages: the messages with a value, and the message of the error, if any
+        const Empty = {
+            "nullRecord": ((), NOTHING),
+            "messageNullRecord": (({"n": 1},), NOTHING),
+            "nullMessageRecord": (({"n": 1},), NOTHING),
+            "nullsMessagesRecord": (({"n": 1}, {"n": 2}), NOTHING),
+            "nullNoRecord": ((), NoRecord),
+            "messageNullNoRecord": (({"n": 1},), NoRecord),
+            "nullMessageNoRecord": (({"n": 1},), NoRecord),
+            "nullWithinHead": ((), WithinMessage),
+            "nullWithinData": ((), WithinMessage),
+            "nullWithinRecord": ((), WithinMessage),
+        };
+    }
+
+    constructor() : Test("ConnectBrokenResponseTest", "1.0", \ARGV) {
+        foreach string protocol in ("h1", "h2", "h3") {
+            foreach string end in (keys Ends) {
+                addTestCase(sprintf("%s: %s", protocol, end), \endTest(), (protocol, end));
+            }
+            foreach string name in (keys Empty) {
+                addTestCase(sprintf("%s: %s", protocol, name), \emptyTest(), (protocol, name));
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        binary data = binary();
+        hash<string, binary> answers;
+        binary next = ConnectHelper::frameMessage(binary(make_yaml({"n": 3})));
+        binary record = ConnectHelper::frameEndStream();
+        hash<string, binary> ends = {
+            "noRecord": binary(),
+            "withinHead": next.substr(0, 3),
+            "withinData": next.substr(0, next.size() - 1),
+            "withinRecord": record.substr(0, record.size() - 1),
+            "failed": getRecord('{"error":{"code":"aborted","message":"source failed"}}'),
+            "noCode": getRecord('{"error":{"message":"source failed"}}'),
+            "emptyError": getRecord('{"error":{}}'),
+            "complete": record,
+        };
+        for (int i = 0; i <= Messages.size(); ++i) {
+            map answers{$1.key + i} = data + $1.value, ends.pairIterator();
+            if (i < Messages.size()) {
+                data += ConnectHelper::frameMessage(binary(make_yaml(Messages[i])));
+            }
+        }
+        binary empty = ConnectHelper::frameMessage(binary("null"));
+        list<binary> msg = map ConnectHelper::frameMessage(binary(make_yaml($1))), Messages;
+        answers += {
+            "nullRecord": empty + record,
+            "messageNullRecord": msg[0] + empty + record,
+            "nullMessageRecord": empty + msg[0] + record,
+            "nullsMessagesRecord": empty + empty + msg[0] + empty + msg[1] + empty + record,
+            "nullNoRecord": empty,
+            "messageNullNoRecord": msg[0] + empty,
+            "nullMessageNoRecord": empty + msg[0],
+            "nullWithinHead": empty + next.substr(0, 3),
+            "nullWithinData": empty + next.substr(0, next.size() - 1),
+            "nullWithinRecord": empty + record.substr(0, record.size() - 1),
+        };
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        handler = new BytesHandler(answers);
+        server.setDefaultHandler("bytes", handler);
+        url = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private static binary getRecord(string json) {
+        return ConnectHelper::frameMessage(binary(json), CONNECT_FLAG_END_STREAM);
+    }
+
+    private endTest(string protocol, string end) {
+        if (protocol == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        ConnectClient client = getClient(protocol);
+        for (int i = 0; i <= Messages.size(); ++i) {
+            # with all messages read before finish(), and with none
+            foreach bool reads in (True, False) {
+                string label = sprintf("%d messages, %s", i, reads ? "read" : "not read");
+                ConnectClientStream stream = client.serverStream("Test", end + i, {"a": 1});
+                if (reads) {
+                    list<auto> got = ();
+                    while (*auto msg = stream.read(Guard)) {
+                        push got, msg;
+                    }
+                    assertEq(i ? Messages[0..i - 1] : (), got, label);
+                }
+                hash<ConnectCallResult> rv = stream.finish();
+                if (!Ends{end}) {
+                    assertNothing(rv.error, label);
+                } else {
+                    assertEq(Ends{end}, (rv.error.code, rv.error.message), label);
+                }
+            }
+        }
+    }
+
+    private emptyTest(string protocol, string name) {
+        if (protocol == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        ConnectClient client = getClient(protocol);
+        (list<auto> messages, *string error) = Empty{name};
+        handler.protocols.clear();
+        # with all messages read before finish(), and with none
+        foreach bool reads in (True, False) {
+            string label = reads ? "read" : "not read";
+            ConnectClientStream stream = client.serverStream("Test", name, {"a": 1});
+            if (reads) {
+                list<auto> got = ();
+                while (*auto msg = stream.read(Guard)) {
+                    push got, msg;
+                }
+                assertEq(messages, got, label);
+                assertTrue(stream.readsDone(), label);
+            }
+            hash<ConnectCallResult> rv = stream.finish();
+            assertEq(protocol, handler.protocols.get(Guard), label);
+            assertEq(error, rv.error.message, label);
+            assertEq(error ? Connect::CONNECT_ERROR_INTERNAL : NOTHING, rv.error.code, label);
+            assertEq(messages.last(), rv.body, label);
+        }
+    }
+
+    private ConnectClient getClient(string protocol) {
+        return new ConnectClient(url, NOTHING, <ConnectClientOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+    }
+}

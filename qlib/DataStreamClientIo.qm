@@ -26,9 +26,10 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.4
+%requires DataStreamUtil >= 1.6
 %requires HttpUtil
 %requires RestClientIo >= 1.15
+%requires HttpClientIo >= 1.22
 %requires RestClient >= 2.12
 %requires ConnectionProvider >= 3.10
 %requires yaml
@@ -39,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.6";
+    version = "1.7";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -124,7 +125,30 @@ ds.recvDataStream(
     finished or the server ends the stream; in the second case, the request is aborted, and \c SEND-ABORTED is raised if
     the answer has no error.
 
+    @section datastreamclientio_broken_response Responses That Break Off
+
+    A server that cannot give all parts of a streamed response reports an error at its end: in the \c DataStream-Error
+    trailer with the DataStream protocol, and in the last record with the Connect protocol.  Such a response is never
+    returned as a complete one:
+    - @ref DataStreamClient::DataStreamClientIo::sendDataStream() "sendDataStream()" raises
+      \c DATASTREAM-SEND-ERROR; the description is the error of the server, and the argument is a hash with the
+      response headers in the \c hdr key and the list of the parts received until then in the \c data key
+    - the methods that take a callback for the end of the data give the error to this callback
+
+    With the DataStream protocol over HTTP/2 or HTTP/3, a %Qore server sends the parts only when it has all of them, so
+    it answers the request with the error instead, which is raised as any other error response, without parts.
+
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_7 DataStreamClientIo v1.7
+    - an HTTP/1.1 response that breaks off no longer looks complete with the DataStream protocol: the error of the
+      server was lost in every method (see @ref datastreamclientio_broken_response); requires HttpClientIo 1.22
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
+    - a Connect response that ends within a message, or whose end-of-stream record cannot be read or has an error without
+      a code and a message, no longer looks complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
+    - the argument of the \c DATASTREAM-SEND-ERROR exception has the parts received before the error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
 
     @subsection datastreamclientiov1_6 DataStreamClientIo v1.6
     - @ref DataStreamClient::DataStreamClientIo "DataStreamClientIo" now honors per-call options from
@@ -643,6 +667,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         @throw SEND-ABORTED the server answered with a good status and ended the request before \a scb had finished;
         see @ref datastreamclientio_failed_source
+        @throw DATASTREAM-SEND-ERROR the server could not complete the response; the argument has the parts received
+        (see @ref datastreamclientio_broken_response)
 
         @note an exception of \a scb, or one raised when its data are serialized, is raised to the caller, and the
         request fails on the server as well: see @ref datastreamclientio_failed_source
@@ -723,6 +749,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         @throw SEND-ABORTED the server answered with a good status and ended the request before \a scb had finished;
         see @ref datastreamclientio_failed_source
+        @throw DATASTREAM-SEND-ERROR the server could not complete the response; the argument has the parts received
+        (see @ref datastreamclientio_broken_response)
 
         @note an exception of \a scb, or one raised when its data are serialized, is raised to the caller, and the
         request fails on the server as well: see @ref datastreamclientio_failed_source
@@ -1424,10 +1452,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 push items, d;
             }
         };
+        # the error that the server reports at the end of a response that it could not complete
+        *string send_error;
         code eod_callback = sub (*string err) {
-            if (err) {
-                throw "DATASTREAM-SEND-ERROR", err;
-            }
+            send_error = err;
         };
         if (use_connect) {
             # Read Connect-framed response
@@ -1442,6 +1470,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             stream.cancel();
         }
         rhdr = extractFinalHeaders(stream);
+
+        # an incomplete response is never returned as a complete one (qore#10016)
+        if (exists send_error) {
+            throw "DATASTREAM-SEND-ERROR", send_error, {"hdr": rhdr, "data": items};
+        }
 
         # a response that the server marks as a list is a list of its messages whatever their number, with no value
         # for none; another response is a list only of more than one message (issue #7913)
@@ -1652,21 +1685,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
                 # Check for EndStreamResponse
                 if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                    *string err_msg;
-                    try {
-                        string json_str = frame.data.toString("utf-8");
-                        if (json_str.val()) {
-                            hash<auto> obj = parse_json(json_str);
-                            if (obj.error.message.val()) {
-                                err_msg = sprintf("%s: %s", obj.error.code ?? "unknown",
-                                    obj.error.message);
-                            } else if (obj.error.code.val()) {
-                                err_msg = obj.error.code;
-                            }
-                        }
-                    } catch () {
-                        # Ignore JSON parse errors
-                    }
+                    *string err_msg = connect_get_end_error(frame.data);
                     if (incomplete && !err_msg.val()) {
                         return False;
                     }
@@ -1706,28 +1725,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                         throwConnectHttpErrorResponse(response_status,
                             response_status_message, error_body ?? buf);
                     }
-                    # Server closed stream; try final buffer parse
-                    if (buf.size() >= 5) {
-                        int frame_size = connect_next_frame_size(buf);
-                        if (frame_size > 0) {
-                            hash<auto> frame = connect_unframe_message(buf,
-                                max_msg_size);
-                            if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                                if (!incomplete) {
-                                    eod_callback();
-                                }
-                                return False;
-                            }
-                            binary payload = frame.data;
-                            if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
-                                payload = binary(dce(payload, "utf8"));
-                            }
-                            auto parsed = parse_yaml(payload.toString("utf-8"));
-                            recv_callback(parsed);
-                        }
-                    }
                     if (!incomplete) {
-                        eod_callback();
+                        # a stream that ends within a message is not complete (qore#10016)
+                        eod_callback(buf ? ConnectTruncatedError : NOTHING);
                     }
                     return False;
                 }

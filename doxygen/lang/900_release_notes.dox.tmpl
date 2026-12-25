@@ -96,6 +96,11 @@
     \c SCHEMA-VALIDATION-ERROR (see @ref swagger_2_16;
     <a href="https://github.com/qoretechnologies/qore/issues/9981">issue 9981</a>).
 
+    @par Data Stream Responses That Break Off Raise an Exception
+    @ref datastreamclientintro "DataStreamClient" methods raise \c DATASTREAM-SEND-ERROR for a streamed response that
+    the server could not complete, instead of returning the parts received (see @ref datastreamclient_broken_response;
+    <a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>).
+
     @par REST Call Data Providers Restrict Schema to Per-Call Options and Validate Applied Values
     @ref RestClientDataProvider::RestClientCallRequestDataType "RestClientCallRequestDataType" now advertises only the
     13 per-call options and validates their values (e.g. \c timeout \c <= \c 0, \c max_redirects \c < \c 0), while
@@ -3662,6 +3667,12 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref connectintro "Connect" 1.10 gives an error from
+      @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" for a response that breaks off
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
+    - @ref httpserverintro "HttpServer" 1.18 answers with an error, or resets, an HTTP/2 or HTTP/3 data stream
+      response whose source fails, which looked complete (see @ref http1_18;
+      <a href="https://github.com/qoretechnologies/qore/issues/10017">issue 10017</a>)
     - @ref swaggerintro "Swagger" 2.15 gives a schema composed with \c allOf of a schema that refers back to it all
       properties of that schema (<a href="https://github.com/qoretechnologies/qore/issues/9810">issue 9810</a>).
     - @ref swaggerintro "Swagger" 2.14 supports array collection formats in URL-encoded and multipart forms.
@@ -5223,6 +5234,9 @@
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
+    - each new @ref Qore::Expression "Expression" with a source and label used before no longer adds the source
+      locations and the label to its %Program again; see @ref Qore::Expression::constructor()
+      "Expression::constructor()" (<a href="https://github.com/qoretechnologies/qore/issues/10015">issue 10015</a>)
     - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
       error code and description on later unrestricted loads
       (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)
@@ -5237,6 +5251,9 @@
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)
+    - the default value of a parameter has the parse options of the file that declares it, also in a file with
+      @ref push-parse-options "%push-parse-options"; it had those of the @ref Qore::Program "Program"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10053">issue 10053</a>)
     - @ref summarize now groups rows with equal keys and @ref subcontext visits each row in the group
       (<a href="https://github.com/qoretechnologies/qore/issues/9923">issue 9923</a>)
     - an object in a cycle of references is destroyed also after a module replaced one of its members through the C++

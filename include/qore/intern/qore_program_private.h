@@ -992,12 +992,13 @@ public:
     size_t str_vec_hwm = 0;
     size_t pgmloc_hwm = 0;
 
-    // temporary while parsing: to ensure unique strings in parsing
+    // to ensure unique strings in parsing; cleared when code is committed or rolled back, but not when an expression
+    // has been parsed, so that the expressions of a Program share their strings and locations (qore#10015)
     typedef std::set<const char*, ltstr> str_set_t;
     str_set_t str_set;
 
-    // temporary while parsing: unique locations; must be a set for performance reasons; protected by the stripe
-    // lock (threadContainerLock()) alone, which getLocation() takes once (see recordLock())
+    // unique locations, kept as long as str_set; must be a set for performance reasons; protected by the stripe lock
+    // (threadContainerLock()) alone, which getLocation() takes once (see recordLock())
     typedef std::set<const QoreProgramLocation*, ltpgm> loc_set_t;
     loc_set_t loc_set;
 

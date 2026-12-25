@@ -1,0 +1,332 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A response whose source reports an error in the DataStream-Error trailer never ends as if it were complete, also
+    where the trailer cannot be sent (qore#10017)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerBrokenDataStreamTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! Gives two parts, and then the end that the request asks for
+class PartSource {
+    private {
+        int n = 0;
+        string end;
+    }
+
+    constructor(string end) {
+        self.end = end;
+    }
+
+    auto get() {
+        switch (++n) {
+            case 1:
+            case 2:
+                return sprintf("part%d;", n);
+        }
+        switch (end) {
+            case "error":
+                return {"DataStream-Error": "READ-ERROR: failed"};
+            case "error-lower":
+                return {"X-Parts": "2", "datastream-error": "READ-ERROR: failed"};
+            case "trailers":
+                return {"X-Parts": "2"};
+        }
+    }
+}
+
+#! Answers with a send callback
+class CallbackHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        PartSource source(cx.url.path =~ x/([^\/]+)$/[0]);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/plain", "Transfer-Encoding": "chunked"},
+            "send_callback": auto sub () { return source.get(); },
+        };
+    }
+}
+
+#! Answers each part of the request with the parts of the source
+class InteractiveRequest inherits HttpServer::AbstractStreamRequest {
+    private {
+        PartSource source;
+    }
+
+    constructor(HttpServer::HttpListenerInterface listener, HttpServer::AbstractHttpRequestHandler handler,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, auto body)
+            : HttpServer::AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        source = new PartSource(cx.url.path =~ x/([^\/]+)$/[0]);
+    }
+
+    bool wantsInteractiveStreaming() {
+        return True;
+    }
+
+    bool needsContentEncoding() {
+        return False;
+    }
+
+    private hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpServer::HttpHandlerResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/plain"}};
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+    }
+
+    private auto sendImpl() {
+        return source.get();
+    }
+}
+
+class InteractiveHandler inherits HttpServer::AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private HttpServer::AbstractStreamRequest getStreamRequestImpl(HttpServer::HttpListenerInterface listener,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        return new InteractiveRequest(listener, self, s, cx, hdr, body);
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(500, "unexpected non-streaming dispatch");
+    }
+}
+
+#! A data stream of two parts, whose source then ends or fails
+class PartStream inherits AbstractDataStreamRequestHandler {
+    private {
+        int n = 0;
+        bool fails;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+        fails = ah.end == "error";
+    }
+
+    private nothing recvDataImpl(auto data) {
+    }
+
+    private auto sendDataImpl() {
+        if (++n <= 2) {
+            return {"part": n};
+        }
+        if (fails) {
+            throw "READ-ERROR", "failed";
+        }
+    }
+}
+
+class RestParts inherits RestHandler::RestHandler {
+    constructor() : RestHandler(NOTHING) {
+    }
+
+    AbstractRestStreamRequestHandler streamGetParts(hash<auto> cx, *hash<auto> ah) {
+        return new PartStream(cx, ah);
+    }
+}
+
+public class HttpServerBrokenDataStreamTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("HttpServerBrokenDataStreamTest", "1.0", \ARGV) {
+        addTestCase("the check of the trailers", \trailersTest());
+        addTestCase("a callback stream", \callbackStreamTest());
+        addTestCase("a response that is not chunked", \plainResponseTest());
+        foreach string version in ("1.1", "2", "3") {
+            addTestCase(sprintf("HTTP/%s: a send callback", version), \sendCallbackTest(), version);
+            addTestCase(sprintf("HTTP/%s: a data stream", version), \dataStreamTest(), version);
+            if (version != "1.1") {
+                addTestCase(sprintf("HTTP/%s: an interactive stream", version), \interactiveTest(), version);
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        server.setHandler("callback", "/callback", NOTHING, new CallbackHandler());
+        server.setHandler("interactive", "/interactive", NOTHING, new InteractiveHandler());
+        server.setDefaultHandler("rest", new RestParts());
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        urls."1.1" = "http://127.0.0.1:" + server.addListener(opts).port;
+        opts += {
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        urls."2" = "https://127.0.0.1:" + server.addListener(opts).port;
+        if (Option::HAVE_HTTP3) {
+            urls."3" = "https://127.0.0.1:" + server.addQuicListener(opts).port;
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private trailersTest() {
+        http_check_stream_trailers({});
+        http_check_stream_trailers({"X-Parts": "2"});
+        http_check_stream_trailers({"DataStream-Error": NOTHING});
+        foreach string name in ("DataStream-Error", "datastream-error", "DATASTREAM-ERROR") {
+            assertThrows("DATASTREAM-SEND-ERROR", "^READ-ERROR: failed$", \http_check_stream_trailers(),
+                {"X-Parts": "2", name: "READ-ERROR: failed"}, name);
+        }
+        # the field alone reports the error
+        assertThrows("DATASTREAM-SEND-ERROR", \http_check_stream_trailers(), {"DataStream-Error": ""});
+    }
+
+    private callbackStreamTest() {
+        code read_all = string sub (string end) {
+            PartSource source(end);
+            HttpServer::CallbackInputStream stream(\source.get(), source);
+            string rv;
+            while (*binary b = stream.read(4)) {
+                rv += b.toString();
+            }
+            # the end stays the end
+            assertNothing(stream.read(4), end);
+            return rv;
+        };
+        assertEq("part1;part2;", read_all("end"));
+        assertEq("part1;part2;", read_all("trailers"));
+        assertThrows("DATASTREAM-SEND-ERROR", "READ-ERROR: failed", read_all, "error");
+        assertThrows("DATASTREAM-SEND-ERROR", "READ-ERROR: failed", read_all, "error-lower");
+    }
+
+    private plainResponseTest() {
+        foreach string end in ("end", "trailers", "error", "error-lower") {
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            listener.listen();
+            Socket client();
+            client.connectINET("127.0.0.1", listener.getSocketInfo().port, Guard);
+            Socket s = listener.accept(Guard);
+            PartSource source(end);
+            code send = sub () {
+                on_exit s.close();
+                http_send_streamed_response(s, 200, "OK", {"Connection": "close"}, \source.get(), Guard);
+            };
+            if (end =~ /error/) {
+                assertThrows("DATASTREAM-SEND-ERROR", "READ-ERROR: failed", send, NOTHING, end);
+            } else {
+                send();
+                client.readHTTPHeader(Guard);
+                assertEq("part1;part2;", client.recv(-1, Guard), end);
+            }
+        }
+    }
+
+    private sendCallbackTest(string version) {
+        foreach string end in ("end", "trailers") {
+            assertEq({"status": 200, "body": "part1;part2;", "end": "complete"}, request(version, "/callback/" + end),
+                end);
+        }
+        foreach string end in ("error", "error-lower") {
+            hash<auto> rv = request(version, "/callback/" + end);
+            # HTTP/1.1 has the trailer, and the other versions reset the stream
+            assertEq(version == "1.1" ? "trailer: READ-ERROR: failed" : "broken", rv.end, end);
+        }
+    }
+
+    private interactiveTest(string version) {
+        foreach string end in ("end", "trailers") {
+            assertEq({"status": 200, "body": "part1;part2;", "end": "complete"},
+                request(version, "/interactive/" + end, "op"), end);
+        }
+        foreach string end in ("error", "error-lower") {
+            assertEq("broken", request(version, "/interactive/" + end, "op").end, end);
+        }
+    }
+
+    private dataStreamTest(string version) {
+        hash<auto> rv = request(version, "/?action=parts&end=end");
+        assertEq(200, rv.status);
+        assertRegex("part: 1(.|\n)*part: 2", rv.body);
+        assertEq("complete", rv.end);
+
+        rv = request(version, "/?action=parts&end=error");
+        if (version == "1.1") {
+            assertEq(200, rv.status);
+            assertEq("trailer: READ-ERROR: failed", rv.end);
+        } else {
+            # no part has been sent: the answer is the error
+            assertEq(409, rv.status);
+            assertRegex("DATASTREAM-SEND-ERROR(.|\n)*READ-ERROR: failed", rv.body);
+            assertEq("complete", rv.end);
+        }
+    }
+
+    #! Returns the status and the body of a response, and how it ended
+    private hash<auto> request(string version, string path, *string body) {
+        if (!urls{version}) {
+            testSkip("needs HTTP/3");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(urls{version});
+        hash<auto> hdr = {
+            "Accept": "text/x-yaml",
+            "DataStream-Accept": "text/x-yaml",
+            "DataStream-Accept-Encoding": "identity",
+        };
+        if (body) {
+            stream.startStreaming("POST", path, hdr, True);
+            stream.sendData(body, False);
+            stream.writesDone();
+        } else {
+            stream.startStreaming("GET", path, hdr);
+        }
+        string received;
+        string end;
+        while (!end) {
+            auto data;
+            try {
+                data = stream.readData(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                end = "broken";
+                break;
+            }
+            if (!exists data) {
+                throw "TEST-ERROR", "no response";
+            }
+            if (data.typeCode() != NT_HASH) {
+                received += data.typeCode() == NT_BINARY ? data.toString("utf-8") : data;
+            } else if (data.error) {
+                end = "broken";
+            } else if (data.end_stream) {
+                *string err = stream.getTrailers()."datastream-error";
+                end = exists err ? "trailer: " + err : "complete";
+            }
+        }
+        return {"status": stream.getResponse().status_code, "body": received, "end": end};
+    }
+}

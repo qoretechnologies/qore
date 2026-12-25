@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.9";
+    version = "1.10";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -174,7 +174,26 @@ DataStreamClient client({
 client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @endcode
 
+    @section datastreamclient_broken_response Responses That Break Off
+
+    A server that cannot give all parts of a streamed response reports an error at its end: in the \c DataStream-Error
+    trailer with the DataStream protocol, and in the last record with the Connect protocol.  Such a response is never
+    returned as a complete one:
+    - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and the usual REST methods, such as
+      \c get(), raise \c DATASTREAM-SEND-ERROR; the description is the error of the server, and the argument is a hash
+      with the response headers in the \c hdr key and the list of the parts received until then in the \c data key
+    - the methods that take a callback for the end of the data give the error to this callback
+
+    With the DataStream protocol over HTTP/2 or HTTP/3, a %Qore server sends the parts only when it has all of them, so
+    it answers the request with the error instead, which is raised as any other error response, without parts.
+
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_10 DataStreamClient v1.10
+    - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and the usual REST methods raise
+      \c DATASTREAM-SEND-ERROR for a streamed response that the server could not complete, with the parts received in
+      the argument; they returned these parts as the complete response (see @ref datastreamclient_broken_response)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
 
     @subsection datastreamclient_v1_9 DataStreamClient v1.9
     - an exception that the client cannot mask is raised with its error code and a fixed description,
@@ -599,6 +618,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         - For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
         - this method can also be used when the server returns chunked @ref datastreamprotocol "DataStream protocol" data; in this case the chunked response is received in its entirity and returns in the return value's \c "body" key as a list where each list element is the data value of the respective DataStream chunk
         - the value of the return value's \c "body" key will be decoded and deserialized data
+
+        @throw DATASTREAM-SEND-ERROR the server could not complete the response; the argument has the parts received
+        (see @ref datastreamclient_broken_response)
     */
     hash<auto> sendDataStream(code<auto()> scb, string method, string path, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -673,7 +695,11 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 }
             }
         };
-        code eod_callback = sub (*string err) {};
+        # the error that the server reports at the end of a response that it could not complete
+        *string send_error;
+        code eod_callback = sub (*string err) {
+            send_error = err;
+        };
         # get receive callback with appropriate framing
         code dsrecv_callback = use_connect
             ? connect_get_recv(recv_data_callback, eod_callback)
@@ -728,6 +754,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 chunked = False;
                 rhdr = {};
                 send_aborted = False;
+                send_error = NOTHING;
                 dsrecv_callback = ds_get_recv(recv_data_callback, eod_callback);
                 recv_callback = sub (hash<auto> h) {
                     if (h.hdr && !rhdr) {
@@ -751,6 +778,11 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         # cache protocol on success in Auto mode
         if (use_connect && protocol_mode == DataStreamProtocol::Auto) {
             cached_protocol = DataStreamProtocol::Connect;
+        }
+
+        # an incomplete response is never returned as a complete one (qore#10016)
+        if (exists send_error) {
+            throwSendError(send_error, rhdr, chunked, rmd, getEchoRequestHeaders(info.headers ?? hdr));
         }
 
         # rethrow exceptions returned from the sender
@@ -824,6 +856,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             entirity and returns in the return value's \c "body" key as a list where each list element is the data
             value of the respective DataStream chunk
         - the value of the return value's \c "body" key will be decoded and deserialized data
+
+        @throw DATASTREAM-SEND-ERROR the server could not complete the response; the argument has the parts received
+        (see @ref datastreamclient_broken_response)
     */
     hash<auto> sendDataStream(DataStreamSendMessage dsm, string method, string path, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -1221,6 +1256,32 @@ rest.setContentEncoding("gzip");
         ds_set_non_chunked_headers(\hdr, seh.ce, True);
     }
 
+    #! Raises the error that the server reported at the end of a response that it could not complete
+    /** @param err the error of the server
+        @param rhdr the response header
+        @param list_response @ref True if \a data is the list of the parts, @ref False if it is the only one, if any
+        @param data the parts of the response received before the error
+        @param req_hdrs the request headers whose values are masked in the exception
+
+        @throw DATASTREAM-SEND-ERROR always; the argument is a hash with the response header in \c hdr and the list of
+        the parts in \c data
+    */
+    private nothing throwSendError(string err, hash<auto> rhdr, *bool list_response, auto data, *hash<auto> req_hdrs) {
+        list<auto> parts = ();
+        if (exists data) {
+            if (list_response) {
+                parts = data;
+            } else {
+                push parts, data;
+            }
+        }
+        # masked as the argument of SEND-ABORTED
+        throw "DATASTREAM-SEND-ERROR", err, {
+            "hdr": getSafeDiagnostic(rhdr, req_hdrs),
+            "data": getSafeDiagnostic(parts, req_hdrs),
+        };
+    }
+
     #! sends the outgoing HTTP message and recodes the response to data
     hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
@@ -1262,7 +1323,11 @@ rest.setContentEncoding("gzip");
                 }
             }
         };
-        code eod_callback = sub (*string err) {};
+        # the error that the server reports at the end of a response that it could not complete
+        *string send_error;
+        code eod_callback = sub (*string err) {
+            send_error = err;
+        };
         # response serialization
         string rs;
         # raw response
@@ -1351,6 +1416,11 @@ rest.setContentEncoding("gzip");
         }
 
         sendWithRecvCallback(recv_callback, body, m, path, hdr, getTimeout(), False, \info);
+
+        # an incomplete response is never returned as a complete one (qore#10016)
+        if (exists send_error) {
+            throwSendError(send_error, rhdr, chunked, rmd, getEchoRequestHeaders(info.headers ?? hdr));
+        }
 
         # we can get a binary response if we received a chunked non-DataStream message
         # in which case we need to decode it here (issue 1438)

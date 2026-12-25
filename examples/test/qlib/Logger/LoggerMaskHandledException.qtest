@@ -25,6 +25,11 @@ class ExceptionLike {
     }
 }
 
+#! the argument of an exception that has a hashdecl
+hashdecl MaskTypedArg {
+    string text;
+}
+
 class LoggerMaskHandledExceptionTest inherits QUnit::Test {
     constructor() : QUnit::Test("LoggerMaskHandledException", "1.0", \ARGV) {
         addTestCase("the masked exception is returned with the chain that the masking gives", \maskedTest());
@@ -38,7 +43,11 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         addTestCase("an exception without an error code gives the fixed error code", \noCodeTest());
         addTestCase("an on_error block raises an error code that is not a string as the masking returned it",
             \onErrorErrTypeTest());
-        addTestCase("an argument that the masking leaves equal is the exception's own", \argIdentityTest());
+        addTestCase("the argument of a cancellation that the masking leaves equal is the exception's own",
+            \argIdentityTest());
+        addTestCase("the argument of a cancellation is the masked one if it holds anything to mask",
+            \cancelArgMaskedTest());
+        addTestCase("the type of the argument does not depend on whether anything was masked", \argTypeTest());
         addTestCase("a cancellation while masking gives the fixed description and stays requested", \cancelTest());
         addTestCase("an on_error block that rethrows the result raises the masked exception and its chain",
             \onErrorTest());
@@ -266,8 +275,86 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         }
     }
 
-    # a code that recognizes an exception by its argument, as CancellationScope::isOwn() does, recognizes the result
-    # of a masking that changed nothing in the argument, also when the masking returns a copy of it
+    # a redaction that rebuilds hashes and lists returns an untyped copy, also when it finds nothing: the argument is
+    # that copy with and without something to mask, so that a key that a hashdecl does not declare can be read
+    # (qore#10064)
+    argTypeTest() {
+        foreach string text in (("plain", "SECRET")) {
+            string masked = replace(text, "SECRET", "<m>");
+            hash<string, auto> args = {
+                "hashdecl": <MaskTypedArg>{"text": text},
+                "hashdecl in a hash": {"info": <MaskTypedArg>{"text": text}},
+                "list of hashdecls": (<MaskTypedArg>{"text": text},),
+            };
+            foreach hash<auto> i in (args.pairIterator()) {
+                string label = text + ": " + i.key;
+                try {
+                    on_error {
+                        *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1,
+                            auto sub (hash<ExceptionInfo> e) {
+                                return e + {"arg": rebuild(e.arg)};
+                            });
+                        rethrow mex.err, mex.desc, mex.arg;
+                    }
+                    throw "TEST-ERR", "desc", i.value;
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<auto> h;
+                    switch (i.key) {
+                        case "hashdecl": h = ex.arg; break;
+                        case "hashdecl in a hash": h = ex.arg.info; break;
+                        default: h = ex.arg[0]; break;
+                    }
+                    assertEq(masked, h.text, label);
+                    assertEq(-1, h.fullType().find("MaskTypedArg"), label);
+                    # raises INVALID-MEMBER with a hashdecl
+                    assertNothing(h.err, label);
+                }
+            }
+            # masks that keep the types of the containers keep them with and without something to mask
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(makeArgException(args."hashdecl"),
+                auto sub (hash<ExceptionInfo> e) {
+                    return MaskingLoggerWrapper::maskException(e,
+                        (string sub (string t) { return replace(t, "SECRET", "<m>"); },));
+                });
+            assertEq("hash<MaskTypedArg>", mex.arg.fullType(), text);
+            assertEq(masked, mex.arg.text, text);
+        }
+    }
+
+    # a masked copy without the types of the hashes and lists, as RestDiagnostics::redact() returns it
+    private auto rebuild(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH: {
+                hash<auto!> rv = {};
+                foreach hash<auto> i in (v.pairIterator()) {
+                    rv{i.key} = rebuild(i.value);
+                }
+                return rv;
+            }
+            case NT_LIST: {
+                list<auto!> rv = ();
+                foreach auto e in (v) {
+                    push rv, rebuild(e);
+                }
+                return rv;
+            }
+            case NT_STRING: return replace(v, "SECRET", "<m>");
+            case NT_BINARY: return binary(replace(v.toString(), "SECRET", "<m>"));
+        }
+        return v;
+    }
+
+    private hash<ExceptionInfo> makeArgException(auto arg) {
+        try {
+            throw "TEST-ERR", "desc", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "UNEXPECTED";
+    }
+
+    # CancellationScope::isOwn(), which compares the argument itself, recognizes the result of a masking that changed
+    # nothing in the argument, also when the masking returns a copy of it
     argIdentityTest() {
         CancellationScope scope(NOTHING, "the scope of the test");
         *hash<ExceptionInfo> ex;
@@ -296,6 +383,49 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         });
         assertTrue(rv.arg.masked);
         assertFalse(scope.isOwn(cast<hash<ExceptionInfo>>(rv)), "the argument of a masking that changed it");
+    }
+
+    # a cancellation keeps its own argument only if it is equal to the masked one, so an argument with anything to mask
+    # is never given: the reason of a scope, and an argument that code gave with the error code of a cancellation
+    cancelArgMaskedTest() {
+        code masker = auto sub (hash<ExceptionInfo> e) { return e + {"arg": rebuild(e.arg)}; };
+        CancellationScope scope(NOTHING, "the reason SECRET");
+        *hash<ExceptionInfo> ex;
+        try {
+            scope.cancel();
+            Mutex m();
+            m.lock();
+            m.unlock();
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        scope.release();
+        assertTrue(scope.isOwn(ex), "premise");
+        assertGt(-1, sprintf("%y", ex.arg).find("SECRET"), "premise: the argument has the reason");
+        *hash<auto> rv = MaskingLoggerWrapper::maskHandledException(ex, masker);
+        assertEq("THREAD-CANCELLED", rv.err);
+        assertEq(-1, sprintf("%y", rv.arg).find("SECRET"));
+        assertGt(-1, sprintf("%y", rv.arg).find("<m>"));
+        assertFalse(scope.isOwn(cast<hash<ExceptionInfo>>(rv)));
+
+        list<auto> args = (
+            "SECRET",
+            binary("SECRET"),
+            {"reason": "SECRET"},
+            {"info": {"reason": ("a", "SECRET")}},
+            <MaskTypedArg>{"text": "SECRET"},
+            (<MaskTypedArg>{"text": "SECRET"},),
+        );
+        foreach auto arg in (args) {
+            try {
+                throw "THREAD-CANCELLED", "desc", arg;
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            rv = MaskingLoggerWrapper::maskHandledException(ex, masker);
+            assertEq(rebuild(arg), rv.arg, arg.fullType());
+            assertEq(-1, sprintf("%y", rv.arg).find("SECRET"), arg.fullType());
+        }
     }
 
     # runs the code in a thread that another thread cancels when the code calls the given closure; returns the

@@ -1,0 +1,126 @@
+closure: dropped, touched, destroyed | null
+closure: dropped, touched, destroyed | null
+closure: dropped, touched, destroyed | null
+closure: dropped, touched, destroyed | null
+closure: dropped, touched, destroyed | null
+closure in a function: dropped, touched, destroyed | null
+closure in a function: dropped, touched, destroyed | null
+closure in a function: dropped, touched, destroyed | null
+closure in a function: dropped, touched, destroyed | null
+closure in a function: dropped, touched, destroyed | null
+closure with an argument: dropped, touched, destroyed | "arg"
+closure with an argument: dropped, touched, destroyed | "arg"
+closure with an argument: dropped, touched, destroyed | "arg"
+closure with an argument: dropped, touched, destroyed | "arg"
+closure with an argument: dropped, touched, destroyed | "arg"
+closure with an object argument: dropped, touched, destroyed, argument destroyed | "Arg"
+closure with an object argument: dropped, touched, destroyed, argument destroyed | "Arg"
+closure with an object argument: dropped, touched, destroyed, argument destroyed | "Arg"
+closure with an object argument: dropped, touched, destroyed, argument destroyed | "Arg"
+closure with an object argument: dropped, touched, destroyed, argument destroyed | "Arg"
+closure with an argument in a function: dropped, touched, destroyed | 5
+closure with an argument in a function: dropped, touched, destroyed | 5
+closure with an argument in a function: dropped, touched, destroyed | 5
+closure with an argument in a function: dropped, touched, destroyed | 5
+closure with an argument in a function: dropped, touched, destroyed | 5
+closure with captured variables: dropped, touched, destroyed | ["captured1", 2]
+closure with captured variables: dropped, touched, destroyed | ["captured1", 2]
+closure with captured variables: dropped, touched, destroyed | ["captured1", 2]
+closure with captured variables: dropped, touched, destroyed | ["captured1", 2]
+closure with captured variables: dropped, touched, destroyed | ["captured1", 2]
+closure that raises: dropped, touched, destroyed | BODY
+closure that raises: dropped, touched, destroyed | BODY
+closure that raises: dropped, touched, destroyed | BODY
+closure that raises: dropped, touched, destroyed | BODY
+closure that raises: dropped, touched, destroyed | BODY
+destructor raises: dropped, touched, destroyed | DESTRUCTOR
+destructor raises: dropped, touched, destroyed | DESTRUCTOR
+destructor raises: dropped, touched, destroyed | DESTRUCTOR
+destructor raises: dropped, touched, destroyed | DESTRUCTOR
+destructor raises: dropped, touched, destroyed | DESTRUCTOR
+closure that gives self's class: dropped, destroyed | "T"
+closure that gives self's class: dropped, destroyed | "T"
+closure that gives self's class: dropped, destroyed | "T"
+closure that gives self's class: dropped, destroyed | "T"
+closure that gives self's class: dropped, destroyed | "T"
+nested closures: dropped, touched, touched, destroyed | null
+nested closures: dropped, touched, touched, destroyed | null
+nested closures: dropped, touched, touched, destroyed | null
+nested closures: dropped, touched, touched, destroyed | null
+nested closures: dropped, touched, touched, destroyed | null
+hash member: dropped, touched, destroyed | 3
+hash member: dropped, touched, destroyed | 3
+hash member: dropped, touched, destroyed | 3
+hash member: dropped, touched, destroyed | 3
+hash member: dropped, touched, destroyed | 3
+list element: dropped, touched, destroyed | 4
+list element: dropped, touched, destroyed | 4
+list element: dropped, touched, destroyed | 4
+list element: dropped, touched, destroyed | 4
+list element: dropped, touched, destroyed | 4
+call_function: dropped, touched, destroyed | 6
+call_function: dropped, touched, destroyed | 6
+call_function: dropped, touched, destroyed | 6
+call_function: dropped, touched, destroyed | 6
+call_function: dropped, touched, destroyed | 6
+call_function_args: dropped, touched, destroyed | 7
+call_function_args: dropped, touched, destroyed | 7
+call_function_args: dropped, touched, destroyed | 7
+call_function_args: dropped, touched, destroyed | 7
+call_function_args: dropped, touched, destroyed | 7
+map: dropped, touched, destroyed | [1]
+map: dropped, touched, destroyed | [1]
+map: dropped, touched, destroyed | [1]
+map: dropped, touched, destroyed | [1]
+map: dropped, touched, destroyed | [1]
+sort: dropped, touched, destroyed | [1, 2]
+sort: dropped, touched, destroyed | [1, 2]
+sort: dropped, touched, destroyed | [1, 2]
+sort: dropped, touched, destroyed | [1, 2]
+sort: dropped, touched, destroyed | [1, 2]
+called by builtin code: dropped, touched, destroyed | [1, 2]
+called by builtin code: dropped, touched, destroyed | [1, 2]
+called by builtin code: dropped, touched, destroyed | [1, 2]
+called by builtin code: dropped, touched, destroyed | [1, 2]
+called by builtin code: dropped, touched, destroyed | [1, 2]
+background: dropped, touched, destroyed | "bg"
+background: dropped, touched, destroyed | "bg"
+background: dropped, touched, destroyed | "bg"
+background: dropped, touched, destroyed | "bg"
+background: dropped, touched, destroyed | "bg"
+method reference: dropped, touched, destroyed | 8
+method reference: dropped, touched, destroyed | 8
+method reference: dropped, touched, destroyed | 8
+method reference: dropped, touched, destroyed | 8
+method reference: dropped, touched, destroyed | 8
+method: dropped, touched, destroyed | null
+method: dropped, touched, destroyed | null
+method: dropped, touched, destroyed | null
+method: dropped, touched, destroyed | null
+method: dropped, touched, destroyed | null
+method with an argument: dropped, touched, destroyed | 9
+method with an argument: dropped, touched, destroyed | 9
+method with an argument: dropped, touched, destroyed | 9
+method with an argument: dropped, touched, destroyed | 9
+method with an argument: dropped, touched, destroyed | 9
+closure of a static method: dropped, touched, destroyed | 10
+closure of a static method: dropped, touched, destroyed | 10
+closure of a static method: dropped, touched, destroyed | 10
+closure of a static method: dropped, touched, destroyed | 10
+closure of a static method: dropped, touched, destroyed | 10
+bound call: dropped, touched, destroyed | 11
+bound call: dropped, touched, destroyed | 11
+bound call: dropped, touched, destroyed | 11
+bound call: dropped, touched, destroyed | 11
+bound call: dropped, touched, destroyed | 11
+deleted by the closure: destroyed, deleted | OBJECT-ALREADY-DELETED
+deleted by the closure: destroyed, deleted | OBJECT-ALREADY-DELETED
+deleted by the closure: destroyed, deleted | OBJECT-ALREADY-DELETED
+deleted by the closure: destroyed, deleted | OBJECT-ALREADY-DELETED
+deleted by the closure: destroyed, deleted | OBJECT-ALREADY-DELETED
+called after the deletion: destroyed, OBJECT-ALREADY-DELETED | 7
+called after the deletion: destroyed, OBJECT-ALREADY-DELETED | 7
+called after the deletion: destroyed, OBJECT-ALREADY-DELETED | 7
+called after the deletion: destroyed, OBJECT-ALREADY-DELETED | 7
+called after the deletion: destroyed, OBJECT-ALREADY-DELETED | 7
+loop: [2001, 1999, ["dropped", "touched", "destroyed"]]

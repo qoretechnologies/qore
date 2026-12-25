@@ -19923,6 +19923,8 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
 
     // Handle self for object closures (closures defined inside methods)
     QoreObject* self = cb ? const_cast<QoreObject*>(cb->getObject()) : nullptr;
+    // the object is held for the call, as on every other path that runs a closure (qore#10050)
+    QoreClosureObjectRefHelper closure_obj_ref(self, xsink);
     std::optional<QoreClosureSelfContextHelper> csch;
     if (self) {
         csch.emplace(self);
@@ -20099,6 +20101,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     if (selfid_instantiated) {
         selfid->uninstantiateSelf();
     }
+    // the closure's object is released after the frame's helpers and before the value is given, as its destructor can
+    // raise an exception
+    osh.reset();
+    csch.reset();
+    closure_obj_ref.release();
 
     return toBits(qore_release_value_with_exception(val, xsink));
 }
@@ -27686,7 +27693,7 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
             ValueEvalRefHolder seq(xsink);
             seq.setValue(operand.refSelf(), true);
             iter = QoreSquareBracketsRangeOperatorNode::getSliceIterator(seq, fromBits(first_bits),
-                fromBits(second_bits), runtime_get_parse_options(), value_type, xsink);
+                fromBits(second_bits), qore_compiled_code_negative_offsets(), value_type, xsink);
             break;
         }
         case QoreIRIteratorSourceKind::Indexes: {

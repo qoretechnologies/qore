@@ -66,7 +66,10 @@ public:
         ValueHolder n_e2(copy_value_and_resolve_lvar_refs_not_lvalue(e[2], xsink), xsink);
         if (*xsink)
             return 0;
-        return new QoreSquareBracketsRangeOperatorNode(loc, n_e0.release(), n_e1.release(), n_e2.release());
+        QoreSquareBracketsRangeOperatorNode* rv = new QoreSquareBracketsRangeOperatorNode(loc, n_e0.release(),
+            n_e1.release(), n_e2.release());
+        rv->negative_offsets = negative_offsets;
+        return rv;
     }
 
     DLLLOCAL static bool getEffectiveRange(const QoreValue& seq, int64& start, int64& stop, int64& seq_size,
@@ -80,14 +83,21 @@ public:
 
         @param seq the sequence; an iterator that keeps it takes it from the holder, with its reference if it is a
         temporary
-        @param po the parse options of the code (PO_BROKEN_LIST_RANGE, PO_NEGATIVE_OFFSETS, PO_BROKEN_RANGE)
+        @param negative_offsets true if the code has negative offsets (PO_NEGATIVE_OFFSETS)
     */
     DLLLOCAL static FunctionalOperatorInterface* getSliceIterator(ValueEvalRefHolder& seq, const QoreValue start_index,
-            const QoreValue stop_index, QoreParseOptions po, FunctionalValueType& value_type, ExceptionSink* xsink,
+            const QoreValue stop_index, bool negative_offsets, FunctionalValueType& value_type, ExceptionSink* xsink,
             LexicalSemanticPolicy semantic_policy = {});
 
 protected:
     const QoreTypeInfo* typeInfo = nullptr;
+    //! true if the code of the operator has negative offsets (PO_NEGATIVE_OFFSETS)
+    /** Set from the options of the source when it is parsed, as for QoreSquareBracketsOperatorNode: the options of the
+        code that runs can be another source's, as for the default value of a parameter (qore#10053).  A node that is
+        not parsed is made by the IR interpreter or for AOT code, which have negative offsets always (see
+        qore_compiled_code_negative_offsets())
+    */
+    bool negative_offsets = true;
 
     DLLLOCAL static QoreString& op_str;
 

@@ -2632,11 +2632,23 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     }
 
     #! Returns trailers from the completed response
-    /** @return trailers hash, or NOTHING if no trailers or not yet complete
-
+    /** @return the trailer fields with lower-case names, the values of a repeated field joined with commas; or
+        @ref nothing if the response has none or its end has not been read yet
     */
     *hash<string, string> getTrailers() {
-        return NOTHING;
+        AutoLock al(lock);
+        if (!response.trailers) {
+            return NOTHING;
+        }
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (response.trailers.pairIterator()) {
+            if (i.value.typeCode() == NT_LIST) {
+                rv{i.key} = i.value ? (foldl $1 + ", " + $2, (map string($1), i.value)) : "";
+            } else {
+                rv{i.key} = string(i.value);
+            }
+        }
+        return rv;
     }
 
     #! Returns True if this stream handle supports streaming

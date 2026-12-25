@@ -4650,13 +4650,10 @@ int qore_program_private::internParseCommit(bool standard_parse) {
         parsing_in_progress = false;
         assert(!*parseSink);
 
-        // free temporary data structures
-        {
-            std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
-            std::lock_guard<std::mutex> rl(threadContainerLock());
-            str_set.clear();
-            loc_set.clear();
-        }
+        // str_set and loc_set are kept: they find the strings and locations that the Program holds, so that the next
+        // expression uses those that are there already and does not add its own for the same label and positions
+        // (qore#10015).  What they refer to is deleted only by a rollback of code and with the Program, and both clear
+        // them first; the next commit of code clears them as well
         rc = 0;
     }
 

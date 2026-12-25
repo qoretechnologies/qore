@@ -1,0 +1,367 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A streamed response that the server could not complete is never returned as a complete one, by either client, with
+    either protocol and over each HTTP version (qore#10016)
+*/
+
+%modern
+%disable-warning deprecated
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires yaml
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class DataStreamBrokenResponseTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! Sends the number of parts that the request asks for, and then fails if it asks for that
+class PartStream inherits AbstractDataStreamRequestHandler {
+    private {
+        int n = 0;
+        int parts;
+        bool fails;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+        parts = int(ah.parts);
+        fails = ah.fails == "1";
+    }
+
+    private nothing recvDataImpl(auto data) {
+    }
+
+    private auto sendDataImpl() {
+        if (++n <= parts) {
+            return {"part": n};
+        }
+        if (fails) {
+            throw "READ-ERROR", sprintf("part %d cannot be read", n);
+        }
+    }
+}
+
+class PartClass inherits AbstractRestClass {
+    string name() {
+        return "parts";
+    }
+
+    AbstractRestStreamRequestHandler streamGet(hash<auto> cx, *hash<auto> ah) {
+        return new PartStream(cx, ah);
+    }
+
+    AbstractRestStreamRequestHandler streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new PartStream(cx, ah);
+    }
+}
+
+class PartHandler inherits RestHandler {
+    constructor() {
+        addClass(new PartClass());
+    }
+}
+
+#! Answers with a Connect stream of one message that does not end as it has to
+class CutHandler inherits AbstractHttpRequestHandler {
+    public {
+        # the end of the stream and the error that the client has to report
+        const Ends = {
+            # within the head of the second message, within its data, and within the end record
+            "head": (connect_frame_message(binary(make_yaml({"part": 2}))).substr(0, 3),
+                "^" + DataStreamUtil::ConnectTruncatedError),
+            "data": (connect_frame_message(binary(make_yaml({"part": 2}))).substr(0, 8),
+                "^" + DataStreamUtil::ConnectTruncatedError),
+            "record": (connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM).substr(0, 6),
+                "^" + DataStreamUtil::ConnectTruncatedError),
+            # an end record that cannot be read, and one with an error without a code and a message
+            "unreadable": (connect_frame_message(binary('{"error":{"code":'), CONNECT_FLAG_END_STREAM),
+                "^" + DataStreamUtil::ConnectEndRecordError + ": "),
+            "no-code": (connect_frame_message(binary('{"error":{}}'), CONNECT_FLAG_END_STREAM), "^unknown"),
+        };
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, connect_frame_message(binary(make_yaml({"part": 1})))
+            + Ends{basename(cx.url.path)}[0], {"Content-Type": "application/connect+yaml"});
+    }
+}
+
+public class DataStreamBrokenResponseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        hash<string, string> urls;
+
+        const Clients = {
+            "DataStreamClient": ("sendDataStream", "recvDataStream", "sendRecvDataStream", "get", "post"),
+            "DataStreamClientIo": ("sendDataStream", "recvDataStream", "sendRecvDataStream"),
+        };
+    }
+
+    constructor() : Test("DataStreamBrokenResponseTest", "1.0", \ARGV) {
+        foreach string version in ("1.1", "2.0", "3.0") {
+            foreach string protocol in ("datastream", "connect") {
+                foreach string client in (keys Clients) {
+                    addTestCase(sprintf("HTTP/%s: %s with the %s protocol", version, client, protocol),
+                        \brokenTest(), (version, protocol, client));
+                }
+            }
+            foreach string client in (keys Clients) {
+                addTestCase(sprintf("HTTP/%s: %s with a response that does not end", version, client), \cutTest(),
+                    (version, client));
+            }
+        }
+        addTestCase("an error without a text", \emptyErrorTest());
+        addTestCase("a request that is repeated with the DataStream protocol gives the answer to its repetition", \fallbackTest());
+        addTestCase("the end of a stream within a message", \connectReceiverTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        server.setHandler("cut", "/cut", NOTHING, new CutHandler());
+        server.setDefaultHandler("rest", new PartHandler());
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        urls."1.1" = "http://127.0.0.1:" + server.addListener(opts).port;
+        opts += {
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        urls."2.0" = "https://127.0.0.1:" + server.addListener(opts).port;
+        if (Option::HAVE_HTTP3) {
+            urls."3.0" = "https://127.0.0.1:" + server.addQuicListener(opts).port;
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private object getClient(string version, string protocol, string client) {
+        if (!urls{version}) {
+            testSkip("needs HTTP/3");
+        }
+        hash<auto> opts = {
+            "url": urls{version},
+            "protocol": protocol,
+            "ssl_verify_cert": False,
+            "http_version": version == "raw" ? "1.1" : version,
+            "timeout": Guard,
+        };
+        return client == "DataStreamClient" ? new DataStreamClient(opts) : new DataStreamClientIo(opts);
+    }
+
+    #! Makes a request and returns what the caller gets: the parts, the errors at the end and an exception
+    private hash<auto> request(object client, string method, string path) {
+        list<auto> parts = ();
+        list<string> ends = ();
+        list<string> source = ("a", "b");
+        code send = *string sub () { return shift source; };
+        code recv = sub (auto data) { push parts, data; };
+        code end = sub (*string err) { push ends, err ?? "complete"; };
+        try {
+            hash<auto> rv;
+            switch (method) {
+                case "sendDataStream":
+                    rv = client.sendDataStream(send, "POST", path, Guard);
+                    return {"parts": rv.body, "end": "complete"};
+                case "get":
+                    rv = client.get(path);
+                    return {"parts": rv.body, "end": "complete"};
+                case "post":
+                    rv = client.post(path, {"a": 1});
+                    return {"parts": rv.body, "end": "complete"};
+                case "recvDataStream":
+                    client.recvDataStream(recv, end, "POST", path, NOTHING, Guard);
+                    break;
+                case "sendRecvDataStream":
+                    client.sendRecvDataStream(send, recv, end, "POST", path, Guard);
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc, "arg": ex.arg, "parts": parts, "ends": ends};
+        }
+        # the end is reported once
+        assertEq(1, ends.size(), method);
+        return {"parts": parts, "end": ends[0]};
+    }
+
+    private brokenTest(string version, string protocol, string client_class) {
+        object client = getClient(version, protocol, client_class);
+        foreach string method in (Clients{client_class}) {
+            # over HTTP/2 and HTTP/3, the DataStream protocol has no part before the source has given all, so that a
+            # failure of the source gives an error response; get() and post() never use the Connect protocol
+            bool whole = version != "1.1" && (protocol == "datastream" || method =~ /^(get|post)$/);
+            list<auto> expected = ();
+            foreach int parts in (0, 1, 2) {
+                string label = sprintf("%s after %d parts", method, parts);
+                if (parts) {
+                    push expected, {"part": parts};
+                }
+                string path = "/parts?parts=" + parts;
+
+                # without an error
+                hash<auto> rv = request(client, method, path);
+                assertEq("complete", rv.end, label);
+                assertEq(expected, exists rv.parts ? (rv.parts.typeCode() == NT_LIST ? rv.parts : (rv.parts,)) : (),
+                    label);
+
+                rv = request(client, method, path + "&fails=1");
+                string error = sprintf("READ-ERROR: part %d cannot be read", parts + 1);
+                if (method =~ /recv/i && !whole) {
+                    # the callbacks have the parts and the error
+                    assertEq(expected, rv.parts, label);
+                    assertRegex(error, rv.end, label);
+                    continue;
+                }
+                assertEq("DATASTREAM-SEND-ERROR", rv.err, label);
+                assertRegex(error, rv.desc, label);
+                if (!whole) {
+                    assertEq(expected, rv.arg.data, label);
+                    assertEq(200, rv.arg.hdr.status_code, label);
+                } else {
+                    assertEq((), rv.parts, label);
+                }
+            }
+        }
+    }
+
+    private cutTest(string version, string client_class) {
+        object client = getClient(version, "connect", client_class);
+        foreach string method in (Clients{client_class}) {
+            foreach hash<auto> i in (CutHandler::Ends.pairIterator()) {
+                string label = method + " " + i.key;
+                string error = i.value[1];
+                hash<auto> rv = request(client, method, "/cut/" + i.key);
+                if (method =~ /recv/i) {
+                    assertEq(({"part": 1},), rv.parts, label);
+                    assertRegex(error, rv.end, label);
+                } else {
+                    assertEq("DATASTREAM-SEND-ERROR", rv.err, label);
+                    assertRegex(error, rv.desc, label);
+                    assertEq(({"part": 1},), rv.arg.data, label);
+                }
+            }
+        }
+    }
+
+    #! Calls \a request with the port of a server that gives each connection one of the answers
+    private withAnswers(bool tls, list<string> answers, code request) {
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            foreach string answer in (answers) {
+                Socket s = tls ? listener.acceptSSL(Guard) : listener.accept(Guard);
+                on_exit s.close();
+                hash<auto> hdr = s.readHTTPHeader(Guard);
+                if (hdr."transfer-encoding" == "chunked") {
+                    s.readHTTPChunkedBody(Guard);
+                } else if (hdr."content-length") {
+                    s.recv(int(hdr."content-length"), Guard);
+                }
+                s.send("HTTP/1.1 " + answer, Guard);
+            }
+        }();
+        request(listener.getSocketInfo().port);
+        assertEq(0, done.waitForZero(Guard));
+    }
+
+    private static string getChunk(string data) {
+        return sprintf("%x\r\n%s\r\n", data.size(), data);
+    }
+
+    #! The field alone reports the error
+    private emptyErrorTest() {
+        string answer = "200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/yaml\r\n"
+            "DataStream-Content-Type: text/yaml\r\nTrailer: DataStream-Error\r\nConnection: close\r\n\r\n"
+            + getChunk(make_yaml({"part": 1})) + "0\r\nDataStream-Error: \r\n\r\n";
+        foreach string client_class in (keys Clients) {
+            withAnswers(False, (answer,), sub (int port) {
+                urls.raw = "http://127.0.0.1:" + port;
+                hash<auto> rv = request(getClient("raw", "datastream", client_class), "sendDataStream", "/");
+                assertEq("DATASTREAM-SEND-ERROR", rv.err, client_class);
+                assertEq(({"part": 1},), rv.arg.data, client_class);
+            });
+        }
+    }
+
+    #! A request that the server answers without the Connect protocol is repeated with the DataStream protocol
+    private fallbackTest() {
+        string answer = "200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/yaml\r\n"
+            "DataStream-Content-Type: text/yaml\r\nConnection: close\r\n\r\n"
+            + getChunk(make_yaml({"part": 1})) + "0\r\n\r\n";
+        foreach string method in ("sendDataStream", "recvDataStream", "sendRecvDataStream") {
+            withAnswers(True, (answer, answer), sub (int port) {
+                urls.auto = "https://127.0.0.1:" + port;
+                hash<auto> rv = request(getClient("auto", "auto", "DataStreamClient"), method, "/");
+                assertEq({"parts": ({"part": 1},), "end": "complete"}, rv, method);
+            });
+        }
+    }
+
+    private connectReceiverTest() {
+        binary message = connect_frame_message(binary(make_yaml("first")));
+        binary end_record = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        # each place where the body can end
+        for (int i = 0; i <= message.size(); ++i) {
+            list<auto> parts = ();
+            list<auto> ends = ();
+            code recv = connect_get_recv(sub (auto d) { push parts, d; }, sub (*string err) { push ends, err; });
+            recv({"hdr": {"status_code": 200}});
+            if (i) {
+                recv({"data": message.substr(0, i)});
+            }
+            recv({"hdr": {}});
+            assertEq(i == message.size() ? ("first",) : (), parts, string(i));
+            assertEq((i && i < message.size() ? DataStreamUtil::ConnectTruncatedError : NOTHING,), ends, string(i));
+        }
+        # the end record: complete, with an error, and one that cannot be read
+        foreach hash<auto> i in ((
+            {"record": "", "error": NOTHING},
+            {"record": "{}", "error": NOTHING},
+            {"record": '{"error":{"code":"aborted","message":"failed"}}', "error": "^aborted: failed$"},
+            {"record": '{"error":{"message":"failed"}}', "error": "^unknown: failed$"},
+            {"record": '{"error":{"code":"aborted"}}', "error": "^aborted$"},
+            {"record": '{"error":{}}', "error": "^unknown$"},
+            {"record": '{"error":null}', "error": NOTHING},
+            {"record": '{"error":{"code":', "error": "^" + DataStreamUtil::ConnectEndRecordError + ": "},
+            {"record": "[]", "error": "^" + DataStreamUtil::ConnectEndRecordError + ": "},
+        )) {
+            list<auto> ends = ();
+            code recv = connect_get_recv(sub (auto d) {}, sub (*string err) { push ends, err; });
+            recv({"hdr": {"status_code": 200}});
+            recv({"data": connect_frame_message(binary(i.record), CONNECT_FLAG_END_STREAM)});
+            recv({"hdr": {}});
+            assertEq(1, ends.size(), i.record);
+            if (i.error) {
+                assertRegex(i.error, ends[0] ?? "", i.record);
+            } else {
+                assertNothing(ends[0], i.record);
+            }
+        }
+        # nothing follows the end record
+        list<auto> ends = ();
+        code recv = connect_get_recv(sub (auto d) {}, sub (*string err) { push ends, err; });
+        recv({"hdr": {"status_code": 200}});
+        recv({"data": message + end_record});
+        recv({"hdr": {}});
+        assertEq((NOTHING,), ends);
+    }
+}

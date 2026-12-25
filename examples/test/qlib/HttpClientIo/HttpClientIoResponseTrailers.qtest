@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The trailer fields of a streamed HTTP/1.1 response are available when its end has been read (qore#10016); see
+    Http2/Http2Trailers.qtest for HTTP/2
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientIoResponseTrailersTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+public class HttpClientIoResponseTrailersTest inherits QUnit::Test {
+    constructor() : Test("HttpClientIoResponseTrailersTest", "1.0", \ARGV) {
+        addTestCase("a repeated field is joined", \trailerTest(),
+            ("X-Checksum: abc\r\nX-Part: 1\r\nX-Part: 2\r\n", {"x-checksum": "abc", "x-part": "1, 2"}));
+        addTestCase("a response without trailers", \trailerTest(), ("", NOTHING));
+        set_return_value(main());
+    }
+
+    #! Answers one request with a chunked response
+    private static answer(Socket listener, string trailers) {
+        Socket s = listener.accept(Guard);
+        on_exit s.close();
+        s.readHTTPHeader(Guard);
+        s.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-Checksum, X-Part\r\n\r\n"
+            "4\r\npart\r\n0\r\n" + trailers + "\r\n", Guard);
+        # until the client closes the connection, which can have more to read
+        try {
+            s.recv(0, Guard);
+        } catch () {
+        }
+    }
+
+    private trailerTest(string trailers, *hash<auto> expected) {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            HttpClientIoResponseTrailersTest::answer(listener, trailers);
+        }();
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            on_exit mgr.closeAll();
+            HttpClientStreamHandle stream = mgr.acquireStream("http://127.0.0.1:" + listener.getSocketInfo().port);
+            stream.startStreaming("GET", "/");
+            assertNothing(stream.getTrailers());
+            string body = "";
+            while (True) {
+                auto data = stream.readData(Guard);
+                if (data.typeCode() == NT_HASH) {
+                    if (data.body) {
+                        body += data.body.typeCode() == NT_BINARY ? data.body.toString() : data.body;
+                    }
+                    if (data.end_stream) {
+                        break;
+                    }
+                } else if (exists data) {
+                    body += data.typeCode() == NT_BINARY ? data.toString() : data;
+                } else {
+                    break;
+                }
+            }
+            assertEq("part", body);
+            assertEq(expected, stream.getTrailers());
+        }
+        assertEq(0, done.waitForZero(Guard));
+    }
+}

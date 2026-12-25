@@ -1,0 +1,253 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+
+%exec-class ExpressionMetadataTest
+
+#! The strings and source locations that expressions add to their Program (qore#10015)
+/** A Program stores each string and each location of its code once.  Expressions share them: one that is made again
+    from the same source and label adds none, and those with the same label add only the locations that no other has.
+*/
+public class ExpressionMetadataTest inherits QUnit::Test {
+    public {
+        const Sources = {
+            "constant": "1 + 2",
+            "call": "g() * 2",
+            "closure": "call_function(int sub (int i) { return i + g(); }, 5)",
+            "map": "(map $1 + g(), (1, 2, 3))[2]",
+            "two lines": "g() +\n    g()",
+        };
+
+        const Values = {
+            "constant": 3,
+            "call": 4,
+            "closure": 7,
+            "map": 5,
+            "two lines": 4,
+        };
+    }
+
+    constructor() : QUnit::Test("ExpressionMetadataTest", "1.0", \ARGV) {
+        addTestCase("same source and label", \sameTest());
+        addTestCase("different sources with one label", \differentTest());
+        addTestCase("a label of its own", \ownLabelTest());
+        addTestCase("refused expressions", \refusedTest());
+        addTestCase("code committed between expressions", \commitTest());
+        addTestCase("code rolled back between expressions", \rollbackTest());
+        addTestCase("locations in exceptions", \locationTest());
+        addTestCase("expressions made in threads", \threadTest());
+        set_return_value(main());
+    }
+
+    private skipWithoutDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+    }
+
+    private static Program makeProgram(*int po) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | (po ?? 0));
+        # a Program does not take the mode from the command line
+        p.setExecMode(cast<enum<ExecMode>>(TestInterpreter::expected_exec_mode(get_script_path())));
+        p.parse("int sub g() { return 2; }\nint sub fail() { throw \"FAIL\"; }", "base");
+        return p;
+    }
+
+    private static hash<auto> getData(Program p) {
+        # debug-builtin-guard: the callers skip without library debugging
+        return call_function("dbg_program_metadata", p);
+    }
+
+    private static auto evalNew(Program p, string source, string label) {
+        Expression e(p, source, label);
+        return e.eval();
+    }
+
+    #! an expression that is made again adds no string and no location
+    sameTest() {
+        skipWithoutDebug();
+        foreach hash<auto> i in (Sources.pairIterator()) {
+            Program p = ExpressionMetadataTest::makeProgram();
+            assertEq(Values{i.key}, ExpressionMetadataTest::evalNew(p, i.value, "expr"), i.key);
+            hash<auto> m0 = ExpressionMetadataTest::getData(p);
+            for (int n = 0; n < 20; ++n) {
+                assertEq(Values{i.key}, ExpressionMetadataTest::evalNew(p, i.value, "expr"), i.key);
+            }
+            assertEq(m0, ExpressionMetadataTest::getData(p), i.key);
+        }
+    }
+
+    #! expressions with other sources add no string, and only the locations that are new
+    differentTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        assertEq(110, ExpressionMetadataTest::evalNew(p, "10 + 100", "expr"));
+        hash<auto> m0 = ExpressionMetadataTest::getData(p);
+        # other values at the same places
+        for (int n = 11; n < 40; ++n) {
+            assertEq(n + 100, ExpressionMetadataTest::evalNew(p, sprintf("%d + 100", n), "expr"));
+        }
+        assertEq(m0, ExpressionMetadataTest::getData(p));
+        # a longer source has locations of its own, once
+        assertEq(1110, ExpressionMetadataTest::evalNew(p, "10 + 100 + 1000", "expr"));
+        hash<auto> m1 = ExpressionMetadataTest::getData(p);
+        assertEq(m0.strings, m1.strings);
+        assertGt(m0.locations, m1.locations);
+        assertEq(1111, ExpressionMetadataTest::evalNew(p, "11 + 100 + 1000", "expr"));
+        assertEq(m1, ExpressionMetadataTest::getData(p));
+    }
+
+    #! each new label is a string of the Program with its own locations; it is added once
+    ownLabelTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "expr");
+        hash<auto> m0 = ExpressionMetadataTest::getData(p);
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "expr-a");
+        hash<auto> m1 = ExpressionMetadataTest::getData(p);
+        assertEq(m0.strings + 1, m1.strings);
+        assertGt(m0.locations, m1.locations);
+        ExpressionMetadataTest::evalNew(p, "1 + 2", "expr-b");
+        hash<auto> m2 = ExpressionMetadataTest::getData(p);
+        assertEq(m1.strings + 1, m2.strings);
+        assertEq(m1.locations - m0.locations, m2.locations - m1.locations);
+        foreach string label in ("expr", "expr-a", "expr-b") {
+            ExpressionMetadataTest::evalNew(p, "1 + 2", label);
+        }
+        assertEq(m2, ExpressionMetadataTest::getData(p));
+    }
+
+    #! a refused expression that is tried again adds nothing, and the expressions after it are right
+    refusedTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        foreach string source in ("1 +", "no_such_function()", "1); sub evil() {} #", "xyz", "(1, 2") {
+            assertThrows("PARSE-EXCEPTION", sub () { Expression e(p, source, "expr"); });
+            assertEq(4, ExpressionMetadataTest::evalNew(p, "g() * 2", "expr"));
+            hash<auto> m0 = ExpressionMetadataTest::getData(p);
+            assertThrows("PARSE-EXCEPTION", sub () { Expression e(p, source, "expr"); });
+            assertEq(4, ExpressionMetadataTest::evalNew(p, "g() * 2", "expr"));
+            assertEq(m0, ExpressionMetadataTest::getData(p), source);
+        }
+    }
+
+    #! code that is parsed after expressions, also with their label, has its own right locations
+    commitTest() {
+        Program p = ExpressionMetadataTest::makeProgram(PO_ALLOW_REPARSE);
+        Expression e0(p, "1 / (g() - 2)", "expr");
+        assertLocation("expr", 1, \e0.eval());
+        p.parse("int sub h() { return 3; }\nint sub d(int x) {\n    return 1 / x;\n}", "expr");
+        assertLocation("expr", 3, \p.callFunction(), ("d", 0), 3);
+        Expression e1(p, "1 / (h() - 3)", "expr");
+        assertLocation("expr", 1, \e1.eval());
+        assertLocation("expr", 1, \e0.eval());
+        assertLocation("expr", 3, \p.callFunction(), ("d", 0), 3);
+        assertEq(6, ExpressionMetadataTest::evalNew(p, "h() * 2", "expr"));
+    }
+
+    #! a rollback deletes what the failed code added and nothing that an expression refers to
+    rollbackTest() {
+        Program p = ExpressionMetadataTest::makeProgram(PO_ALLOW_REPARSE);
+        Expression e0(p, "1 / (g() - 2)", "expr");
+        *hash<auto> m0;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            m0 = ExpressionMetadataTest::getData(p);
+        }
+        for (int n = 0; n < 5; ++n) {
+            # the failed code has the label of the expressions
+            assertThrows("PARSE-EXCEPTION", \p.parse(), ("int sub h() {\n    return 1;\n}\nint sub i( {", "expr"));
+            if (m0) {
+                assertEq(m0, ExpressionMetadataTest::getData(p));
+            }
+            assertLocation("expr", 1, \e0.eval());
+            p.parsePending("int sub h() {\n    return 1;\n}", "expr");
+            p.parseRollback();
+            if (m0) {
+                assertEq(m0, ExpressionMetadataTest::getData(p));
+            }
+            assertLocation("expr", 1, \e0.eval());
+        }
+        # the sets that find strings and locations were cleared: the next expression has data of its own again
+        Expression e1(p, "1 +\n1 / (g() - 2)", "expr");
+        assertLocation("expr", 2, \e1.eval());
+        assertLocation("expr", 1, \e0.eval());
+    }
+
+    #! expressions that share locations report the right label and line
+    locationTest() {
+        Program p = ExpressionMetadataTest::makeProgram();
+        foreach string label in ("expr", "other", "expr") {
+            for (int n = 0; n < 3; ++n) {
+                Expression e(p, "1 / (g() - 2)", label);
+                assertLocation(label, 1, \e.eval());
+                Expression e2(p, "1 +\n\n1 / (g() - 2)", label);
+                assertLocation(label, 3, \e2.eval());
+                assertLocation(label, 1, \e.eval());
+
+                # a call has the line of its own
+                Expression e3(p, "g() +\n\n\nfail()", label);
+                try {
+                    e3.eval();
+                    fail("no exception was raised");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("FAIL", ex.err);
+                    assertEq("base", ex.file);
+                    assertEq(label, ex.callstack[0].file);
+                    assertEq(4, ex.callstack[0].line);
+                }
+            }
+        }
+    }
+
+    #! an exception raised in an expression has the lines of the whole expression, one in a function has its own line
+    private assertLocation(string file, int endline, code c, *softlist<auto> args, int line = 1) {
+        try {
+            call_function_args(c, args);
+            fail("no exception was raised");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DIVISION-BY-ZERO", ex.err);
+            assertEq(file, ex.file);
+            assertEq(line, ex.line);
+            assertEq(endline, ex.endline);
+        }
+    }
+
+    #! threads that make the same expressions in one Program share the data
+    threadTest() {
+        skipWithoutDebug();
+        Program p = ExpressionMetadataTest::makeProgram();
+        map ExpressionMetadataTest::evalNew(p, $1, "expr"), Sources.iterator();
+        hash<auto> m0 = ExpressionMetadataTest::getData(p);
+        Queue q();
+        Counter c();
+        code t = sub () {
+            on_exit c.dec();
+            try {
+                for (int n = 0; n < 20; ++n) {
+                    foreach hash<auto> i in (Sources.pairIterator()) {
+                        auto v = ExpressionMetadataTest::evalNew(p, i.value, "expr");
+                        if (v != Values{i.key}) {
+                            throw "WRONG-VALUE", sprintf("%s: %y", i.key, v);
+                        }
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        };
+        for (int n = 0; n < 4; ++n) {
+            c.inc();
+            on_error c.dec();
+            background t();
+        }
+        c.waitForZero();
+        assertEq(0, q.size(), q.empty() ? "threads" : q.get());
+        assertEq(m0, ExpressionMetadataTest::getData(p));
+    }
+}

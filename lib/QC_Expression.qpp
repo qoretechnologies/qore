@@ -66,6 +66,11 @@ qclass Expression [arg=QoreExpression* e; method_dom=EMBEDDED_LOGIC; delete_dom=
     @note the expression adds no code to the Program and does not change its parse state: a parse directive or a
     declaration in its source raises a parse exception and is not applied, and other threads can call into the Program
     and run its expressions while the expression is parsed (since %Qore 3.0)
+
+    @note the Program keeps the label and the source locations of its expressions until it is deleted; expressions
+    with the same label share the label and the locations of equal positions (since %Qore 3.0), except that each parse
+    of code in the Program starts anew, so use the same label for expressions that are created again and again in a
+    Program that lives long, and not one that is different each time
  */
 Expression::constructor(Program[QoreProgram] program, string source, string label) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreExpression> exp(new QoreExpression(**program, *source, *label, xsink), xsink);

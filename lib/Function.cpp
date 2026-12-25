@@ -3765,6 +3765,9 @@ int UserSignature::pushParam(VarRefNode* v, QoreValue defArg, bool needs_types) 
     defaultArgList.push_back(defArg);
     if (defArg) {
         addDefaultArgument(str, defArg);
+        if (!default_value_pwo) {
+            default_value_pwo.reset(new ParseWarnOptions(qore_program_private::getParseWarnOptions(getProgram())));
+        }
     }
 
     if (v->explicitScope()) {
@@ -4106,6 +4109,13 @@ int UserSignature::resolve() {
             if (default_value_pflag) {
                 parse_context.setFlags(default_value_pflag);
             }
+            // the default value is initialized with the parse options and warnings of its declaration, as the
+            // initializer of a member is (qore#6292): the signature can be resolved when they are no longer in effect
+            // (a file with %push-parse-options) (qore#10053)
+            std::optional<ParseWarnHelper> pwh;
+            if (default_value_pwo) {
+                pwh.emplace(*default_value_pwo);
+            }
             if (parse_init_value(defaultArgList[i], parse_context) && !err) {
                 err = -1;
             }
@@ -4131,6 +4141,7 @@ int UserSignature::resolve() {
         }
     }
     parseTypeList.clear();
+    default_value_pwo.reset();
 
     // redo signature
     str.clear();
@@ -13600,26 +13611,9 @@ QoreValue UserClosureVariant::evalClosure(CodeEvaluationHelper& ceh, const QoreC
             }
         }
 #endif
-        // a closure created in a method runs whether or not its object has been deleted (issue #1303): the reference
-        // is taken here, if the object has not been deleted, in one step with the test, and not by the frame's
-        // helper, whose reference raises OBJECT-ALREADY-DELETED for a deleted object (qore#7555); a call on the
-        // current object takes none, as the helper takes none
-        struct ClosureObjectRef {
-            QoreObject* obj = nullptr;
-            ExceptionSink* xsink;
-            ClosureObjectRef(QoreObject* self, bool ref_obj, ExceptionSink* xsink) : xsink(xsink) {
-                if (self && ref_obj && self != runtime_get_stack_object()
-                        && qore_object_private::get(*self)->tryStartCall(xsink)) {
-                    obj = self;
-                }
-            }
-            // released after the frame's helper is destroyed, as the helper releases its reference
-            ~ClosureObjectRef() {
-                if (obj) {
-                    qore_object_private::get(*obj)->endCall(xsink);
-                }
-            }
-        } closure_obj_ref(self, ref_obj, xsink);
+        // the closure's object is held for the call; released after the frame's helper is destroyed, as the helper
+        // releases its reference
+        QoreClosureObjectRefHelper closure_obj_ref(ref_obj ? self : nullptr, xsink);
         CodeContextHelper cch(xsink, CT_USER, "<anonymous closure>", self, ceh.getClass(), false);
 
         // UserVariantExecHelper above selects the final program/TLPD used by evalIntern().

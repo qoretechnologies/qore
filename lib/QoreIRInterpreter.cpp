@@ -10091,6 +10091,19 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     ThreadFrameBoundaryHelper tfbh(interpreterInlineClosureNeedsFrame(cb));
 
     QoreObject* self = const_cast<QoreObject*>(cb->getObject());
+    // the closure's object is held for the call, as on every other path that runs a closure (qore#10050); released when
+    // the helpers below are destroyed.  Its destructor can raise an exception then: a call takes no value with one
+    struct ClosureResultGuard {
+        QoreValue& result;
+        ExceptionSink* xsink;
+        ~ClosureResultGuard() {
+            if (xsink && *xsink) {
+                result.discard(xsink);
+                result = QoreValue();
+            }
+        }
+    } result_guard{result, xsink};
+    QoreClosureObjectRefHelper closure_obj_ref(self, xsink);
     std::optional<QoreClosureSelfContextHelper> closure_self_ctx;
     std::optional<ObjectSubstitutionHelper> object_ctx;
     if (self) {

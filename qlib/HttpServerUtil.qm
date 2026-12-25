@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.17";
+    version = "1.18";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -516,6 +516,13 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_18 HttpServerUtil 1.18
+    - an error of the source of a data stream no longer ends an HTTP/2 or HTTP/3 response as if it were complete: with
+      the DataStream protocol, whose parts are collected first, the request is answered with the error
+      \c DATASTREAM-SEND-ERROR, and a response that has started is reset; added
+      @ref HttpServer::http_check_stream_trailers() "http_check_stream_trailers()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10017">issue 10017</a>)
 
     @section httputil1_17 HttpServerUtil 1.17
     - added @ref HttpServer::HttpWebSocketPollOperationHandle::getSendQueueBytes()
@@ -2854,6 +2861,8 @@ if (close_after) {
 
     @throw HTTP-STREAM-ERROR the message body is longer or shorter than the \c Content-Length header
     @throw SOCKET-CALLBACK-ERROR \a send_callback returned a value of an unsupported type
+    @throw DATASTREAM-SEND-ERROR \a send_callback returned trailers with a \c DataStream-Error field, and chunked
+    transfer encoding is not used (see @ref http_check_stream_trailers())
 
     @since HttpServerUtil 1.6
 */
@@ -2874,9 +2883,13 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
             case NT_BINARY:
                 break;
             case NT_HASH:
+                # trailers can only be sent with chunked transfer encoding; an error in them ends the response as
+                # incomplete (qore#10017)
+                http_check_stream_trailers(chunk);
+                chunk = NOTHING;
+                break;
             case NT_NOTHING:
             case NT_NULL:
-                # trailers can only be sent with chunked transfer encoding
                 chunk = NOTHING;
                 break;
             default:
@@ -2899,6 +2912,27 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
     if (remaining) {
         throw "HTTP-STREAM-ERROR", sprintf("the message body ended %d bytes short of its Content-Length of %d bytes",
             remaining, int(hdr."Content-Length"));
+    }
+}
+
+#! Raises the error of a data stream in the trailers that ended the data of a response callback
+/** A callback that gives the data of a response ends them with a hash of trailer fields, for example the callback of
+    @ref DataStreamUtil::ds_get_send() "ds_get_send()", which reports an error of its source in the
+    \c DataStream-Error field.  A response that is sent without these trailers, as over HTTP/2 or HTTP/3, must not end
+    as if it were complete then.
+
+    @param trailers the trailer fields; without a \c DataStream-Error field, the function does nothing
+
+    @throw DATASTREAM-SEND-ERROR the trailers have an error; the description is the value of the field
+
+    @since HttpServerUtil 1.18
+*/
+public nothing sub http_check_stream_trailers(hash<auto> trailers) {
+    foreach hash<auto> i in (trailers.pairIterator()) {
+        # the field alone reports an error, also without a text
+        if (i.key.lwr() == "datastream-error" && exists i.value) {
+            throw "DATASTREAM-SEND-ERROR", string(i.value) ?* "the source of the response failed";
+        }
     }
 }
 
@@ -6647,10 +6681,10 @@ public class AbstractStreamRequest {
                             break;
                         }
                         if (chunk.typeCode() == NT_HASH) {
-                            # hash = DataStream error trailer (from ds_get_send catch block);
-                            # HTTP/2+3 don't support chunked trailers, so stop buffering.
-                            # The error is lost at the transport level but sendDataImpl()
-                            # already logged it via the exception handler.
+                            # hash = trailers, which end the data; with an error of a data stream (see
+                            # DataStreamUtil::ds_get_send()), the request is answered with it, as nothing has been
+                            # sent yet, and not with the parts made until then as if they were all (qore#10017)
+                            http_check_stream_trailers(chunk);
                             break;
                         }
                         buf += binary(chunk);
@@ -6837,8 +6871,9 @@ public class AbstractStreamRequest {
                 break;
             }
             if (v.typeCode() == NT_HASH) {
-                # a hash here is a DataStream error trailer; HTTP/2 + HTTP/3 do not support
-                # chunked trailers, so it cannot be sent as a DATA frame — stop draining
+                # hash = trailers, which cannot be sent as a DATA frame, so draining stops; with an error of a data
+                # stream, the stream is reset, as its regular end would make the replies look complete (qore#10017)
+                http_check_stream_trailers(v);
                 break;
             }
             sendInteractiveData(sid, session_id, http3, binary(v), False, io_wake);
@@ -7039,6 +7074,9 @@ public class CallbackInputStream inherits InputStream {
     /** @param limit the maximum number of bytes to read
 
         @return the data read, or @ref nothing if the end of the stream has been reached
+
+        @throw DATASTREAM-SEND-ERROR the callback returned trailers with a \c DataStream-Error field, which reports that
+        its data is not complete (see @ref http_check_stream_trailers())
     */
     *binary read(int limit) {
         if (eof) {
@@ -7067,7 +7105,9 @@ public class CallbackInputStream inherits InputStream {
                 buf = chunk;
             } else if (chunk.typeCode() == NT_HASH) {
                 # hash = HTTP chunked trailers; treat as end of stream since the
-                # InputStream API has no way to express HTTP trailers
+                # InputStream API has no way to express HTTP trailers, except for an error, with which the data is
+                # not complete (qore#10017)
+                http_check_stream_trailers(chunk);
                 eof = True;
                 return NOTHING;
             } else {

@@ -136,6 +136,9 @@ public class ConnectClientStream {
         @throw CONNECT-STREAM-ERROR if a stream error occurs
         @throw CONNECT-ERROR the server answered the request with an HTTP error status (\c arg is the
         @ref ConnectErrorInfo)
+
+        @note an empty message (a message without a value, such as \c null) is not returned: the next message is read
+        instead
     */
     *auto read(*timeout timeout_ms) {
         return readIntern(timeout_ms ? timeout_ms : 30s);
@@ -150,15 +153,17 @@ public class ConnectClientStream {
         }
 
         while (True) {
-            # Try to parse a complete Connect frame from buffer
-            *auto msg = tryParseFrame();
-            if (exists msg) {
-                m_last_body = msg;
-                return msg;
-            }
-            # Check if tryParseFrame set reads_done (end-stream frame)
-            if (m_reads_done) {
-                return NOTHING;
+            # take the complete frames in the buffer up to the next message or the end-of-stream record; an empty
+            # message has no value and is skipped
+            auto msg;
+            while (tryParseFrame(\msg)) {
+                if (m_reads_done) {
+                    return NOTHING;
+                }
+                if (exists msg) {
+                    m_last_body = msg;
+                    return msg;
+                }
             }
 
             # Need more data
@@ -178,12 +183,17 @@ public class ConnectClientStream {
                 }
                 if (data.end_stream) {
                     m_reads_done = True;
-                    # Try to parse remaining buffer
-                    *auto remaining = tryParseFrame();
-                    if (exists remaining) {
-                        m_last_body = remaining;
+                    # the buffer has no complete frame here (see above), and an end record would have ended the reads:
+                    # only it tells that the server sent all messages, so the stream broke off (qore#10016)
+                    if (!m_error && !m_cancelled) {
+                        m_error = <ConnectErrorInfo>{
+                            "code": CONNECT_ERROR_INTERNAL,
+                            "message": m_read_buf
+                                ? "the stream ended within a message"
+                                : "the stream ended without an end-of-stream record",
+                        };
                     }
-                    return remaining;
+                    return NOTHING;
                 }
                 if (data.error) {
                     throw "CONNECT-STREAM-ERROR", sprintf("stream error: %y", data.error);
@@ -424,11 +434,15 @@ public class ConnectClientStream {
         For end-of-stream frames, parses the EndStreamResponse JSON
         and extracts trailing metadata and error.
 
-        @return the deserialized message from a data frame, or NOTHING
+        @param msg set to the deserialized message of a data frame, which is @ref nothing for an empty message, and to
+        @ref nothing for an end-of-stream frame
+
+        @return @ref True if a frame was taken from the buffer, @ref False if the buffer has no complete frame
     */
-    private *auto tryParseFrame() {
+    private bool tryParseFrame(reference<auto> msg) {
+        remove msg;
         if (m_read_buf.size() < 5) {
-            return NOTHING;
+            return False;
         }
         int flags = m_read_buf[0];
         int len = (m_read_buf[1] << 24) | (m_read_buf[2] << 16)
@@ -439,7 +453,7 @@ public class ConnectClientStream {
                     len, m_max_message_size);
         }
         if (m_read_buf.size() < 5 + len) {
-            return NOTHING;
+            return False;
         }
         # Extract the frame payload
         binary payload = m_read_buf.substr(5, len);
@@ -457,7 +471,7 @@ public class ConnectClientStream {
             m_trailing_metadata = end_info.metadata;
             m_error = end_info.error;
             m_reads_done = True;
-            return NOTHING;
+            return True;
         }
 
         # Decompress if needed
@@ -471,7 +485,8 @@ public class ConnectClientStream {
         }
 
         # Regular data frame — deserialize with codec
-        return m_codec.deserialize(payload);
+        msg = m_codec.deserialize(payload);
+        return True;
     }
 }
 

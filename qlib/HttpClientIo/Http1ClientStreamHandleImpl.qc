@@ -445,6 +445,10 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                     }
                     if (rv.end_stream) {
                         state = HttpClientStreamState::Complete;
+                        # the trailer fields of a chunked response come with its end (qore#10016)
+                        if (rv.trailers) {
+                            response.trailers = rv.trailers;
+                        }
                     }
                 }
                 # Return body data extracted from the hash

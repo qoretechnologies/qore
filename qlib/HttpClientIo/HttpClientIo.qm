@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.21";
+    version = "1.22";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_22 Version 1.22
+    - @ref HttpClientIo::HttpClientStreamHandle::getTrailers() "HttpClientStreamHandle::getTrailers()" also returns the
+      trailer fields of a streamed HTTP/1.1 response
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
 
     @subsection httpclientio_v1_21 Version 1.21
     - fixed the \c encode_chars option with more than one character, which had no effect

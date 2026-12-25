@@ -860,23 +860,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         }
     }
 
-    #! Returns trailers from the completed response
-    *hash<string, string> getTrailers() {
-        AutoLock al(lock);
-        if (!response.trailers) {
-            return NOTHING;
-        }
-        hash<string, string> rv = {};
-        foreach hash<auto> i in (response.trailers.pairIterator()) {
-            if (i.value.typeCode() == NT_LIST) {
-                rv{i.key} = i.value ? (foldl $1 + ", " + $2, (map string($1), i.value)) : "";
-            } else {
-                rv{i.key} = string(i.value);
-            }
-        }
-        return rv;
-    }
-
     #! Send a QUIC DATAGRAM frame on this stream's datagram channel (RFC 9221/9297)
     sendDatagram(binary data) {
         if (!exists stream_id) {
