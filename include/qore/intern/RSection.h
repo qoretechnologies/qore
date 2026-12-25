@@ -328,17 +328,6 @@ public:
     }
 
 protected:
-    //! the generation (qore_fork_vanished_generation) in which a thread of this process last counted itself here
-    /** Written under l.  A stamp from an earlier generation means that rs_shared, rsection_waiting, rsection_cond's
-        waiters and list count only threads that do not exist in this child of fork() (forkStale(),
-        repairForkIntern()).  16 bits, in the padding after the base class, so that the lock does not grow; it wraps
-        after 65536 nested generations of fork(), when a stale stamp could be taken as current again (accepted).  A new
-        lock has no counts, so it starts current: a lock created in a child of fork() is never repaired.
-        qore_fork_vanished_generation is only written in the child handler of fork(), before the child has another
-        thread, so a plain load is enough.
-    */
-    uint16_t fork_gen = static_cast<uint16_t>(qore_fork_vanished_generation);
-
     // tid of thread holding the rsection lock
     // atomic because it is read without lock in hasRSectionLock() and checkRSectionExclusive()
     std::atomic_int rs_tid{-1};
@@ -382,15 +371,6 @@ protected:
             return;
         }
         rsection_cond.broadcast();
-    }
-
-    //! Returns true if the counts of this lock can include threads that do not exist in this child of fork()
-    /** True when no thread of this process has counted itself in the lock since the fork() (see fork_gen); called with
-        l held, where a thread is about to count itself, to wait or to wake the waiters.  One load of a global and one
-        of a member in a process that has never forked.
-    */
-    DLLLOCAL bool forkStale() const {
-        return fork_gen != static_cast<uint16_t>(qore_fork_vanished_generation);
     }
 
     //! Makes the counts current if a thread of this process has not counted itself in the lock since fork()

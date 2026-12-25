@@ -62,14 +62,22 @@ void qore_rsection_priv::repairForkIntern() noexcept {
     qore_dbg_fork_repairs.fetch_add(1, std::memory_order_relaxed);
 #endif
     int shared = rs_shared.load(std::memory_order_relaxed);
-    printd(5, "qore_rsection_priv::repairForkIntern() this: %p generation %d -> %u: dropping %d shared hold(s), %d "
-        "waiter(s) and %d notification(s) of threads that do not exist in this process\n", this, (int)fork_gen,
-        qore_fork_vanished_generation, shared, rsection_waiting, (int)list.size());
+    // An exclusive rsection holder (rs_tid != -1) holds one read lock of its own; if it is a vanished thread,
+    // it stays recorded so scans and deletions see it as held (fork-vanished-rsection.qtest).  Every other
+    // read lock (shared rsections and plain read locks) belonged to vanished parent threads: no thread of this
+    // child takes a plain read lock on a stale r-section lock without repairing it first (tryReadFast() ->
+    // rdlock()/tryrdlock(), qore#10067).
+    int keep_readers = rs_tid.load(std::memory_order_relaxed) != -1 ? 1 : 0;
+    int cur_readers = readers.load(std::memory_order_relaxed);
+    int dropped_readers = cur_readers > keep_readers ? cur_readers - keep_readers : 0;
+    printd(5, "qore_rsection_priv::repairForkIntern() this: %p generation %d -> %u: dropping %d reader(s) "
+        "(%d shared hold(s)), %d waiter(s) and %d notification(s) of threads that do not exist in this process\n",
+        this, (int)fork_gen.load(std::memory_order_relaxed), qore_fork_vanished_generation, dropped_readers,
+        shared, rsection_waiting, (int)list.size());
+    if (dropped_readers) {
+        readers.fetch_sub(dropped_readers, std::memory_order_seq_cst);
+    }
     if (shared) {
-        // each shared hold took a read lock as well (tryRSectionLockSharedNotifyWaitRead()); the read locks of other
-        // threads that do not exist are not known, and stay counted
-        assert(readers.load(std::memory_order_relaxed) >= shared);
-        readers.fetch_sub(shared, std::memory_order_seq_cst);
         rs_shared.store(0, std::memory_order_relaxed);
     }
     if (rsection_waiting) {
@@ -78,7 +86,9 @@ void qore_rsection_priv::repairForkIntern() noexcept {
     }
     // the notifications are on the stacks of the threads that registered them; they are not touched
     list.clear();
-    fork_gen = static_cast<uint16_t>(qore_fork_vanished_generation);
+    // release store pairs with the acquire load in tryReadFast() so any reader that sees the current generation
+    // observes the repaired reader count (qore#10067)
+    fork_gen.store(static_cast<uint16_t>(qore_fork_vanished_generation), std::memory_order_release);
 }
 
 void qore_rsection_priv::setVanishedConflictIntern(RNotifier* rn, int owner) {
@@ -129,6 +139,7 @@ int qore_rsection_priv::tryRSectionLockNotifyWaitRead(RNotifier* rn, uint64_t sc
         }
 
         if (!rs_shared.load(std::memory_order_relaxed)) {
+            checkForkIntern();
             break;
         }
 

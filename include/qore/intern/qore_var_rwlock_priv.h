@@ -40,6 +40,9 @@
 // forward reference
 //class QoreVarRWLock;
 
+//! Incremented by QoreThreadList::forkChild() when a fork() leaves other threads behind (see RSection.h)
+DLLLOCAL extern unsigned qore_fork_vanished_generation;
+
 #ifdef DEBUG
 //! the number of lvalue write locks that the current thread holds (qore#7391)
 /** Counts the write locks of the locks of lvalues (QoreVarRWLock: the locks of objects, global and static variables
@@ -95,6 +98,9 @@ public:
     */
     bool lvalue_lock = true;
 #endif
+    //! the generation (qore_fork_vanished_generation) in which a thread of this process last repaired or counted itself
+    //! here (qore#8349, qore#10067); fits in the tail padding of qore_var_rwlock_priv without growing the object
+    std::atomic<uint16_t> fork_gen{static_cast<uint16_t>(qore_fork_vanished_generation)};
 
     //! creates and initializes the lock
     DLLLOCAL qore_var_rwlock_priv() {
@@ -132,7 +138,13 @@ public:
         assert(tid >= 0);
         AutoLocker al(l);
         assert(tid != write_tid);
-        return tryClaimWriteIntern(tid) ? 0 : -1;
+        if (tryClaimWriteIntern(tid)) {
+            return 0;
+        }
+        if (repairVanishedReadersIntern() && tryClaimWriteIntern(tid)) {
+            return 0;
+        }
+        return -1;
     }
 
     //! unlocks the lock (assumes the lock is locked)
@@ -182,6 +194,10 @@ public:
 
         AutoLocker al(l);
         assert(write_tid != q_gettid());
+        // in a child of fork(), drop any vanished readers on an r-section lock before counting a live reader
+        if (has_notify && forkStale()) {
+            repairVanishedReadersIntern();
+        }
         while (write_tid != -1) {
             ++read_waiting;
             read_cond.wait(l);
@@ -203,6 +219,9 @@ public:
         }
 
         AutoLocker al(l);
+        if (has_notify && forkStale()) {
+            repairVanishedReadersIntern();
+        }
         if (write_tid != -1) {
             return -1;
         }
@@ -233,6 +252,7 @@ public:
         read_waiting = 0;
         write_waiting.store(0, std::memory_order_relaxed);
         write_claim.store(false, std::memory_order_relaxed);
+        fork_gen.store(static_cast<uint16_t>(qore_fork_vanished_generation), std::memory_order_relaxed);
         qore_condition_ops(write_cond).reinitAfterFork();
         qore_condition_ops(read_cond).reinitAfterFork();
         l.reinitAfterFork();
@@ -258,8 +278,27 @@ public:
     }
 
 protected:
+    //! Returns true if the counts of this lock can include threads that do not exist in this child of fork()
+    /** Called with l held (relaxed load is sufficient under l). */
+    DLLLOCAL bool forkStale() const {
+        return fork_gen.load(std::memory_order_relaxed) != static_cast<uint16_t>(qore_fork_vanished_generation);
+    }
+
+    //! Lock-free acquire check of fork_gen for tryReadFast(); pairs with the release store in repairForkIntern()
+    DLLLOCAL bool forkStaleAcquire() const {
+        return fork_gen.load(std::memory_order_acquire) != static_cast<uint16_t>(qore_fork_vanished_generation);
+    }
+
     //! Takes the read lock with no lock at all; returns false if a writer holds or is taking it
     DLLLOCAL bool tryReadFast() {
+        // In a child of fork() that left threads behind, a stale r-section lock can still count plain read locks of
+        // vanished threads: fall back to the slow path once to repair and stamp fork_gen before counting a live
+        // reader (qore#10067).  In a process that has never forked, this is one load of a global.
+        if (qore_fork_vanished_generation) [[unlikely]] {
+            if (has_notify && forkStaleAcquire()) {
+                return false;
+            }
+        }
         // a writer holding the lock is seen before the count is touched
         if (write_claim.load(std::memory_order_acquire)) {
             return false;

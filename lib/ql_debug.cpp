@@ -55926,6 +55926,35 @@ static QoreValue f_dbg_rsection_state(const QoreListNode* params, RuntimeConfig&
     return rv.release();
 }
 
+//! holds a plain read lock on the RSectionLock of an object or closure-bound variable until \a release reaches zero
+/** Used to test that a child of fork() does not hang when writing to or deleting an object or closure-bound variable
+    whose plain read lock another thread of the parent held at fork() (qore#10067).
+
+    @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
+    @param held decremented once the read lock is held
+    @param release the read lock is released when this Counter reaches zero
+*/
+static QoreValue f_dbg_hold_rsection_read_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreAutoVarRWReadLocker al(o->rml);
+    held->dec(xsink);
+    if (!*xsink) {
+        release->waitForZero(xsink);
+    }
+    return QoreValue();
+}
+
 //! scans the graph reachable from an object in a list, as a dereference that has to rescan does
 /** The object is taken from the list so that the call holds no real reference to it, which would defer the scan.
 
@@ -67838,6 +67867,9 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 2, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i");
     qns.addBuiltinVariant("dbg_rsection_state", f_dbg_rsection_state, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h");
+    qns.addBuiltinVariant("dbg_hold_rsection_read_lock", f_dbg_hold_rsection_read_lock, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
     qns.addBuiltinVariant("dbg_hold_program_fork_lock", f_dbg_hold_program_fork_lock, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "which", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
