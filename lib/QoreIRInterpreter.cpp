@@ -21343,6 +21343,19 @@ load_local_done:
                         locals_slot_cache.set(local_inst->slot_id, QoreValue());
                     }
 
+                    // Ends the borrow of a slot that a scan below finds by its value; returns false if the slot owns
+                    // its value. A load of a variable that holds a weak reference borrows the object and stays
+                    // recorded until its last counted use, which a return can leave open (DiscardTempsKeep keeps
+                    // such loads): releasing its object would release a reference of the object's owner
+                    auto endSlotBorrow = [&](uint32_t id) QORE_IR_LAMBDA_INLINE -> bool {
+                        if (!weak_load_temp_slots.empty() && weak_load_temp_slots.count(id)) {
+                            // an exception of a destructor is in xsink, as with the releases of the scans
+                            releaseWeakLoadTemp(id);
+                            return true;
+                        }
+                        return releaseBorrowedTemp(id);
+                    };
+
                     // Helper lambda: drop all value slots associated with this local
                     // (init slot from StoreLocal + load slots from LoadLocal) BEFORE
                     // lvar->del()/uninstantiate() so that lvar->del() is the true
@@ -21450,6 +21463,11 @@ load_local_done:
                                                         "keep-return-peer");
                                                     continue;
                                                 }
+                                                if (endSlotBorrow(static_cast<uint32_t>(vi))) {
+                                                    traceIRRef(inst, "uninst.closure-value-scan", vi, QoreValue(),
+                                                        "clear-borrowed");
+                                                    continue;
+                                                }
                                                 traceIRRef(inst, "uninst.closure-value-scan", vi, values[vi],
                                                     "discard");
                                                 values[vi].discard(xsink);
@@ -21502,7 +21520,7 @@ load_local_done:
                                                     "keep-return-peer");
                                                 continue;
                                             }
-                                            if (releaseBorrowedTemp(static_cast<uint32_t>(vi))) {
+                                            if (endSlotBorrow(static_cast<uint32_t>(vi))) {
                                                 traceIRRef(inst, "uninst.local-value-scan", vi, QoreValue(),
                                                     "clear-borrowed");
                                                 continue;
@@ -21540,7 +21558,7 @@ load_local_done:
                                                     "keep-local-owned");
                                                 continue;
                                             }
-                                            if (releaseBorrowedTemp(static_cast<uint32_t>(vi))) {
+                                            if (endSlotBorrow(static_cast<uint32_t>(vi))) {
                                                 traceIRRef(inst, "uninst.container-scan", vi, QoreValue(),
                                                     "clear-borrowed");
                                                 continue;
@@ -21600,6 +21618,11 @@ load_local_done:
                                                 if (valueNodeEscapesAsReturn(node_ptr)) {
                                                     traceIRRef(inst, "uninst.closure-cvv-scan", vi, values[vi],
                                                         "keep-return-peer");
+                                                    continue;
+                                                }
+                                                if (endSlotBorrow(static_cast<uint32_t>(vi))) {
+                                                    traceIRRef(inst, "uninst.closure-cvv-scan", vi, QoreValue(),
+                                                        "clear-borrowed");
                                                     continue;
                                                 }
                                                 traceIRRef(inst, "uninst.closure-cvv-scan", vi, values[vi],

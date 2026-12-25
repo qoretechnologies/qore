@@ -1,0 +1,508 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class FirstOfUncountedVariableTest
+
+#! first over a map or select of a variable that refers to its object without counting it (l := v)
+/** The value that such a variable gives belongs to the owners of the object: the end of the block that uses it must not
+    release it.  The script counts the calls of the destructor while the owners are dropped one by one, for variables of
+    each kind, with first in each kind of statement and with other operators in its place, and for variables that count
+    their object, whose reference must still be released.
+*/
+class FirstOfUncountedVariableTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%allow-weak-references
+%disable-all-warnings
+
+our int ended = 0;
+class Item {
+    public { int n = 3; }
+    destructor() { ++ended; }
+    auto get() { return self; }
+}
+class Counting inherits ListIterator {
+    public { int n = 4; }
+    constructor(list<auto> l) : ListIterator(l) { }
+    destructor() { ++ended; }
+}
+class Holder {
+    public { auto m; auto counted; }
+    auto first_member(auto v) { m := v; return first (map $1, m); }
+    auto first_member_hash(auto v) { m := v; return {"a": (first True, (map $1, m))}; }
+    auto first_counted_member(auto v) { counted = v; auto r = first (map $1, counted); remove counted; return r; }
+}
+our auto g;
+our Holder holder();
+auto sub id(auto x) { return x; }
+auto sub raise() { throw "RAISED", "text"; }
+
+# the variable: a local, a parameter, a typed variable, a member, a global variable, one that a closure uses
+auto sub parameter_intern(auto p, auto v) { p := v; return first (map $1, p); }
+auto sub return_map(auto v) { auto l; l := v; return first (map $1, l); }
+auto sub return_map_condition(auto v) { auto l; l := v; return first True, (map $1, l); }
+auto sub return_map_no_match(auto v) { auto l; l := v; return first False, (map $1, l); }
+auto sub return_select(auto v) { auto l; l := v; return first True, (select l, True); }
+auto sub return_select_none(auto v) { auto l; l := v; return first True, (select l, False); }
+auto sub return_map_if(auto v) { auto l; l := v; return first True, (map $1, l, True); }
+auto sub return_map_map(auto v) { auto l; l := v; return first (map $1, (map $1, l)); }
+auto sub return_map_select(auto v) { auto l; l := v; return first (map $1, (select l, True)); }
+auto sub return_select_map(auto v) { auto l; l := v; return first (select (map $1, l), True); }
+auto sub return_map_call(auto v) { auto l; l := v; return first (map id($1), l); }
+auto sub return_map_member(auto v) { auto l; l := v; return first (map $1.n, l); }
+auto sub return_hash(auto v) { auto l; l := v; return {"a": (first True, (map $1, l))}; }
+auto sub return_list(auto v) { auto l; l := v; return ((first (map $1, l)), 1); }
+auto sub return_argument(auto v) { auto l; l := v; return id((first (map $1, l))); }
+auto sub return_choice(auto v) { auto l; l := v; return v ? (first (map $1, l)) : 1; }
+auto sub return_or(auto v) { auto l; l := v; return (first (map $1, l)) ?? 1; }
+auto sub return_take(auto v) { auto l; l := v; return take 1, (map $1, l); }
+auto sub return_foldl(auto v) { auto l; l := v; return foldl $1, (map $1, l); }
+auto sub return_count(auto v) { auto l; l := v; return count True, (map $1, l); }
+auto sub return_first(auto v) { auto l; l := v; return first l; }
+auto sub return_map_alone(auto v) { auto l; l := v; return map $1, l; }
+auto sub return_select_alone(auto v) { auto l; l := v; return select l, True; }
+auto sub assigned(auto v) { auto l; l := v; auto r = first (map $1, l); return r; }
+auto sub assigned_unused(auto v) { auto l; l := v; auto r = first (map $1, l); return 1; }
+auto sub argument_unused(auto v) { auto l; l := v; id((first (map $1, l))); return 1; }
+auto sub condition(auto v) { auto l; l := v; if (first (map $1, l)) { return 2; } return 1; }
+auto sub return_in_block(auto v) { { auto l; l := v; return first (map $1, l); } }
+auto sub return_in_loop(auto v) { for (int i = 0; i < 2; ++i) { auto l; l := v; return first (map $1, l); } }
+auto sub return_in_foreach(auto v) { foreach int i in ((1, 2)) { auto l; l := v; return first (map $1, l); } }
+auto sub loop_body(auto v) {
+    auto r; for (int i = 0; i < 3; ++i) { auto l; l := v; r = first (map $1, l); } return r;
+}
+auto sub loop_break(auto v) { auto r; while (True) { auto l; l := v; r = first (map $1, l); break; } return r; }
+auto sub loop_continue(auto v) {
+    int i = 0; auto r; while (++i < 4) { auto l; l := v; r = first (map $1, l); continue; } return r;
+}
+auto sub return_in_switch(auto v) { auto l; l := v; switch (1) { case 1: return first (map $1, l); } return 2; }
+auto sub return_in_try(auto v) {
+    try { auto l; l := v; return first (map $1, l); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+auto sub return_on_exit(auto v) { auto l; l := v; on_exit { id(1); } return first (map $1, l); }
+auto sub raised_after(auto v) { auto l; l := v; return ((first (map $1, l)), raise()); }
+auto sub raised_after_caught(auto v) {
+    try { auto l; l := v; return ((first (map $1, l)), raise()); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+auto sub raised_in_map(auto v) { auto l; l := v; return first (map raise(), l); }
+auto sub thrown(auto v) { auto l; l := v; throw "THROWN", "text", (first (map $1, l)); }
+auto sub typed_variable(auto v) { object l = v; l := v; return first (map $1, l); }
+auto sub assigned_twice(auto v) { auto l; l := v; l := v; return first (map $1, l); }
+auto sub closure_reads(auto v) { auto l; l := v; code c = auto sub () { return l; }; return first (map $1, l); }
+auto sub closure_writes(auto v) { auto l; code c = sub (auto x) { l := x; }; c(v); return first (map $1, l); }
+auto sub in_closure(auto v) { code c = auto sub (auto x) { auto l; l := x; return first (map $1, l); }; return c(v); }
+auto sub parameter(auto v) { return parameter_intern(1, v); }
+auto sub member(auto v) { return holder.first_member(v); }
+auto sub member_hash(auto v) { return holder.first_member_hash(v); }
+auto sub counted_member(auto v) { return holder.first_counted_member(v); }
+auto sub global_variable(auto v) { g := v; return first (map $1, g); }
+auto sub hash_element(auto v) { hash<auto> h = {}; h.a := v; return first (map $1, h.a); }
+auto sub two_results(auto v) { auto l; l := v; return ((first (map $1, l)), (first (map $1, l))); }
+auto sub two_variables(auto v) { auto l; l := v; auto k; k := v; return (first (map $1, l)) ?? (first (map $1, k)); }
+auto sub counted_variable(auto v) { auto l = v; return first (map $1, l); }
+auto sub counted_variable_hash(auto v) { auto l = v; return {"a": (first True, (map $1, l))}; }
+auto sub counted_variable_loop(auto v) { for (int i = 0; i < 2; ++i) { auto l = v; return first (map $1, l); } }
+auto sub counted_parameter(auto v) { return first (map $1, v); }
+auto sub counted_new(auto v) { return first (map $1, new Item()); }
+
+# gives the type of the result and says when the destructor ran: the object has ten owners beside the variable, and the
+# destructor must run once, with the last of them
+string sub seen(string name, auto v, int objects) {
+    list<auto> owners = map v, xrange(1, 10);
+    remove v;
+    ended = 0;
+    string rv;
+    for (int i = 0; i < 2; ++i) {
+        try {
+            auto r = call_function(name, owners[0]);
+            rv = r.type();
+            if (rv == "list" || rv == "hash") rv += " " + (map $1.type(), (rv == "hash" ? r.values() : r)).join(" ");
+            remove r;
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    remove g;
+    remove holder.m;
+    int others = ended;
+    ended = 0;
+    while (owners.size() > 1) {
+        pop owners;
+        if (ended) {
+            printf("%s: ended early\n", name);
+            flush();
+            # the program cannot go on: the owners that are left refer to an object that is gone
+            exit(1);
+        }
+    }
+    pop owners;
+    rv = name + ": " + rv;
+    if (ended != objects) rv += ", ended " + ended;
+    if (others) rv += ", others " + others;
+    return rv;
+}
+const Names = ("return_map",
+    "return_map_condition",
+    "return_map_no_match",
+    "return_select",
+    "return_select_none",
+    "return_map_if",
+    "return_map_map",
+    "return_map_select",
+    "return_select_map",
+    "return_map_call",
+    "return_map_member",
+    "return_hash",
+    "return_list",
+    "return_argument",
+    "return_choice",
+    "return_or",
+    "return_take",
+    "return_foldl",
+    "return_count",
+    "return_first",
+    "return_map_alone",
+    "return_select_alone",
+    "assigned",
+    "assigned_unused",
+    "argument_unused",
+    "condition",
+    "return_in_block",
+    "return_in_loop",
+    "return_in_foreach",
+    "loop_body",
+    "loop_break",
+    "loop_continue",
+    "return_in_switch",
+    "return_in_try",
+    "return_on_exit",
+    "raised_after",
+    "raised_after_caught",
+    "raised_in_map",
+    "thrown",
+    "typed_variable",
+    "assigned_twice",
+    "closure_reads",
+    "closure_writes",
+    "in_closure",
+    "parameter",
+    "member",
+    "member_hash",
+    "counted_member",
+    "global_variable",
+    "hash_element",
+    "two_results",
+    "two_variables",
+    "counted_variable",
+    "counted_variable_hash",
+    "counted_variable_loop",
+    "counted_parameter",
+    "counted_new");
+
+# the functions become native code after some calls, if the mode has it
+int sub rounds(string name) {
+    Item o();
+    for (int i = 0; i < 300; ++i) { try { call_function(name, o); } catch (hash<ExceptionInfo> ex) { } }
+    remove g;
+    remove holder.m;
+    return o.n;
+}
+foreach string name in (Names) printf("%s\n", seen(name, new Item(), 1));
+foreach string name in (Names) printf("iterator %s\n", seen(name, new Counting((7, 8)), 1));
+foreach string name in (Names) printf("list %s\n", seen(name, (1, 2), 0));
+foreach string name in (Names) {
+    if (name !~ /map_member|typed_variable/) printf("hash %s\n", seen(name, {"n": 1}, 0));
+}
+printf("300 calls: %d\n", foldl $1 + $2, (map rounds($1), Names));
+';
+
+        #! the output, in every mode
+        const Expected = 'return_map: object
+return_map_condition: object
+return_map_no_match: nothing
+return_select: object
+return_select_none: nothing
+return_map_if: object
+return_map_map: object
+return_map_select: object
+return_select_map: object
+return_map_call: object
+return_map_member: integer
+return_hash: hash object
+return_list: list object integer
+return_argument: object
+return_choice: object
+return_or: object
+return_take: list object
+return_foldl: object
+return_count: integer
+return_first: object
+return_map_alone: object
+return_select_alone: object
+assigned: object
+assigned_unused: integer
+argument_unused: integer
+condition: integer
+return_in_block: object
+return_in_loop: object
+return_in_foreach: object
+loop_body: object
+loop_break: object
+loop_continue: object
+return_in_switch: object
+return_in_try: object
+return_on_exit: object
+raised_after: RAISED
+raised_after_caught: string
+raised_in_map: RAISED
+thrown: THROWN
+typed_variable: object
+assigned_twice: object
+closure_reads: object
+closure_writes: object
+in_closure: object
+parameter: object
+member: object
+member_hash: hash object
+counted_member: object
+global_variable: object
+hash_element: object
+two_results: list object object
+two_variables: object
+counted_variable: object
+counted_variable_hash: hash object
+counted_variable_loop: object
+counted_parameter: object
+counted_new: object, others 2
+iterator return_map: integer
+iterator return_map_condition: integer
+iterator return_map_no_match: nothing
+iterator return_select: integer
+iterator return_select_none: nothing
+iterator return_map_if: integer
+iterator return_map_map: integer
+iterator return_map_select: integer
+iterator return_select_map: integer
+iterator return_map_call: integer
+iterator return_map_member: nothing
+iterator return_hash: hash integer
+iterator return_list: list integer integer
+iterator return_argument: integer
+iterator return_choice: integer
+iterator return_or: integer
+iterator return_take: list integer
+iterator return_foldl: integer
+iterator return_count: integer
+iterator return_first: integer
+iterator return_map_alone: list integer integer
+iterator return_select_alone: list integer integer
+iterator assigned: integer
+iterator assigned_unused: integer
+iterator argument_unused: integer
+iterator condition: integer
+iterator return_in_block: integer
+iterator return_in_loop: integer
+iterator return_in_foreach: integer
+iterator loop_body: nothing
+iterator loop_break: integer
+iterator loop_continue: nothing
+iterator return_in_switch: integer
+iterator return_in_try: integer
+iterator return_on_exit: integer
+iterator raised_after: RAISED
+iterator raised_after_caught: string
+iterator raised_in_map: RAISED
+iterator thrown: THROWN
+iterator typed_variable: integer
+iterator assigned_twice: integer
+iterator closure_reads: integer
+iterator closure_writes: integer
+iterator in_closure: integer
+iterator parameter: integer
+iterator member: integer
+iterator member_hash: hash integer
+iterator counted_member: integer
+iterator global_variable: integer
+iterator hash_element: integer
+iterator two_results: list nothing integer
+iterator two_variables: integer
+iterator counted_variable: integer
+iterator counted_variable_hash: hash integer
+iterator counted_variable_loop: integer
+iterator counted_parameter: integer
+iterator counted_new: object, others 2
+list return_map: integer
+list return_map_condition: integer
+list return_map_no_match: nothing
+list return_select: integer
+list return_select_none: nothing
+list return_map_if: integer
+list return_map_map: integer
+list return_map_select: integer
+list return_select_map: integer
+list return_map_call: integer
+list return_map_member: nothing
+list return_hash: hash integer
+list return_list: list integer integer
+list return_argument: integer
+list return_choice: integer
+list return_or: integer
+list return_take: list integer
+list return_foldl: integer
+list return_count: integer
+list return_first: integer
+list return_map_alone: list integer integer
+list return_select_alone: list integer integer
+list assigned: integer
+list assigned_unused: integer
+list argument_unused: integer
+list condition: integer
+list return_in_block: integer
+list return_in_loop: integer
+list return_in_foreach: integer
+list loop_body: integer
+list loop_break: integer
+list loop_continue: integer
+list return_in_switch: integer
+list return_in_try: integer
+list return_on_exit: integer
+list raised_after: RAISED
+list raised_after_caught: string
+list raised_in_map: RAISED
+list thrown: THROWN
+list typed_variable: RUNTIME-TYPE-ERROR
+list assigned_twice: integer
+list closure_reads: integer
+list closure_writes: nothing
+list in_closure: integer
+list parameter: integer
+list member: integer
+list member_hash: hash integer
+list counted_member: integer
+list global_variable: integer
+list hash_element: integer
+list two_results: list integer integer
+list two_variables: integer
+list counted_variable: integer
+list counted_variable_hash: hash integer
+list counted_variable_loop: integer
+list counted_parameter: integer
+list counted_new: object, others 2
+hash return_map: hash integer
+hash return_map_condition: hash integer
+hash return_map_no_match: nothing
+hash return_select: hash integer
+hash return_select_none: nothing
+hash return_map_if: hash integer
+hash return_map_map: hash integer
+hash return_map_select: hash integer
+hash return_select_map: hash integer
+hash return_map_call: hash integer
+hash return_hash: hash hash
+hash return_list: list hash integer
+hash return_argument: hash integer
+hash return_choice: hash integer
+hash return_or: hash integer
+hash return_take: list hash
+hash return_foldl: hash integer
+hash return_count: integer
+hash return_first: hash string integer
+hash return_map_alone: hash integer
+hash return_select_alone: hash integer
+hash assigned: hash integer
+hash assigned_unused: integer
+hash argument_unused: integer
+hash condition: integer
+hash return_in_block: hash integer
+hash return_in_loop: hash integer
+hash return_in_foreach: hash integer
+hash loop_body: hash integer
+hash loop_break: hash integer
+hash loop_continue: hash integer
+hash return_in_switch: hash integer
+hash return_in_try: hash integer
+hash return_on_exit: hash integer
+hash raised_after: RAISED
+hash raised_after_caught: string
+hash raised_in_map: RAISED
+hash thrown: THROWN
+hash assigned_twice: hash integer
+hash closure_reads: hash integer
+hash closure_writes: hash 
+hash in_closure: hash integer
+hash parameter: hash integer
+hash member: hash integer
+hash member_hash: hash hash
+hash counted_member: hash integer
+hash global_variable: hash integer
+hash hash_element: hash integer
+hash two_results: list hash hash
+hash two_variables: hash integer
+hash counted_variable: hash integer
+hash counted_variable_hash: hash hash
+hash counted_variable_loop: hash integer
+hash counted_parameter: hash integer
+hash counted_new: object, others 2
+300 calls: 171
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("first-of-uncounted-variable-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("FirstOfUncountedVariableTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/first-of-uncounted-variable.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/first-of-uncounted-variable-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}
