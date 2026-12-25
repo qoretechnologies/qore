@@ -984,6 +984,11 @@ public class AbstractFileLocationHandler {
         raised as a new user exception at this position with its code and the masked description and argument,
         and without the chained exceptions.  The errors of other paths are rethrown with their values unchanged.
 
+        For code that may not receive the values of the host (see
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"),
+        the error of a location whose environment variables were replaced gives the location as it was written, as
+        @ref Util::get_expanded_path_error() "get_expanded_path_error()" makes it.
+
         @param location the location string without the scheme and options
         @param c the code to call with the path of the location, after environment variable substitution
 
@@ -1045,6 +1050,11 @@ public class AbstractFileLocationHandler {
             return c(path);
         } catch (hash<ExceptionInfo> ex) {
             list<string> hidden = AbstractFileLocationHandler::getHiddenTexts(location, path);
+            # code that may not receive the values of the host gets the location as it was written, and nothing from
+            # the description or the argument, which can hold the path with the values of environment variables
+            if (*hash<auto> e = get_expanded_path_error(inlist(location, hidden) ? "<masked>" : location, path, ex)) {
+                throw e.err, e.desc, e.arg;
+            }
             auto desc = ex.desc;
             auto arg = ex.arg;
             if (hidden) {

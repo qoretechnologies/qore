@@ -32,6 +32,7 @@
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/qore_thread_intern.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/SystemEnvironment.h>
 
@@ -415,6 +416,14 @@ QoreSSLTrustStore* QoreSSLTrustStore::get(X509* const* certs, size_t count, Exce
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "a trust store needs at least one certificate");
         return nullptr;
     }
+    return getIntern(certs, count, xsink);
+}
+
+QoreSSLTrustStore* QoreSSLTrustStore::getEmpty(ExceptionSink* xsink) {
+    return getIntern(nullptr, 0, xsink);
+}
+
+QoreSSLTrustStore* QoreSSLTrustStore::getIntern(X509* const* certs, size_t count, ExceptionSink* xsink) {
     std::string key;
     std::vector<std::string> ders;
     if (trust_store_key(certs, count, key, ders, xsink)) {
@@ -606,6 +615,70 @@ static SSLTrustStore SSLTrustStore::fromDirectory(string dir) [dom=FILESYSTEM] {
         return QoreValue();
     }
     QoreSSLTrustStore* ts = QoreSSLTrustStore::get(holder.certs.data(), holder.certs.size(), xsink);
+    return ts ? trust_store_object(ts) : QoreValue();
+}
+
+//! Creates a trust store from the CA locations of a client if the client would read them with a sandbox's policy
+/** Under a sandbox file-system policy, @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" reads the
+    CA certificates into a trust store of its own when it is called.  This method reads them in the same way: with the
+    same policy, the same files and the same certificates.  A module that creates a client can so read them before the
+    client is created and handle the errors itself.
+
+    Without such a policy, nothing is read and @ref nothing is returned: the certificates are then read by the TLS
+    library when a connection is verified.
+
+    Only the code of library modules can call this method.  An exception describes the location that was given, so the
+    module decides what its own caller gets.
+
+    @param ca_file a file with one or more CA certificates in PEM format
+    @param ca_path a directory with CA certificates in PEM format named by the hash of their subject names
+
+    @return the trust store, or @ref nothing if no sandbox file-system policy applies or no location is given
+
+    @throw PERMISSION-DENIED the calling code is not the code of a library module
+    @throw SSLTRUSTSTORE-ERROR a location cannot be read or the locations have no PEM certificate
+    @throw FILESYSTEM-ACCESS-DENIED the sandbox file-system policy does not allow a location to be read
+
+    @since %Qore 3.0
+*/
+static *SSLTrustStore SSLTrustStore::fromCaLocations(*string ca_file, *string ca_path) [dom=FILESYSTEM] {
+    if (!qore_builtin_caller_is_library_code()) {
+        xsink->raiseException("PERMISSION-DENIED", "SSLTrustStore::fromCaLocations() can be called only by the code "
+            "of library modules");
+        return QoreValue();
+    }
+    if ((ca_file && q_check_path(*ca_file, "SSLTRUSTSTORE-ERROR", xsink))
+            || (ca_path && q_check_path(*ca_path, "SSLTRUSTSTORE-ERROR", xsink))) {
+        return QoreValue();
+    }
+    const char* file = ca_file && !ca_file->empty() ? ca_file->c_str() : nullptr;
+    const char* path = ca_path && !ca_path->empty() ? ca_path->c_str() : nullptr;
+    if (!file && !path) {
+        return QoreValue();
+    }
+    {
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+        if (!smh) {
+            return QoreValue();
+        }
+    }
+    QoreSSLTrustStore* ts = QoreSSLTrustStore::fromCaLocations(file, path, xsink);
+    return ts ? trust_store_object(ts) : QoreValue();
+}
+
+//! Returns a trust store without certificates
+/** No certificate is verified with it: a client with this trust store that verifies its server refuses every TLS
+    server.  It stands for CA certificates that could not be read, where a client needs them only if it is redirected
+    to a TLS server.
+
+    @return a trust store without certificates
+
+    @throw SSLTRUSTSTORE-ERROR the certificate store cannot be created
+
+    @since %Qore 3.0
+*/
+static SSLTrustStore SSLTrustStore::getEmpty() {
+    QoreSSLTrustStore* ts = QoreSSLTrustStore::getEmpty(xsink);
     return ts ? trust_store_object(ts) : QoreValue();
 }
 

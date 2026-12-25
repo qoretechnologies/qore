@@ -37,7 +37,7 @@
 %allow-weak-references
 
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.10
+%requires(reexport) ConnectionProvider >= 3.25
 %requires(reexport) DataProvider >= 3.3
 %requires(reexport) Logger >= 1.8
 %requires Mime
@@ -55,7 +55,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -177,6 +177,10 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_12 Version 1.12
+    - an error of a file that an option of the connection names, also one raised by a poll operation, gives the path as
+      the option gives it to code that may not receive the values of the host
 
     @subsection serversenteventclient_v1_11 Version 1.11
     - a requested stop or reconnect that ends a read of the event stream is logged as information; it could be logged as

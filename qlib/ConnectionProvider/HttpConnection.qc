@@ -748,17 +748,33 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             hash<auto> headers;
             headers += opts.headers;
             headers += opts.ping_headers;
-            return new HttpPingPollOperation(url, opts.ping_method, opts.ping_path,
-                opts{keys ConnectionScheme.options} + {"url": url}, headers,
-                (opts.ping_method == "GET" ? NOTHING : opts.ping_body), logger, "HTTP-PING-ERROR",
-                "HttpConnection");
+            try {
+                return givePathErrors(new HttpPingPollOperation(url, opts.ping_method, opts.ping_path,
+                    opts{keys ConnectionScheme.options} + {"url": url}, headers,
+                    (opts.ping_method == "GET" ? NOTHING : opts.ping_body), logger, "HTTP-PING-ERROR",
+                    "HttpConnection"));
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
             hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
-            return new HttpProxyPingPollOperation(getProxyPingConnectionManager(url, ping_opts, logger), url,
-                ping_opts, logger, "HTTP-PING-ERROR");
+            try {
+                return givePathErrors(new HttpProxyPingPollOperation(getProxyPingConnectionManager(url, ping_opts,
+                    logger), url, ping_opts, logger, "HTTP-PING-ERROR"));
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
-        return getPollImpl().startPollConnect();
+        object client = getPollImpl();
+        try {
+            return client.startPollConnect();
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Performs the internal ping
@@ -807,14 +823,24 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<auto> req_headers;
         req_headers += opts.headers;
         req_headers += headers;
-        return new HttpRequestPollOperation(url, method, path, body,
-            opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger);
+        try {
+            return givePathErrors(new HttpRequestPollOperation(url, method, path, body,
+                opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Returns options for creating a new connection
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
-        return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
+        try {
+            return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Sets child data provider capabilities
@@ -832,6 +858,13 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         members that the connection's creator set (qore#7327)
     */
     private bool hasCreatorBoundClients() {
+        return True;
+    }
+
+    #! Returns @ref True: an @ref Qore::HTTPClient "HTTPClient" refuses the paths to code without file access
+    /** @since %ConnectionProvider 3.25
+    */
+    private bool syncClientNeedsFileAccess() {
         return True;
     }
 

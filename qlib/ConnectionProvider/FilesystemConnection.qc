@@ -113,6 +113,9 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     private:internal {
         #! Data provider subtype lock
         static Mutex subtype_lck();
+
+        #! The directory as the URL gives it if environment variables were replaced in it
+        *string path_given;
     }
 
     #! creates the FilesystemConnection object
@@ -242,7 +245,22 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         if (src.opts.readonly) {
             dp_opts.readonly = True;
         }
-        return create_object("FileDataProvider", dp_opts);
+        object dp;
+        try {
+            dp = create_object("FileDataProvider", dp_opts);
+        } catch (hash<ExceptionInfo> ex) {
+            cast<FilesystemConnection>(src).throwError(ex);
+            rethrow;
+        }
+        if (exists cast<FilesystemConnection>(src).path_given) {
+            if (dp.hasCallableMethod("setRootExpanded")) {
+                dp.setRootExpanded();
+            } else if (!SandboxManager::callerMayReceiveHostSecrets()) {
+                throw "CONNECTION-VERSION-ERROR", sprintf("connection %y: the version of the FileDataProvider "
+                    "module that is loaded cannot hide the connection's directory from the calling code", name);
+            }
+        }
+        return dp;
     }
 
     #! Returns a \c "file" scheme redirect for the given path
@@ -310,6 +328,21 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         };
     }
 
+    #! Returns the connection's directory for an error: as it was written for code that may not know its real path
+    private:internal string getShownPath(string dir) {
+        return exists path_given && !SandboxManager::callerMayReceiveHostSecrets() ? path_given : dir;
+    }
+
+    #! Raises an error of the connection's directory as code that may not know its real path gets it
+    /** Returns if the error can be given as it is; see @ref Util::get_expanded_path_error()
+        "get_expanded_path_error()"
+    */
+    private:internal throwError(hash<ExceptionInfo> ex) {
+        if (exists path_given && (*hash<auto> e = get_expanded_path_error(path_given, urlh.path ?? "", ex))) {
+            throw e.err, e.desc, e.arg;
+        }
+    }
+
     #! Common constructor initialization
     private setupFsOpts() {
         # the URL hash is parsed with parse_url() which will put a string in the
@@ -318,7 +351,9 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         if (urlh.host)
             urlh.path = (remove urlh.host) + urlh.path;
 
-        urlh.path = substitute_env_vars(urlh.path);
+        string given = urlh.path;
+        urlh.path = substitute_env_vars(given);
+        bool replaced = urlh.path != given;
 
         if (!absolute_path(urlh.path)) {
 %ifdef Windows
@@ -331,6 +366,11 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
 
         # sanitize / normalize the path
         urlh.path = normalize_dir(urlh.path);
+        if (replaced) {
+            # errors name the path in its final form
+            path_given = given;
+            setGivenPath(given, urlh.path);
+        }
         # the members are normalized after the base class took its snapshot of them (qore#7327)
         takeLentTargetSnapshot();
     }
@@ -411,7 +451,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
                     || normalize_dir(cast<string>(path)) != dir)) {
                 throw "DATA-PROVIDER-ERROR", sprintf("file connection %y: the %y data provider uses the connection's "
                     "directory %y; the \"path\" option %y names another directory; use a connection to that "
-                    "directory instead", name, subtype, dir, path);
+                    "directory instead", name, subtype, getShownPath(dir), path);
             }
             constructor_options.path = dir;
         }
@@ -421,7 +461,12 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             constructor_options.readonly = True;
         }
         hash<auto> dp_opts = getSubtypeOptions(subtype_info{subtype}, constructor_options);
-        return create_object(conf."class", dp_opts);
+        try {
+            return create_object(conf."class", dp_opts);
+        } catch (hash<ExceptionInfo> ex) {
+            throwError(ex);
+            rethrow;
+        }
     }
 
     #! Returns a hash of data provider constructor option info, if applicable
@@ -445,10 +490,22 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     private Dir getImpl(bool connect = True, *hash rtopts) {
         Dir dir();
         if (urlh.path.val()) {
-            dir.chdir(urlh.path);
+            try {
+                dir.chdir(urlh.path);
+            } catch (hash<ExceptionInfo> ex) {
+                throwError(ex);
+                rethrow;
+            }
         }
         if (connect) {
-            if (!opts.readonly && (!is_writeable(urlh.path) || !dir.exists())) {
+            bool usable;
+            try {
+                usable = opts.readonly || (is_writeable(urlh.path) && dir.exists());
+            } catch (hash<ExceptionInfo> ex) {
+                throwError(ex);
+                rethrow;
+            }
+            if (!usable) {
                 # the directory is a host directory: not named to code restricted from external information
                 # (qore#7954)
                 if (!SandboxManager::callerMayReadExternalInfo()) {
@@ -458,7 +515,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
                 }
                 throw "CONNECTION-ERROR", sprintf("connection %y (type %y url %y) points to non-existent, "
                     "inaccessible, or read-only directory %y", name, get_masked_url_scheme(urlh.protocol),
-                    safe_url, urlh.path);
+                    safe_url, getShownPath(urlh.path));
             }
         }
         return dir;

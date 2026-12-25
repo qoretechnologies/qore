@@ -1,0 +1,374 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReplacedPathErrorsTest
+
+#! The error of a file gives the path as the caller wrote it to code that may not receive the values of the host
+/** The environment variables are replaced with the values of the environment that the process started with, so the
+    checks are in replaced-path-errors/replaced-path-errors.qr, which is run in each execution mode with an invented
+    value.  Code of the host that no sandbox governs gets the path that was used, as before.
+*/
+public class ReplacedPathErrorsTest inherits QUnit::Test {
+    public {
+        const Denied = "FILESYSTEM-ACCESS-DENIED";
+        const DeniedText = "access is not permitted by the security policy";
+        const DeniedPath = "denied by security policy (path is in denied list)";
+        const NoFile = "No such file or directory";
+        const NoRoot = "the root directory of the data provider cannot be used";
+        const Outside = "attempt to access path outside of the sandbox through a symbolic link";
+        const Unresolved = "attempt to access a path that cannot be resolved in the sandbox";
+
+        #! the errors of governed code: with a policy that refuses every file, and with one that allows them
+        const Governed = {
+            "text": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
+            "text, bare path": ("\"${TEST_DIR}/x\"", "FILE-OPEN2-ERROR"),
+            "text, relative": ("\"no-such-$TEST_NAME\"", "FILE-OPEN2-ERROR"),
+            "binary": ("\"$(TEST_DIR)/x\"", "FILE-OPEN2-ERROR"),
+            "binary stream": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
+            "stream reader": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
+            "resource": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
+            "write": ("\"$TEST_DIR/x\"", "FILE-OPEN2-ERROR"),
+        };
+
+        #! the cases whose errors give no replaced value to any caller
+        const NeverShown = ("no variable", "option ssl_cert_path", "option ssl_ca_file", "option ssl_ca_path",
+            "option, status", "option, status of a ping", "option, get", "option, longest path", "option, ping",
+            "option, ping that throws", "read-only file connection", "word, status", "word, status, whole option",
+            "word, status of a ping", "word, REST status", "word, poll",
+            "no root, no such file", "status after an error of the host", "status after a ping of the host",
+            "status, ./", "status, ../", "status, value with ./", "status, quoted value",
+            "status, name of a directory", "name, unknown host",
+            "option, path with //", "option, file of another option",
+            "host, own connection", "host, lent connection", "host, lent connection, poll",
+            "host, own REST connection", "host, proxy", "host, location",
+            "option, WebSocket client");
+
+        #! the errors of governed code for the files of a directory that exists, with a policy that allows them
+        /** The policy "partial" refuses the directory "sub"
+        */
+        const RealDirectory = {
+            "allowed": {
+                "locked, file": "",
+                "locked, below a file": "SANDBOX-ERROR: \"f/x\": " + Unresolved,
+                "locked, link outside": "SANDBOX-ERROR: \"outside/passwd\": " + Outside,
+                "locked, dangling link": "SANDBOX-ERROR: \"dangling\": " + Unresolved,
+                "locked, denied stat": "",
+                "locked, denied get": "",
+                "locked, denied list": "",
+                "no root, stat": "",
+                "no root, list": "",
+                "no root, no such file": "STAT-ERROR: /no-such/plain: cannot stat(): " + NoFile,
+            },
+            "partial": {
+                "locked, file": "",
+                "locked, denied stat": Denied + ": Access to 'sub/x' " + DeniedPath,
+                "locked, denied get": Denied + ": Access to 'sub/x' " + DeniedPath,
+                "locked, denied list": Denied + ": Access to 'sub' " + DeniedPath,
+                "locked, denied delete": Denied + ": Access to 'sub/none' " + DeniedPath,
+                "no root, stat": "",
+                "denied directory, connection": Denied + ": \"$TEST_REAL/sub\": " + DeniedText,
+                "denied directory, provider": Denied + ": \"$TEST_REAL/sub\": " + DeniedText,
+                "denied directory, locked provider": Denied + ": " + NoRoot,
+                "denied directory, provider, no lock": Denied + ": " + NoRoot,
+                "download, denied directory": "DOWNLOAD-ERROR: file://$TEST_REAL/sub/x: \"$TEST_REAL/sub/x\": "
+                    + DeniedText,
+            },
+            "refused": {
+                "locked, file": Denied + ": " + NoRoot,
+            },
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : Test("ReplacedPathErrors", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("errors of files in each execution mode", \testExecModes());
+        addTestCase("files of a connection that was lent", \testLentConnections());
+        addTestCase("older file data provider", \testOlderFileDataProvider());
+        set_return_value(main());
+    }
+
+    #! code of a Program gets the same result as with the paths written out, but for the replaced value
+    testLentConnections() {
+        TmpDir tmp();
+        string real = tmp.path + "/inventedvalue77";
+        mkdir_ex(real + "/sub", 0700, True);
+        {
+            File f();
+            f.open2(real + "/f", O_CREAT | O_WRONLY, 0600);
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("env TEST_REAL=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b "
+                "--enable-debug --exec-mode=%s %s", quote(real), quote(libqore_dir), quote(libqore_dir),
+                quote(qore_bin), mode, quote(get_script_dir() + "/replaced-path-errors/lent-path-errors.q")),
+                ExecModeHarness::NativeCheck::None);
+            int count = 0;
+            foreach string line in (out.split("\n")) {
+                if (!line.val()) {
+                    continue;
+                }
+                # split() leaves out an empty last field
+                list<string> l = (line + "|").split("|");
+                string label = sprintf("%s: %s, %s: %s", mode, l[0], l[1], l[2]);
+                ++count;
+                assertEq(5, l.size(), label);
+                assertEq(-1, l[3].find("inventedvalue77"), label);
+                assertNRegex("METHOD-DOES-NOT-EXIST|RUNTIME-TYPE-ERROR", l[3], label);
+                if (l[0] =~ /no files/ && l[1] == "rests" && l[4] =~ /^FILE-OPEN2-ERROR/) {
+                    # the REST connection reads the client certificate for such code only if its path has no variable
+                    assertEq("PERMISSION-DENIED", l[3].split(":")[0], label);
+                    continue;
+                }
+                assertEq(l[4].split(":")[0], l[3].split(":")[0],
+                    sprintf("%s: %s; written out: %s", label, l[3], l[4]));
+            }
+            # 4 file connections with 7 methods, and 4 clients with 5 or 6, for 5 callers
+            assertEq(5 * (4 * 7 + 4 * 5 + 2), count, mode + ": result count");
+        }
+    }
+
+    #! a module that cannot hide the connection's directory: only code that may see it gets the data provider
+    testOlderFileDataProvider() {
+        string dir = get_script_dir();
+        TmpDir tmp();
+        # a copy of the module without the method
+        string older = tmp.path + "/FileDataProvider";
+        mkdir_ex(older, 0700);
+        string source = dir + "/../../../../qlib/FileDataProvider";
+        Dir d();
+        d.chdir(source);
+        foreach string name in (d.listFiles("\\.(qc|qm|svg)$")) {
+            File f();
+            f.open2(older + "/" + name, O_CREAT | O_WRONLY, 0600);
+            f.write(replace(File::readTextFile(source + "/" + name), "setRootExpanded", "olderVersion"));
+        }
+        mkdir_ex(tmp.path + "/inventedvalue77", 0700);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("env TEST_NAME=inventedvalue77 TEST_DIR=%s LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s", quote(tmp.path), quote(libqore_dir),
+                quote(libqore_dir), quote(qore_bin), mode,
+                quote(dir + "/replaced-path-errors/older-file-data-provider.q")), ExecModeHarness::NativeCheck::None);
+            list<string> l = out.split("\n");
+            assertEq("host: FileDataProvider", l[0], mode);
+            assertEq("sandbox: CONNECTION-VERSION-ERROR: connection \"c\": the version of the FileDataProvider module "
+                "that is loaded cannot hide the connection's directory from the calling code", l[1], mode);
+        }
+    }
+
+    testExecModes() {
+        string dir = get_script_dir();
+        string module_dir = dir + "/replaced-path-errors" + PathSep
+            + (ENV.QORE_MODULE_DIR ?? (dir + "/../../../../qlib"));
+        TmpDir tmp();
+        string real = tmp.path + "/inventedvalue77";
+        mkdir_ex(real + "/sub", 0700, True);
+        foreach string name in ("f", "sub/x") {
+            File file();
+            file.open2(real + "/" + name, O_CREAT | O_WRONLY, 0600);
+        }
+        # a value that names its own variable, which is the name of a file
+        string plain = tmp.path + "/plain";
+        mkdir_ex(plain, 0700);
+        {
+            File file();
+            file.open2(plain + "/zz$TEST_CYCLE", O_CREAT | O_WRONLY, 0600);
+        }
+        symlink("/etc", real + "/outside");
+        symlink(real + "/none", real + "/dangling");
+        *string first;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("env TEST_DIR=/no-such/inventedvalue77 "
+                "TEST_REAL=%s TEST_NAME=inventedvalue77 TEST_DOT=./inventedvalue77 TEST_HOST=plain-name.onion "
+                "TEST_WORD=127.0.0.1 TEST_ERROR=error TEST_CYCLE='zz$TEST_CYCLE' TEST_PLAIN=%s "
+                "TEST_QUOTE='/no-such/\"x\\y/inventedvalue77' "
+                "QORE_MODULE_DIR=%s "
+                "QORE_CONNECTION_PROVIDERS=ReplacedPathConnectionProvider LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s", quote(real), quote(plain),
+                quote(module_dir), quote(libqore_dir), quote(libqore_dir), quote(qore_bin), mode,
+                quote(dir + "/replaced-path-errors/replaced-path-errors.qr")),
+                ExecModeHarness::NativeCheck::None);
+            hash<string, hash<auto>> results;
+            foreach string line in (out.split("\n")) {
+                if (!line.val()) {
+                    continue;
+                }
+                list<string> l = line.split("|");
+                if (l.size() < 4) {
+                    fail(sprintf("%s: unexpected output: %y", mode, line));
+                    continue;
+                }
+                results{l[0] + "|" + l[1] + "|" + l[2]} = {
+                    "caller": l[0],
+                    "files": l[1],
+                    "name": l[2],
+                    "shown": l[3],
+                    "error": l[4],
+                };
+            }
+            checkResults(mode, results);
+            # the errors are the same in every execution mode
+            if (!exists first) {
+                first = out;
+            } else {
+                assertEq(first, out, mode + ": as in the first mode");
+            }
+        }
+    }
+
+    private checkResults(string mode, hash<string, hash<auto>> results) {
+        # 123 cases, each by the host and in two ways by governed code with three policies
+        assertEq(123 * 7, results.size(), mode + ": result count");
+        foreach hash<auto> r in (results.iterator()) {
+            string label = sprintf("%s: %s, files %s: %s", mode, r.caller, r.files, r.name);
+            if (r.name =~ /^host, /) {
+                # the name is used and reported as it was written
+                assertRegex("node: '\\$TEST_NAME'", r.error, label);
+            }
+            if (r.name =~ /^word, / && (r.caller == "host" || r.name == "word, poll")) {
+                # the host of the URL is the value of the variable in the path: an error of the host is no error of the
+                # path
+                assertRegex("127\\.0\\.0\\.1:1.*Connection refused", r.error, label);
+                assertNRegex("option", r.error, label);
+            }
+            if (r.name =~ /^(answer|refused), /) {
+                # the error of the server or of the connection is not one of the option
+                assertRegex(r.name =~ /^refused/ ? "Connection refused" : "404", r.error, label);
+                assertNRegex("ssl_ca_path", r.error, label);
+            }
+            if (r.name == "refused, REST status") {
+                assertRegex("^STATUS: HTTPCLIENT-CONNECT-ERROR: SOCKET-CONNECT-ERROR: ", r.error, label);
+            }
+            if (r.name == "url file, value that names itself" && (r.caller == "host" || r.files != "refused")) {
+                assertEq("no error", r.shown, label);
+            }
+            if (r.caller == "host") {
+                if (r.shown != "no error" && r.name !~ /^option, .* (poll|async)$/
+                        && r.name !~ /^(answer|refused|(client|proxy) ping|connection options|option with |given, )/) {
+                    assertEq(inlist(r.name, NeverShown) ? "hidden" : "shown", r.shown, label);
+                }
+                continue;
+            }
+            # governed code never gets the value
+            assertNeq("shown", r.shown, label);
+            if (*list<auto> e = Governed{r.name}) {
+                assertEq(r.files == "refused"
+                    ? sprintf("%s: %s: %s", Denied, e[0], DeniedText)
+                    : sprintf("%s: %s: %s", e[1], e[0], NoFile), r.error, label);
+            }
+            # both kinds of governed code get the same
+            assertEq(results{"governed|" + r.files + "|" + r.name}.error, r.error, label + ": same error");
+        }
+        foreach string caller in (("governed", "sandbox")) {
+            assertEq(Denied + ": " + NoRoot, results{caller + "|refused|provider list"}.error, mode);
+            assertEq("DIR-READ-FAILURE: error opening directory '.' for reading: " + NoFile,
+                results{caller + "|allowed|provider list"}.error, mode);
+            assertEq(Denied + ": \"$TEST_DIR\": " + DeniedText, results{caller + "|refused|file connection"}.error,
+                mode);
+            assertEq(Denied + ": \"conn://files/x\": " + DeniedText, results{caller + "|refused|conn location"}.error,
+                mode);
+            assertEq("SSLTRUSTSTORE-ERROR: the path of the \"ssl_ca_file\" option: \"$TEST_DIR/ca.pem\": " + NoFile,
+                results{caller + "|allowed|option ssl_ca_file"}.error, mode);
+        }
+        foreach string caller in (("governed", "sandbox")) {
+            foreach hash<auto> files in (RealDirectory.pairIterator()) {
+                foreach hash<auto> i in (files.value.pairIterator()) {
+                    hash<auto> r = results{caller + "|" + files.key + "|" + i.key};
+                    assertEq(i.value, r.shown == "no error" ? "" : r.error,
+                        sprintf("%s: %s, files %s: %s", mode, caller, files.key, i.key));
+                }
+            }
+            # every way in which a client reads the file of an option
+            foreach hash<auto> r in (results.iterator()) {
+                if (r.caller == caller && r.files == "allowed" && r.name =~ /^option, .* (poll|poll client|async)$/) {
+                    assertEq("SSLTRUSTSTORE-ERROR: the path of the \"ssl_ca_path\" option: \"$TEST_DIR/ca\": "
+                        + NoFile, r.error, sprintf("%s: %s: %s", mode, caller, r.name));
+                }
+                if (r.caller == caller && r.files == "allowed" && r.name =~ /^conn /) {
+                    assertEq((r.name == "conn poller" ? "FILE-OPEN-ERROR" : "FILE-OPEN2-ERROR")
+                        + ": \"conn://files/x\": " + NoFile, r.error,
+                        sprintf("%s: %s: %s", mode, caller, r.name));
+                }
+            }
+            # the status is the same for every caller
+            assertEq("STATUS: CONNECTION-ERROR: \"$TEST_DIR\": the file or directory cannot be used",
+                results{caller + "|allowed|status after an error of the host"}.error, mode);
+            foreach hash<auto> i in ({
+                "status after a ping of the host": "$TEST_DIR",
+                "status, ./": "./$TEST_NAME",
+                "status, ../": "../$TEST_NAME",
+                "status, value with ./": "$TEST_DOT",
+                "status, quoted value": "$TEST_QUOTE",
+                "status, name of a directory": "$TEST_NAME",
+            }.pairIterator()) {
+                assertEq(sprintf("STATUS: CONNECTION-ERROR: \"%s\": the file or directory cannot be used", i.value),
+                    results{caller + "|allowed|" + i.key}.error, sprintf("%s: %s: %s", mode, caller, i.key));
+            }
+            assertRegex("^STATUS: QOREADDRINFO-GETINFO-ERROR: ares_getaddrinfo",
+                results{caller + "|allowed|name, unknown host"}.error, mode);
+            string option_error = "SSLTRUSTSTORE-ERROR: the path of the \"ssl_ca_file\" option: ";
+            assertEq(option_error + "\"$TEST_DIR/ca.pem\": " + NoFile, results{caller + "|allowed|option, get"}.error,
+                mode);
+            assertEq("STATUS: " + option_error + "\"$TEST_DIR/ca.pem\": " + NoFile,
+                results{caller + "|allowed|option, status of a ping"}.error, mode);
+            assertEq("STATUS: " + option_error + "\"$TEST_DIR/ca.pem\": " + NoFile,
+                results{caller + "|allowed|client ping, status"}.error, mode);
+            assertEq("FILE-OPEN2-ERROR: the location of the \"ssl_ca_file\" option cannot be read: " + NoFile,
+                results{caller + "|allowed|connection options"}.error, mode);
+            foreach string name in (("proxy ping poll", "proxy ping poll, REST", "proxy ping poll, JSON-RPC",
+                    "proxy ping")) {
+                assertEq("SSLTRUSTSTORE-ERROR: the path of the \"ssl_ca_path\" option: \"$TEST_DIR/ca\": " + NoFile,
+                    results{caller + "|allowed|" + name}.error, sprintf("%s: %s: %s", mode, caller, name));
+            }
+            assertEq(option_error + "\"/no-such//./$TEST_NAME/ca.pem\": " + NoFile,
+                results{caller + "|allowed|option, path with //"}.error, mode);
+            assertRegex("/no-such/plain", results{caller + "|allowed|option, file of another option"}.error, mode);
+            # the path of the other option is the beginning of the one that the error names
+            assertEq(option_error + "\"$TEST_REAL/ca.pem\": " + NoFile,
+                results{caller + "|allowed|option, longest path"}.error, mode);
+            assertEq("FILE-OPEN2-ERROR: \"$TEST_DIR/x\": " + NoFile, results{caller + "|allowed|url file"}.error,
+                mode);
+            assertEq("FILE-OPEN2-ERROR: \"/no-such/$TEST_NAME\": " + NoFile,
+                results{caller + "|allowed|url file, default path"}.error, mode);
+        }
+        foreach string caller in (("governed", "sandbox")) {
+            assertRegex("^CONNECTION-VERSION-ERROR: ",
+                results{caller + "|allowed|given, operation without support"}.error, mode);
+            assertRegex("^TEXT-ERROR: the path of the \"ssl_ca_file\" option: \"\\$TEST_DIR/ca.pem\"",
+                results{caller + "|allowed|given, text not valid"}.error, mode);
+            foreach string name in (("given, name in memory", "given, name in memory, text not valid")) {
+                assertRegex("^TEXT-ERROR: the path of the \"negotiate_credential_cache\" option: \"\\$TEST_ERROR\"",
+                    results{caller + "|allowed|" + name}.error, mode + ": " + name);
+            }
+            assertRegex("^TEXT-ERROR: the path of the \"negotiate_credential_cache\" option: \"<masked>\"",
+                results{caller + "|allowed|given, collection of the host"}.error, mode);
+            foreach string name in (("given, text not valid, other name", "given, longer name in memory",
+                "given, name without the prefix")) {
+                assertEq("AS-IS: ", results{caller + "|allowed|" + name}.error, mode + ": " + name);
+            }
+        }
+        # a path without a variable keeps its error
+        assertRegex("/no-such/plain", results{"governed|allowed|no variable"}.error, mode);
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

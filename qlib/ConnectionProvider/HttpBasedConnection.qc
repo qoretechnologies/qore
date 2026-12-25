@@ -117,7 +117,7 @@ public hashdecl HttpClientIoPollOptions {
 
     @since ConnectionProvider 3.1
 */
-public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestPollOperation {
+public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestPollOperation, GivenPathsUser {
     private {
         #! An optional logger
         *Logger::LoggerInterface logger;
@@ -270,6 +270,16 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             : HttpClientIo::HttpClientRequestPollOperation(mgr, HttpClientIoPollOperation::checkUrl(url), method,
                 headers, body, HttpClientIoPollOperation::getRequestOptions(opts ?? <HttpClientIoPollOptions>{})) {
         self.logger = logger;
+    }
+
+    #! Continues the operation; see @ref HttpClientIo::HttpClientRequestPollOperation::continuePoll()
+    *hash<SocketPollInfo> continuePoll() {
+        try {
+            return HttpClientRequestPollOperation::continuePoll();
+        } catch (hash<ExceptionInfo> ex) {
+            throwGivenPathError(ex);
+            rethrow;
+        }
     }
 
     #! Returns the state: \c "connecting", \c "receiving", \c "completed", or \c "aborted"
@@ -1012,14 +1022,24 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         # the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
         if (opts.ping_method && opts.ping_path) {
-            return new HttpPingPollOperation(getPingBaseUrl(), opts.ping_method, opts.ping_path, getPingHttpOpts(),
-                getPingHeaders(), getPingBody(opts.ping_method), logger);
+            try {
+                return givePathErrors(new HttpPingPollOperation(getPingBaseUrl(), opts.ping_method, opts.ping_path,
+                    getPingHttpOpts(), getPingHeaders(), getPingBody(opts.ping_method), logger));
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
             string base_url = getPingBaseUrl();
             hash<auto> ping_opts = getPingHttpOpts();
-            return new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
-                ping_opts, logger);
+            try {
+                return givePathErrors(new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url,
+                    ping_opts, logger), base_url, ping_opts, logger));
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
         object client = getPollImpl();
         if (client.hasCallableMethod("startPollConnect")) {
@@ -1039,10 +1059,20 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
                 throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
                     "functional domain, and the target of the connection's client cannot be checked", name);
             }
-            return client.startPollConnect();
+            try {
+                return client.startPollConnect();
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
         # the connection's client object does not support the polling API
-        return new HttpConnectPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger);
+        try {
+            return givePathErrors(new HttpConnectPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Returns @ref True if this connection's synchronous @ref ping() performs only a connect-only check (qore#9757)
@@ -1097,8 +1127,13 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
             *hash<auto> headers, *Logger::LoggerInterface logger) {
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
-        return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
-            getPingHeaders() + headers, logger);
+        try {
+            return givePathErrors(new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
+                getPingHeaders() + headers, logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Returns True if the client that get() creates is bound to the connection's creator (qore#7262)
@@ -1113,6 +1148,16 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     */
     private bool hasBoundClient() {
         return False;
+    }
+
+    #! Returns @ref True: the synchronous client reads its CA certificates when it is created
+    /** This is so for every client based on @ref Qore::HTTPClient "HTTPClient".  A connection class whose synchronous
+        client is an asynchronous one, which reads them when it connects, returns @ref False
+
+        @since %ConnectionProvider 3.25
+    */
+    private bool syncClientNeedsFileAccess() {
+        return True;
     }
 
     #! Returns client options with the CA certificate options converted for the client (qore#8969)
