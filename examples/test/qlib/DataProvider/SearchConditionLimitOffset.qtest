@@ -138,6 +138,19 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
         return idx >= 0 && idx < Pages.size() ? Pages[idx] : ();
     }
 
+    #! Returns at most two rows from the absolute position \a pos, also an odd one
+    private list<hash<auto>> rowsAt(int pos) {
+        list<hash<auto>> all = Pages[0] + Pages[1] + Pages[2];
+        list<hash<auto>> rv = ();
+        for (int i = pos; i >= 0 && i < min(pos + 2, all.size()); ++i) {
+            if (mode == "middle" && (i == 2 || i == 3)) {
+                break;
+            }
+            rv += all[i];
+        }
+        return rv;
+    }
+
     private int totalPages() {
         return Pages.size();
     }
@@ -207,6 +220,11 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             });
         }
 
+        # GoHighLevel: GET /ghl/.../offset-rows (the offset helper of the module; no metadata)
+        if (path_only =~ /ghl.*offset-rows$/) {
+            return jsonResp(200, {"rows": rowsAt(params.offset ? params.offset.toInt() : 0)});
+        }
+
         # 3. GoHighLevel: POST /ghl/.../contacts/search (strict 2/page + meta.nextPage / meta.total)
         if (path_only =~ /ghl.*contacts\/search$/) {
             if (mode == "bad_marker") {
@@ -244,10 +262,9 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
         # 5. Close: GET contact/ (strict 2/page, absolute record _skip)
         if (path_only =~ /close.*contact\/?$/) {
             int skip = params._skip ? params._skip.toInt() : 0;
-            int idx = skip / 2;
             return jsonResp(200, {
-                "data": pageRows(idx),
-                "has_more": idx + 1 < totalPages(),
+                "data": rowsAt(skip),
+                "has_more": skip + 2 < 6,
             });
         }
 
@@ -320,9 +337,8 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
         # 11. Deel: GET /deel/.../contracts (strict 2/page, absolute offset, true total_rows=6) and /deel/.../time_offs
         if (path_only =~ /deel.*contracts$/) {
             int off = params.offset ? params.offset.toInt() : 0;
-            int idx = off / 2;
             return jsonResp(200, {
-                "data": pageRows(idx),
+                "data": rowsAt(off),
                 "page": {"total_rows": 6, "limit": 2, "offset": off},
             });
         }
@@ -430,18 +446,16 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
         }
         if (path_only =~ /lemlist.*campaigns$/) {
             int off = params.offset ? params.offset.toInt() : 0;
-            int idx = off / 2;
             return jsonResp(200, {
-                "campaigns": pageRows(idx),
-                "pagination": {"hasMore": idx + 1 < totalPages()},
+                "campaigns": rowsAt(off),
+                "pagination": {"hasMore": off + 2 < 6},
             });
         }
 
         # 19. Mailgun: GET /v3/domains (strict 2/page, absolute skip, true total_count=6) and /v3/lists/pages (paging.next)
-        if (path_only =~ /v3\/domains$/) {
+        if (path_only =~ /v3\/(domains|routes)$/) {
             int skip = params.skip ? params.skip.toInt() : 0;
-            int idx = skip / 2;
-            return jsonResp(200, {"items": pageRows(idx), "total_count": 6});
+            return jsonResp(200, {"items": rowsAt(skip), "total_count": 6});
         }
         if (path_only =~ /v3\/lists\/pages$/) {
             if (mode == "bad_marker") {
@@ -574,8 +588,7 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
         # 28. Unbounce: GET /unbounce/.../pages (strict 2/page, absolute offset, true total_count=6)
         if (path_only =~ /unbounce.*pages$/) {
             int off = params.offset ? params.offset.toInt() : 0;
-            int idx = off / 2;
-            return jsonResp(200, {"pages": pageRows(idx), "metadata": {"total_count": 6}});
+            return jsonResp(200, {"pages": rowsAt(off), "metadata": {"total_count": 6}});
         }
 
         # 29. Wave: POST /wave/... (GraphQL accounts)
@@ -650,6 +663,7 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
         addTestCase("AbstractDataProvider shared helpers", \testSharedHelpers());
         addTestCase("Strict 2-row/page matrix across all 30 HTTP/GraphQL providers", \testAllProvidersStrictMatrix());
         addTestCase("Chargebee string cursor offset preserved and stripped", \testChargebeeStringCursor());
+        addTestCase("absolute start positions", \testStartPositions());
         addTestCase("Single-record paths honor limit 0, offset, where_cond, and columns", \testSingleRecordPaths());
         set_return_value(main());
     }
@@ -867,6 +881,37 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
         assertThrows("PAGINATION-CYCLE-ERROR", sub () {
             map $1, mews.searchRecords(NOTHING, {"limit": 2});
         });
+    }
+
+    testStartPositions() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        # "skip" is a position in the collection: behind the end nothing is pending
+        MailgunRoutesDataProvider routes(new MailgunRestClientIo({"url": url, "apikey": "k"}));
+        list<string> all = ("r1", "r2", "r3", "r4", "r5", "r6");
+        foreach int skip in ((0, 1, 3, 4, 5, 6, 9)) {
+            handler.reset("normal");
+            list<string> ids = map $1.id, routes.searchRecords(NOTHING, {"skip": skip});
+            assertEq(skip < 6 ? all[skip..5] : (), ids, sprintf("Mailgun routes: skip %d", skip));
+            assertEq(skip < 6 ? (7 - skip) / 2 : 1, handler.request_count, sprintf("Mailgun routes: skip %d: requests", skip));
+        }
+        # an empty page before the end is an error, from the start and from a position
+        foreach int skip in ((0, 2)) {
+            handler.reset("middle");
+            assertThrows("PAGINATION-ERROR", "position 2 ", sub () {
+                map $1, routes.searchRecords(NOTHING, {"skip": skip});
+            });
+        }
+
+        # the offset helper of GoHighLevel goes on by the number of records received
+        GoHighLevelContactsDataProvider ghl(new GoHighLevelRestClientIo({"url": url + "/ghl", "token": "t"}));
+        handler.reset("normal");
+        assertEq(all, (map $1.id, ghl.fetchAllPagesOffset("offset-rows", "rows")));
+        assertEq(4, handler.request_count);
+        handler.reset("normal");
+        assertEq(all[0..2], (map $1.id, ghl.fetchAllPagesOffset("offset-rows", "rows", NOTHING, 3)));
+        assertEq(2, handler.request_count);
     }
 
     testChargebeeStringCursor() {

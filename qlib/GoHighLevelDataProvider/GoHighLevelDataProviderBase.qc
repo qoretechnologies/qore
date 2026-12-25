@@ -260,9 +260,8 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
             if (response{result_key}) {
                 list<hash<auto>> page_results = response{result_key};
                 results += page_results;
-                if (page_results.size() < page_size) {
-                    break;
-                }
+                # the API can return fewer records in a page than requested
+                offset += page_results.size();
             } else {
                 break;
             }
@@ -270,7 +269,6 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
                 results = results[0..limit-1];
                 break;
             }
-            offset += page_size;
         }
         return results;
     }
