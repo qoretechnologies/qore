@@ -7247,10 +7247,14 @@ binary sub log_mask_path_params(string path, int semi, string enc, bool mask_all
     - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
     - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
       parameter value of a URL with a scheme, as with @ref log_mask_url()
-    - the argument of an FTP/POP3 \c PASS command (uppercase \c PASS followed by horizontal white space anywhere, or
-      case-insensitive \c pass after a wire-trace/log prefix or on a line following a \c USER line), and the value of
-      a white-space-separated option or setting name containing \c pass / \c password (such as \c --password or
-      \c db_password)
+    - the argument of an FTP/POP3 \c PASS command (uppercase \c PASS followed by horizontal white space anywhere,
+      including after a written \c \\r or \c \\n, or case-insensitive \c pass after a wire-trace/log prefix, prompt,
+      timestamp or \c USER line), and the value of a white-space-separated option or setting name containing \c pass /
+      \c password (such as \c --password, \c db_password, \c db.password, \c db-password); a closing quote or bracket
+      ends the value only when its matching opening character stands unclosed before the command on the same line, a
+      value beginning with an opening quote or bracket runs to its matching closer (when followed by a boundary) or to
+      the end of the line, and a written \c \\r or \c \\n ends the value only when an enclosing quote or an earlier
+      written \c \\r / \c \\n stands before the command on the same line
     - the value after a credential phrase in text, without regard to case: \c "client secret", \c secret,
       a key with a qualifier (\c "api key", \c "secret key", \c "access key", \c "private key",
       \c "client key"), \c key followed by \c is or \c was, \c token, \c password, \c passphrase or \c pass, optionally
@@ -7514,6 +7518,276 @@ nothing sub log_mask_data_literal_pairs(reference<string> msg, list<string> pair
     }
 }
 
+# a single wire-trace, prompt, label or timestamp prefix before a case-insensitive FTP/POP3 pass command (qore#9755)
+const LogPassLinePrefixUnit =
+    "(?:[A-Za-z0-9_.@\\[\\]-]++[:>]|>++|-++>|=++>|(?:[A-Za-z]++)?+<<"
+    "|\\[[^\\]\\r\\n]{1,64}\\]"
+    "|\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?+(?:Z|[+-]\\d{2}:?\\d{2})?"
+    "|\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?+)";
+
+# command-prefix patterns for Rules 1, 2 and 3 of log_mask_pass_commands() (qore#9755):
+# - at start of line (pos == 0): allows "^" line-start anchors
+# - mid-line (pos > 0): allows only written "\r"/"\n" or whitespace anchors so "^" does not match mid-line
+const LogPassCmdBodyCommon =
+    "(?-i:(?:(?<![A-Za-z0-9_])|(?<=\\\\r)|(?<=\\\\n))PASS[ \\t]++)"
+    "|(?<=[\\s])(?:>++|-++>|=++>|(?:[A-Za-z]++)?+<<|C:|[A-Za-z0-9_.@\\[\\]-]++>)[ \\t]*+pass[ \\t]++"
+    "|(?<![A-Za-z0-9_.-\\\\])(?:--?+[A-Za-z0-9_.-]{0,64}|[A-Za-z0-9_.-]{1,64})pass(?:word)?[ \\t]++";
+
+const LogPassCmdStart = "^(.*?)(" + LogPassCmdBodyCommon
+    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){1,8}pass[ \\t]++"
+    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++"
+    + "(?:[^\\\\]++|\\\\(?![rn]))++(?:\\\\r\\\\n|\\\\n)[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}pass[ \\t]++"
+    + ")";
+
+const LogPassCmdStartAfterUser = "^(.*?)(" + LogPassCmdBodyCommon
+    + "|^[ \\t]*+pass[ \\t]++"
+    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){1,8}pass[ \\t]++"
+    + "|(?:^|\\\\[rn])[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++"
+    + "(?:[^\\\\]++|\\\\(?![rn]))++(?:\\\\r\\\\n|\\\\n)[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}pass[ \\t]++"
+    + ")";
+
+const LogPassCmdMid = "^(.*?)(" + LogPassCmdBodyCommon
+    + "|\\\\[rn][ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){1,8}pass[ \\t]++"
+    + "|\\\\[rn][ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++"
+    + "(?:[^\\\\]++|\\\\(?![rn]))++(?:\\\\r\\\\n|\\\\n)[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}pass[ \\t]++"
+    + ")";
+
+const LogPassUserLinePattern = "^[ \\t]*+(?:" + LogPassLinePrefixUnit + "[ \\t]*+){0,8}USER[ \\t]++\\S";
+
+# returns the end offset of a command value on a single line (qore#9755):
+# - a closing quote or bracket ends the value only if its matching opening one stands unclosed before the command on
+#   the same line; otherwise the value runs to the end of the line
+# - a value that begins with an opening quote or bracket runs to its matching closer when followed by a boundary
+#   (end of line, whitespace, separator, active enclosing closer, or written line end), else to the enclosing closer
+#   or end of the line
+# - a written \r or \n ends the value only when an enclosing quote or an earlier written \r/\n stands before the
+#   command on the same line
+int sub log_mask_pass_command_value_end(string line, int cmd_start, int val_start) {
+    int len = line.length();
+    if (val_start >= len) {
+        return val_start;
+    }
+    string open_quote = "";
+    list<string> bracket_stack = ();
+    bool has_escaped_eol = False;
+    for (int i = 0; i < cmd_start; ++i) {
+        string ch = line[i];
+        if (ch == "\\" && i + 1 < cmd_start) {
+            string nxt = line[i + 1];
+            if (nxt == "r" || nxt == "n") {
+                has_escaped_eol = True;
+            }
+            ++i;
+            continue;
+        }
+        if (open_quote != "") {
+            if (ch == open_quote) {
+                open_quote = "";
+            }
+            continue;
+        }
+        switch (ch) {
+            case "\"":
+            case "'":
+            case "`":
+                open_quote = ch;
+                break;
+            case "(": push bracket_stack, ")"; break;
+            case "[": push bracket_stack, "]"; break;
+            case "{": push bracket_stack, "}"; break;
+            case ")":
+            case "]":
+            case "}":
+                if (bracket_stack && bracket_stack.last() == ch) {
+                    pop bracket_stack;
+                }
+                break;
+        }
+    }
+
+    string enclosing_closer = open_quote != "" ? open_quote : (bracket_stack ? bracket_stack.last() : "");
+
+    string ch0 = line[val_start];
+    if (ch0 == "=" || ch0 == ":" || ch0 == ">") {
+        return val_start;
+    }
+    if ((open_quote != "" || has_escaped_eol) && ch0 == "\\" && val_start + 1 < len
+            && (line[val_start + 1] == "r" || line[val_start + 1] == "n")) {
+        return val_start;
+    }
+    if (enclosing_closer != "" && ch0 == enclosing_closer) {
+        return val_start;
+    }
+
+    code<bool(int)> is_value_boundary = bool sub (int after) {
+        if (after >= len) {
+            return True;
+        }
+        string n = line[after];
+        if (n == " " || n == "\t" || n == "," || n == ";" || n == "&") {
+            return True;
+        }
+        if (enclosing_closer != "" && n == enclosing_closer) {
+            return True;
+        }
+        if ((open_quote != "" || has_escaped_eol) && n == "\\" && after + 1 < len
+                && (line[after + 1] == "r" || line[after + 1] == "n")) {
+            return True;
+        }
+        return False;
+    };
+
+    # value begins with an opening quote: run to its matching closing quote (skipping escapes and doubled quotes)
+    # when followed by a boundary; otherwise fall through to the enclosing closer or end of line
+    if (ch0 == "\"" || ch0 == "'" || ch0 == "`") {
+        for (int j = val_start + 1; j < len; ++j) {
+            string cj = line[j];
+            if (cj == "\\" && j + 1 < len) {
+                ++j;
+                continue;
+            }
+            if (cj == ch0) {
+                if ((ch0 == "\"" || ch0 == "'") && j + 1 < len && line[j + 1] == ch0) {
+                    ++j;
+                    continue;
+                }
+                if (is_value_boundary(j + 1)) {
+                    return j + 1;
+                }
+                break;
+            }
+        }
+    } else if (ch0 == "(" || ch0 == "[" || ch0 == "{") {
+        # value begins with an opening bracket: run to its matching closing bracket when followed by a boundary
+        string close_ch = ch0 == "(" ? ")" : (ch0 == "[" ? "]" : "}");
+        int depth = 1;
+        for (int j = val_start + 1; j < len; ++j) {
+            string cj = line[j];
+            if (cj == ch0) {
+                ++depth;
+            } else if (cj == close_ch) {
+                --depth;
+                if (depth == 0) {
+                    if (is_value_boundary(j + 1)) {
+                        return j + 1;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    # regular value (or unclosed / non-boundary quote or bracket): stop only at the active enclosing closer or
+    # written line end, otherwise mask to the end of the line
+    int local_depth = 0;
+    string enclosing_opener = enclosing_closer == ")" ? "("
+        : (enclosing_closer == "]" ? "[" : (enclosing_closer == "}" ? "{" : ""));
+    for (int j = val_start; j < len; ++j) {
+        string cj = line[j];
+        if (open_quote != "") {
+            if (cj == "\\" && j + 1 < len) {
+                string nxt = line[j + 1];
+                if (nxt == "r" || nxt == "n") {
+                    return j;
+                }
+                ++j;
+                continue;
+            }
+            if (cj == open_quote) {
+                return j;
+            }
+        } else {
+            if (has_escaped_eol && cj == "\\" && j + 1 < len
+                    && (line[j + 1] == "r" || line[j + 1] == "n")) {
+                return j;
+            }
+            if (enclosing_opener != "") {
+                if (cj == enclosing_opener) {
+                    ++local_depth;
+                } else if (cj == enclosing_closer) {
+                    if (local_depth > 0) {
+                        --local_depth;
+                    } else {
+                        return j;
+                    }
+                }
+            }
+        }
+    }
+    return len;
+}
+
+# masks Rules 1-3 commands on a single line (without line endings) (qore#9755)
+string sub log_mask_pass_commands_line(string line, bool prev_was_user) {
+    int pos = 0;
+    while (pos < line.length()) {
+        string tail = pos ? line.substr(pos) : line;
+        string pat = pos ? LogPassCmdMid : (prev_was_user ? LogPassCmdStartAfterUser : LogPassCmdStart);
+        *list<*string> m = regex_extract(tail, pat, RE_Caseless);
+        if (!m) {
+            break;
+        }
+        int cmd_start = pos + m[0].length();
+        string cmd = m[1];
+        int val_start = cmd_start + cmd.length();
+        # exclude non-sensitive English words ending in "pass" (standalone or as the last _/./- segment)
+        string cmd_trim = rtrim(cmd, " \t");
+        if (cmd_trim =~ /(?:^|[_.-])(?:bypass|compass|trespass|surpass|encompass|overpass|underpass|outpass)$/i) {
+            pos = val_start;
+            continue;
+        }
+        int val_end = log_mask_pass_command_value_end(line, cmd_start, val_start);
+        if (val_end > val_start) {
+            string val = line.substr(val_start, val_end - val_start);
+            if (val != "<masked>" && val != "<masked>...") {
+                line = line.substr(0, val_start) + "<masked>..." + line.substr(val_end);
+                pos = val_start + 11;
+                continue;
+            }
+        }
+        pos = val_end > val_start ? val_end : val_start;
+    }
+    return line;
+}
+
+# masks Rules 1-3 (FTP/POP3 PASS, prefixed/post-USER pass, and CLI/setting pass/password options) line by line
+# (qore#9755)
+string sub log_mask_pass_commands(string msg) {
+    if (msg.find("\n") < 0 && msg.find("\r") < 0) {
+        return log_mask_pass_commands_line(msg, False);
+    }
+    string rv = "";
+    int pos = 0;
+    int len = msg.length();
+    bool prev_was_user = False;
+    while (pos < len) {
+        int lf = msg.find("\n", pos);
+        int cr = msg.find("\r", pos);
+        int eol;
+        int eol_len = 0;
+        if (lf >= 0 && (cr < 0 || lf < cr)) {
+            eol = lf;
+            eol_len = 1;
+        } else if (cr >= 0) {
+            eol = cr;
+            eol_len = (cr + 1 < len && msg[cr + 1] == "\n") ? 2 : 1;
+        } else {
+            eol = len;
+        }
+        string line = msg.substr(pos, eol - pos);
+        if (line =~ /pass/i) {
+            line = log_mask_pass_commands_line(line, prev_was_user);
+        }
+        rv += line;
+        if (eol_len) {
+            rv += msg.substr(eol, eol_len);
+        }
+        prev_was_user = (line =~ /user/i && regex(line, LogPassUserLinePattern, RE_Caseless));
+        pos = eol + eol_len;
+    }
+    return rv;
+}
+
 # masks a message; see log_mask_data(); a decoded pair of a form-encoded text is masked with \a decoded set, so
 # that it is not decoded again
 string sub log_mask_data_intern(string msg, bool decoded = False) {
@@ -7598,69 +7872,41 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
         log_mask_data_names(\msg, names, "((?<![\\w.?&;-])(?<!<\\/)(?:",
             ")[ \\t]*+\\\\*[\"']?\\s*+[=:>]++\\s*+)" + LogMaskDataValuePattern, "$1<masked>...", "[\\w.-]++");
     }
-    # 1. Uppercase FTP/POP3 PASS command anywhere (not preceded by a letter, digit or "_"), followed by horizontal
-    # white space and an argument: mask up to the end of the line, a closing quote/bracket or an escaped line end
-    # ("\r", "\n"); horizontal white space only so bare "PASS" never eats the next line (qore#9755)
-    if (msg.find("PASS") >= 0) {
-        msg = regex_subst(msg,
-            "((?<![A-Za-z0-9_])PASS[ \\t]++)(?![=:>\\r\\n]|$|\\\\[rn])"
-            "(?!<masked>(?:\\.\\.\\.)?(?:[\"'\\)\\}\\],;\\r\\n]|$|\\\\[rn]))"
-            "(?:[^\"'\\)\\}\\]\\r\\n\\\\]++|\\\\(?![rn\"']))++",
-            "$1<masked>...", RE_Global);
+    # 1-3. Uppercase FTP/POP3 PASS commands, case-insensitive pass commands after a wire-trace/log prefix, prompt,
+    # timestamp or USER line, and CLI/setting pass/password options (qore#9755): a closing quote or bracket ends the
+    # value only if its opening one stands before the command on the same line, and a value beginning with a quote or
+    # bracket runs to its matching closer (if present on a boundary) or to the end of the line; written \r/\n ends the
+    # value only when an enclosing quote or an earlier written \r/\n stands before the command on the same line
+    if ((msg.find(" ") >= 0 || msg.find("\t") >= 0) && msg =~ /pass/i) {
+        msg = log_mask_pass_commands(msg);
     }
 
-    # a credential in an error message that names it, FTP/POP3 case-insensitive PASS after wire prefix or USER line,
-    # CLI/setting pass/password options, and authorization schemes; all require a space or tab
+    # a credential in an error message that names it, and authorization schemes; all require a space or tab
     if (msg.find(" ") >= 0 || msg.find("\t") >= 0) {
-        # 2. Case-insensitive FTP/POP3 PASS command after a wire-trace/log prefix (">", "->", "C:", "label:") or on a
-        # line immediately following a USER line (RFC 959 5.3) (qore#9755)
-        msg = regex_subst(msg,
-            "((?:(?:^|[\\r\\n]|\\\\[rn])[ \\t]*+(?:[A-Za-z0-9_.@\\[\\]-]++:){1,8}[ \\t]*+|(?:^|[\\r\\n\\s])(?:>++|-++>|C:)[ \\t]*+)"
-            "pass[ \\t]++)(?![=:>\\r\\n]|$|\\\\[rn])"
-            "(?!<masked>(?:\\.\\.\\.)?(?:[\"'\\)\\}\\],;\\r\\n]|$|\\\\[rn]))"
-            "(?:[^\"'\\)\\}\\]\\r\\n\\\\]++|\\\\(?![rn\"']))++",
-            "$1<masked>...", RE_Global | RE_Caseless);
-        msg = regex_subst(msg,
-            "((?:^|[\\r\\n]|\\\\[rn])[ \\t]*+(?:(?:>++|-++>|C:|(?:[A-Za-z0-9_.@\\[\\]-]++:){1,8})[ \\t]*+)?+USER[ \\t]++"
-            "(?:[^\\r\\n\\\\]++|\\\\(?![rn]))++(?:[\\r\\n]++|\\\\r\\\\n|\\\\n)[ \\t]*+"
-            "(?:(?:>++|-++>|C:|(?:[A-Za-z0-9_.@\\[\\]-]++:){1,8})[ \\t]*+)?+pass[ \\t]++)"
-            "(?![=:>\\r\\n]|$|\\\\[rn])"
-            "(?!<masked>(?:\\.\\.\\.)?(?:[\"'\\)\\}\\],;\\r\\n]|$|\\\\[rn]))"
-            "(?:[^\"'\\)\\}\\]\\r\\n\\\\]++|\\\\(?![rn\"']))++",
-            "$1<masked>...", RE_Global | RE_Caseless);
-
-        # 3. CLI options and setting names containing pass/password (e.g. --password, -password, --db-password,
-        # db_password, DB_PASS, PGPASSWORD, requirepass) followed by horizontal white space and a value; exclude
-        # ordinary English words ending in "pass" such as "bypass" (qore#9755)
-        msg = regex_subst(msg,
-            "((?<![A-Za-z0-9_-])(?:--?+[A-Za-z0-9_-]{0,64}pass(?:word)?|(?!bypass\\b|compass\\b|trespass\\b|surpass\\b|"
-            "encompass\\b|overpass\\b|underpass\\b|outpass\\b)[A-Za-z0-9_]{1,64}pass(?:word)?)[ \\t]++)"
-            "(?![=:>\\r\\n]|$|\\\\[rn])"
-            "(?!<masked>(?:\\.\\.\\.)?(?:[\"'\\)\\}\\],;\\r\\n]|$|\\\\[rn]))"
-            "(?:\"(?!<masked>)[^\"\\r\\n]++\"|'(?!<masked>)[^'\\r\\n]++'|`(?!<masked>)[^`\\r\\n]++`|"
-            "(?:[^\"'\\)\\}\\]\\r\\n\\\\]++|\\\\(?![rn\"']))++)",
-            "$1<masked>...", RE_Global | RE_Caseless);
-
         # a credential in an error message that names it, as in "invalid client secret X", "Incorrect API key
         # provided: X" or "token expired: X": a value of at least 8 characters with a letter and a digit, or one in
-        # quotes, after the name, an optional verb, an optional state and an optional colon; a key is a credential only
-        # with a qualifier (an API, secret, access, private or client key) or as "key is" or "key was", so that the
-        # identifiers of other keys ("lookup key id1234567") are kept
+        # quotes (handling backslash escapes and doubled quotes), after the name, an optional verb, an optional state
+        # and an optional colon; a key is a credential only with a qualifier (an API, secret, access, private or client
+        # key) or as "key is" or "key was", so that the identifiers of other keys ("lookup key id1234567") are kept
         msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
             |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase|pass)
             (?:[ \t]++(?:provided|is|was|given|value|used))?+
             (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
-            (?:"(?!<masked>)[^"\r\n]++"|'(?!<masked>)[^'\r\n]++'
-            |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>)[^\s"',;]{8,}+)/$1<masked>/gix;
+            (?:"(?!<masked>(?:\.\.\.)?")(?:[^"\\\r\n]++|""|\\.)*+"
+            |'(?!<masked>(?:\.\.\.)?')(?:[^'\\\r\n]++|''|\\.)*+'
+            |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>(?:\.\.\.)?(?:[\s"',;]|$))[^\s"',;]{8,}+)/$1<masked>/gix;
 
-        # 4. For pass and password only: also mask a value in backticks or a token of at least 4 characters
-        # containing a digit (e.g. "password hunter2", "password is hunter2", "pass 1234", "password `secret`")
-        # (qore#9755)
-        msg =~ s/\b((?:password|pass)
-            (?:[ \t]++(?:provided|is|was|given|value|used))?+
-            (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
-            (?:`(?!<masked>)[^`\r\n]++`
-            |(?=[^\s"'`,;]*?[0-9])(?!<masked>)[^\s"'`,;]{4,}+)/$1<masked>/gix;
+        # 4. For pass and password only: also mask a value in backticks, a value beginning with <masked> followed by
+        # further characters, or a token of at least 4 characters containing a digit (e.g. "password hunter2",
+        # "password is hunter2", "pass 1234", "password `secret`") (qore#9755)
+        if (msg =~ /pass/i) {
+            msg =~ s/\b((?:password|pass)
+                (?:[ \t]++(?:provided|is|was|given|value|used))?+
+                (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+                (?:`(?!<masked>(?:\.\.\.)?`)(?:[^`\\\r\n]++|\\.)*+`
+                |<masked>(?:\.\.\.)?+[^\s"'`,;)\]}\\]+
+                |(?=[^\s"'`,;]*?[0-9])(?!<masked>(?:\.\.\.)?(?:[\s"'`,;]|$))[^\s"'`,;]{4,}+)/$1<masked>/gix;
+        }
 
         # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
         # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase

@@ -482,10 +482,65 @@ public class LoggerMaskingTest inherits QUnit::Test {
             log_mask_data("db_password \"my secret\""), "db_password double-quoted");
         # Non-sensitive look-alikes must not be masked by Rule 3
         assertEq("bypass_check ok", log_mask_data("bypass_check ok"), "bypass_check not matched");
+        assertEq("db_bypass check ok", log_mask_data("db_bypass check ok"), "db_bypass not matched");
+        assertEq("auth.bypass check ok", log_mask_data("auth.bypass check ok"), "auth.bypass not matched");
         assertEq("compass_dir north", log_mask_data("compass_dir north"), "compass_dir not matched");
         assertEq("pass_count 5", log_mask_data("pass_count 5"), "pass_count not matched");
+        # Setting names with dots and dashes
+        assertEq("db.password <masked>...", log_mask_data("db.password ZqXw"), "db.password");
+        assertEq("db-password <masked>...", log_mask_data("db-password ZqXw"), "db-password");
 
-        # Rule 4: pass/password with digit-containing value (>=4 chars), quoted, or backtick-quoted
+        # Lowercase pass after prompts, bracketed tags, timestamps and wire arrows
+        assertEq("ftp> pass <masked>...", log_mask_data("ftp> pass ZqXw"), "ftp> pass");
+        assertEq("[ftp] pass <masked>...", log_mask_data("[ftp] pass ZqXw"), "[ftp] pass");
+        assertEq("2026-12-24 16:00:00 pass <masked>...",
+            log_mask_data("2026-12-24 16:00:00 pass ZqXw"), "timestamp pass");
+        assertEq("S<< pass <masked>...", log_mask_data("S<< pass ZqXw"), "S<< pass");
+        assertEq("=> pass <masked>...", log_mask_data("=> pass ZqXw"), "=> pass");
+
+        # Written line ends (\r, \n as text) immediately before PASS (and prose after \n must stay unmasked)
+        assertEq("220 ready\\r\\nPASS <masked>...\\r\\n230 ok",
+            log_mask_data("220 ready\\r\\nPASS ZqXw\\r\\n230 ok"), "PASS after written CRLF");
+        assertEq("\"220 ready\\r\\nPASS <masked>...\\r\\n230 ok\"",
+            log_mask_data("\"220 ready\\r\\nPASS ZqXw\\r\\n230 ok\""), "quoted PASS after written CRLF");
+        assertEq("220 ready\\nPASS <masked>...\\n230 ok",
+            log_mask_data("220 ready\\nPASS ZqXw\\n230 ok"), "PASS after written LF preserves next line");
+        assertEq("220 ready\\nPASS <masked>...",
+            log_mask_data("220 ready\\nPASS ZqXw"), "PASS after written LF");
+        assertEq("note\\npass through",
+            log_mask_data("note\\npass through"), "lowercase prose after written LF not matched as setting");
+
+        # Quotes, brackets and written line ends inside or at the start of a command value must not end masking
+        # unless a matching opening delimiter stands unclosed before the command on the same line
+        list<string> cmd_prefixes = (
+            "PASS ", "AUTH PASS ", "> PASS ", "ftp: pass ", "USER alice\npass ",
+            "curl --password ", "tool --pass ", "db_password ", "PGPASSWORD ", "newpass ",
+            "db.password ", "db-password ", "ftp> pass ",
+        );
+        list<string> special_vals = (
+            "Zq)Xw", "Zq]Xw", "Zq}Xw", "Zq\"Xw", "Zq'Xw", "Zq`Xw", "Zq\\nXw", "Zq\\rXw",
+            ")ZqXw", "]ZqXw", "}ZqXw", "\"ZqXw", "'ZqXw", "`ZqXw", "(ZqXw", "[ZqXw", "{ZqXw",
+            "\"Zq\"Xw", "(Zq)Xw", "\"Zq\"\"Xw;Yz\"", "<masked>Xw",
+        );
+        foreach string pfx in (cmd_prefixes) {
+            foreach string v in (special_vals) {
+                assertEq(pfx + "<masked>...", log_mask_data(pfx + v), sprintf("%y + %y", pfx, v));
+            }
+        }
+        # Balanced prefix before command does not activate its closer; unclosed prefix does (respecting nesting)
+        assertEq("[2026-12-24 16:00:00] > PASS <masked>...",
+            log_mask_data("[2026-12-24 16:00:00] > PASS Zq]Xw"), "balanced [ts] does not stop at ]");
+        assertEq("(info) PASS <masked>...",
+            log_mask_data("(info) PASS Zq)Xw"), "balanced (info) does not stop at )");
+        assertEq("send([PASS <masked>...])",
+            log_mask_data("send([PASS Zq)Xw])"), "inner [ ignores ) and stops at ]");
+        assertEq("cmd=\"PASS <masked>...\"",
+            log_mask_data("cmd=\"PASS Zq)Xw\""), "enclosing quote ignores ) and stops at closing quote");
+        assertEq("curl --password <masked>... --user alice",
+            log_mask_data("curl --password \"Zq\"\"Xw\" --user alice"), "doubled quote inside quoted option");
+
+        # Rule 4: pass/password with digit-containing value (>=4 chars), quoted, doubled-quoted, backtick-quoted, or
+        # starting with <masked>
         assertEq("password <masked>", log_mask_data("password hunter2"), "password hunter2");
         assertEq("password is <masked>", log_mask_data("password is hunter2"), "password is hunter2");
         assertEq("password <masked>", log_mask_data("password abc1234"), "password abc1234");
@@ -495,21 +550,31 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("pass <masked>", log_mask_data("pass `my secret`"), "pass backtick-quoted");
         assertEq("password is <masked>", log_mask_data("password is Fake9755Secret"), "password is <cred>");
         assertEq("password <masked>", log_mask_data("password 'my secret'"), "password single-quoted");
+        assertEq("Password <masked>", log_mask_data("Password \"a\"\"b;c\""), "Password doubled double-quote");
+        assertEq("Password <masked>", log_mask_data("Password 'a''b;c'"), "Password doubled single-quote");
         assertEq("pass is <masked>", log_mask_data("pass is Fake9755Secret"), "pass is <cred>");
         assertEq("pass <masked>", log_mask_data("pass 'my secret'"), "pass single-quoted");
         # Short numbers (<4 chars) after pass/password remain unmasked prose
         assertEq("pass 1 of 3", log_mask_data("pass 1 of 3"), "pass 1 of 3 prose");
         assertEq("pass 200 ok", log_mask_data("pass 200 ok"), "pass 200 ok prose");
 
-        # Form-encoded PASS+/PASS%20 and pass+cred
+        # Form-encoded PASS+/PASS%20 and pass+cred vs prose
         assertEq("note=<masked>", log_mask_data("note=PASS+secret"), "form-encoded PASS+");
         assertEq("note=<masked>", log_mask_data("note=PASS%20secret"), "form-encoded PASS%20");
+        assertEq("<masked>", log_mask_data("PASS%20secret"), "standalone form-encoded PASS%20");
         assertEq("note=<masked>", log_mask_data("note=pass+Fake9755Secret"), "form-encoded pass+cred");
+        assertEq("note=pass+through", log_mask_data("note=pass+through"), "form-encoded pass+prose unchanged");
 
         # Idempotence and fail-closed on value starting with <masked>
         assertEq("PASS <masked>...", log_mask_data("PASS <masked>..."), "PASS already masked");
         assertEq("PASS <masked>...", log_mask_data("PASS <masked>extra"), "PASS secret starting with <masked>");
         assertEq("db_password <masked>...", log_mask_data("db_password <masked>..."), "db_password already masked");
+        assertEq("db_password <masked>...", log_mask_data("db_password <masked>Xw"), "db_password starting with <masked>");
+        assertEq("password <masked>", log_mask_data("password <masked>"), "password already masked");
+        assertEq("password <masked>...", log_mask_data("password <masked>..."), "password already masked...");
+        assertEq("password <masked>", log_mask_data("password <masked>Xw"), "password starting with <masked>");
+        assertEq("password <masked>", log_mask_data("password \"<masked>Xw\""), "password quoted starting with <masked>");
+        assertEq("password \"<masked>\"", log_mask_data("password \"<masked>\""), "password quoted already masked");
 
         # Forms with =, :, > remain masked as before
         assertEq("pass=<masked>...", log_mask_data("pass=secret"), "pass=");
