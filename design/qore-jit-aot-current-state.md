@@ -1073,6 +1073,20 @@ known; until then callers invalidate caches as before.
 same-binary comparisons, and `QORE_IR_EFFECT_SUMMARY_STATS=1` reports each
 resolved graph's size and result.
 
+The reads of a local list's elements in a counted for or while loop lose their
+index check (`qore_ir_specialize_bounded_typed_list_reads()`) only if the loop's
+bound is the list's size read where the loop starts: the `ListSize` and the load
+of its list are in the loop's own blocks, or in its preheader followed there only
+by instructions that cannot run code or change a list, the index steps by one,
+and neither the list nor the index is a top-level local (which code that names
+it, such as a destructor, can change) or a closure's.  A size stored before the loop (in a variable, in the start value of an
+index that counts down, or by an outer loop) is not the list's size when the loop
+starts, as code between can change the list; such a loop checks the index of each
+read.  The rule is checked on the IR as the pass sees it, not on the lowering's
+reasons for hoisting a size, and loop-invariant code motion leaves the size and
+the load of a loop with such reads where the pass found them (a debug build
+asserts it at the end of the optimization).
+
 ## Validated Registries
 
 The current implementation relies on explicit registries for extension safety:

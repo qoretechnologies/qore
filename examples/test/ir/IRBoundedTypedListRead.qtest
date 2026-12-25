@@ -609,17 +609,10 @@ string stats = ExecModeHarness::run(sprintf("QORE_IR_OPT_STATS=1 LD_LIBRARY_PATH
 # bounded typed-list reads
 if (stats !~ /IR-OPT: boundedInt:.*bounded-list=1/
         || stats !~ /IR-OPT: boundedFloat:.*bounded-list=1/
-        || stats !~ /IR-OPT: cachedBoundInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: cachedBoundFloat:.*bounded-list=1/
         || stats !~ /IR-OPT: inclusiveBound:.*bounded-list=1/
         || stats !~ /IR-OPT: affineForwardInt:.*bounded-list=1/
         || stats !~ /IR-OPT: affineBackwardInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: stridedForwardInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: stridedForwardString:.*bounded-list=1.*boxed-direct=1/
-        || stats !~ /IR-OPT: reverseStridedInt:.*bounded-list=1/
         || stats !~ /IR-OPT: swappedBoundInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: reverseInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: reverseString:.*bounded-list=1.*boxed-direct=1/
         || stats !~ /IR-OPT: parameterInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterBigInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterFloat:.*bounded-list=1/
@@ -635,7 +628,16 @@ if (stats !~ /IR-OPT: boundedInt:.*bounded-list=1/
     printf("missing bounded typed-list optimization:\n%s", stats);
     test_exit(2);
 }
-if (stats !~ /IR-OPT: negativeStart:.*bounded-list=0/
+# a bound stored before the loop (in a variable, or as the start of an index that counts down) or a step greater than
+# one keeps the index check of each read: code between can change the list
+if (stats !~ /IR-OPT: cachedBoundInt:.*bounded-list=0/
+        || stats !~ /IR-OPT: cachedBoundFloat:.*bounded-list=0/
+        || stats !~ /IR-OPT: stridedForwardInt:.*bounded-list=0/
+        || stats !~ /IR-OPT: stridedForwardString:.*bounded-list=0/
+        || stats !~ /IR-OPT: reverseStridedInt:.*bounded-list=0/
+        || stats !~ /IR-OPT: reverseInt:.*bounded-list=0/
+        || stats !~ /IR-OPT: reverseString:.*bounded-list=0/
+        || stats !~ /IR-OPT: negativeStart:.*bounded-list=0/
         || stats !~ /IR-OPT: affinePastEnd:.*bounded-list=0/
         || stats !~ /IR-OPT: affineBeforeStart:.*bounded-list=0/
         || stats !~ /IR-OPT: reversePastEnd:.*bounded-list=0/
