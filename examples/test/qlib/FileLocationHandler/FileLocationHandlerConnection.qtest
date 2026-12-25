@@ -428,6 +428,8 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             "return FileLocationHandler::getStreamReaderFromLocation(loc).readString(); }); }\n"
             "string sub resource(string loc) { return t(auto sub () { "
             "return FileLocationHandler::getResourceFromLocation(loc).data; }); }\n"
+            "string sub text(string loc) { return t(auto sub () { "
+            "return FileLocationHandler::getTextResourceFromLocation(loc).text; }); }\n"
             "string sub output(string loc) { return t(auto sub () { OutputStreamWrapper o = "
             "FileLocationHandler::getOutputStreamForLocation(loc); o.write(binary(\"o\")); o.close(); "
             "o.waitForIo(); }); }\n"
@@ -438,12 +440,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq(FileContents, rp.callFunction("stream", p("restricted.txt")));
         # (the binary stream of a file location is a FileInputStream, whose methods the caller's own restriction refuses)
         assertEq(FileContents, rp.callFunction("resource", p("restricted.txt")));
+        assertEq(FileContents, rp.callFunction("text", p("restricted.txt")));
         assertEq("ok", rp.callFunction("write", p("restricted-w.txt")));
         assertEq("ok", rp.callFunction("output", p("restricted-o.txt")));
         # the file location that the connection resolves to is refused when the caller gives it itself
         assertEq("PERMISSION-DENIED", rp.callFunction("read", "file://" + f));
         assertEq("PERMISSION-DENIED", rp.callFunction("write", "file://" + f + "-w"));
         assertEq("PERMISSION-DENIED", rp.callFunction("stream", f));
+        assertEq("PERMISSION-DENIED", rp.callFunction("text", f));
         # the exemption covers only the call that the connection makes: the next direct call is refused again
         assertEq(FileContents, rp.callFunction("read", p("restricted.txt")));
         assertEq("PERMISSION-DENIED", rp.callFunction("read", f));
@@ -454,6 +458,8 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertNeq("PERMISSION-DENIED", web, "the connection's https location");
         assertEq("PERMISSION-DENIED", rp.callFunction("read", "conn://web/x{ssl_cert_path=" + f + "}"),
             "a certificate file that the caller adds");
+        assertEq("PERMISSION-DENIED", rp.callFunction("text", "conn://web/x{ssl_cert_path=" + f + "}"),
+            "a certificate file that the caller adds, for the text and its way");
         # also when it replaces a certificate file that the connection gives itself (qore#7806)
         web = rp.callFunction("read", "conn://web-cert/x");
         assertNeq("PERMISSION-DENIED", web, "the https location of a connection with a certificate file");
