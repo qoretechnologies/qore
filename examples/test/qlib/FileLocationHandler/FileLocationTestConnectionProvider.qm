@@ -350,6 +350,15 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "url": "nativefiles://localhost",
             },
         },
+        # a connection whose native handler has an option of its own that needs the file system
+        "native-local": {
+            "class_name": "FileLocationTestConnectionProvider::LocalOptionFileConnection",
+            "config": {
+                "name": "native-local",
+                "desc": "connection whose native file location handler has an option that needs the file system",
+                "url": "nativefiles://localhost",
+            },
+        },
         # a connection whose native handler is not a handler at all
         "bad-native": {
             "class_name": "FileLocationTestConnectionProvider::BadNativeFileConnection",
@@ -658,6 +667,16 @@ public class NativeFileConnection inherits ConnectionProvider::AbstractConnectio
     }
 }
 
+#! A connection whose native file location handler has an option of its own that needs the file system
+public class LocalOptionFileConnection inherits NativeFileConnection {
+    constructor(hash<auto> config, *hash<auto> attr) : NativeFileConnection(config, attr) {
+    }
+
+    private object getFileLocationHandlerImpl() {
+        return new FileLocationTestDataProvider::LocalOptionFileLocationHandler();
+    }
+}
+
 #! An HTTP connection whose redirect gives the path as given, without percent-encoding a "@" (qore#8931)
 /** Stands for a connection type that does not protect its path, so that the check of the target of a redirect in
     the conn:// handler can be tested
@@ -831,6 +850,33 @@ public class TestNativeFileLocationHandler inherits FileLocationHandler::Abstrac
     #! Returns the storage key for the given location
     private string key(string location, *hash<auto> opts) {
         return (opts.prefix ?? "") + location;
+    }
+}
+
+#! A native file location handler with an option of its own that needs the file system
+/** Only this handler knows what the option \c local_copy needs: the check of the conn location's own options, before
+    the connection is resolved, does not know it.  The option is only recorded, no file is used.
+*/
+public class LocalOptionFileLocationHandler inherits TestNativeFileLocationHandler {
+    public {
+        const LocalOpts = NativeOpts + {
+            "local_copy": <FileHandlerOptionInfo>{
+                "type": "string",
+                "desc": "the path of a local file",
+            },
+        };
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return LocalOpts;
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return LocalOpts;
+    }
+
+    private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
+        return exists opts.local_copy ? DOM_FILESYSTEM : 0;
     }
 }
 }
