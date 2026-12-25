@@ -39,6 +39,7 @@ class ValueMaskTest inherits QUnit::Test {
         addTestCase("writes dates in a time zone", \formatTimeZones());
         addTestCase("refuses a date that a mask cannot write", \formatDateErrors());
         addTestCase("writes numbers", \formatNumbers());
+        addTestCase("rounds numbers", \formatRounded());
         addTestCase("writes amounts and rates", \formatAmounts());
         addTestCase("refuses a number that a mask cannot write", \formatNumberErrors());
         addTestCase("reads a date written with a mask as the same date", \dateRoundTrip());
@@ -498,6 +499,24 @@ class ValueMaskTest inherits QUnit::Test {
         assertEq("2", ValueMask::formatNumber(2.4999n, "0"));
         assertEq("1,000.00", ValueMask::formatNumber(999.995n, "#,##0.00"));
         assertEq("10", ValueMask::formatNumber(9.5n, "0"));
+        # rounded up: zeros in front of the digits and any number of digits are kept (qore#10047)
+        assertEq("0.06", ValueMask::formatNumber(0.055n, "0.00"));
+        assertEq("-0.06", ValueMask::formatNumber(-0.055n, "0.00"));
+        assertEq("0.06", ValueMask::formatNumber(0.055, "0.00"));
+        assertEq("0.015", ValueMask::formatNumber(0.0149n, "0.000"));
+        assertEq("0.006", ValueMask::formatNumber(0.0055n, "0.000"));
+        assertEq("0.001", ValueMask::formatNumber(0.0009n, "0.000"));
+        assertEq("0.010", ValueMask::formatNumber(0.0099n, "0.000"));
+        assertEq("0.1", ValueMask::formatNumber(0.05n, "0.0"));
+        assertEq("0.00", ValueMask::formatNumber(0.004n, "0.00"));
+        assertEq("1", ValueMask::formatNumber(0.5n, "0"));
+        assertEq("1.00", ValueMask::formatNumber(0.996n, "0.00"));
+        assertEq("10.00", ValueMask::formatNumber(9.995n, "0.00"));
+        assertEq("100.00", ValueMask::formatNumber(99.996n, "0.00"));
+        assertEq("1,000.00", ValueMask::formatNumber(999.996n, "#,##0.00"));
+        assertEq("12345678901234567890.6", ValueMask::formatNumber(12345678901234567890.55n, "0.0"));
+        assertEq("12,345,678,901,234,567,891", ValueMask::formatNumber(12345678901234567890.55n, "#,##0"));
+        assertEq("100000000000000000000", ValueMask::formatNumber(99999999999999999999.5n, "0"));
         # at least the 0s, and the value's further decimals with a final #
         assertEq("1.5", ValueMask::formatNumber(1.5n, "0.0#"));
         assertEq("1.50", ValueMask::formatNumber(1.5n, "0.00#"));
@@ -521,6 +540,26 @@ class ValueMaskTest inherits QUnit::Test {
         # the legacy names
         assertEq("1.234,5", ValueMask::formatNumber(1234.5n, "decimal_comma"));
         assertEq("1,234.5", ValueMask::formatNumber(1234.5n, "decimal_point"));
+    }
+
+    formatRounded() {
+        # each number of ten-thousandths up to 2.0001, rounded with integer arithmetic (qore#10047)
+        list<string> wrong = ();
+        for (int i = 0; i <= 20001; ++i) {
+            number n = number(sprintf("%d.%04d", i / 10000, i % 10000));
+            for (int decimals = 0; decimals < 4; ++decimals) {
+                int unit = pow(10, 4 - decimals).toInt();
+                int scale = pow(10, decimals).toInt();
+                int rounded = (i + unit / 2) / unit;
+                string expected = (rounded / scale).toString()
+                    + (decimals ? "." + sprintf(sprintf("%%0%dd", decimals), rounded % scale) : "");
+                string actual = ValueMask::formatNumber(n, decimals ? "0." + strmul("0", decimals) : "0");
+                if (actual != expected) {
+                    wrong += sprintf("%n with %d decimals: %s (expected %s)", n, decimals, actual, expected);
+                }
+            }
+        }
+        assertEq((), wrong);
     }
 
     formatAmounts() {
