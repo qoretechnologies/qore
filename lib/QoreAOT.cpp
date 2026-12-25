@@ -8207,6 +8207,26 @@ static bool qore_aot_operand_may_be_dead_value(const QoreIRFunction& func, const
     }
 }
 
+//! Returns true if an argument can be used in the place of the parameter that it is bound to
+/** A parameter of the type `any` or a plain `auto!` is bound to a copy of a list or hash argument without its complex
+    type (q_type_strips_complex_type()): the argument itself is then not the value of the parameter, unless its type
+    shows that it is neither a list nor a hash (qore#10024)
+*/
+static bool qore_aot_argument_is_param_value(const AbstractQoreFunctionVariant* variant, size_t param,
+        const QoreIRValueFacts& facts) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    if (!sig || param >= sig->numParams() || !sig->lv[param]) {
+        return false;
+    }
+    if (!q_type_strips_complex_type(sig->lv[param]->getTypeInfoForLValue())
+            || facts.representation != QoreIRValueRepresentation::Boxed) {
+        return true;
+    }
+    return facts.type_info && !QoreTypeInfo::parseAcceptsReturns(facts.type_info, NT_LIST)
+        && !QoreTypeInfo::parseAcceptsReturns(facts.type_info, NT_HASH);
+}
+
 static bool qore_aot_fast_entry_operands_need_no_binding(
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction& func, const std::vector<QoreIRValue>& operands,
@@ -17990,6 +18010,9 @@ size_t qore_ir_fuse_batch_aggregate_return_projections(
             }
             operand = static_cast<int16_t>(param_index);
             if (value_kind == AOTAggregateReturnValueKind::Parameter) {
+                if (!qore_aot_argument_is_param_value(callee, param_index, *facts)) {
+                    return false;
+                }
                 if (boxed_projection) {
                     if (facts->representation
                             == QoreIRValueRepresentation::NativeInt) {
@@ -22978,7 +23001,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             func.getValueFacts(call->operands[call_operand]);
                         if (value_kind
                                 == AOTAggregateReturnValueKind::Parameter) {
-                            if (!operand_facts) {
+                            if (!operand_facts
+                                    || !qore_aot_argument_is_param_value(callee, static_cast<size_t>(param),
+                                        *operand_facts)) {
                                 return false;
                             }
                             descriptor.operand = static_cast<int16_t>(
