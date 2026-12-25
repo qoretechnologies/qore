@@ -117,6 +117,7 @@ class TypeLimitsTest inherits QUnit::Test {
         addTestCase("levels and total of types that are compared", \testCompared());
         addTestCase("generic hashdecls in each other", \testHashDecls());
         addTestCase("texts of types at run time", \testRuntimeTexts());
+        addTestCase("malformed texts of types at run time", \testMalformedTexts());
         addTestCase("types of serialized values", \testSerialized());
         addTestCase("types in threads with small stacks", \testSmallStacks());
         addTestCase("text of errors as a type", \testErrorText());
@@ -419,6 +420,53 @@ class T {
     }
 }
 ', "HASHDECL1", name), "HASHDECL2", name + "n")));
+    }
+
+    #! a malformed text of a type names no type at run time, and code that is parsed afterwards has no error from it
+    testMalformedTexts() {
+        assertEq("list<int>: list<list<int>>, 1\n"
+            "list< *int>: list<list<*int>>, 1\n"
+            "hash<KeyValueInfo<int>>: list<hash<KeyValueInfo<int>>>, 1\n"
+            "Queue<? extends int>: list<object<Queue<? extends int>>>, 1\n"
+            "code<list<int>()>: list<code<list<int>()>>, 1\n"
+            "list<<int>>: unknown, 1\n"
+            "hash<string, list<<int>>>: unknown, 1\n"
+            "hash<list<<int>>, string>: unknown, 1\n"
+            "hash<KeyValueInfo<<int>>>: unknown, 1\n"
+            "KeyValueInfo<<int>>: unknown, 1\n"
+            "list<int, >: unknown, 1\n"
+            "hash<string, list<int, >>: unknown, 1\n"
+            "hash<string, list<list<int>, >>: unknown, 1\n"
+            "list<, int>: unknown, 1\n"
+            "list<list<int>: unknown, 1\n"
+            "Queue<? extends >: unknown, 1\n"
+            "list<Queue<? super >>: unknown, 1\n"
+            "code<list<int, >()>: unknown, 1\n"
+            "code<int(list<<int>>)>: unknown, 1\n", run('%modern
+const Code = "
+string sub get(string text) {
+    try {
+        return Serializable::deserialize(<SerializationInfo>{
+            \"_data\": <ListSerializationInfo>{\"_list\": text, \"_elements\": ()},
+        }).fullType();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err == \"DESERIALIZATION-ERROR\" && ex.desc =~ /known type/ ? \"unknown\" : ex.err + \" \" + ex.desc;
+    }
+}";
+foreach string text in ("list<int>", "list< *int>", "hash<KeyValueInfo<int>>", "Queue<? extends int>", "code<list<int>()>",
+    "list<<int>>", "hash<string, list<<int>>>", "hash<list<<int>>, string>", "hash<KeyValueInfo<<int>>>",
+    "KeyValueInfo<<int>>", "list<int, >", "hash<string, list<int, >>", "hash<string, list<list<int>, >>",
+    "list<, int>", "list<list<int>", "Queue<? extends >", "list<Queue<? super >>", "code<list<int, >()>",
+    "code<int(list<<int>>)>") {
+    Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+    p.parse(Code, "get");
+    printf("%s: ", text);
+    # the text is read by code of the Program that is parsed again
+    printf("%s, ", p.callFunction("get", text));
+    p.parse("int sub later() { return 1; }", "later");
+    printf("%d\n", p.callFunction("later"));
+}
+'));
     }
 
     #! a value can get a type with more levels than the text of a type can have; it is written, and refused when it is read
