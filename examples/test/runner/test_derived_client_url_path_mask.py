@@ -108,6 +108,7 @@ CONSTRUCTOR_CALLS = {
     "RestClientIo::getTlsOptionsForUrl": "computes TLS options",
     "RestClient::rest_tls_options_for_url": "computes TLS options",
     "HttpRedirectFollower::isSameOrigin": "compares the origins of two URLs",
+    "RestConnection::selectEndpointUrl": "checks and returns a URL; its exceptions name the option and not the URL",
     "RestClientIo::getCredentialTlsOptions": "returns the TLS options of a credential exchange",
     "UnstructuredRestClientBase::normalizeTransportUrl": "rewrites the scheme of a URL",
     # functions and objects

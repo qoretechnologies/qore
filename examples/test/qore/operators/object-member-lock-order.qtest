@@ -58,8 +58,12 @@ class ObjectMemberLockOrderTest inherits QUnit::Test {
         }
         foreach string kind in (keys Checks) {
             foreach string mode in (Modes) {
+                # a closure sees the last value of a loop variable (qore#6636)
+                string case_kind = kind;
+                string case_mode = mode;
                 addTestCase(sprintf("%s: %s", kind, mode), sub () {
-                    check(sprintf("%s -b --enable-debug --exec-mode=%s %s %s", qore_bin, mode, program, kind), kind);
+                    check(sprintf("%s -b --enable-debug --exec-mode=%s %s %s", qore_bin, case_mode, program,
+                        case_kind), case_kind);
                 });
             }
         }
