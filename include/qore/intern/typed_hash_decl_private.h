@@ -254,8 +254,16 @@ public:
         return true;
     }
 
+    //! Closes the cache of the concrete declarations: one made from now on belongs to what references it
     DLLLOCAL void retireTypeOwner() {
-        releaseCaches();
+        closeCaches();
+    }
+
+    //! Returns the type owner of the generic hashdecl of a concrete declaration; a copy keeps its source, which keeps it
+    DLLLOCAL QoreTypeOwner* getTypeOwnerGeneric() const {
+        return parameterized_base && !copy_source
+            ? &const_cast<typed_hash_decl_private*>(get(*parameterized_base))->type_owner
+            : nullptr;
     }
 
     DLLLOCAL void freeTypeOwner() {
@@ -1246,6 +1254,9 @@ public:
         parameterized_hashdecl_cache.clear();
     }
 
+    //! Releases the caches of a retired hashdecl for good; other threads can use the hashdecl meanwhile
+    DLLLOCAL void closeCaches();
+
     DLLLOCAL void releaseParentHashDecl() {
         if (parentHashDecl) {
             // the release of the parent can release its own parent in turn: a long chain of inheritance is released
@@ -1469,6 +1480,8 @@ protected:
     //! created with the first concrete declaration, under cacheLock(); unregistered by the
     //! destructor
     mutable std::unique_ptr<ParameterizedHashDeclCache> parameterized_hashdecl_registration;
+    //! true once the hashdecl is retired: its cache takes no concrete declaration anymore; guarded by cacheLock()
+    bool parameterized_hashdecl_cache_closed = false;
     const TypedHashDecl* parameterized_base = nullptr;
     //! true once a concrete declaration has been subtracted from the live count (releaseDependencies())
     bool parameterized_released = false;

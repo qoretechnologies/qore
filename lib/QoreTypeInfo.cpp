@@ -1830,7 +1830,7 @@ static void type_owner_release_keeps(QoreTypeOwner* keeper) {
 
 //! Returns true if a declaration is retired, not freed, when its last reference is released; the caller holds ctl
 static bool type_owner_retires(const QoreTypeOwner* o) {
-    return o->type_owner_kept_by || type_owner_derived(o);
+    return o->type_owner_kept_by || o->type_owner_retire_always || type_owner_derived(o);
 }
 
 //! Adds the declarations that a declaration keeps until it is freed, once it is retired, to \a names; the caller
@@ -1860,8 +1860,8 @@ static void type_owner_get_kept_names(const QoreTypeOwner* o, std::vector<QoreTy
 /** Each one keeps what it names itself (QoreTypeOwner::type_owner_names_kept), once, however many others keep it:
     what a declaration names is then kept as long as the declaration exists, whichever of its keepers is freed first,
     and the cost is proportional to the number of names.  That a declaration is kept does not show that what it names
-    is: a concrete declaration of a generic hashdecl keeps the declarations of its type arguments only
-    (qore_type_owner_keep_type_args()).
+    is: a concrete declaration of a generic hashdecl keeps its generic hashdecl and the declarations of the types that
+    it is compared by without a walk (qore_type_owner_keep_names()).
 
     It is called while every declaration that the declaration reaches is alive: before the first one of the declarations
     that are released together is released (QoreTypeOwnerBatch, type_owner_group_sweep(), type_owner_collect_group()),
@@ -2667,7 +2667,7 @@ bool qore_type_dbg_retirement_hold_release(int point, int64_t done_timeout_ms) {
 //! Holds the calling thread at \a point if it is armed for it, until it is released; returns true if it was held
 /** The caller holds no type lock
 */
-static bool qore_type_dbg_retirement_hold(int point) {
+bool qore_type_dbg_retirement_hold(int point) {
     QoreTypeRetirementHold& h = type_retirement_hold();
     if (!h.any_armed.load(std::memory_order_acquire)) {
         return false;
@@ -4356,6 +4356,11 @@ bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners
         refs.reserve(owners.size());
         std::vector<QoreTypeOwner*> names;
         for (QoreTypeOwner* o : owners) {
+            // a concrete declaration made before its builtin generic hashdecl was marked keeps it from now on
+            QoreTypeOwner* generic = o->getTypeOwnerGeneric();
+            if (generic && !generic->isTypeOwnerSystem()) {
+                type_owner_keep(o, generic);
+            }
             if (o->type_owner_module_refs_taken) {
                 continue;
             }
@@ -6098,7 +6103,10 @@ size_t qore_type_retirement_free(bool drain_all) {
     return freed;
 }
 
-//! Adds the user declarations that a type names to \a owners
+//! Adds the user declarations that a type names to \a owners, and those that a mortal derived type is freed with; the
+//! caller holds ctl
+/** The base set of a mortal derived type also has the declarations that it was orphaned from
+*/
 static void type_owner_collect_named(std::vector<QoreTypeOwner*>& owners, const QoreTypeInfo* ti, int depth) {
     if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
         return;
@@ -6106,6 +6114,10 @@ static void type_owner_collect_named(std::vector<QoreTypeOwner*>& owners, const 
     if (QoreTypeOwner* o = qore_user_decl_type_owner(ti)) {
         owners.push_back(o);
         return;
+    }
+    if (QoreTypeInfo::isMortal(ti)) {
+        const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
+        owners.insert(owners.end(), b->begin(), b->end());
     }
     for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
         const QoreTypeSpec& spec = as.spec;
@@ -6142,18 +6154,47 @@ static void type_owner_collect_named(std::vector<QoreTypeOwner*>& owners, const 
     }
 }
 
-void qore_type_owner_keep_type_args(QoreTypeOwner* keeper, const std::vector<const QoreTypeInfo*>& args) {
-    std::vector<QoreTypeOwner*> owners;
-    for (const QoreTypeInfo* arg : args) {
-        type_owner_collect_named(owners, arg, 0);
+bool qore_types_name_user_decl(const std::vector<const QoreTypeInfo*>& types, bool& deletable) {
+    if (type_owner_cleanup.load(std::memory_order_acquire)) {
+        return false;
     }
-    if (owners.empty() || type_owner_cleanup.load(std::memory_order_acquire)) {
+    std::vector<QoreTypeOwner*> owners;
+    AutoLocker al(ctl);
+    for (const QoreTypeInfo* ti : types) {
+        type_owner_collect_named(owners, ti, 0);
+    }
+    deletable = std::any_of(owners.begin(), owners.end(), qore_type_owner_is_mortal_base);
+    return !owners.empty();
+}
+
+void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const QoreTypeInfo*>& types,
+        QoreTypeOwner* generic) {
+    if (type_owner_cleanup.load(std::memory_order_acquire)) {
         return;
     }
     AutoLocker al(ctl);
+    std::vector<QoreTypeOwner*> owners;
+    if (!generic->isTypeOwnerSystem()) {
+        owners.push_back(generic);
+    }
+    for (const QoreTypeInfo* ti : types) {
+        type_owner_collect_named(owners, ti, 0);
+    }
     for (QoreTypeOwner* o : owners) {
         type_owner_keep(keeper, o);
     }
+#ifdef DEBUG
+    qore_dbg_retirement_alloc(QRAP_INSTANCE_KEPT);
+#endif
+}
+
+bool qore_type_owner_set_retire_always(QoreTypeOwner* owner) {
+    if (type_owner_cleanup.load(std::memory_order_acquire) || owner->isTypeOwnerSystem()) {
+        return false;
+    }
+    AutoLocker al(ctl);
+    owner->type_owner_retire_always = true;
+    return true;
 }
 
 void qore_type_owner_release_kept(QoreTypeOwner* keeper) {

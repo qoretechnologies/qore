@@ -226,6 +226,11 @@ public:
     */
     DLLLOCAL virtual bool isTypeOwnerSystem() const = 0;
 
+    //! Returns the generic hashdecl of a concrete declaration that is not a copy, or nullptr
+    DLLLOCAL virtual QoreTypeOwner* getTypeOwnerGeneric() const {
+        return nullptr;
+    }
+
     //! Returns true for an original builtin declaration of a binary module (isTypeOwnerSystem() and not marked as
     //! belonging to no binary module: not_module_decl, set on the declarations of the static system namespace, the
     //! pseudo-classes and the tombstones, qore#7533)
@@ -385,11 +390,17 @@ public:
     bool type_owner_names_kept = false;
     //! the number of retired or concrete declarations that name it without a reference (issue #6419)
     /** A retired hashdecl, which keeps its members (type_owner_keeps), and a concrete declaration of a generic hashdecl
-        whose type arguments name it (HD<Foo>); a retired declaration is freed only once this is zero
+        that it is the generic one of, or whose type arguments or own members have types that it owns or that are built
+        on it; a retired declaration is freed only once this is zero
     */
     size_t type_owner_kept_by = 0;
     //! the declarations that this one keeps (their type_owner_kept_by counts it), released when it is freed
     std::vector<QoreTypeOwner*> type_owner_keeps;
+    //! true if it is retired, not freed, when its last reference is released; guarded by the type lock
+    /** Set for the concrete declarations that the cache of their generic hashdecl gives up: each one stays valid for
+        every thread that got it from the cache
+    */
+    bool type_owner_retire_always = false;
     //! the epoch of the retirement once every derived type that named the declaration was orphaned (issue #6419)
     /** 0 while it is retired and its derived types are not orphaned yet
     */
@@ -410,7 +421,10 @@ public:
     const void* type_owner_tombstone = nullptr;
     //! true if the declaration was made in a Program that can be deleted before library cleanup (not a module's), so
     //! that the types derived from it are freed with it (issue #6419); set when it is made
-    const bool type_owner_deletable_pgm = qore_type_owner_in_deletable_program();
+    /** Also true for a concrete declaration of such a generic hashdecl, or whose type arguments name such a
+        declaration, whichever Program makes it: set before it is published
+    */
+    bool type_owner_deletable_pgm = qore_type_owner_in_deletable_program();
     //! the mortal derived types built on the declaration, which keep it until they are freed (issue #6419); guarded
     //! by the type lock
     QoreDerivedTypeLink* type_owner_derived_head = nullptr;
@@ -499,6 +513,15 @@ public:
 
     DLLLOCAL virtual bool isTypeOwnerSystem() const {
         return owner->isTypeOwnerSystem();
+    }
+
+    DLLLOCAL virtual QoreTypeOwner* getTypeOwnerGeneric() const {
+        // only a hashdecl can be a concrete declaration
+        if constexpr (requires { owner->getTypeOwnerGeneric(); }) {
+            return owner->getTypeOwnerGeneric();
+        } else {
+            return nullptr;
+        }
     }
 
     DLLLOCAL virtual bool isTypeOwnerModule() const {
@@ -764,9 +787,16 @@ enum QoreTypeRetirementHoldPoint : int {
     QTRH_IMMORTAL_START = 6,
     //! the making of a union type, after the value types of its members were taken, before it is made with the lock
     QTRH_UNION_VALUE_TYPES = 7,
-    QTRH_COUNT = 8,
+    //! the making of a concrete declaration of a generic hashdecl, once it keeps the generic one, before it is added to
+    //! the cache of the generic one
+    QTRH_INSTANCE_KEPT = 8,
+    //! the making of a concrete declaration, once the cache holds it, before it is returned
+    QTRH_INSTANCE_ADDED = 9,
+    QTRH_COUNT = 10,
 };
 
+//! Holds the calling thread at \a point if the hold is armed for it; returns true if it was held
+DLLLOCAL bool qore_type_dbg_retirement_hold(int point);
 //! Arms the hold at \a point for the thread \a tid (0: any thread), once; returns false for an unknown point
 DLLLOCAL bool qore_type_dbg_retirement_hold_arm(int point, int tid);
 //! Waits until a thread is held at \a point; returns false on timeout
@@ -1000,8 +1030,11 @@ enum qore_retirement_alloc_point_e : int {
     //! type_owner_release(): the append to the queue of the releases of the calling thread while it drains it
     //! (qore#8923)
     QRAP_RELEASE_QUEUE = 12,
+    //! the making of a concrete declaration of a generic hashdecl, once it keeps what it names, before it is added to
+    //! the cache of the generic one
+    QRAP_INSTANCE_KEPT = 13,
     //! the number of the points plus one: a point is from 1 to QRAP_COUNT - 1
-    QRAP_COUNT = 13,
+    QRAP_COUNT = 14,
 };
 
 //! Makes the \a n th next pass of the calling thread through \a point fail with std::bad_alloc (\a n 0: off); one
@@ -1092,12 +1125,28 @@ private:
 //! Returns the lowest epoch of the armed holds, or 0 if there is none (see QoreTypeEpochHold)
 DLLLOCAL uint64_t qore_type_epoch_hold_min();
 
-//! A concrete declaration of a generic hashdecl whose type arguments name user declarations keeps them (issue #6419)
-/** They are retired, not freed, while it lives, as its members name their types; released with
-    qore_type_owner_release_kept()
+//! A concrete declaration of a generic hashdecl keeps the generic hashdecl, and the user declarations that own its type
+//! arguments and the types of its own members, or that those types are built on
+/** They are retired, not freed, while it lives, as its type checks compare them; released with
+    qore_type_owner_release_kept().  A declaration that a mortal derived type among the types is freed with is kept as
+    well.  A builtin generic hashdecl is not kept until it is marked as owned by a Program
+    (qore_type_owner_take_runtime_refs()).  Called before the declaration is published; an exception (from an
+    allocation) leaves what was kept, which is released when the declaration is freed
 */
-DLLLOCAL void qore_type_owner_keep_type_args(QoreTypeOwner* keeper, const std::vector<const QoreTypeInfo*>& args);
-//! Releases what qore_type_owner_keep_type_args() kept
+DLLLOCAL void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const QoreTypeInfo*>& types,
+    QoreTypeOwner* generic);
+//! Returns true if one of the types names a user declaration; \a deletable is set to true if one of those can be freed
+//! before library cleanup
+/** The concrete declaration that a builtin generic hashdecl has for such type arguments belongs to the declaration
+    lifetime system, as what it names does
+*/
+DLLLOCAL bool qore_types_name_user_decl(const std::vector<const QoreTypeInfo*>& types, bool& deletable);
+//! A concrete declaration that no cache holds anymore is retired, not freed, when its last reference is released
+/** It stays valid for every thread that got it from the cache of the generic hashdecl or made it.  Returns false if the
+    declaration is not retired when it is released: a system declaration, and any at library cleanup
+*/
+DLLLOCAL bool qore_type_owner_set_retire_always(QoreTypeOwner* owner);
+//! Releases what qore_type_owner_keep_names() kept
 DLLLOCAL void qore_type_owner_release_kept(QoreTypeOwner* keeper);
 
 #endif

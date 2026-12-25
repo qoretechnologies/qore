@@ -435,8 +435,9 @@ A retired declaration is freed when:
    base classes (`Box<Foo>`), which its tombstone and the type checks read (`type_owner_get_kept_names()`); and so does
    each declaration that they reach through these names, through parents and base classes and through the source of a
    copy (`type_owner_walk_names()`; see below).  What a declaration keeps is counted per keeper and released when the keeper
-   is freed.  A concrete declaration of a generic hashdecl (`HD<Foo>`) keeps the declarations that its type arguments
-   name (`qore_type_owner_keep_type_args()`);
+   is freed.  A concrete declaration of a generic hashdecl (`HD<Foo>`) keeps its generic hashdecl and the declarations
+   that own its type arguments and the types of its own members, or that those types are built on, from before it is
+   published (`qore_type_owner_keep_names()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).
 
 The declarations that a declaration names must exist when it is retired and as long as it is retired.  Two rules give
@@ -446,7 +447,7 @@ that:
   keep its own names, once (`type_owner_names_kept`), so what a declaration names is kept as long as that declaration
   exists, whichever of the declarations that keep it is freed first.  The total cost is proportional to the number of
   names, however many declarations keep each other.  That a declaration is kept is no proof that it was walked: a
-  concrete declaration of a generic hashdecl keeps its type arguments' declarations without a walk.
+  concrete declaration of a generic hashdecl keeps what it is compared by without a walk.
 - **Keep first, then release.**  The declarations of a Program, and the members that leave a group of survivors, name
   each other without references and are released one after the other, in no particular order.  Those that will be
   retired (something keeps them, or a derived type is built on them) are walked before the first one is released, under
@@ -454,6 +455,12 @@ that:
   group can be one of them without being retired yet: a derived type can be built on it while the group keeps it.  The
   last live member of a group is decided again after the group was collected (`qore_type_owner_released()`), as a member
   that leaves can keep it.
+
+A concrete declaration of a generic hashdecl belongs to the cache of the generic one.  When the generic one is retired,
+its cache is closed: a concrete declaration that a cache gives up, or that is made afterwards, is retired when its last
+reference is released (`type_owner_retire_always`), so it stays valid for a thread that got it from the cache or made
+it.  One of a builtin generic hashdecl whose type arguments name declarations of Programs has a lifetime as they do;
+those of the generic hashdecls of binary modules stay module declarations.
 
 The scan runs at the outermost exit of a thread from Qore code
 (`ProgramThreadCountContextHelper::restoreContext()`, `~QoreProgramContextHelper()`), at the end of each quiescent wait

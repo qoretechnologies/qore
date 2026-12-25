@@ -598,6 +598,10 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     const_cast<typed_hash_decl_private*>(this)->parseInit();
 
     uint64_t init_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+    // if the type arguments name declarations of Programs, and one that can be freed before library cleanup
+    bool deletable_args = false;
+    bool user_args = qore_types_name_user_decl(args, deletable_args);
+
     typed_hash_decl_private* priv = new typed_hash_decl_private(loc);
     priv->path_generation.store(init_gen, std::memory_order_relaxed);
     priv->dynamic_path_frozen.store(false, std::memory_order_relaxed);
@@ -614,8 +618,7 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     priv->pub = pub;
     priv->sys = sys;
     // the concrete declaration of a hashdecl that belongs to no binary module (of the static system namespace or a
-    // tombstone) is not a binary module's either; the flag is copied, as the concrete declaration does not reference
-    // its generic, which a binary module's can outlive (qore#7533)
+    // tombstone) is not a binary module's either; the flag is copied
     priv->not_module_decl = not_module_decl;
     priv->reexport = reexport;
     priv->parse_init_done = true;
@@ -626,6 +629,21 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     // the concrete declaration shares the namespace of its generic hashdecl, which is set and cleared for both at once
     // (qore#8591)
     priv->ns_cell = ns_cell;
+
+    // it is freed with its generic hashdecl or with what its type arguments name, also if another Program makes it; set
+    // before any type is derived from it
+    if (type_owner.isTypeOwnerSystem()) {
+        // the concrete declaration of a builtin generic hashdecl is a builtin one as well, except if its type
+        // arguments name declarations of Programs: it then has a lifetime as they do, and what names it keeps it.  The
+        // one of a binary module's hashdecl stays a module declaration, as what names it references the module's
+        // declarations through it
+        if (user_args && not_module_decl) {
+            priv->type_owner.type_owner_deletable_pgm = deletable_args;
+            priv->program_local.store(true, std::memory_order_release);
+        }
+    } else if (deletable_args || type_owner.type_owner_deletable_pgm) {
+        priv->type_owner.type_owner_deletable_pgm = true;
+    }
 
     priv->thd = new TypedHashDecl(priv);
     const QoreTypeInfo* receiver_type_info = priv->thd->getTypeInfo();
@@ -685,7 +703,25 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
             throw;
         }
     }
+    // it keeps what its type checks compare, without references (qore_type_owner_keep_names()): its generic hashdecl
+    // and the declarations that own its type arguments and the types of its own members are retired, not freed, while
+    // it lives; every declaration that is published has its keeps
+    try {
+        type_vec_t types(args);
+        types.reserve(args.size() + priv->members.size());
+        for (auto& i : priv->members.member_list) {
+            if (i.second) {
+                types.push_back(i.second->getTypeInfo());
+            }
+        }
+        qore_type_owner_keep_names(&priv->type_owner, types, &const_cast<typed_hash_decl_private*>(this)->type_owner);
+    } catch (...) {
+        // the unpublished declaration is released with what it keeps
+        typed_hash_decl_private::get(*priv->thd)->deref();
+        throw;
+    }
 #ifdef DEBUG
+    qore_type_dbg_retirement_hold(QTRH_INSTANCE_KEPT);
     // the instance has been made and is published next (qore#8866)
     if (qore_dbg_hashdecl_instance_hook_t hook = qore_dbg_hashdecl_instance_hook.load(std::memory_order_acquire)) {
         hook(this, priv, refs_taken);
@@ -693,6 +729,8 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
 #endif
 
     TypedHashDecl* existing = nullptr;
+    // true if this hashdecl has been retired: its cache is closed
+    bool closed = false;
     ParameterizedHashDeclCache* registration;
     {
         std::lock_guard<std::mutex> lock(cacheLock());
@@ -706,17 +744,21 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     try {
         qore_generic_cache_insert(registration, args, [&] () {
             std::lock_guard<std::mutex> lock(cacheLock());
+            // the instance of a generic hashdecl added to a Program at run time is mortal as its base is, also if no
+            // cache takes it; read under the lock with which setProgramLocal() marks the base and the instances
+            // already made (qore#7540)
+            if (program_local.load(std::memory_order_relaxed)) {
+                priv->program_local.store(true, std::memory_order_release);
+            }
+            if (parameterized_hashdecl_cache_closed) {
+                closed = true;
+                return;
+            }
             auto i = parameterized_hashdecl_cache.lower_bound(args);
             if (i != parameterized_hashdecl_cache.end()
                     && !(parameterized_hashdecl_cache.key_comp()(args, i->first))) {
                 existing = i->second;
             } else {
-                // the instance of a generic hashdecl added to a Program at run time is mortal as its base is; read
-                // under the lock with which setProgramLocal() marks the base and the instances already made
-                // (qore#7540)
-                if (program_local.load(std::memory_order_relaxed)) {
-                    priv->program_local.store(true, std::memory_order_release);
-                }
                 // only a new declaration makes the key that the cache owns
                 parameterized_hashdecl_key_t key;
                 key.reserve(args.size());
@@ -732,18 +774,19 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
         typed_hash_decl_private::get(*priv->thd)->deref();
         throw;
     }
+#ifdef DEBUG
+    qore_type_dbg_retirement_hold(QTRH_INSTANCE_ADDED);
+#endif
     if (existing) {
         // another thread made the declaration first; the unpublished one is released outside the lock, as its
         // destruction purges the derived types of its own type
         typed_hash_decl_private::get(*priv->thd)->deref();
         return existing;
     }
-    // its members name the declarations of its type arguments without references: they are retired, not freed,
-    // while it lives (issue #6419)
-    qore_type_owner_keep_type_args(&priv->type_owner, args);
     // the base was marked while the instance was made: the instance is mortal, and the marking event did not see it; if
     // an allocation fails, the completion of the next marking event of its Program takes them (qore#7680)
-    if (!refs_taken && priv->program_local.load(std::memory_order_acquire)) {
+    // (an instance of a builtin base that is mortal only for its type arguments keeps what it names without references)
+    if (!refs_taken && program_local.load(std::memory_order_acquire)) {
         // as above (qore#8591)
         QoreNamespaceEntry ns_entry;
         qore_ns_private* gns = enterNamespace(ns_entry);
@@ -757,7 +800,43 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
             rns->addPendingRuntimeRefs(late_owners);
         }
     }
+    if (closed) {
+        // no cache holds it: it is retired now, and freed once no thread, value or type has it
+        const TypedHashDecl* rv = priv->thd;
+        // a declaration that could not be retired (at library cleanup) is not released
+        if (qore_type_owner_set_retire_always(&priv->type_owner)) {
+            priv->deref();
+        }
+        return rv;
+    }
     return priv->thd;
+}
+
+void typed_hash_decl_private::closeCaches() {
+    decltype(parameterized_hashdecl_cache) cache;
+    ParameterizedHashDeclCache* registration;
+    {
+        std::lock_guard<std::mutex> lock(cacheLock());
+        parameterized_hashdecl_cache_closed = true;
+        cache.swap(parameterized_hashdecl_cache);
+        registration = parameterized_hashdecl_registration.get();
+    }
+    // the registration itself is destroyed with the hashdecl
+    if (registration) {
+        qore_generic_cache_unregister(registration);
+    }
+    // a retired concrete declaration is no longer live
+    if (parameterized_base && !parameterized_released) {
+        parameterized_released = true;
+        qore_live_parameterized_hashdecls.fetch_sub(1, std::memory_order_relaxed);
+    }
+    for (auto& i : cache) {
+        typed_hash_decl_private* ipriv = get(*i.second);
+        ipriv->freezeDynamicPath();
+        // it stays valid for every thread that got it from the cache
+        qore_type_owner_set_retire_always(&ipriv->type_owner);
+        ipriv->deref();
+    }
 }
 
 qore_ns_private* typed_hash_decl_private::enterNamespace(QoreNamespaceEntry& h) const {
@@ -781,7 +860,10 @@ bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             // the cache's reference is released after the locks are released: hash values of the declaration hold
             // their own references, and the last release destroys it, which purges its types
             if (!release.add(i->second, [] (void* p) {
-                    typed_hash_decl_private::get(*static_cast<TypedHashDecl*>(p))->deref();
+                    typed_hash_decl_private* hp = typed_hash_decl_private::get(*static_cast<TypedHashDecl*>(p));
+                    // it stays valid for every thread that got it from the cache
+                    qore_type_owner_set_retire_always(&hp->type_owner);
+                    hp->deref();
                 })) {
                 complete = false;
                 ++i;

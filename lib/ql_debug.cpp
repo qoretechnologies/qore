@@ -2439,7 +2439,9 @@ static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeC
     took its record, before it orphans them; 4: a free of retired declarations after it read its candidates, before
     it reads the epochs of the threads; 5: the hand-off of derived types made immortal after it orphaned them, before
     it records them; 6: the hand-off at its start, before it publishes its epoch; 7: the making of a union type after
-    the value types of its members were taken, before the union is made.  \a tid 0 holds any thread.
+    the value types of its members were taken, before the union is made; 8: the making of a concrete declaration
+    of a generic hashdecl before the cache of the generic one gets it; 9: the same, before it is returned.  \a tid 0
+    holds any thread.
     Returns false for an unknown point.
 */
 static QoreValue f_dbg_type_retirement_hold_arm(const QoreListNode* params, RuntimeConfig& rc,
@@ -52061,6 +52063,19 @@ static QoreValue f_dbg_generic_hashdecl_instance_of(const QoreListNode* params, 
     return typed_hash_decl_private::get(*gen)->getParameterizedHashDecl(type_vec_t{ti}) != nullptr;
 }
 
+//! returns a hash of the concrete declaration that the generic hashdecl of the hash given has for the type of the second
+//! argument, made if there is none, or NOTHING if the hash is not of a concrete declaration
+static QoreValue f_dbg_generic_hashdecl_value(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const TypedHashDecl* hd = QoreTypeInfo::getUniqueReturnHashDecl(get_param_value(params, 0).getFullTypeInfo());
+    const TypedHashDecl* gen = hd ? typed_hash_decl_private::get(*hd)->getParameterizedBase() : nullptr;
+    if (!gen) {
+        return QoreValue();
+    }
+    const TypedHashDecl* inst = typed_hash_decl_private::get(*gen)->getParameterizedHashDecl(
+        type_vec_t{get_param_value(params, 1).getFullTypeInfo()});
+    return inst ? new QoreHashNode(inst, xsink) : QoreValue();
+}
+
 namespace {
 //! the generic hashdecl and the class that dbg_generic_instance_hold() holds (qore#8866)
 struct DbgGenericInstanceHold {
@@ -67658,6 +67673,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_generic_hashdecl_instance_of", f_dbg_generic_hashdecl_instance_of, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo,
         QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "arg");
+    qns.addBuiltinVariant("dbg_generic_hashdecl_value", f_dbg_generic_hashdecl_value, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 2, autoTypeInfo, QORE_PARAM_NO_ARG, "h", autoTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_generic_instance_hold", f_dbg_generic_instance_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "gen_path", stringTypeInfo, QORE_PARAM_NO_ARG, "class_path", boolTypeInfo, QORE_PARAM_NO_ARG, "hold_class");
