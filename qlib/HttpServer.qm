@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.18
+%requires(reexport) HttpServerUtil >= 1.19
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.4
+%requires HttpServerAsyncIo >= 1.5
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -12369,7 +12369,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     /** Called by HttpServerNativeAsyncTarget::canDeferRequestBody().  A request that is answered without its body, or whose
         handler reads the body itself, is dispatched with its headers
 
-        @since HttpServer 1.18
+        @since HttpServer 1.19
     */
     bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
         # the client waits for the answer to its headers before it sends the body
@@ -12415,7 +12415,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     #! Logs a request that is not handled, as its client did not send the whole body
     /** Called by HttpServerNativeAsyncTarget::requestBodyAborted()
 
-        @since HttpServer 1.18
+        @since HttpServer 1.19
     */
     logAbortedRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
         hash<auto> cx;
@@ -12827,28 +12827,28 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
         "HttpListenerOptionInfo::request_body_min_rate"
 
-        @since HttpServer 1.18
+        @since HttpServer 1.19
     */
     int getRequestBodyMinRate() {
         return opts.request_body_min_rate ?? DefaultRequestBodyMinRate;
     }
 
     #! Returns the time in which each part of a request body must arrive
-    /** @since HttpServer 1.18
+    /** @since HttpServer 1.19
     */
     date getRequestBodyMinRateWindow() {
         return opts.request_body_min_rate_window ?? DefaultRequestBodyMinRateWindow;
     }
 
     #! Returns the time in milliseconds in which the whole body of a request must arrive; 0 means no limit
-    /** @since HttpServer 1.18
+    /** @since HttpServer 1.19
     */
     *int getRequestBodyTimeout() {
         return opts.request_body_timeout;
     }
 
     #! Returns the limits of a request body that the server reads without a thread; the options do not change
-    /** @since HttpServer 1.18
+    /** @since HttpServer 1.19
     */
     hash<auto> getAsyncRequestBodyLimits() {
         return async_request_body_limits;
@@ -20228,7 +20228,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
     #! Returns True if the body of the request can be collected before the request is dispatched
     /** @param info connection and request information
 
-        @since HttpServer 1.18
+        @since HttpServer 1.19
     */
     bool canDeferRequestBody(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
         return inlineHeadValid(info.hdr, info.header_info)
@@ -20239,7 +20239,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
     /** @param info connection and request information
         @param error a hash with the keys \c err and \c desc
 
-        @since HttpServer 1.18
+        @since HttpServer 1.19
     */
     requestBodyAborted(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
         cast<HttpListener>(info.listener).logAbortedRequest(info, error);

@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.18";
+    version = "1.19";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+    @section httputil1_19 HttpServerUtil 1.19
+    - added the listener options @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
+      "request_body_min_rate", @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate_window
+      "request_body_min_rate_window" and @ref HttpServer::HttpListenerOptionInfo::request_body_timeout
+      "request_body_timeout", which bound the time in which a client must send the body of a request
+    - @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "authenticateRequest()" is called before the
+      body of the request is read
+
     @section httputil1_18 HttpServerUtil 1.18
     - an error of the source of a data stream no longer ends an HTTP/2 or HTTP/3 response as if it were complete: with
       the DataStream protocol, whose parts are collected first, the request is answered with the error
@@ -533,12 +541,6 @@ class MyHandler inherits AbstractHttpRequestHandler {
       with brackets, dots, \c "+" characters or spaces, names without a value and names in nested and encoded values, by
       the rule of the safe connection URLs (see @ref Logger::log_mask_url_query_values() "log_mask_url_query_values()";
       <a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
-    - added the listener options @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
-      "request_body_min_rate", @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate_window
-      "request_body_min_rate_window" and @ref HttpServer::HttpListenerOptionInfo::request_body_timeout
-      "request_body_timeout", which bound the time in which a client must send the body of a request
-    - @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "authenticateRequest()" is called before the
-      body of the request is read
 
     @section httputil1_16 HttpServerUtil 1.16
     - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
@@ -2020,14 +2022,14 @@ public hashdecl HttpListenerOptionInfo {
         Over TLS, data arrives in records of at most 16 KiB, and each of them counts when it is complete: a client that
         sends large records at little more than the minimum rate can miss a window by one record.
 
-        @since HttpServerUtil 1.17
+        @since HttpServerUtil 1.19
     */
     int request_body_min_rate = 1024;
 
     #! The time in which each part of a request body must arrive; must be at least one millisecond
     /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate"
 
-        @since HttpServerUtil 1.17
+        @since HttpServerUtil 1.19
     */
     date request_body_min_rate_window = 30s;
 
@@ -2049,7 +2051,7 @@ public hashdecl HttpListenerOptionInfo {
         runs when 1 MiB of the body is there, or at the end of the time without a login.  A server that accepts large
         bodies from slow clients without a login must set this option, or read them as a stream.
 
-        @since HttpServerUtil 1.17
+        @since HttpServerUtil 1.19
     */
     *timeout request_body_timeout;
 
@@ -3740,14 +3742,14 @@ public class HttpListenerInterface inherits AbstractLogger {
     }
 
     #! Returns the minimum rate of request bodies in bytes per second; 0 means no check
-    /** @since HttpServerUtil 1.17
+    /** @since HttpServerUtil 1.19
     */
     int getRequestBodyMinRate() {
         return DefaultRequestBodyMinRate;
     }
 
     #! Returns the time in which each part of a request body must arrive
-    /** @since HttpServerUtil 1.17
+    /** @since HttpServerUtil 1.19
     */
     date getRequestBodyMinRateWindow() {
         return DefaultRequestBodyMinRateWindow;
@@ -3756,14 +3758,14 @@ public class HttpListenerInterface inherits AbstractLogger {
     #! Returns the maximum size of a request body that the server reads into memory
     /** @return the maximum body size in bytes; 0 means unlimited; this method returns 0
 
-        @since HttpServerUtil 1.17
+        @since HttpServerUtil 1.19
     */
     int getMaxRequestBodySize() {
         return 0;
     }
 
     #! Returns the time in milliseconds in which the whole body of a request must arrive; 0 means no limit
-    /** @since HttpServerUtil 1.17
+    /** @since HttpServerUtil 1.19
     */
     *int getRequestBodyTimeout() {
         return NOTHING;
@@ -3772,7 +3774,7 @@ public class HttpListenerInterface inherits AbstractLogger {
     #! Returns the limits of a request body that the server reads without a thread; not for direct use
     /** @return a hash with the limits (\c limits) and the longest wait for the first data in milliseconds (\c wait)
 
-        @since HttpServerUtil 1.17
+        @since HttpServerUtil 1.19
     */
     hash<auto> getAsyncRequestBodyLimits() {
         return RequestBodyBound::getAsyncLimitInfo(self);
@@ -7299,12 +7301,12 @@ public const DefaultStreamSendMinRate = 1024;
 #! The default minimum rate in bytes per second at which a client must send a request body
 /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "HttpListenerOptionInfo::request_body_min_rate"
 
-    @since HttpServerUtil 1.17
+    @since HttpServerUtil 1.19
 */
 public const DefaultRequestBodyMinRate = 1024;
 
 #! The default time in which each part of a request body must arrive
-/** @since HttpServerUtil 1.17
+/** @since HttpServerUtil 1.19
 */
 public const DefaultRequestBodyMinRateWindow = 30s;
 
@@ -7312,14 +7314,14 @@ public const DefaultRequestBodyMinRateWindow = 30s;
 /** Not used for every request; see
     @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "HttpListenerOptionInfo::request_body_timeout"
 
-    @since HttpServerUtil 1.17
+    @since HttpServerUtil 1.19
 */
 public const DefaultRequestBodyTimeout = 600000;
 
 #! The default time in milliseconds for the body of an HTTP/1.x request without a login that a thread reads
 /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "HttpListenerOptionInfo::request_body_timeout"
 
-    @since HttpServerUtil 1.17
+    @since HttpServerUtil 1.19
 */
 public const DefaultAnonymousRequestBodyTimeout = 30000;
 

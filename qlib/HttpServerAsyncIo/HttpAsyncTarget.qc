@@ -269,7 +269,7 @@ public class HttpAsyncTarget {
 
         @param info connection and request information
 
-        @since HttpServerAsyncIo 1.4
+        @since HttpServerAsyncIo 1.5
     */
     bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
         return False;
@@ -286,7 +286,7 @@ public class HttpAsyncTarget {
         @param info connection and request information
         @param error a hash with the keys \c err and \c desc
 
-        @since HttpServerAsyncIo 1.4
+        @since HttpServerAsyncIo 1.5
     */
     requestBodyAborted(hash<HttpConnectionInfo> info, hash<auto> error) {
     }
