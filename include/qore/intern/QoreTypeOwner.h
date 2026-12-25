@@ -754,7 +754,9 @@ enum QoreTypeRetirementHoldPoint : int {
     QTRH_IMMORTAL_ORPHANED = 5,
     //! the hand-off of derived types made immortal, at its start, before it publishes its epoch
     QTRH_IMMORTAL_START = 6,
-    QTRH_COUNT = 7,
+    //! the making of a union type, after the value types of its members were taken, before it is made with the lock
+    QTRH_UNION_VALUE_TYPES = 7,
+    QTRH_COUNT = 8,
 };
 
 //! Arms the hold at \a point for the thread \a tid (0: any thread), once; returns false for an unknown point

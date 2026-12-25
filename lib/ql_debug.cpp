@@ -2438,7 +2438,8 @@ static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeC
     declarations that they name are recorded; 3: the orphaning of derived types from declarations whose retirement
     took its record, before it orphans them; 4: a free of retired declarations after it read its candidates, before
     it reads the epochs of the threads; 5: the hand-off of derived types made immortal after it orphaned them, before
-    it records them; 6: the hand-off at its start, before it publishes its epoch.  \a tid 0 holds any thread.
+    it records them; 6: the hand-off at its start, before it publishes its epoch; 7: the making of a union type after
+    the value types of its members were taken, before the union is made.  \a tid 0 holds any thread.
     Returns false for an unknown point.
 */
 static QoreValue f_dbg_type_retirement_hold_arm(const QoreListNode* params, RuntimeConfig& rc,

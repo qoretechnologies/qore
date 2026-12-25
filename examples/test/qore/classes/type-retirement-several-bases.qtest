@@ -1,0 +1,858 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementSeveralBasesTest
+
+#! Tests types that are built on a declaration of a Program and on one that the Program has a copy of
+/** The constructor of a Program copies the builtin declarations and the public declarations of its parent; the
+    declarations of a user module are shared by the Programs that load it
+*/
+class TypeRetirementSeveralBasesTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE;
+
+        const ParentTypes = "public class C { public { int x = 1; } }
+public hashdecl Q { int q = 1; }
+public enum E { One = 1, Two = 2 }
+Program sub child() { return new Program(PO_NEW_STYLE); }
+";
+        const Own = "public class OC { public { int o = 1; } }
+public hashdecl O { int o = 1; }
+public enum OE { First = 1, Second = 2 }
+public class Pair<T, U> { public { *T t; *U u; } }
+";
+        const Uses = "sub give_to(Program p, string n) { p.importHashDecl(n); }
+auto sub value() { return <A>{}; }
+auto sub l() { list<hash<A>> l = (<A>{},); return l; }
+auto sub empty() { list<hash<A>> l = (); return l; }
+";
+        const DstUses = "auto sub value() { return <A>{}; }
+auto sub l() { list<hash<A>> l = (<A>{},); return l; }
+auto sub empty() { list<hash<A>> l = (); return l; }
+";
+        # a Program that gets values without knowing their type and keeps them in the members of an object
+        const Keeper = "class Kept { public { auto a; hash<auto> h; list<auto> l; } }
+our Kept kept;
+sub keep(auto a, hash<auto> h, list<auto> l) { kept = new Kept(); kept.a = a; kept.h = h; kept.l = l; }
+int sub use() {
+    kept.a.i = 2;
+    hash<auto> c = kept.h;
+    c.i = 3;
+    kept.h = c;
+    list<auto> l = kept.l;
+    l += c;
+    kept.l = l;
+    int rejected = 0;
+    try { kept.a.m = 1.5; } catch (hash<ExceptionInfo> ex) { ++rejected; }
+    try { c.m = 1.5; } catch (hash<ExceptionInfo> ex) { ++rejected; }
+    return rejected * 100 + kept.a.i * 10 + kept.h.i + kept.l.size();
+}
+";
+        const Funcs = ("value", "l", "empty");
+
+        # the declaration that the Program has a copy of, and if it is its parent's
+        const Copied = {
+            "a builtin hashdecl": {"type": "hash<ExceptionInfo>", "parent": False},
+            "a builtin enum": {"type": "enum<ExecMode>", "parent": False},
+            "the parent's hashdecl": {"type": "hash<Q>", "parent": True},
+            "the parent's enum": {"type": "enum<E>", "parent": True},
+            "the parent's class": {"type": "C", "parent": True},
+            "a module's hashdecl": {"type": "hash<ModuleMember>", "parent": False},
+            "a module's class": {"type": "ModuleClass", "parent": False},
+        };
+
+        const OwnTypes = {
+            "a hashdecl": "hash<O>",
+            "a class": "OC",
+            "an enum": "enum<OE>",
+        };
+
+        # the member types: the first one is the Program's own declaration
+        const Kinds = {
+            "code with a parameter": "*code<OWN (COPY)>",
+            "code with a result": "*code<COPY (OWN)>",
+            "a union": "*union<OWN, COPY>",
+            "a hash of code": "*hash<string, code<OWN (COPY)>>",
+            "a list of a union": "*list<union<OWN, COPY>>",
+            "a generic class": "*Pair<OWN, COPY>",
+            "a union with a list": "*union<OWN, list<COPY>>",
+            "code with optional types": "*code<*OWN (*COPY)>",
+            "a union with a soft list": "*union<OWN, softlist<COPY>>",
+            "a union with nested types": "*union<OWN, hash<string, list<COPY>>>",
+            "a union with code": "*union<OWN, code<COPY (list<COPY>)>>",
+            "a union with a list of the own type": "*union<list<OWN>, COPY>",
+        };
+
+        const AllOwnTypes = ("code with a parameter", "a union", "a generic class");
+
+        # what a generic function makes of the two types that it gets from the type of its argument
+        const Later = {
+            "a list": "list<Y> r = (); return r;",
+            "an optional list": "*list<Y> r = (); return r;",
+            "a soft list": "softlist<Y> r = (); return r;",
+            "a list of optional elements": "list<*Y> r = (); return r;",
+            "a hash": "hash<string, Y> r(); return r;",
+            "a list of lists": "list<list<Y>> r = (); return r;",
+            "a list of hashes": "list<hash<string, Y>> r = (); return r;",
+            "a union": "list<union<Y, int>> r = (); return r;",
+            "a union with the own type": "list<union<X, Y>> r = (); return r;",
+            "a union with a list": "list<union<list<Y>, int>> r = (); return r;",
+            "code": "list<code<Y (int)>> r = (); return r;",
+            "a list in an object": "Box<Y> b(); return b.l();",
+            "a cast": "return cast<list<Y>>(());",
+            "a reference": "list<Y> t = (); reference<list<Y>> rf = \\t; auto r = rf; return r;",
+        };
+        const LaterSource = "public class Box<T> { public { *T t; } auto l() { list<T> r = (); return r; } }
+auto sub later<X, Y>(list<code<X (Y)>> l) { %s }
+auto sub call(auto l) { return later(l); }
+auto sub with_kept<Y, Z>(list<Y> l, list<Z> k) { list<union<Y, Z>> r = (); return r; }
+auto sub call_with_kept(auto l, auto k) { return with_kept(l, k); }
+auto sub optional<X, Y>(list<X> x, list<Y> y) { list<union<*X, Y>> r = (); return r; }
+auto sub call_optional(auto x, auto y) { return optional(x, y); }
+auto sub in_union<Z>(list<Z> l) { list<union<Z, int>> r = (); return r; }
+auto sub call_in_union(auto l) { return in_union(l); }
+";
+
+        # the kinds whose growth is checked
+        const GrowthKinds = ("code with a parameter", "a union", "a hash of code", "a generic class");
+
+        const Loads = 10;
+
+        # the optional types whose value types are made for a union, and a union made of the type of a list's elements
+        const OptionalKinds = ("*list<COPY>", "*hash<string, COPY>", "*softlist<COPY>", "*code<COPY ()>",
+            "*reference<COPY>");
+        const UnionSource = "auto sub in_union<T>(list<T> l) { list<union<T, int>> r = (); return r; }
+auto sub call(auto l) { return in_union(l); }
+";
+
+        # the points of dbg_type_retirement_hold_arm(): a retirement before the types are orphaned, and the making of a
+        # union after the value types of its members were taken
+        const HoldPurged = 1;
+        const HoldUnion = 7;
+        # the limit in milliseconds of each wait for another thread; reached only if the test fails
+        const HoldTimeout = 60000;
+
+        #! the exit code of a process whose library frees a declaration or a type that a type names
+        const NotKeptExit = 95;
+
+        #! a module of the test type-retirement-inherited-members.qtest
+        const ModulePath = get_script_dir() + "/type-retirement-inherited-members/InheritedMembersModule.qm";
+
+        #! values that are kept until the process ends
+        static list<auto> atExit = ();
+    }
+
+    constructor() : QUnit::Test("TypeRetirementSeveralBasesTest", "1.0", \ARGV) {
+        addTestCase("a value that outlives its Program", \value());
+        addTestCase("an imported declaration", \imported());
+        addTestCase("an imported declaration without a value", \importedWithoutValue());
+        addTestCase("a declaration imported twice", \importedTwice());
+        addTestCase("Programs with the same declarations", \sameDeclarations());
+        addTestCase("a value that another Program keeps", \keptByProgram());
+        addTestCase("a value of an imported type that goes back", \goesBack());
+        addTestCase("a value whose members have one of the types each", \oneMemberEach());
+        addTestCase("a value of the member type", \memberValue());
+        addTestCase("a parent whose types are kept", \keptParent());
+        addTestCase("a type built on a type that is kept", \builtOnKept());
+        addTestCase("a type made after the declaration was retired", \later());
+        addTestCase("a type made with a type that is kept", \laterWithKept());
+        addTestCase("a type made with a type that was retired", \laterWithRetired());
+        addTestCase("a union with an optional member that is kept", \keptOptional());
+        addTestCase("a type that is kept keeps the value types", \keptValueTypes());
+        addTestCase("a type made while the declaration is retired", \laterInThread());
+        addTestCase("a union made while the declaration is retired", \unionInThread());
+        addTestCase("an import that fails", \failedImport());
+        addTestCase("values that are kept until the process ends", \keptAtExit());
+        addTestCase("nothing is kept once the values are gone", \nothingKept());
+        set_return_value(main());
+    }
+
+    #! the member is assigned after the Program was deleted: its type is compared with the value's
+    value() {
+        eachType(sub (string type, bool parent, string msg) {
+            foreach bool parent_first in (parent ? (False, True) : (False,)) {
+                hash<auto> h = make(type, parent);
+                hash<auto> v = h.p.callFunction("value");
+                if (parent_first) {
+                    remove h.parent;
+                    free();
+                }
+                remove h.p;
+                free();
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { v.m = 1.5; }, NOTHING, msg);
+                assertEq(NOTHING, v.m, msg);
+                assertEq(1, v.i, msg);
+                remove h;
+                free();
+            }
+        });
+    }
+
+    #! the declaration is imported into another Program, which is deleted after it
+    imported() {
+        eachType(sub (string type, bool parent, string msg) {
+            foreach bool source_first in (True, False) {
+                foreach string func in (Funcs) {
+                    hash<auto> h = make(type, parent);
+                    h.dst = importer(h.p);
+                    auto v = h.dst.callFunction(func);
+                    foreach string key in (source_first ? ("p", "dst") : ("dst", "p")) {
+                        remove h{key};
+                        free();
+                    }
+                    checkValue(v, func, sprintf("%s, %s, source first: %y", msg, func, source_first));
+                    v = NOTHING;
+                    free();
+                    remove h;
+                    free();
+                }
+            }
+        });
+    }
+
+    #! the value goes to a Program that has no such type; it is used there after the first Program was deleted
+    keptByProgram() {
+        eachType(sub (string type, bool parent, string msg) {
+            foreach bool source_first in (True, False) {
+                hash<auto> h = make(type, parent);
+                h.keeper = new Program(Opts);
+                h.keeper.parse(Keeper, "keeper");
+                h.keeper.callFunction("keep", h.p.callFunction("value"), h.p.callFunction("value"),
+                    h.p.callFunction("empty"));
+                if (source_first) {
+                    remove h.p;
+                    remove h.parent;
+                    free();
+                }
+                # two assignments rejected, 2 * 10, 3, and one element
+                assertEq(224, h.keeper.callFunction("use"), msg);
+                remove h.keeper;
+                free();
+                remove h;
+                free();
+            }
+        });
+    }
+
+    #! the Program that the type was imported from keeps a value that the importer made, and the importer is deleted
+    goesBack() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> h = make(type, parent, Keeper);
+            for (int i = 0; i < 2; ++i) {
+                h.dst = importer(h.p);
+                h.p.callFunction("keep", h.dst.callFunction("value"), h.dst.callFunction("value"),
+                    h.dst.callFunction("empty"));
+                remove h.dst;
+                free();
+                assertEq(224, h.p.callFunction("use"), msg);
+            }
+            remove h.p;
+            free();
+            remove h;
+            free();
+        });
+    }
+
+    #! one member has a builtin type and another one the Program's own; the types are imported in both orders
+    oneMemberEach() {
+        const string Src = "public hashdecl O { int o = 1; }
+public hashdecl A { hash<ExceptionInfo> m; *hash<O> own; int i = 1; }
+auto sub own() { return <O>{}; }
+sub give_to(Program p, list<string> names) { map p.importHashDecl($1), names; }\n";
+        const string Use = "auto sub use(auto own) {
+    list<hash<A>> l = (<A>{},);
+    try { throw \"TEST\"; } catch (hash<ExceptionInfo> ex) { l[0].m = ex; }
+    l[0].own = own;
+    return l;
+}\n";
+        foreach list<string> names in ((("O", "A"), ("A", "O"), ("A",))) {
+            foreach bool source_first in (True, False) {
+                string msg = sprintf("%y, source first: %y", names, source_first);
+                hash<auto> h = {"p": new Program(Opts)};
+                h.p.parse(Src + Use, "src");
+                for (int i = 0; i < 3; ++i) {
+                    h.dst = new Program(Opts);
+                    h.p.callFunction("give_to", h.dst, names);
+                    h.dst.parse(Use, "dst");
+                    list<auto> v = h.dst.callFunction("use", h.p.callFunction("own"));
+                    if (source_first) {
+                        remove h.p;
+                        free();
+                    }
+                    remove h.dst;
+                    free();
+                    assertEq(1, v[0].own.o, msg);
+                    assertEq("TEST", v[0].m.err, msg);
+                    assertThrows("RUNTIME-TYPE-ERROR", sub () { v[0].own = 1.5; }, NOTHING, msg);
+                    remove v;
+                    free();
+                    if (source_first) {
+                        break;
+                    }
+                    v = h.p.callFunction("use", h.p.callFunction("own"));
+                    assertEq(1, v[0].own.o, msg);
+                    remove v;
+                    free();
+                }
+                remove h;
+                free();
+            }
+        }
+    }
+
+    #! nothing of the two Programs is held when they are deleted
+    importedWithoutValue() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> h = make(type, parent);
+            h.dst = importer(h.p);
+            remove h.p;
+            free();
+            assertEq(1, h.dst.callFunction("value").i, msg);
+            remove h.dst;
+            free();
+            remove h;
+            free();
+        });
+    }
+
+    #! two Programs that share nothing, the second one is used after the first one was deleted
+    sameDeclarations() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> a = make(type, parent);
+            hash<auto> b = make(type, parent);
+            assertEq(a.p.callFunction("l")[0].i, b.p.callFunction("l")[0].i, msg);
+            remove a;
+            free();
+            assertEq(1, b.p.callFunction("l")[0].i, msg);
+            remove b;
+            free();
+        });
+    }
+
+    importedTwice() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> h = make(type, parent);
+            h.first = importer(h.p);
+            h.second = importer(h.p);
+            hash<auto> v = {"first": h.first.callFunction("l"), "second": h.second.callFunction("l")};
+            remove h.p;
+            free();
+            remove h.first;
+            free();
+            checkValue(remove v.first, "l", msg + ", first");
+            free();
+            remove h.second;
+            remove h.parent;
+            free();
+            checkValue(remove v.second, "l", msg + ", second");
+            free();
+        });
+    }
+
+    #! a list or a hash with the type as its element type outlives the Program
+    memberValue() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> h = make(type, parent, sprintf("auto sub vl() { list<%s> l = (); return l; }
+auto sub vh() { hash<string, %s> h(); return h; }\n", type, type));
+            list<auto> l = h.p.callFunction("vl");
+            hash<auto> vh = h.p.callFunction("vh");
+            string lt = l.fullType();
+            string ht = vh.fullType();
+            remove h;
+            free();
+            assertEq(lt, l.fullType(), msg);
+            assertEq(ht, vh.fullType(), msg);
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { l += 1.5; }, NOTHING, msg);
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { vh.a = 1.5; }, NOTHING, msg);
+            remove l;
+            remove vh;
+            free();
+        });
+    }
+
+    #! the types of the parent's own declarations are kept until library cleanup, as those of a Program that an
+    #! application creates, but its declarations are not
+    keptParent() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach string type in (("*G<hash<O>>", "*code<hash<O> (C)>", "*union<hash<O>, G<int>>",
+                "*union<OC, list<G<C>>>", "*union<hash<O>, hash<Q>>")) {
+            foreach string func in (Funcs) {
+                Program parent(Opts);
+                call_function("dbg_program_set_deletable_decls", parent, False);
+                parent.parse(ParentTypes + "public class G<T> { public { *T g; } }\n", "parent");
+                hash<auto> h = {"parent": parent, "p": parent.callFunction("child")};
+                remove parent;
+                h.p.parse(Own + "public hashdecl A { " + type + " m; int i = 1; }\n" + Uses, "src");
+                h.dst = importer(h.p);
+                auto v = h.dst.callFunction(func);
+                foreach string key in ("parent", "p", "dst") {
+                    remove h{key};
+                    free();
+                }
+                checkValue(v, func, type + ", " + func);
+                if (func == "value") {
+                    assertThrows("RUNTIME-TYPE-ERROR", sub () { v.m = 1.5; }, NOTHING, type);
+                }
+                remove v;
+                free();
+            }
+        }
+    }
+
+    #! a type of the Program is kept until library cleanup, and the member type has it in a union in a union
+    builtOnKept() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach string inner in (("union<hash<O>, hash<ExceptionInfo>>", "union<hash<O>, OC>",
+                "code<hash<O> (hash<ExceptionInfo>)>", "union<hash<O>, code<hash<O> (hash<ExceptionInfo>)>>")) {
+            foreach string func in (Funcs) {
+                Program p(Opts | PO_ALLOW_REPARSE);
+                p.parse(Own + "auto sub kept() { list<" + inner + "> l = (); return l; }\n", "first");
+                auto kept = p.callFunction("kept");
+                assertTrue(call_function("dbg_make_type_immortal", kept), inner);
+                remove kept;
+                p.parse("public class Other { public { int o = 2; } }
+public hashdecl A { *union<Other, union<int, " + inner + ">> m; int i = 1; }\n" + Uses, "second");
+                Program dst = importer(p);
+                auto v = p.callFunction("value");
+                auto w = dst.callFunction(func);
+                delete p;
+                free();
+                delete dst;
+                free();
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { v.m = 1.5; }, NOTHING, inner);
+                checkValue(w, func, inner);
+                remove v;
+                remove w;
+                free();
+            }
+        }
+    }
+
+    #! another Program makes a type of the Program's types after the Program was deleted, and only that type is kept
+    later() {
+        foreach hash<auto> c in ((Copied + {"an own hashdecl": {"type": "hash<O>", "parent": False}}).pairIterator()) {
+            foreach hash<auto> l in (Later.pairIterator()) {
+                # an optional type parameter is auto if its type argument is an enum
+                if (l.key == "a list of optional elements" && c.value.type =~ /^enum/) {
+                    continue;
+                }
+                foreach bool before in (False, True) {
+                    string msg = sprintf("%s of %s, also before: %y", l.key, c.key, before);
+                    hash<auto> h = make("*code<hash<O> (" + c.value.type + ")>", c.value.parent,
+                        "auto sub code() { list<code<hash<O> (" + c.value.type + ")>> l = (); return l; }\n");
+                    Program k(Opts);
+                    k.parse(sprintf(LaterSource, l.value), "k");
+                    auto v = h.p.callFunction("code");
+                    if (before) {
+                        k.callFunction("call", v);
+                    }
+                    remove h.p;
+                    free();
+                    auto r = k.callFunction("call", v);
+                    remove v;
+                    remove h;
+                    free();
+                    checkLater(r, msg);
+                    # and after the Program that made it was deleted
+                    auto w = r;
+                    remove r;
+                    free();
+                    delete k;
+                    free();
+                    checkLater(w, msg);
+                    remove w;
+                    free();
+                }
+            }
+        }
+    }
+
+    #! as later(), but the type is also made of one that is kept until library cleanup
+    laterWithKept() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach string type in (("hash<ExceptionInfo>", "enum<ExecMode>", "hash<O>")) {
+            foreach string kept in (("code<hash<O> ()>", "union<OC, int>", "union<hash<O>, hash<StatInfo>>",
+                    "union<*code<hash<O> ()>, OC>", "union<int, *Pair<hash<O>, OC>>")) {
+                hash<auto> h = make("*int", False, "auto sub t() { list<" + type + "> l = (); return l; }
+auto sub holder() { list<code<hash<O> (" + type + ")>> l = (); return l; }
+auto sub kept() { list<" + kept + "> l = (); return l; }\n");
+                Program k(Opts);
+                k.parse(sprintf(LaterSource, "list<Y> r = (); return r;"), "k");
+                auto holder = h.p.callFunction("holder");
+                auto kv = h.p.callFunction("kept");
+                remove h;
+                free();
+                assertTrue(call_function("dbg_make_type_immortal", kv), kept);
+                auto t = k.callFunction("call", holder);
+                auto r = k.callFunction("call_with_kept", t, kv);
+                remove t;
+                remove holder;
+                remove kv;
+                free();
+                checkLater(r, type + " and " + kept);
+                remove r;
+                free();
+            }
+        }
+    }
+
+    #! a type of the declarations of two Programs is retired with the first one; a type made of it is kept when the
+    #! second one is deleted
+    laterWithRetired() {
+        foreach string second in (("hash<StatInfo>", "enum<ExecMode>", "hash<O>")) {
+            hash<auto> a = make("*int", False, "auto sub t() { list<hash<ExceptionInfo>> l = (); return l; }\n");
+            hash<auto> b = make("*int", False, "auto sub t() { list<" + second + "> l = (); return l; }\n");
+            Program k(Opts);
+            k.parse(sprintf(LaterSource, "return NOTHING;"), "k");
+            auto both = k.callFunction("call_with_kept", a.p.callFunction("t"), b.p.callFunction("t"));
+            remove a;
+            free();
+            auto r = k.callFunction("call_in_union", both);
+            remove both;
+            free();
+            remove b;
+            free();
+            checkLater(r, second);
+            remove r;
+            free();
+        }
+    }
+
+    #! a union that is kept until library cleanup has the type that its optional member is made from
+    keptOptional() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach string member in (("code<hash<O> ()>", "Pair<hash<O>, OC>")) {
+            foreach string other in (("hash<StatInfo>", "OC")) {
+                hash<auto> a = make("*int", False, "auto sub t() { list<" + member + "> l = (); return l; }\n");
+                hash<auto> b = make("*int", False, "auto sub t() { list<" + other + "> l = (); return l; }\n");
+                Program k(Opts);
+                k.parse(sprintf(LaterSource, "return NOTHING;"), "k");
+                auto r = k.callFunction("call_optional", a.p.callFunction("t"), b.p.callFunction("t"));
+                assertTrue(call_function("dbg_make_type_immortal", r), member);
+                remove a;
+                free();
+                remove b;
+                free();
+                checkLater(r, member + " and " + other);
+                remove r;
+                free();
+            }
+        }
+    }
+
+    #! a type that is made immortal after its creation keeps the value types of the members of a union, and the class
+    #! type that an optional generic class is for
+    keptValueTypes() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach string own in (("hash<O>", "OC")) {
+            # each is a list of the type, the type, the list and one type that only the type itself names
+            foreach string type in (("union<*list<" + own + ">, int>", "*Pair<list<" + own + ">, int>")) {
+                int before = liveTypes();
+                hash<auto> h = make("*int", False, "auto sub t() { list<" + type + "> l = (); return l; }\n");
+                auto r = h.p.callFunction("t");
+                assertTrue(call_function("dbg_make_type_immortal", r), type);
+                remove h;
+                # checked before a value is compared with the type
+                int n = liveTypes() - before;
+                if (n != 4) {
+                    notKept(sprintf("%s: %d types are kept, expected 4", type, n));
+                }
+                assertEq(4, n, type);
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { r += 1.5; }, NOTHING, type);
+            }
+        }
+    }
+
+    #! two threads make types of the Program's types while the Program is deleted
+    laterInThread() {
+        foreach hash<auto> c in (Copied.pairIterator()) {
+            for (int i = 0; i < 5; ++i) {
+                hash<auto> h = make("*code<hash<O> (" + c.value.type + ")>", c.value.parent,
+                    "auto sub code() { list<code<hash<O> (" + c.value.type + ")>> l = (); return l; }\n");
+                Program k(Opts);
+                k.parse(sprintf(LaterSource, "list<union<list<Y>, int>> r = (); return r;"), "k");
+                auto v = h.p.callFunction("code");
+                Counter started(2);
+                Counter ended(2);
+                hash<string, hash<auto>> res = {"0": {}, "1": {}};
+                code<auto (string)> run = sub (string key) {
+                    on_exit ended.dec();
+                    started.dec();
+                    for (int n = 0; n < 20; ++n) {
+                        res{key}.v = k.callFunction("call", v);
+                    }
+                };
+                background run("0");
+                background run("1");
+                started.waitForZero();
+                remove h.p;
+                ended.waitForZero();
+                remove v;
+                remove h;
+                free();
+                checkLater(remove res."0".v, c.key);
+                checkLater(remove res."1".v, c.key);
+                free();
+            }
+        }
+    }
+
+    #! a thread makes a union of an optional type while another one retires the declaration that the type is built on:
+    #! the value type of the member is made before the member is orphaned, and the union afterwards
+    unionInThread() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach string kind in (OptionalKinds) {
+            string type = replace(kind, "COPY", "hash<ExceptionInfo>");
+            int before = pending();
+            hash<auto> h = {"p": new Program(Opts), "k": new Program(Opts)};
+            h.p.parse("auto sub t() { list<" + type + "> l = (); return l; }\n", "src");
+            h.k.parse(UnionSource, "k");
+            auto l = h.p.callFunction("t");
+            hash<auto> res = {};
+            Counter retired(1);
+            Counter made(1);
+            # a point says that a thread is held until it is armed again
+            Counter armed(1);
+            # no thread is left held if a check fails
+            on_exit {
+                call_function("dbg_type_retirement_hold_release", HoldPurged, 0);
+                call_function("dbg_type_retirement_hold_release", HoldUnion, 0);
+            }
+            background sub () {
+                on_exit retired.dec();
+                call_function("dbg_type_retirement_hold_arm", HoldPurged, gettid());
+                armed.dec();
+                remove h.p;
+            }();
+            assertEq(0, armed.waitForZero(HoldTimeout), type);
+            assertTrue(call_function("dbg_type_retirement_hold_wait", HoldPurged, HoldTimeout), type);
+            armed.inc();
+            background sub () {
+                on_exit made.dec();
+                call_function("dbg_type_retirement_hold_arm", HoldUnion, gettid());
+                armed.dec();
+                res.v = h.k.callFunction("call", l);
+            }();
+            assertEq(0, armed.waitForZero(HoldTimeout), type);
+            assertTrue(call_function("dbg_type_retirement_hold_wait", HoldUnion, HoldTimeout), type);
+            call_function("dbg_type_retirement_hold_release", HoldPurged, 0);
+            assertEq(0, retired.waitForZero(HoldTimeout), type);
+            call_function("dbg_type_retirement_hold_release", HoldUnion, 0);
+            assertEq(0, made.waitForZero(HoldTimeout), type);
+            auto r = remove res.v;
+            # the union keeps the declaration; checked before a value is compared with its type
+            checkPending(type, before, 1);
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { r += 1.5; }, NOTHING, type);
+            r += 1;
+            assertEq((1,), r, type);
+            remove r;
+            remove l;
+            remove h;
+            checkPending(type + ", released", before, 0);
+        }
+    }
+
+    #! ends the process if the number of retired declarations is not \a expected more than \a before
+    private checkPending(string msg, int before, int expected) {
+        int n = pending() - before;
+        if (n != expected) {
+            notKept(sprintf("%s: %d retired declarations, expected %d", msg, n, expected));
+        }
+        assertEq(expected, n, msg);
+    }
+
+    #! ends the process, as the types of the next checks can name what was freed
+    private notKept(string msg) {
+        stderr.printf("%s: the types of the next checks can name a declaration or a type that was freed\n", msg);
+        stderr.sync();
+        exit(NotKeptExit);
+    }
+
+    #! the number of the types built on declarations that are not freed
+    private int liveTypes() {
+        free();
+        return call_function("dbg_type_retirement_info")."live mortal derived types";
+    }
+
+    #! the number of retired declarations that are not freed
+    private int pending() {
+        free();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            return call_function("dbg_type_retirement_info")."pending declarations";
+        }
+        return 0;
+    }
+
+    #! the importing Program has another declaration with the name
+    failedImport() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> h = make(type, parent);
+            h.dst = new Program(Opts);
+            h.dst.parse("public hashdecl A { int other = 1; }\n" + DstUses, "dst");
+            assertThrows("HASHDECL-IMPORT-ERROR", sub () { h.p.callFunction("give_to", h.dst, "A"); }, NOTHING, msg);
+            auto v = h.p.callFunction("value");
+            remove h.p;
+            free();
+            assertEq(1, h.dst.callFunction("value").other, msg);
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { v.m = 1.5; }, NOTHING, msg);
+            remove v;
+            remove h;
+            free();
+        });
+    }
+
+    #! the values are released when the process ends, with the declarations of the module
+    keptAtExit() {
+        eachType(sub (string type, bool parent, string msg) {
+            hash<auto> h = make(type, parent);
+            auto v = h.p.callFunction("value");
+            atExit += v;
+            atExit += h.p.callFunction("empty");
+            remove h;
+            free();
+            assertEq(1, v.i, msg);
+        });
+    }
+
+    #! reads the type of a value of a type that has no other user, and compares it with that of another value
+    private checkLater(auto v, string msg) {
+        assertEq(v.fullType(), v.fullType(), msg);
+        if (v.typeCode() == NT_HASH) {
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { v.a = <00>; }, NOTHING, msg);
+        } else {
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { v += <00>; }, NOTHING, msg);
+        }
+    }
+
+    nothingKept() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        foreach hash<auto> c in (Copied.pairIterator()) {
+            foreach string kind in (GrowthKinds) {
+                string type = memberType(Kinds{kind}, OwnTypes."a hashdecl", c.value.type);
+                assertNoGrowth(sub () {
+                    hash<auto> h = make(type, c.value.parent);
+                    auto v = h.p.callFunction("l");
+                    remove h.p;
+                    free();
+                    remove v;
+                }, kind + ", " + c.key);
+                assertNoGrowth(sub () {
+                    hash<auto> h = make(type, c.value.parent);
+                    h.dst = importer(h.p);
+                    auto v = h.dst.callFunction("l");
+                    remove h.p;
+                    free();
+                    remove h.dst;
+                    remove v;
+                }, kind + ", " + c.key + ", imported");
+            }
+        }
+    }
+
+    #! calls \a test with each member type, and if it needs a parent Program
+    private eachType(code<auto (string, bool, string)> test) {
+        foreach hash<auto> c in (Copied.pairIterator()) {
+            foreach hash<auto> k in (Kinds.pairIterator()) {
+                foreach hash<auto> o in (OwnTypes.pairIterator()) {
+                    # the kinds of the own declaration are not combined with every kind of type
+                    if (o.key != "a hashdecl" && !inlist(k.key, AllOwnTypes)) {
+                        continue;
+                    }
+                    test(memberType(k.value, o.value, c.value.type), c.value.parent,
+                        sprintf("%s, %s and %s", k.key, o.key, c.key));
+                }
+            }
+        }
+    }
+
+    private string memberType(string kind, string own, string copied) {
+        return replace(replace(kind, "OWN", own), "COPY", copied);
+    }
+
+    #! returns the Program with the declaration (p), and its parent if it needs one
+    private hash<auto> make(string type, bool parent, string more = "") {
+        hash<auto> h();
+        if (parent) {
+            h.parent = new Program(Opts);
+            h.parent.parse(ParentTypes, "parent");
+            h.p = h.parent.callFunction("child");
+        } else {
+            h.p = new Program(Opts);
+            if (type =~ /Module/ || more =~ /Module/) {
+                h.p.loadModule(ModulePath);
+            }
+        }
+        h.p.parse(Own + "public hashdecl A { " + type + " m; int i = 1; }\n" + Uses + more, "src");
+        return h;
+    }
+
+    private Program importer(Program src) {
+        Program p(Opts);
+        src.callFunction("give_to", p, "A");
+        p.parse(DstUses, "dst");
+        return p;
+    }
+
+    private checkValue(auto v, string func, string msg) {
+        switch (func) {
+            case "value": assertEq(1, v.i, msg); break;
+            case "l": assertEq(1, v[0].i, msg); break;
+            case "empty": assertEq(0, v.size(), msg); break;
+        }
+    }
+
+    private free() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_wait_bg_compile_idle");
+            for (int i = 0; i < 4; ++i) {
+                call_function("dbg_type_retirement_free");
+            }
+        }
+    }
+
+    #! what is left of the declarations of deleted Programs
+    private hash<auto> counts() {
+        free();
+        hash<auto> h = call_function("dbg_type_retirement_info");
+        return {
+            "retired": h."pending declarations" + h."freeable declarations",
+            "kept": h."unfreeable declarations",
+            "retired types": h."pending derived types" + h."freeable derived types",
+            "types": h."live mortal derived types",
+        };
+    }
+
+    private assertNoGrowth(code<auto ()> run, string msg) {
+        # the first runs can make types that stay
+        for (int i = 0; i < 3; ++i) {
+            run();
+        }
+        hash<auto> before = counts();
+        for (int i = 0; i < Loads; ++i) {
+            run();
+        }
+        assertEq(before, counts(), msg);
+    }
+}

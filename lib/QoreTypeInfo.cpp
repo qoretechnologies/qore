@@ -2315,6 +2315,16 @@ public:
         return rv;
     }
 
+    //! Returns an orphaner that orphans nothing and collects the user declarations that a type names (named)
+    /** It takes no lock; the caller holds ctl
+    */
+    static QoreDerivedTypeOrphaner collector() {
+        QoreDerivedTypeOrphaner rv(nullptr);
+        rv.keep = true;
+        rv.collect = true;
+        return rv;
+    }
+
     //! the declarations that a pointer could not be orphaned from
     std::vector<QoreTypeOwner*> unfreeable;
     //! the other user declarations that the derived types name, with the derived types
@@ -2394,6 +2404,8 @@ private:
     QoreTypeOwner* retiring;
     //! true: nothing is orphaned or recorded, every user declaration found is made unfreeable (see keeper())
     bool keep = false;
+    //! true (with \a keep): the user declarations found are recorded and not made unfreeable (see collector())
+    bool collect = false;
     //! the retired derived type being orphaned
     const QoreTypeInfo* cur = nullptr;
     const void* skip_key;
@@ -2407,6 +2419,10 @@ private:
 
     //! Returns true if the pointer to \a o is orphaned; otherwise it is recorded
     bool isRetiring(QoreTypeOwner* o) {
+        if (collect) {
+            named.emplace_back(o, cur);
+            return false;
+        }
         if (keep) {
             o->type_owner_unfreeable = true;
             return false;
@@ -3282,10 +3298,14 @@ bool qore_type_owner_in_deletable_program() {
     return pp->deletable_decls.load(std::memory_order_acquire) && !pp->module_program.load(std::memory_order_acquire);
 }
 
-//! Returns true if \a o is a mortal base of derived types: a declaration of a Program that can be deleted before
-//! library cleanup (issue #6419)
+//! Returns true if \a o makes the derived types that are built on it mortal: a declaration of a Program that can be
+//! deleted before library cleanup, or a retired declaration; the caller holds ctl (issue #6419)
+/** The types built on a declaration that is not deletable itself (a copy made by the constructor of a Program, for
+    example) are orphaned from it when it is retired; one that is made afterwards, on a declaration that another type
+    keeps, is not: it must keep the declaration, too
+*/
 static bool qore_type_owner_is_mortal_base(const QoreTypeOwner* o) {
-    return o->type_owner_deletable_pgm && !o->isTypeOwnerSystem();
+    return (o->type_owner_deletable_pgm || o->type_owner_retired) && !o->isTypeOwnerSystem();
 }
 
 //! Adds the mortal declaration that \a ti is the own type of, or that owns the type parameter type \a ti, or the
@@ -3359,6 +3379,26 @@ static void qore_for_each_derived_type_component(const QoreTypeInfo* ti,
     }
 }
 
+//! Calls \a f with each derived type that \a ti has a pointer to: its components, and the types made from them that it
+//! names (the value types of the members of a union, and the type that an or-nothing type is for); a type can be given
+//! more than once
+static void qore_for_each_derived_type_named(const QoreTypeInfo* ti,
+        const std::function<void(const QoreTypeInfo*)>& f) {
+    qore_for_each_derived_type_component(ti, f);
+    if (const QoreUnionTypeInfo* uti = dynamic_cast<const QoreUnionTypeInfo*>(ti)) {
+        for (const QoreOrphanablePtr<const QoreTypeInfo>& m : uti->getOrphanableExactMembers()) {
+            f(m.get());
+        }
+    }
+    for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
+        if (const QoreTypeInfo* t = as.spec.getParameterizedClassTypeInfo()) {
+            f(t);
+        } else if (const QoreTypeInfo* t = as.spec.getTypeParameterTypeInfo()) {
+            f(t);
+        }
+    }
+}
+
 //! Makes the derived type \a ti and every mortal derived type that it is built on, transitively, immortal; the
 //! caller holds ctl (issue #6419)
 /** An immortal type is kept until library cleanup, and the stage 1 orphaning repoints only its pointers to
@@ -3422,7 +3462,7 @@ static void qore_make_derived_type_immortal(const QoreTypeInfo* ti) {
         qore_dbg_immortal_cascade_alloc();
 #endif
         keep.push_back(t);
-        qore_for_each_derived_type_component(t, add);
+        qore_for_each_derived_type_named(t, add);
         add(t->getOrNothingListTypeCache());
         add(t->getComplexReferenceTypeCache());
     }
@@ -3434,8 +3474,10 @@ static void qore_make_derived_type_immortal(const QoreTypeInfo* ti) {
 //! Makes \a cached immortal if it is a mortal derived type that is stored in the lock-free cache of the immortal
 //! type \a key; the caller holds ctl (issue #6419)
 static void qore_keep_cached_type(const QoreTypeInfo* key, const QoreTypeInfo* cached) {
-    if (key && cached && QoreTypeInfo::hasBaseLinks(key) && QoreTypeInfo::isMortal(cached)
-            && key->isImmortalDerived()) {
+    // a derived type that was never mortal is immortal, too: a mortal type can be built on it while a declaration that
+    // it names is being retired (see qore_set_derived_type_base_owners()); the type of a declaration is freed with it
+    if (key && QoreTypeInfo::isMortal(cached) && !QoreTypeInfo::isMortal(key)
+            && (QoreTypeInfo::hasBaseLinks(key) || !type_owner_of_decl_type(key))) {
         qore_make_derived_type_immortal(cached);
     }
 }
@@ -3803,8 +3845,16 @@ static inline __attribute__((always_inline)) T* qore_touch_derived(T* d) {
 //! types \a first and \a types, and links it into the derived lists of its bases, before it is published; the
 //! caller holds ctl (issue #6419)
 /** The types that \a d is built on already have their base sets, so the base set is the union of theirs, not a walk
-    of the type.  A derived type built on a type whose base set is not known (see qore_add_type_base_owners()) gets
-    none: it is immortal, as every derived type was before
+    of the type, and of those of the mortal derived types that \a d names besides them, and of the declarations that
+    \a d itself names, also those that do not make it mortal: it is not orphaned from them.  It can have copies of the
+    pointers of an immortal type that it is built on, which has no base set (a union has the ones of its members).
+    They are read in \a d, not in the types that they were copied from, which a retirement can orphan meanwhile
+    without the lock.
+
+    A derived type built on a type whose base set is not known (see qore_add_type_base_owners()) is immortal, as every
+    derived type was before.  An immortal type is orphaned from a declaration when that is retired; one that names a
+    declaration that is already retired is linked to what it names all the same, and a scan hands it to the stage 1
+    orphaning (qore_free_derived_type_groups())
 */
 static void qore_set_derived_type_base_owners(QoreTypeInfo* d, const QoreClass* qc, const QoreTypeInfo* first,
         const type_vec_t* types) {
@@ -3831,15 +3881,48 @@ static void qore_set_derived_type_base_owners(QoreTypeInfo* d, const QoreClass* 
                 qore_make_derived_type_immortal(c);
             }
         };
-        keep(first);
-        if (types) {
-            for (const QoreTypeInfo* t : *types) {
-                keep(t);
+        qore_for_each_derived_type_named(d, keep);
+        // the base set of an immortal type can have freed declarations: only what the type itself names counts
+        owners.clear();
+    } else {
+        // a mortal derived type that d names is freed with the first of its bases, so they are bases of d, too: they
+        // are not always those of the types that d is built on, which can have been made, immortal, before a base was
+        // retired, while the type that d names was made afterwards (the value type of a member of a union, made while
+        // another thread retires the base)
+        qore_for_each_derived_type_named(d, [&owners] (const QoreTypeInfo* c) {
+            if (QoreTypeInfo::isMortal(c)) {
+                const std::vector<QoreTypeOwner*>* b = c->getBaseOwners();
+                owners.insert(owners.end(), b->begin(), b->end());
+            }
+        });
+    }
+    QoreDerivedTypeOrphaner names = QoreDerivedTypeOrphaner::collector();
+    names.orphan(d);
+    for (auto& i : names.named) {
+        owners.push_back(i.first);
+    }
+    // a type built on no declaration that makes it mortal is immortal: it is orphaned from the others when they are
+    // retired
+    if (std::none_of(owners.begin(), owners.end(), [mortal] (const QoreTypeOwner* o) {
+            return mortal ? qore_type_owner_is_mortal_base(o) : o->type_owner_retired;
+        })) {
+        // the retirement of a declaration finds the type in the caches by the types that it is built on; a derived
+        // type among them can have left the caches already, or leave them before (see
+        // qore_remove_derived_types_from_caches()): the declarations that the type names are recorded for it then
+        auto derived = [d] (const QoreTypeInfo* c) {
+            return c && c != d && !type_owner_of_decl_type(c);
+        };
+        if (!names.named.empty() && (derived(first)
+                || (types && std::any_of(types->begin(), types->end(), derived)))) {
+            for (auto& i : names.named) {
+                try {
+                    qore_type_note_named_locked(i.first, d);
+                } catch (std::bad_alloc&) {
+                    // not recorded: kept until library cleanup
+                    i.first->type_owner_unfreeable = true;
+                }
             }
         }
-        return;
-    }
-    if (owners.empty()) {
         return;
     }
     std::sort(owners.begin(), owners.end());
@@ -3869,6 +3952,9 @@ static void qore_set_derived_type_base_owners(QoreTypeInfo* d, const QoreClass* 
     }
     d->setBaseOwners(std::move(set), std::move(links), shards);
     d->setDerivedIdentitySerial(qore_get_next_class_instance_serial());
+    if (!mortal) {
+        d->setImmortal();
+    }
     try {
         qore_note_parse_derived_type(d, true);
     } catch (...) {
@@ -3877,7 +3963,9 @@ static void qore_set_derived_type_base_owners(QoreTypeInfo* d, const QoreClass* 
         qore_release_type_ref_shards(d);
         throw;
     }
-    qore_made_mortal_derived_types.fetch_add(1, std::memory_order_relaxed);
+    if (mortal) {
+        qore_made_mortal_derived_types.fetch_add(1, std::memory_order_relaxed);
+    }
     // a type made on a retired base is retired from its creation, so that no cache that is validated by the method
     // dispatch epoch is filled with it (issue #6419)
     if (retired) {
@@ -8509,7 +8597,7 @@ static QoreUnionTypeInfo* qore_make_union_type(const type_vec_t& key, bool or_no
     // the union copies the specs of its members: the copies of the specs of a pending class's types are bound with it
     // (qore#7703); the registration registers all of them or none
     qore_pending_class_track_copied_specs(ti.get());
-    // the value types of the members are derived from the members, so their declarations are those of the members;
+    // the value types of the members can have more bases than the members (see qore_set_derived_type_base_owners());
     // linked last: a linked mortal type belongs to the scans that free it (issue #6419)
     try {
         qore_set_derived_type_base_owners(ti.get(), nullptr, nullptr, &key);
@@ -8590,6 +8678,9 @@ const QoreTypeInfo* qore_get_union_type(const type_vec_t& member_types, bool or_
             // Optional date subtypes have no entry in the or-nothing map. Keep their validator as well.
             value_types.push_back(ti->isUnion() || QoreTypeInfo::getDateSubtype(ti) ? ti : get_value_type(ti));
         }
+#ifdef DEBUG
+        qore_type_dbg_retirement_hold(QTRH_UNION_VALUE_TYPES);
+#endif
     }
 }
 
