@@ -211,6 +211,12 @@ DLLLOCAL void qore_dbg_poll_step_release(int point);
 */
 DLLLOCAL void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op);
 
+//! Ends the operation of an HTTP/2 server connection, and the Queues of its streams; returns false for another one
+DLLLOCAL bool qore_http2_server_poll_op_end_with_error(SocketPollOperationBase* op);
+
+//! Ends the operation of an HTTP/3 listener, and the Queues of its streams; returns false for another one
+DLLLOCAL bool qore_http3_server_poll_op_end_with_error(SocketPollOperationBase* op);
+
 //! Sets the \c "sock" or \c "goal" of the object of a poll operation (qore#6839)
 /** An operation of qore/SocketPollOperation.h keeps them with the operation (SocketPollOperationMembers); the other
     operations in the private:internal members of SocketPollOperationBase

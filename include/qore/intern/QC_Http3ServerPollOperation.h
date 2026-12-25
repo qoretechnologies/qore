@@ -160,6 +160,13 @@ public:
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+
+    //! Closes the operation and ends its streams after its socket was closed or replaced by another thread
+    /** The asynchronous I/O controller does not continue the operation again (see
+        qore_socket_poll_op_end_with_error())
+    */
+    DLLLOCAL void endWithError();
+
     DLLLOCAL QoreValue getOutput() const override;
 
     //! Forwards the timeout renewal of the response that the operation sends (qore#7280)
@@ -581,6 +588,16 @@ public:
         @ref deliverSessionLifecycleEvents().
     */
     DLLLOCAL void closeSessionStreams(int64_t session_id, Http3QueueRefList& released);
+
+    //! Closes the streams of all sessions when the operation is closed by an error or at the end of its drain
+    /** Each stream ends as with closeSessionStreams(); later registrations are refused.  Without this, a handler that
+        waits for its Queue waits until the operation is destroyed, while the handler itself can hold a reference to it.
+
+        @param released receives the references of the entries removed, which the caller releases after @c op_lock
+
+        @note op_lock must be held; called on the I/O thread at the end of continuePoll()
+    */
+    DLLLOCAL void closeAllStreamsLocked(Http3QueueRefList& released);
 
     //! The references that a method replaces, or gives up on an error, under op_lock (qore#9678)
     /** Declared before op_lock is taken, so that they are released after it: a send operation can hold the last

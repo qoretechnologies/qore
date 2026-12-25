@@ -48,6 +48,7 @@
 #include "qore/intern/SqlMutationContext.h"
 
 #include <exception>
+#include <set>
 
 DLLLOCAL extern QoreClass* QC_HTTP3SERVERPOLLOPERATION;
 
@@ -409,6 +410,28 @@ void Http3ServerPollOperationPriv::closeStreamQueues() {
     closed.swap(stream_queues);
 }
 
+void Http3ServerPollOperationPriv::closeAllStreamsLocked(Http3QueueRefList& released) {
+    if (stream_queues_closed) {
+        return;
+    }
+    // set first, so that a registration that waits for op_lock is ended when it is made
+    stream_queues_closed = true;
+    // the sessions that have streams, by the keys "<session_id>:<stream_id>"
+    std::set<int64_t> sessions;
+    for (const auto& i : stream_queues) {
+        sessions.insert(std::strtoll(i.first.c_str(), nullptr, 10));
+    }
+    for (const std::string& key : close_notify_streams) {
+        sessions.insert(std::strtoll(key.c_str(), nullptr, 10));
+    }
+    for (const std::string& key : response_send_watches) {
+        sessions.insert(std::strtoll(key.c_str(), nullptr, 10));
+    }
+    for (int64_t session_id : sessions) {
+        closeSessionStreams(session_id, released);
+    }
+}
+
 void Http3ServerPollOperationPriv::setPendingCertificate(QoreSSLCertificate* cert,
         QoreSSLPrivateKey* pk) {
     // cert and pk must already be referenced by the caller; ownership transfers here
@@ -509,16 +532,26 @@ QoreHashNode* Http3ServerPollOperationPriv::continuePoll(ExceptionSink* xsink) {
     struct OnExit {
         Http3ServerPollOperationPriv* self;
         Http3QueueRefList& released_queues;
+        ExceptionSink* xsink;
         ~OnExit() {
             // Both calls allocate (stream-key strings, the data_ready_streams
             // vector), and a destructor is implicitly noexcept — letting
             // std::bad_alloc escape here would call std::terminate rather than
             // surface as an error.  Nothing above us on the I/O thread can act on
             // an allocation failure anyway, so contain it: the poll simply
-            // reports no ready streams this cycle and the next one retries.
+            // reports no ready streams this cycle and the next one retries (of
+            // an operation that is closed here, abort() ends the streams).
             try {
+                if (*xsink) {
+                    // the operation is not continued after an exception
+                    self->h3_state.store(H3State::CLOSED, std::memory_order_release);
+                }
                 self->checkStreamQueues(released_queues);
                 self->deliverSessionLifecycleEvents(released_queues);
+                if (self->h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
+                    // nothing delivers to a stream of a closed operation any more
+                    self->closeAllStreamsLocked(released_queues);
+                }
             } catch (const std::exception& e) {
                 printd(0, "Http3ServerPollOperationPriv::continuePoll(): exception delivering "
                     "stream/lifecycle events: %s\n", e.what());
@@ -527,7 +560,7 @@ QoreHashNode* Http3ServerPollOperationPriv::continuePoll(ExceptionSink* xsink) {
                     "delivering stream/lifecycle events\n");
             }
         }
-    } on_exit{this, released_queues};
+    } on_exit{this, released_queues, xsink};
 
     while (true) {
         H3State state = h3_state.load(std::memory_order_acquire);
@@ -744,6 +777,23 @@ QoreHashNode* Http3ServerPollOperationPriv::getErrorInfo() const {
         error_info->ref();
     }
     return error_info;
+}
+
+void Http3ServerPollOperationPriv::endWithError() {
+    {
+        AutoLocker al(op_lock);
+        h3_state.store(H3State::CLOSED, std::memory_order_release);
+    }
+    closeStreamQueues();
+}
+
+bool qore_http3_server_poll_op_end_with_error(SocketPollOperationBase* op) {
+    Http3ServerPollOperationPriv* h3 = dynamic_cast<Http3ServerPollOperationPriv*>(op);
+    if (!h3) {
+        return false;
+    }
+    h3->endWithError();
+    return true;
 }
 
 void Http3ServerPollOperationPriv::abort(ExceptionSink* xsink) {
@@ -985,6 +1035,7 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
     ReferenceHolder<SocketQuicServerPollOperation> r(xsink);
     ReferenceHolder<SocketPollOperationBase> s(xsink);
     bool wait_inner = false;
+    bool closed = false;
     {
         AutoLocker al(op_lock);
         H3State state = h3_state.load(std::memory_order_acquire);
@@ -1005,6 +1056,8 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
         }
     }
     if (!session_id) {
+        // the operation is not continued again, as in abort()
+        closeStreamQueues();
         abortInnerOps(r, s, wait_inner, xsink);
         return;
     }
@@ -1029,6 +1082,7 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
                     *desc_str ? desc_str->c_str() : "GOAWAY shutdown notice failed", xsink);
             }
             notice_xsink.clear();
+            closed = true;
             wait_inner = takeInnerOpsToAbortLocked(r, s);
         } else if (h3_state.load(std::memory_order_acquire) != H3State::CLOSED) {
             // an operation that was closed meanwhile (abort(), an error) stays closed
@@ -1036,6 +1090,9 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
             drain_session_id = session_id;
             h3_state.store(H3State::DRAINING, std::memory_order_release);
         }
+    }
+    if (closed) {
+        closeStreamQueues();
     }
     abortInnerOps(r, s, wait_inner, xsink);
 }
