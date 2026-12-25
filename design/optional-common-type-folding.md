@@ -32,6 +32,13 @@ its partial result is reference-managed, and its loop checks cancellation.
 Each element is read as `$1.key` reads it (`qore_rt_hash_key_access_impl()`): the key of a hash,
 the member of an object (through its `memberGate()` if it has one, and the target of a weak
 reference), and `NOTHING` for any other value (`MapObjectSource.qtest`).
+
+`MapHashKeyInt` is the form for hashes whose value type is exactly `int`; other types with int values
+(`softint`, `timeout`) take the form above, as an empty list has their own type. Its values are ints and
+`NOTHING` for each key without a value, so it only counts the values: the result is a `list<int>`,
+a `list<nothing>`, or else a `list<*int>`, which is also the type for an empty source.
+`examples/test/ir/MapKeyResultType.qtest` checks the types of both forms with fixed values.
+
 The change does not allow
 unrelated hash declarations through typed argument validation, or coerce mixed
 values into the first element's type. The common-type comparison itself introduces

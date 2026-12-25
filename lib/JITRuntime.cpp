@@ -13356,8 +13356,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value_checked(uint64_t list_v
 // values, so a hashdecl-typed element cannot reach it (an unknown hashdecl member is a parse error
 // when the element type is known); the non-checking accessor is therefore correct and cannot raise
 //
-// a key access on a hash<string, int> returns *int (the key may be absent), so the result element
-// type is *int and a missing key yields NOTHING, as with the reference (AST) implementation
+// a key access on a hash<string, int> returns *int (the key may be absent), and a missing key yields NOTHING; the
+// result has the common type of its values, or list<*int> if there are none, as with the reference (AST) implementation
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int(uint64_t list_val, const char* key) {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
@@ -13365,20 +13365,27 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int(uint64_t list_val, const 
     }
     const QoreListNode* l = v.get<const QoreListNode>();
     size_t sz = l->size();
-    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntOrNothingTypeInfo), nullptr);
+    ReferenceHolder<QoreListNode> result(new QoreListNode, nullptr);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    size_t found = 0;
     for (size_t i = 0; i < sz; ++i) {
         QoreValue elem = l->retrieveEntry(i);
+        QoreValue val;
         if (elem.getType() == NT_HASH) {
             bool exists = false;
-            QoreValue val = qore_hash_private::get(*elem.get<const QoreHashNode>())
-                ->getKeyValueExistenceIntern(key, exists);
-            qore_rt_append_map_result(result_priv, **result,
-                exists ? QoreValue(val.getAsBigInt()) : QoreValue(), nullptr);
-        } else {
-            qore_rt_append_map_result(result_priv, **result, QoreValue(), nullptr);
+            val = qore_hash_private::get(*elem.get<const QoreHashNode>())->getKeyValueExistenceIntern(key, exists);
         }
+        // a key can have no value: the declared type does not prove the type of the hash (ex: an override of the called
+        // method can return any value)
+        const bool has_value = !val.isNothing();
+        found += has_value;
+        qore_rt_append_map_result(result_priv, **result, has_value ? QoreValue(val.getAsBigInt()) : QoreValue(),
+            nullptr);
     }
+    // the common type of ints is int, that of NOTHING is nothing, and that of both is *int, as for no values; the type
+    // is set only here, so that it is looked up once
+    qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(!sz || (found && found != sz)
+        ? bigIntOrNothingTypeInfo : found ? bigIntTypeInfo : nothingTypeInfo);
     return toBits(result.release());
 }
 

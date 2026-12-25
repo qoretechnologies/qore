@@ -461,7 +461,7 @@ enum class QoreIROpcode : uint16_t {
     // Fully specialized hash-key map operations (single C++ runtime call)
     MapHashKeyValue     = 215,  // map $1.key, list<hash> -> list<auto>; operands[1], if present: an empty list with
                                 // the declared type of the values, which are checked as values of that list
-    MapHashKeyInt       = 216,  // map $1.key, list<hash> -> list<int> (int values)
+    MapHashKeyInt       = 216,  // map $1.key, list<hash> -> list<int> or list<*int> (int values)
     MapHashKeyOffsetInt = 217,  // map ($1.key + N), list<hash> -> list<int>
     MapHashKeyScaleInt  = 218,  // map ($1.key * N), list<hash> -> list<int>
     HashMapTwoKeys      = 219,  // map {$1.k1: $1.k2}, list<hash> -> hash<auto>

@@ -19856,33 +19856,8 @@ load_local_done:
             }
             case QoreIROpcode::MapHashKeyInt: {
                 const auto* mhk = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
-                QoreValue list_val = getIRValue(values, mhk->operands[0]);
-                QoreValue out;
-                if (list_val.getType() == NT_LIST) {
-                    const QoreListNode* l = list_val.get<const QoreListNode>();
-                    size_t sz = l->size();
-                    // note: a key access on a hash<string, int> returns *int (the key may be
-                    // absent), so the result element type is *int and a missing key yields
-                    // NOTHING, as with the reference (AST) implementation
-                    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntOrNothingTypeInfo),
-                        xsink);
-                    for (size_t i = 0; i < sz; ++i) {
-                        QoreValue elem = l->retrieveEntry(i);
-                        if (elem.getType() == NT_HASH) {
-                            // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values, so a hashdecl-typed element
-                            // cannot reach it; the non-checking accessor cannot raise here
-                            bool exists = false;
-                            QoreValue val = qore_hash_private::get(*elem.get<const QoreHashNode>())
-                                ->getKeyValueExistenceIntern(mhk->key1.c_str(), exists);
-                            qore_list_private::pushCanonical(**result, exists ? QoreValue(val.getAsBigInt()) : QoreValue(),
-                                xsink);
-                        } else {
-                            qore_list_private::pushCanonical(**result, QoreValue(), xsink);
-                        }
-                    }
-                    out = result.release();
-                }
+                QoreValue out = fromBits(qore_rt_map_hash_key_int(toBits(getIRValue(values, mhk->operands[0])),
+                    mhk->key1.c_str()));
                 setValueSlot(values, mhk->result.id, out, xsink);
                 if (out.needsRef()) {
                     cleanup.push_back(mhk->result.id);

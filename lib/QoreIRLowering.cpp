@@ -23848,11 +23848,11 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
 
             // Check if value type is known int for MapHashKeyInt detection
             if (hk_opcode == QoreIROpcode::MapHashKeyValue) {
-                // Check if the value type for this key is known to be int; MapHashKeyInt gives the values as plain
-                // ints, which the values of an enum type are not (qore#6236)
+                // Check if the value type for this key is exactly int: MapHashKeyInt gives the values as plain ints,
+                // which the values of an enum type are not (qore#6236), and an empty list the type list<*int>, which
+                // is not the declared type for another type with int values (softint, timeout)
                 const QoreTypeInfo* hash_val_type = QoreTypeInfo::getUniqueReturnComplexHash(elem_type);
-                if (hash_val_type
-                        && qore_ir_returns_plain(builder.getFunction(), hash_val_type, NT_INT)) {
+                if (hash_val_type && builder.getFunction()->specializeType(hash_val_type) == bigIntTypeInfo) {
                     hk_opcode = QoreIROpcode::MapHashKeyInt;
                 }
             }

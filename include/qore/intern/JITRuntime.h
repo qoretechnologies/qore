@@ -1928,6 +1928,14 @@ uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key, Exceptio
 uint64_t qore_rt_map_hash_key_value_checked(uint64_t list_val, const char* key, uint64_t typed_val,
         ExceptionSink* xsink);
 
+//! Map a member of hashes whose declared value type is exactly int
+/** @param list_val borrowed NaN-boxed input list; no element can be a hash with a hashdecl
+    @param key hash member name
+    @return an owned NaN-boxed result list, with NOTHING for each key without a value and the common type of its values,
+    or \c list<*int> if there are none; NOTHING for non-list input
+*/
+uint64_t qore_rt_map_hash_key_int(uint64_t list_val, const char* key);
+
 //! Map `hash-key + integer` over a typed hash list while preserving dynamic addition semantics.
 uint64_t qore_rt_map_hash_key_offset_any(uint64_t list_val, const char* key,
         int64_t offset, ExceptionSink* xsink);

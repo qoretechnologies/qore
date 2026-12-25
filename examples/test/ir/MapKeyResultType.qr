@@ -39,6 +39,81 @@ auto sub union_result(list<hash<Choice>> l) {
     return map $1.v, l;
 }
 
+auto sub int_result(list<hash<string, int>> l) {
+    return map $1.v, l;
+}
+
+auto sub softint_result(list<hash<string, softint>> l) {
+    return map $1.v, l;
+}
+
+auto sub timeout_result(list<hash<string, timeout>> l) {
+    return map $1.v, l;
+}
+
+class IntSource {
+    list<hash<string, int>> get() {
+        return ({"v": 1}, {"v": 2});
+    }
+}
+
+# the declared type of the method does not prove that every key has a value
+class NoValueSource inherits IntSource {
+    auto get() {
+        return ({"v": 1}, {"v": NOTHING}, {"v": 0});
+    }
+}
+
+auto sub int_method(IntSource source) {
+    return map $1.v, source.get();
+}
+
+auto sub int_nothing() {
+    hash<string, int> h = {"v": 1};
+    list<hash<string, int>> l = (h,);
+    delete l;
+    return map $1.v, l;
+}
+
+# the result in a variable with the declared type, which takes more values than those of the result
+auto sub int_variable(list<hash<string, int>> l) {
+    list<*int> rv = map $1.v, l;
+    push rv, NOTHING;
+    rv += (5,);
+    return rv;
+}
+
+our list<*int> int_list;
+
+auto sub int_global(list<hash<string, int>> l) {
+    int_list = map $1.v, l;
+    push int_list, NOTHING;
+    int_list += (5,);
+    return int_list;
+}
+
+class IntMember {
+    public {
+        list<*int> values;
+    }
+
+    auto set(list<hash<string, int>> l) {
+        values = map $1.v, l;
+        push values, NOTHING;
+        values += (5,);
+        return values;
+    }
+}
+
+list<*int> sub int_return(list<hash<string, int>> l) {
+    return map $1.v, l;
+}
+
+auto sub int_argument(list<*int> l) {
+    push l, NOTHING;
+    return l;
+}
+
 sub show(string name, auto value) {
     printf("%s=%s %y\n", name, value.fullType(), value);
 }
@@ -48,6 +123,17 @@ sub main() {
     hash<string, *string> h2 = {"v": "other value"};
     # the key is missing
     hash<string, *string> m = {"w": "first value"};
+    hash<string, int> n = {"v": 1};
+    # an int that is not held in the value itself
+    hash<string, int> n2 = {"v": 9223372036854775807};
+    hash<string, int> nm = {"w": 1};
+    # other types whose values are ints
+    hash<string, softint> s = {"v": "1"};
+    hash<string, softint> s2 = {"v": 2};
+    hash<string, softint> sm = {"w": 1};
+    hash<string, timeout> t = {"v": 1s};
+    hash<string, timeout> t2 = {"v": 2};
+    hash<string, timeout> tm = {"w": 1};
     # each case more than once, so that it also runs in compiled code
     for (int i = 1; i <= 3; ++i) {
         show("member one " + i, member_result((<Row>{"v": "first value"},)));
@@ -64,6 +150,30 @@ sub main() {
         show("hash all missing " + i, hash_result((m, m)));
         show("hash empty " + i, hash_result(()));
         show("hash nothing " + i, hash_nothing());
+        show("int one " + i, int_result((n,)));
+        show("int several " + i, int_result((n, n2)));
+        show("int missing " + i, int_result((n, nm, n2)));
+        show("int missing first " + i, int_result((nm, n)));
+        show("int all missing " + i, int_result((nm, nm)));
+        show("int empty " + i, int_result(()));
+        show("int nothing " + i, int_nothing());
+        show("int method " + i, int_method(new IntSource()));
+        show("int override " + i, int_method(new NoValueSource()));
+        show("int variable " + i, int_variable((n, n2)));
+        show("int global " + i, int_global((n, n2)));
+        show("int member " + i, new IntMember().set((n, n2)));
+        show("int return " + i, int_return((n, n2)));
+        show("int argument " + i, int_argument((map $1.v, (n, n2))));
+        show("softint one " + i, softint_result((s,)));
+        show("softint several " + i, softint_result((s, s2)));
+        show("softint missing " + i, softint_result((s, sm, s2)));
+        show("softint all missing " + i, softint_result((sm, sm)));
+        show("softint empty " + i, softint_result(()));
+        show("timeout one " + i, timeout_result((t,)));
+        show("timeout several " + i, timeout_result((t, t2)));
+        show("timeout missing " + i, timeout_result((t, tm, t2)));
+        show("timeout all missing " + i, timeout_result((tm, tm)));
+        show("timeout empty " + i, timeout_result(()));
         # two values with no common type
         show("union one " + i, union_result((<Choice>{"v": 1},)));
         show("union both " + i, union_result((<Choice>{"v": 1}, <Choice>{"v": "first value"})));
