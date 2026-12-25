@@ -1,0 +1,1654 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of CheckedLocalStores.qtest: each way to give a value to a local variable with a declared type, and the
+# use of the variable; one line per call: the case, the value, "=", and the type that the use saw or the error
+
+%modern
+
+# the calls of each case with values of the declared type before the others, so that they run as native code
+const Rounds = 300;
+
+# a member after the first four is found by its name
+hashdecl Record {
+    string a = "a";
+    list<int> b = (1, 2);
+    hash<string, int> c = {"x": 1};
+    bool d = True;
+    int e = 5;
+}
+
+class Source {
+    public {
+        auto value;
+    }
+
+    constructor(auto v) { value = v; }
+    string string_value() { return "abc"; }
+    list<string> string_list() { return ("abc", "a longer text"); }
+    hash<string, list<string>> string_hash() { return {"a": ("abc", "a longer text")}; }
+    int int_value() { return 7; }
+    list<int> int_list() { return (7, 8); }
+    hash<string, list<int>> int_hash() { return {"a": (7, 8)}; }
+    float float_value() { return 2.5; }
+    list<float> float_list() { return (2.5, 3.5); }
+    hash<string, list<float>> float_hash() { return {"a": (2.5, 3.5)}; }
+    bool bool_value() { return True; }
+    list<bool> bool_list() { return (True, False); }
+    hash<string, list<bool>> bool_hash() { return {"a": (True, False)}; }
+    hash<Record> record_value() { return <Record>{"a": "abc"}; }
+    list<hash<Record>> record_list() { return (<Record>{"a": "abc"}, <Record>{"e": 9}); }
+    hash<string, list<hash<Record>>> record_hash() { return {"a": (<Record>{"a": "abc"}, <Record>{"e": 9})}; }
+}
+
+# the class of the object decides which method runs
+class Other inherits Source {
+    constructor(auto v) : Source(v) { }
+    auto string_value() { return value; }
+    auto string_list() { return value; }
+    auto string_hash() { return {"a": value}; }
+    auto int_value() { return value; }
+    auto int_list() { return value; }
+    auto int_hash() { return {"a": value}; }
+    auto float_value() { return value; }
+    auto float_list() { return value; }
+    auto float_hash() { return {"a": value}; }
+    auto bool_value() { return value; }
+    auto bool_list() { return value; }
+    auto bool_hash() { return {"a": value}; }
+    auto record_value() { return value; }
+    auto record_list() { return value; }
+    auto record_hash() { return {"a": value}; }
+}
+
+string sub record_members(hash<Record> v) {
+    string rv = v.a.type() + " " + v.b.type() + " " + v.c.type() + " " + v.d.type() + " " + v.e.type();
+    if (v.a) {
+        rv += " a";
+    }
+    if (v.a == "abc") {
+        rv += " abc";
+    }
+    return rv;
+}
+
+string sub take_string(string v) { return v.type(); }
+list<string> sub get_string(Source s) { return s.string_list(); }
+final class TakerString { string take(string v) { return v.type(); } }
+
+string sub string_foreach(Source s) {
+    foreach string x in (s.string_list()) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_read(Source s) {
+    foreach string x in (s.string_list()) {
+        return x.type();
+    }
+    return "none";
+}
+
+string sub string_foreach_method(Source s) {
+    TakerString o();
+    foreach string x in (s.string_list()) {
+        return o.take(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_closure(Source s) {
+    code c = string sub (string v) { return v.type(); };
+    foreach string x in (s.string_list()) {
+        return c(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_function(Source s) {
+    foreach string x in (get_string(s)) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_element(Source s) {
+    foreach string x in (s.string_hash().a) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_conditional(Source s) {
+    foreach string x in (s ? s.string_list() : ("abc",)) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_literal(Source s) {
+    foreach string x in (("abc", s.string_value())) {
+        string r = take_string(x);
+        if ($# == 1) {
+            return r;
+        }
+    }
+    return "none";
+}
+
+string sub string_foreach_local(Source s) {
+    list<string> l = s.string_list();
+    foreach string x in (l) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_untyped(Source s) {
+    auto l = s.string_list();
+    foreach string x in (l) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_foreach_copy(Source s) {
+    foreach string x in (s.string_list()) {
+        string y = x;
+        return take_string(y);
+    }
+    return "none";
+}
+
+string sub string_foreach_every(Source s) {
+    string r = "none";
+    foreach string x in (s.string_list()) {
+        r = take_string(x) + $#;
+    }
+    return r;
+}
+
+string sub string_foreach_changed(Source s) {
+    list<string> l = ("abc", "a longer text");
+    string r = "none";
+    foreach string x in (l) {
+        l[1] = s.string_value();
+        r = take_string(x);
+    }
+    return r + take_string(l[1]);
+}
+
+string sub string_assign(Source s) {
+    string x = s.string_value();
+    return take_string(x);
+}
+
+string sub string_reassign(Source s) {
+    string x = "abc";
+    x = s.string_value();
+    return take_string(x);
+}
+
+string sub string_branch(Source s) {
+    string x = "abc";
+    if (s.value) {
+        x = s.string_value();
+    }
+    return take_string(x);
+}
+
+string sub string_list_assign(Source s) {
+    string x;
+    string y;
+    (x, y) = (s.string_value(), "abc");
+    return take_string(x) + take_string(y);
+}
+
+string sub string_shift(Source s) {
+    list<string> l = ("abc", "a longer text");
+    push l, s.string_value();
+    string x = pop l;
+    return take_string(x);
+}
+
+string sub string_reference(Source s) {
+    string x = "abc";
+    reference<string> r = \x;
+    r = s.string_value();
+    return take_string(x);
+}
+
+string sub string_captured(Source s) {
+    string x = "abc";
+    code c = sub () { x = s.string_value(); };
+    c();
+    return take_string(x);
+}
+
+string sub string_caught(Source s) {
+    try {
+        throw "E", "e", s.string_value();
+    } catch (hash<ExceptionInfo> ex) {
+        string x = ex.arg;
+        return take_string(x);
+    }
+}
+
+string sub string_handler(Source s) {
+    string x = "abc";
+    {
+        on_exit { x = s.string_value(); }
+    }
+    return take_string(x);
+}
+
+string sub string_removed(Source s) {
+    string x = s.string_value();
+    if (s.value.typeCode() != s.value.typeCode() || s.value === NOTHING) {
+        remove x;
+    }
+    return take_string(x);
+}
+
+string sub take_int(int v) { return v.type(); }
+list<int> sub get_int(Source s) { return s.int_list(); }
+final class TakerInt { string take(int v) { return v.type(); } }
+
+string sub int_foreach(Source s) {
+    foreach int x in (s.int_list()) {
+        return take_int(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_read(Source s) {
+    foreach int x in (s.int_list()) {
+        return x.type();
+    }
+    return "none";
+}
+
+string sub int_foreach_method(Source s) {
+    TakerInt o();
+    foreach int x in (s.int_list()) {
+        return o.take(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_closure(Source s) {
+    code c = string sub (int v) { return v.type(); };
+    foreach int x in (s.int_list()) {
+        return c(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_function(Source s) {
+    foreach int x in (get_int(s)) {
+        return take_int(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_element(Source s) {
+    foreach int x in (s.int_hash().a) {
+        return take_int(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_conditional(Source s) {
+    foreach int x in (s ? s.int_list() : (7,)) {
+        return take_int(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_literal(Source s) {
+    foreach int x in ((7, s.int_value())) {
+        string r = take_int(x);
+        if ($# == 1) {
+            return r;
+        }
+    }
+    return "none";
+}
+
+string sub int_foreach_local(Source s) {
+    list<int> l = s.int_list();
+    foreach int x in (l) {
+        return take_int(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_untyped(Source s) {
+    auto l = s.int_list();
+    foreach int x in (l) {
+        return take_int(x);
+    }
+    return "none";
+}
+
+string sub int_foreach_copy(Source s) {
+    foreach int x in (s.int_list()) {
+        int y = x;
+        return take_int(y);
+    }
+    return "none";
+}
+
+string sub int_foreach_every(Source s) {
+    string r = "none";
+    foreach int x in (s.int_list()) {
+        r = take_int(x) + $#;
+    }
+    return r;
+}
+
+string sub int_foreach_changed(Source s) {
+    list<int> l = (7, 8);
+    string r = "none";
+    foreach int x in (l) {
+        l[1] = s.int_value();
+        r = take_int(x);
+    }
+    return r + take_int(l[1]);
+}
+
+string sub int_assign(Source s) {
+    int x = s.int_value();
+    return take_int(x);
+}
+
+string sub int_reassign(Source s) {
+    int x = 7;
+    x = s.int_value();
+    return take_int(x);
+}
+
+string sub int_branch(Source s) {
+    int x = 7;
+    if (s.value) {
+        x = s.int_value();
+    }
+    return take_int(x);
+}
+
+string sub int_list_assign(Source s) {
+    int x;
+    int y;
+    (x, y) = (s.int_value(), 7);
+    return take_int(x) + take_int(y);
+}
+
+string sub int_shift(Source s) {
+    list<int> l = (7, 8);
+    push l, s.int_value();
+    int x = pop l;
+    return take_int(x);
+}
+
+string sub int_reference(Source s) {
+    int x = 7;
+    reference<int> r = \x;
+    r = s.int_value();
+    return take_int(x);
+}
+
+string sub int_captured(Source s) {
+    int x = 7;
+    code c = sub () { x = s.int_value(); };
+    c();
+    return take_int(x);
+}
+
+string sub int_caught(Source s) {
+    try {
+        throw "E", "e", s.int_value();
+    } catch (hash<ExceptionInfo> ex) {
+        int x = ex.arg;
+        return take_int(x);
+    }
+}
+
+string sub int_handler(Source s) {
+    int x = 7;
+    {
+        on_exit { x = s.int_value(); }
+    }
+    return take_int(x);
+}
+
+string sub int_removed(Source s) {
+    int x = s.int_value();
+    if (s.value.typeCode() != s.value.typeCode() || s.value === NOTHING) {
+        remove x;
+    }
+    return take_int(x);
+}
+
+string sub take_float(float v) { return v.type(); }
+list<float> sub get_float(Source s) { return s.float_list(); }
+final class TakerFloat { string take(float v) { return v.type(); } }
+
+string sub float_foreach(Source s) {
+    foreach float x in (s.float_list()) {
+        return take_float(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_read(Source s) {
+    foreach float x in (s.float_list()) {
+        return x.type();
+    }
+    return "none";
+}
+
+string sub float_foreach_method(Source s) {
+    TakerFloat o();
+    foreach float x in (s.float_list()) {
+        return o.take(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_closure(Source s) {
+    code c = string sub (float v) { return v.type(); };
+    foreach float x in (s.float_list()) {
+        return c(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_function(Source s) {
+    foreach float x in (get_float(s)) {
+        return take_float(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_element(Source s) {
+    foreach float x in (s.float_hash().a) {
+        return take_float(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_conditional(Source s) {
+    foreach float x in (s ? s.float_list() : (2.5,)) {
+        return take_float(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_literal(Source s) {
+    foreach float x in ((2.5, s.float_value())) {
+        string r = take_float(x);
+        if ($# == 1) {
+            return r;
+        }
+    }
+    return "none";
+}
+
+string sub float_foreach_local(Source s) {
+    list<float> l = s.float_list();
+    foreach float x in (l) {
+        return take_float(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_untyped(Source s) {
+    auto l = s.float_list();
+    foreach float x in (l) {
+        return take_float(x);
+    }
+    return "none";
+}
+
+string sub float_foreach_copy(Source s) {
+    foreach float x in (s.float_list()) {
+        float y = x;
+        return take_float(y);
+    }
+    return "none";
+}
+
+string sub float_foreach_every(Source s) {
+    string r = "none";
+    foreach float x in (s.float_list()) {
+        r = take_float(x) + $#;
+    }
+    return r;
+}
+
+string sub float_foreach_changed(Source s) {
+    list<float> l = (2.5, 3.5);
+    string r = "none";
+    foreach float x in (l) {
+        l[1] = s.float_value();
+        r = take_float(x);
+    }
+    return r + take_float(l[1]);
+}
+
+string sub float_assign(Source s) {
+    float x = s.float_value();
+    return take_float(x);
+}
+
+string sub float_reassign(Source s) {
+    float x = 2.5;
+    x = s.float_value();
+    return take_float(x);
+}
+
+string sub float_branch(Source s) {
+    float x = 2.5;
+    if (s.value) {
+        x = s.float_value();
+    }
+    return take_float(x);
+}
+
+string sub float_list_assign(Source s) {
+    float x;
+    float y;
+    (x, y) = (s.float_value(), 2.5);
+    return take_float(x) + take_float(y);
+}
+
+string sub float_shift(Source s) {
+    list<float> l = (2.5, 3.5);
+    push l, s.float_value();
+    float x = pop l;
+    return take_float(x);
+}
+
+string sub float_reference(Source s) {
+    float x = 2.5;
+    reference<float> r = \x;
+    r = s.float_value();
+    return take_float(x);
+}
+
+string sub float_captured(Source s) {
+    float x = 2.5;
+    code c = sub () { x = s.float_value(); };
+    c();
+    return take_float(x);
+}
+
+string sub float_caught(Source s) {
+    try {
+        throw "E", "e", s.float_value();
+    } catch (hash<ExceptionInfo> ex) {
+        float x = ex.arg;
+        return take_float(x);
+    }
+}
+
+string sub float_handler(Source s) {
+    float x = 2.5;
+    {
+        on_exit { x = s.float_value(); }
+    }
+    return take_float(x);
+}
+
+string sub float_removed(Source s) {
+    float x = s.float_value();
+    if (s.value.typeCode() != s.value.typeCode() || s.value === NOTHING) {
+        remove x;
+    }
+    return take_float(x);
+}
+
+string sub take_bool(bool v) { return v.type(); }
+list<bool> sub get_bool(Source s) { return s.bool_list(); }
+final class TakerBool { string take(bool v) { return v.type(); } }
+
+string sub bool_foreach(Source s) {
+    foreach bool x in (s.bool_list()) {
+        return take_bool(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_read(Source s) {
+    foreach bool x in (s.bool_list()) {
+        return x.type();
+    }
+    return "none";
+}
+
+string sub bool_foreach_method(Source s) {
+    TakerBool o();
+    foreach bool x in (s.bool_list()) {
+        return o.take(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_closure(Source s) {
+    code c = string sub (bool v) { return v.type(); };
+    foreach bool x in (s.bool_list()) {
+        return c(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_function(Source s) {
+    foreach bool x in (get_bool(s)) {
+        return take_bool(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_element(Source s) {
+    foreach bool x in (s.bool_hash().a) {
+        return take_bool(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_conditional(Source s) {
+    foreach bool x in (s ? s.bool_list() : (True,)) {
+        return take_bool(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_literal(Source s) {
+    foreach bool x in ((True, s.bool_value())) {
+        string r = take_bool(x);
+        if ($# == 1) {
+            return r;
+        }
+    }
+    return "none";
+}
+
+string sub bool_foreach_local(Source s) {
+    list<bool> l = s.bool_list();
+    foreach bool x in (l) {
+        return take_bool(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_untyped(Source s) {
+    auto l = s.bool_list();
+    foreach bool x in (l) {
+        return take_bool(x);
+    }
+    return "none";
+}
+
+string sub bool_foreach_copy(Source s) {
+    foreach bool x in (s.bool_list()) {
+        bool y = x;
+        return take_bool(y);
+    }
+    return "none";
+}
+
+string sub bool_foreach_every(Source s) {
+    string r = "none";
+    foreach bool x in (s.bool_list()) {
+        r = take_bool(x) + $#;
+    }
+    return r;
+}
+
+string sub bool_foreach_changed(Source s) {
+    list<bool> l = (True, False);
+    string r = "none";
+    foreach bool x in (l) {
+        l[1] = s.bool_value();
+        r = take_bool(x);
+    }
+    return r + take_bool(l[1]);
+}
+
+string sub bool_assign(Source s) {
+    bool x = s.bool_value();
+    return take_bool(x);
+}
+
+string sub bool_reassign(Source s) {
+    bool x = True;
+    x = s.bool_value();
+    return take_bool(x);
+}
+
+string sub bool_branch(Source s) {
+    bool x = True;
+    if (s.value) {
+        x = s.bool_value();
+    }
+    return take_bool(x);
+}
+
+string sub bool_list_assign(Source s) {
+    bool x;
+    bool y;
+    (x, y) = (s.bool_value(), True);
+    return take_bool(x) + take_bool(y);
+}
+
+string sub bool_shift(Source s) {
+    list<bool> l = (True, False);
+    push l, s.bool_value();
+    bool x = pop l;
+    return take_bool(x);
+}
+
+string sub bool_reference(Source s) {
+    bool x = True;
+    reference<bool> r = \x;
+    r = s.bool_value();
+    return take_bool(x);
+}
+
+string sub bool_captured(Source s) {
+    bool x = True;
+    code c = sub () { x = s.bool_value(); };
+    c();
+    return take_bool(x);
+}
+
+string sub bool_caught(Source s) {
+    try {
+        throw "E", "e", s.bool_value();
+    } catch (hash<ExceptionInfo> ex) {
+        bool x = ex.arg;
+        return take_bool(x);
+    }
+}
+
+string sub bool_handler(Source s) {
+    bool x = True;
+    {
+        on_exit { x = s.bool_value(); }
+    }
+    return take_bool(x);
+}
+
+string sub bool_removed(Source s) {
+    bool x = s.bool_value();
+    if (s.value.typeCode() != s.value.typeCode() || s.value === NOTHING) {
+        remove x;
+    }
+    return take_bool(x);
+}
+
+string sub take_record(hash<Record> v) { return record_members(v); }
+list<hash<Record>> sub get_record(Source s) { return s.record_list(); }
+final class TakerRecord { string take(hash<Record> v) { return record_members(v); } }
+
+string sub record_foreach(Source s) {
+    foreach hash<Record> x in (s.record_list()) {
+        return take_record(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_read(Source s) {
+    foreach hash<Record> x in (s.record_list()) {
+        return record_members(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_method(Source s) {
+    TakerRecord o();
+    foreach hash<Record> x in (s.record_list()) {
+        return o.take(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_closure(Source s) {
+    code c = string sub (hash<Record> v) { return record_members(v); };
+    foreach hash<Record> x in (s.record_list()) {
+        return c(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_function(Source s) {
+    foreach hash<Record> x in (get_record(s)) {
+        return take_record(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_element(Source s) {
+    foreach hash<Record> x in (s.record_hash().a) {
+        return take_record(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_conditional(Source s) {
+    foreach hash<Record> x in (s ? s.record_list() : (<Record>{"a": "abc"},)) {
+        return take_record(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_literal(Source s) {
+    foreach hash<Record> x in ((<Record>{"a": "abc"}, s.record_value())) {
+        string r = take_record(x);
+        if ($# == 1) {
+            return r;
+        }
+    }
+    return "none";
+}
+
+string sub record_foreach_local(Source s) {
+    list<hash<Record>> l = s.record_list();
+    foreach hash<Record> x in (l) {
+        return take_record(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_untyped(Source s) {
+    auto l = s.record_list();
+    foreach hash<Record> x in (l) {
+        return take_record(x);
+    }
+    return "none";
+}
+
+string sub record_foreach_copy(Source s) {
+    foreach hash<Record> x in (s.record_list()) {
+        hash<Record> y = x;
+        return take_record(y);
+    }
+    return "none";
+}
+
+string sub record_foreach_every(Source s) {
+    string r = "none";
+    foreach hash<Record> x in (s.record_list()) {
+        r = take_record(x) + $#;
+    }
+    return r;
+}
+
+string sub record_foreach_changed(Source s) {
+    list<hash<Record>> l = (<Record>{"a": "abc"}, <Record>{"e": 9});
+    string r = "none";
+    foreach hash<Record> x in (l) {
+        l[1] = s.record_value();
+        r = take_record(x);
+    }
+    return r + take_record(l[1]);
+}
+
+string sub record_assign(Source s) {
+    hash<Record> x = s.record_value();
+    return take_record(x);
+}
+
+string sub record_reassign(Source s) {
+    hash<Record> x = <Record>{"a": "abc"};
+    x = s.record_value();
+    return take_record(x);
+}
+
+string sub record_branch(Source s) {
+    hash<Record> x = <Record>{"a": "abc"};
+    if (s.value) {
+        x = s.record_value();
+    }
+    return take_record(x);
+}
+
+string sub record_list_assign(Source s) {
+    hash<Record> x;
+    hash<Record> y;
+    (x, y) = (s.record_value(), <Record>{"a": "abc"});
+    return take_record(x) + take_record(y);
+}
+
+string sub record_shift(Source s) {
+    list<hash<Record>> l = (<Record>{"a": "abc"}, <Record>{"e": 9});
+    push l, s.record_value();
+    hash<Record> x = pop l;
+    return take_record(x);
+}
+
+string sub record_reference(Source s) {
+    hash<Record> x = <Record>{"a": "abc"};
+    reference<hash<Record>> r = \x;
+    r = s.record_value();
+    return take_record(x);
+}
+
+string sub record_captured(Source s) {
+    hash<Record> x = <Record>{"a": "abc"};
+    code c = sub () { x = s.record_value(); };
+    c();
+    return take_record(x);
+}
+
+string sub record_caught(Source s) {
+    try {
+        throw "E", "e", s.record_value();
+    } catch (hash<ExceptionInfo> ex) {
+        hash<Record> x = ex.arg;
+        return take_record(x);
+    }
+}
+
+string sub record_handler(Source s) {
+    hash<Record> x = <Record>{"a": "abc"};
+    {
+        on_exit { x = s.record_value(); }
+    }
+    return take_record(x);
+}
+
+string sub record_removed(Source s) {
+    hash<Record> x = s.record_value();
+    if (s.value.typeCode() != s.value.typeCode() || s.value === NOTHING) {
+        remove x;
+    }
+    return take_record(x);
+}
+
+string sub take_list(list<string> v) {
+    return v.fullType() + " " + v[0].type();
+}
+
+string sub take_hash(hash<string, string> v) {
+    return v.fullType() + " " + v.firstValue().type();
+}
+
+string sub string_selected(Source s) {
+    list<string> l = (select s.string_list(), True);
+    foreach string x in (l) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_selected_direct(Source s) {
+    foreach string x in (select s.string_list(), True) {
+        return take_string(x);
+    }
+    return "none";
+}
+
+string sub string_selected_given(Source s) {
+    list<string> l = (select s.string_list(), True);
+    return take_list(l);
+}
+
+string sub string_selected_argument(Source s) {
+    return take_list(select s.string_list(), True);
+}
+
+class Holder {
+    public {
+        list<string> values;
+    }
+}
+
+string sub any_list(auto v) {
+    return v.fullType() + " " + (map $1.type(), v).join(" ");
+}
+
+list<string> sub returned_list(Source s) {
+    return select s.string_list(), True;
+}
+
+string sub string_selected_empty(Source s) {
+    list<string> l = (select s.string_list(), False);
+    return l.fullType() + " " + l.size();
+}
+
+string sub string_selected_empty_auto(Source s) {
+    auto l = (select s.string_list(), False);
+    return l.fullType() + " " + l.size();
+}
+
+string sub string_selected_auto(Source s) {
+    auto l = (select s.string_list(), True);
+    return any_list(l);
+}
+
+string sub string_selected_returned(Source s) {
+    return any_list(returned_list(s));
+}
+
+string sub string_selected_member(Source s) {
+    Holder o();
+    o.values = (select s.string_list(), True);
+    return any_list(o.values);
+}
+
+string sub string_selected_element(Source s) {
+    list<string> l = (select s.string_list(), True);
+    string x = l[0];
+    return take_string(x);
+}
+
+string sub string_mapped_given(Source s) {
+    list<string> l = (map $1, s.string_list());
+    return take_list(l);
+}
+
+string sub string_hash_mapped(Source s) {
+    hash<string, string> h = (map {$1: s.string_value()}, ("a", "b"));
+    return take_hash(h);
+}
+
+string sub string_hash_selected(Source s) {
+    hash<string, string> h = (map {$1.type() + $#: $1}, (select s.string_list(), True));
+    return take_hash(h);
+}
+
+string sub string_hash_literal(Source s) {
+    hash<string, string> h = {"a": s.string_value(), "b": s.string_value()};
+    return take_hash(h);
+}
+
+string sub string_hash_store(Source s) {
+    hash<string, string> h;
+    h.a = s.string_value();
+    return take_hash(h);
+}
+
+string sub string_hash_loop(Source s) {
+    hash<string, string> h;
+    foreach string x in (s.string_list()) {
+        h{x} = x;
+    }
+    return take_hash(h);
+}
+
+hashdecl Pair {
+    string a;
+    string b;
+}
+
+string sub take_pair(hash<Pair> v) {
+    return v.a.type() + " " + v.b.type();
+}
+
+string sub take_both(hash<string, string> v) {
+    return v.fullType() + " " + v.a.type() + " " + v.b.type();
+}
+
+string sub string_pair_loop(Source s) {
+    foreach string x in (s.string_list()) {
+        hash<Pair> h = new hash<Pair>({"a": x, "b": x});
+        return take_pair(h);
+    }
+    return "none";
+}
+
+string sub string_pair_value(Source s) {
+    hash<Pair> h = new hash<Pair>({"a": "abc", "b": s.string_value()});
+    return take_pair(h);
+}
+
+string sub string_pair_literal(Source s) {
+    hash<Pair> h = <Pair>{"a": "abc", "b": s.string_value()};
+    return take_pair(h);
+}
+
+string sub string_pair_local(Source s) {
+    string x = s.string_value();
+    return take_pair(new hash<Pair>({"a": x, "b": "abc"}));
+}
+
+string sub string_both_loop(Source s) {
+    foreach string x in (s.string_list()) {
+        hash<string, string> h = new hash<string, string>({"a": x, "b": x});
+        return take_both(h);
+    }
+    return "none";
+}
+
+string sub string_both_value(Source s) {
+    hash<string, string> h = new hash<string, string>({"a": "abc", "b": s.string_value()});
+    return take_both(h);
+}
+
+string sub string_both_every(Source s) {
+    hash<string, string> h;
+    h = map {$1.type() + $#: $1}, s.string_list();
+    return h.fullType() + (map $1.type(), h.values()).join(" ");
+}
+
+string sub every_string(list<string> v) {
+    return v.fullType() + " " + (map $1.type(), v).join(" ");
+}
+
+string sub string_every_map(Source s) {
+    list<string> l = (map $1, s.string_list());
+    return every_string(l);
+}
+
+string sub string_argument_map(Source s) {
+    return every_string(map $1, s.string_list());
+}
+
+string sub string_every_map_map(Source s) {
+    list<string> l = (map $1, (map $1, s.string_list()));
+    return every_string(l);
+}
+
+string sub string_argument_map_map(Source s) {
+    return every_string(map $1, (map $1, s.string_list()));
+}
+
+string sub string_every_map_select(Source s) {
+    list<string> l = (map $1, (select s.string_list(), True));
+    return every_string(l);
+}
+
+string sub string_argument_map_select(Source s) {
+    return every_string(map $1, (select s.string_list(), True));
+}
+
+string sub string_every_select_map(Source s) {
+    list<string> l = (select (map $1, s.string_list()), True);
+    return every_string(l);
+}
+
+string sub string_argument_select_map(Source s) {
+    return every_string(select (map $1, s.string_list()), True);
+}
+
+string sub string_every_map_if_map(Source s) {
+    list<string> l = (map $1, (map $1, s.string_list()), True);
+    return every_string(l);
+}
+
+string sub string_argument_map_if_map(Source s) {
+    return every_string(map $1, (map $1, s.string_list()), True);
+}
+
+string sub string_every_select_if_map(Source s) {
+    list<string> l = (select (map $1, s.string_list(), True), True);
+    return every_string(l);
+}
+
+string sub string_argument_select_if_map(Source s) {
+    return every_string(select (map $1, s.string_list(), True), True);
+}
+
+string sub string_every_map_map_map(Source s) {
+    list<string> l = (map $1, (map $1, (map $1, s.string_list())));
+    return every_string(l);
+}
+
+string sub string_argument_map_map_map(Source s) {
+    return every_string(map $1, (map $1, (map $1, s.string_list())));
+}
+
+string sub string_every_map_iterator(Source s) {
+    list<string> l = (map $1, (map $1, s.string_list().iterator()));
+    return every_string(l);
+}
+
+string sub string_argument_map_iterator(Source s) {
+    return every_string(map $1, (map $1, s.string_list().iterator()));
+}
+
+string sub string_every_added(Source s) {
+    list<string> l = (("abc",) + (select s.string_list(), True));
+    return every_string(l);
+}
+
+string sub string_argument_added(Source s) {
+    return every_string(("abc",) + (select s.string_list(), True));
+}
+
+string sub every_int(list<int> v) {
+    return v.fullType() + " " + (map $1.type(), v).join(" ");
+}
+
+string sub int_every_map(Source s) {
+    list<int> l = (map $1, s.int_list());
+    return every_int(l);
+}
+
+string sub int_argument_map(Source s) {
+    return every_int(map $1, s.int_list());
+}
+
+string sub int_every_map_map(Source s) {
+    list<int> l = (map $1, (map $1, s.int_list()));
+    return every_int(l);
+}
+
+string sub int_argument_map_map(Source s) {
+    return every_int(map $1, (map $1, s.int_list()));
+}
+
+string sub int_every_map_select(Source s) {
+    list<int> l = (map $1, (select s.int_list(), True));
+    return every_int(l);
+}
+
+string sub int_argument_map_select(Source s) {
+    return every_int(map $1, (select s.int_list(), True));
+}
+
+string sub int_every_select_map(Source s) {
+    list<int> l = (select (map $1, s.int_list()), True);
+    return every_int(l);
+}
+
+string sub int_argument_select_map(Source s) {
+    return every_int(select (map $1, s.int_list()), True);
+}
+
+string sub int_every_map_if_map(Source s) {
+    list<int> l = (map $1, (map $1, s.int_list()), True);
+    return every_int(l);
+}
+
+string sub int_argument_map_if_map(Source s) {
+    return every_int(map $1, (map $1, s.int_list()), True);
+}
+
+string sub int_every_select_if_map(Source s) {
+    list<int> l = (select (map $1, s.int_list(), True), True);
+    return every_int(l);
+}
+
+string sub int_argument_select_if_map(Source s) {
+    return every_int(select (map $1, s.int_list(), True), True);
+}
+
+string sub int_every_map_map_map(Source s) {
+    list<int> l = (map $1, (map $1, (map $1, s.int_list())));
+    return every_int(l);
+}
+
+string sub int_argument_map_map_map(Source s) {
+    return every_int(map $1, (map $1, (map $1, s.int_list())));
+}
+
+string sub int_every_map_iterator(Source s) {
+    list<int> l = (map $1, (map $1, s.int_list().iterator()));
+    return every_int(l);
+}
+
+string sub int_argument_map_iterator(Source s) {
+    return every_int(map $1, (map $1, s.int_list().iterator()));
+}
+
+string sub int_every_added(Source s) {
+    list<int> l = ((7,) + (select s.int_list(), True));
+    return every_int(l);
+}
+
+string sub int_argument_added(Source s) {
+    return every_int((7,) + (select s.int_list(), True));
+}
+
+string sub every_float(list<float> v) {
+    return v.fullType() + " " + (map $1.type(), v).join(" ");
+}
+
+string sub float_every_map(Source s) {
+    list<float> l = (map $1, s.float_list());
+    return every_float(l);
+}
+
+string sub float_argument_map(Source s) {
+    return every_float(map $1, s.float_list());
+}
+
+string sub float_every_map_map(Source s) {
+    list<float> l = (map $1, (map $1, s.float_list()));
+    return every_float(l);
+}
+
+string sub float_argument_map_map(Source s) {
+    return every_float(map $1, (map $1, s.float_list()));
+}
+
+string sub float_every_map_select(Source s) {
+    list<float> l = (map $1, (select s.float_list(), True));
+    return every_float(l);
+}
+
+string sub float_argument_map_select(Source s) {
+    return every_float(map $1, (select s.float_list(), True));
+}
+
+string sub float_every_select_map(Source s) {
+    list<float> l = (select (map $1, s.float_list()), True);
+    return every_float(l);
+}
+
+string sub float_argument_select_map(Source s) {
+    return every_float(select (map $1, s.float_list()), True);
+}
+
+string sub float_every_map_if_map(Source s) {
+    list<float> l = (map $1, (map $1, s.float_list()), True);
+    return every_float(l);
+}
+
+string sub float_argument_map_if_map(Source s) {
+    return every_float(map $1, (map $1, s.float_list()), True);
+}
+
+string sub float_every_select_if_map(Source s) {
+    list<float> l = (select (map $1, s.float_list(), True), True);
+    return every_float(l);
+}
+
+string sub float_argument_select_if_map(Source s) {
+    return every_float(select (map $1, s.float_list(), True), True);
+}
+
+string sub float_every_map_map_map(Source s) {
+    list<float> l = (map $1, (map $1, (map $1, s.float_list())));
+    return every_float(l);
+}
+
+string sub float_argument_map_map_map(Source s) {
+    return every_float(map $1, (map $1, (map $1, s.float_list())));
+}
+
+string sub float_every_map_iterator(Source s) {
+    list<float> l = (map $1, (map $1, s.float_list().iterator()));
+    return every_float(l);
+}
+
+string sub float_argument_map_iterator(Source s) {
+    return every_float(map $1, (map $1, s.float_list().iterator()));
+}
+
+string sub float_every_added(Source s) {
+    list<float> l = ((2.5,) + (select s.float_list(), True));
+    return every_float(l);
+}
+
+string sub float_argument_added(Source s) {
+    return every_float((2.5,) + (select s.float_list(), True));
+}
+
+sub run(string name, code c) {
+    # the class with the declared types, then the other class with the same types and with other values
+    string kind = name.split("-")[0];
+    hash<string, auto> declared = {
+        "string": ("abc", "a longer text"), "int": (7, 8), "float": (2.5, 3.5), "bool": (True, False),
+        "record": (<Record>{"a": "abc"}, <Record>{"e": 9}),
+    };
+    bool single = AllSingle{name.split("-")[1]} ?? False;
+    auto good = single ? declared{kind}[0] : declared{kind};
+    hash<string, auto> values = {
+        "same": good,
+        "string": single ? "text" : ("text", "a longer text of another type"),
+        "integer": single ? 70 : (70, 1152921504606846976),
+        "float": single ? 1.5 : (1.5, 2.5),
+        "bool": single ? True : (True, False),
+        "date": single ? 2026-01-01 : (2026-01-01, 2026-01-02),
+        "mixed": single ? {"a": 1} : (declared{kind}[0], {"a": 1}),
+        "second": single ? 5 : (declared{kind}[0], kind == "string" ? 5 : "x", declared{kind}[1]),
+        "last": single ? "x" : (declared{kind}[0], declared{kind}[1], kind == "string" ? 2.5 : "x"),
+        "number": single ? 5 : (declared{kind}[0], kind == "float" ? 5 : 1.5, declared{kind}[1]),
+        "part": single ? NOTHING : (declared{kind}[0], NOTHING),
+        "one": single ? (1, 2) : declared{kind}[1],
+        "other-one": single ? new Source(1) : {"a": 1},
+        "iterator": single ? 5n : new ListIterator(declared{kind}),
+        "nothing": NOTHING,
+    };
+    Source s(1);
+    string r;
+    for (int i = 0; i < Rounds; ++i) {
+        r = c(s);
+    }
+    printf("%s declared=%s\n", name, r);
+    # map and select give an empty list for a source that is declared as a list and is not one
+    bool list_only = name =~ /-(selected|mapped|hash_selected|both_every|every|argument)/;
+    foreach hash<auto> v in (values.pairIterator()) {
+        if (list_only && v.value.typeCode() != NT_LIST) {
+            continue;
+        }
+        Other o(v.value);
+        try {
+            r = c(o);
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("%s %s=%s\n", name, v.key, r);
+    }
+}
+
+# the cases whose value is one value, not a list
+const AllSingle = {
+    "assign": True,
+    "reassign": True,
+    "branch": True,
+    "list_assign": True,
+    "shift": True,
+    "reference": True,
+    "captured": True,
+    "caught": True,
+    "handler": True,
+    "removed": True,
+    "foreach_literal": True,
+    "foreach_changed": True,
+    "hash_mapped": True,
+    "hash_literal": True,
+    "hash_store": True,
+    "pair_value": True,
+    "pair_literal": True,
+    "pair_local": True,
+    "both_value": True,
+};
+
+run("string-foreach", \string_foreach());
+run("string-foreach_read", \string_foreach_read());
+run("string-foreach_method", \string_foreach_method());
+run("string-foreach_closure", \string_foreach_closure());
+run("string-foreach_function", \string_foreach_function());
+run("string-foreach_element", \string_foreach_element());
+run("string-foreach_conditional", \string_foreach_conditional());
+run("string-foreach_literal", \string_foreach_literal());
+run("string-foreach_local", \string_foreach_local());
+run("string-foreach_untyped", \string_foreach_untyped());
+run("string-foreach_copy", \string_foreach_copy());
+run("string-foreach_every", \string_foreach_every());
+run("string-foreach_changed", \string_foreach_changed());
+run("string-assign", \string_assign());
+run("string-reassign", \string_reassign());
+run("string-branch", \string_branch());
+run("string-list_assign", \string_list_assign());
+run("string-shift", \string_shift());
+run("string-reference", \string_reference());
+run("string-captured", \string_captured());
+run("string-caught", \string_caught());
+run("string-handler", \string_handler());
+run("string-removed", \string_removed());
+run("int-foreach", \int_foreach());
+run("int-foreach_read", \int_foreach_read());
+run("int-foreach_method", \int_foreach_method());
+run("int-foreach_closure", \int_foreach_closure());
+run("int-foreach_function", \int_foreach_function());
+run("int-foreach_element", \int_foreach_element());
+run("int-foreach_conditional", \int_foreach_conditional());
+run("int-foreach_literal", \int_foreach_literal());
+run("int-foreach_local", \int_foreach_local());
+run("int-foreach_untyped", \int_foreach_untyped());
+run("int-foreach_copy", \int_foreach_copy());
+run("int-foreach_every", \int_foreach_every());
+run("int-foreach_changed", \int_foreach_changed());
+run("int-assign", \int_assign());
+run("int-reassign", \int_reassign());
+run("int-branch", \int_branch());
+run("int-list_assign", \int_list_assign());
+run("int-shift", \int_shift());
+run("int-reference", \int_reference());
+run("int-captured", \int_captured());
+run("int-caught", \int_caught());
+run("int-handler", \int_handler());
+run("int-removed", \int_removed());
+run("float-foreach", \float_foreach());
+run("float-foreach_read", \float_foreach_read());
+run("float-foreach_method", \float_foreach_method());
+run("float-foreach_closure", \float_foreach_closure());
+run("float-foreach_function", \float_foreach_function());
+run("float-foreach_element", \float_foreach_element());
+run("float-foreach_conditional", \float_foreach_conditional());
+run("float-foreach_literal", \float_foreach_literal());
+run("float-foreach_local", \float_foreach_local());
+run("float-foreach_untyped", \float_foreach_untyped());
+run("float-foreach_copy", \float_foreach_copy());
+run("float-foreach_every", \float_foreach_every());
+run("float-foreach_changed", \float_foreach_changed());
+run("float-assign", \float_assign());
+run("float-reassign", \float_reassign());
+run("float-branch", \float_branch());
+run("float-list_assign", \float_list_assign());
+run("float-shift", \float_shift());
+run("float-reference", \float_reference());
+run("float-captured", \float_captured());
+run("float-caught", \float_caught());
+run("float-handler", \float_handler());
+run("float-removed", \float_removed());
+run("bool-foreach", \bool_foreach());
+run("bool-foreach_read", \bool_foreach_read());
+run("bool-foreach_method", \bool_foreach_method());
+run("bool-foreach_closure", \bool_foreach_closure());
+run("bool-foreach_function", \bool_foreach_function());
+run("bool-foreach_element", \bool_foreach_element());
+run("bool-foreach_conditional", \bool_foreach_conditional());
+run("bool-foreach_literal", \bool_foreach_literal());
+run("bool-foreach_local", \bool_foreach_local());
+run("bool-foreach_untyped", \bool_foreach_untyped());
+run("bool-foreach_copy", \bool_foreach_copy());
+run("bool-foreach_every", \bool_foreach_every());
+run("bool-foreach_changed", \bool_foreach_changed());
+run("bool-assign", \bool_assign());
+run("bool-reassign", \bool_reassign());
+run("bool-branch", \bool_branch());
+run("bool-list_assign", \bool_list_assign());
+run("bool-shift", \bool_shift());
+run("bool-reference", \bool_reference());
+run("bool-captured", \bool_captured());
+run("bool-caught", \bool_caught());
+run("bool-handler", \bool_handler());
+run("bool-removed", \bool_removed());
+run("record-foreach", \record_foreach());
+run("record-foreach_read", \record_foreach_read());
+run("record-foreach_method", \record_foreach_method());
+run("record-foreach_closure", \record_foreach_closure());
+run("record-foreach_function", \record_foreach_function());
+run("record-foreach_element", \record_foreach_element());
+run("record-foreach_conditional", \record_foreach_conditional());
+run("record-foreach_literal", \record_foreach_literal());
+run("record-foreach_local", \record_foreach_local());
+run("record-foreach_untyped", \record_foreach_untyped());
+run("record-foreach_copy", \record_foreach_copy());
+run("record-foreach_every", \record_foreach_every());
+run("record-foreach_changed", \record_foreach_changed());
+run("record-assign", \record_assign());
+run("record-reassign", \record_reassign());
+run("record-branch", \record_branch());
+run("record-list_assign", \record_list_assign());
+run("record-shift", \record_shift());
+run("record-reference", \record_reference());
+run("record-captured", \record_captured());
+run("record-caught", \record_caught());
+run("record-handler", \record_handler());
+run("record-removed", \record_removed());
+run("string-selected", \string_selected());
+run("string-selected_direct", \string_selected_direct());
+run("string-selected_given", \string_selected_given());
+run("string-selected_argument", \string_selected_argument());
+run("string-selected_empty", \string_selected_empty());
+run("string-selected_empty_auto", \string_selected_empty_auto());
+run("string-selected_auto", \string_selected_auto());
+run("string-selected_returned", \string_selected_returned());
+run("string-selected_member", \string_selected_member());
+run("string-selected_element", \string_selected_element());
+run("string-mapped_given", \string_mapped_given());
+run("string-hash_mapped", \string_hash_mapped());
+run("string-hash_selected", \string_hash_selected());
+run("string-hash_literal", \string_hash_literal());
+run("string-hash_store", \string_hash_store());
+run("string-hash_loop", \string_hash_loop());
+run("string-pair_loop", \string_pair_loop());
+run("string-pair_value", \string_pair_value());
+run("string-pair_literal", \string_pair_literal());
+run("string-pair_local", \string_pair_local());
+run("string-both_loop", \string_both_loop());
+run("string-both_value", \string_both_value());
+run("string-both_every", \string_both_every());
+run("string-every_map", \string_every_map());
+run("string-argument_map", \string_argument_map());
+run("string-every_map_map", \string_every_map_map());
+run("string-argument_map_map", \string_argument_map_map());
+run("string-every_map_select", \string_every_map_select());
+run("string-argument_map_select", \string_argument_map_select());
+run("string-every_select_map", \string_every_select_map());
+run("string-argument_select_map", \string_argument_select_map());
+run("string-every_map_if_map", \string_every_map_if_map());
+run("string-argument_map_if_map", \string_argument_map_if_map());
+run("string-every_select_if_map", \string_every_select_if_map());
+run("string-argument_select_if_map", \string_argument_select_if_map());
+run("string-every_map_map_map", \string_every_map_map_map());
+run("string-argument_map_map_map", \string_argument_map_map_map());
+run("string-every_map_iterator", \string_every_map_iterator());
+run("string-argument_map_iterator", \string_argument_map_iterator());
+run("string-every_added", \string_every_added());
+run("string-argument_added", \string_argument_added());
+run("int-every_map", \int_every_map());
+run("int-argument_map", \int_argument_map());
+run("int-every_map_map", \int_every_map_map());
+run("int-argument_map_map", \int_argument_map_map());
+run("int-every_map_select", \int_every_map_select());
+run("int-argument_map_select", \int_argument_map_select());
+run("int-every_select_map", \int_every_select_map());
+run("int-argument_select_map", \int_argument_select_map());
+run("int-every_map_if_map", \int_every_map_if_map());
+run("int-argument_map_if_map", \int_argument_map_if_map());
+run("int-every_select_if_map", \int_every_select_if_map());
+run("int-argument_select_if_map", \int_argument_select_if_map());
+run("int-every_map_map_map", \int_every_map_map_map());
+run("int-argument_map_map_map", \int_argument_map_map_map());
+run("int-every_map_iterator", \int_every_map_iterator());
+run("int-argument_map_iterator", \int_argument_map_iterator());
+run("int-every_added", \int_every_added());
+run("int-argument_added", \int_argument_added());
+run("float-every_map", \float_every_map());
+run("float-argument_map", \float_argument_map());
+run("float-every_map_map", \float_every_map_map());
+run("float-argument_map_map", \float_argument_map_map());
+run("float-every_map_select", \float_every_map_select());
+run("float-argument_map_select", \float_argument_map_select());
+run("float-every_select_map", \float_every_select_map());
+run("float-argument_select_map", \float_argument_select_map());
+run("float-every_map_if_map", \float_every_map_if_map());
+run("float-argument_map_if_map", \float_argument_map_if_map());
+run("float-every_select_if_map", \float_every_select_if_map());
+run("float-argument_select_if_map", \float_argument_select_if_map());
+run("float-every_map_map_map", \float_every_map_map_map());
+run("float-argument_map_map_map", \float_argument_map_map_map());
+run("float-every_map_iterator", \float_every_map_iterator());
+run("float-argument_map_iterator", \float_argument_map_iterator());
+run("float-every_added", \float_every_added());
+run("float-argument_added", \float_argument_added());

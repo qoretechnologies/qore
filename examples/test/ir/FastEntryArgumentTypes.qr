@@ -1,0 +1,707 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of FastEntryArgumentTypes.qtest: calls of functions, methods and closures with typed parameters; one line
+# per call: the case, the argument, "=", and the type that the callee was given or the error of the call
+
+%modern
+
+# the calls of each case with arguments of the declared type before the others, so that they run as native code
+const Rounds = 300;
+
+hashdecl Point {
+    int x;
+}
+
+class Other {
+}
+
+class Item {
+    final string take(*hash<auto> v) { return v.type(); }
+}
+
+string sub f_hash(*hash<auto> v) { return v.type(); }
+string sub f_point(*hash<Point> v) { return v.type(); }
+string sub f_list(*list<auto> v) { return v.type(); }
+string sub f_item(*Item v) { return v.type(); }
+string sub f_string(*string v) { return v.type(); }
+string sub f_int(*int v) { return v.type(); }
+string sub f_plain_hash(hash<auto> v) { return v.type(); }
+string sub f_plain_point(hash<Point> v) { return v.type(); }
+string sub f_plain_list(list<auto> v) { return v.type(); }
+string sub f_plain_string(string v) { return v.type(); }
+string sub f_plain_int(int v) { return v.type(); }
+string sub f_soft(softint v) { return v.type(); }
+hash<auto> sub f_result(*hash<auto> v, auto w) { return {"type": v.type(), "w": w}; }
+
+string sub f_int_hash(int i, *hash<auto> v) { return v.type(); }
+
+# functions whose calls can be merged with the use of their result; they are called with declared types only
+string sub m_concat(string a, string b) { return a + b; }
+int sub m_size(hash<auto> h) { return h.size(); }
+int sub m_value(hash<string, int> h, string k) { return h{k}; }
+string sub m_forward(string v) { return v; }
+hash<string, int> sub m_make(int a, int b) { return {"a": a, "b": b}; }
+list<int> sub m_list(int a, int b) { return (a, b); }
+int sub m_b(hash<string, int> h) { return h.b; }
+string sub m_nested(string a) { return m_concat(a, "-"); }
+
+# functions that return their argument in a container, whose element the caller can read directly
+list<*hash<string, int>> sub e_list(*hash<string, int> v) { return (v,); }
+hash<string, *hash<string, int>> sub e_hash(*hash<string, int> v) { return {"k": v}; }
+list<*list<int>> sub e_ints(*list<int> v) { return (v,); }
+string sub f_int_values(hash<string, int> v) { return v.a.type(); }
+string sub f_int_list(list<int> v) { return v[0].type(); }
+
+final class Element {
+    static list<*hash<string, int>> wrap(*hash<string, int> v) { return (v,); }
+}
+
+sub set_value(reference<auto> r, auto v) { r = v; }
+
+# objects whose methods give an argument: the class of the object decides which method runs
+final class Receiver {
+    *hash<auto> give() { return {"a": 1}; }
+    int number() { return 7; }
+    string text() { return "abc"; }
+    list<int> numbers() { return (1, 2); }
+    Receiver same() { return self; }
+}
+
+class OpenReceiver {
+    final *hash<auto> give() { return {"a": 1}; }
+}
+
+class BaseReceiver {
+    *hash<auto> give() { return {"a": 1}; }
+}
+
+final class DerivedReceiver inherits BaseReceiver {
+}
+
+class OtherReceiver {
+    public {
+        auto value;
+    }
+
+    constructor(auto v) { value = v; }
+    auto give() { return value; }
+    auto number() { return value; }
+    auto text() { return value; }
+    auto numbers() { return value; }
+    auto same() { return self; }
+}
+
+# generic classes whose child returns another declared type than its parent, and iterators whose getValue() is
+# declared auto or with a type parameter, while their class declares the type of the values
+class GenericParent<T> {
+    private {
+        T value;
+    }
+
+    constructor(T v) { value = v; }
+    T give() { return value; }
+}
+
+class GenericChild<T, U> inherits GenericParent<T> {
+    private {
+        U other;
+    }
+
+    constructor(T v, U o) : GenericParent(v) { other = o; }
+    U give() { return other; }
+}
+
+class IntParent {
+    int give() { return 7; }
+}
+
+class GenericIntChild<U> inherits IntParent {
+    private {
+        U other;
+    }
+
+    constructor(U o) { other = o; }
+    U give() { return other; }
+}
+
+class IntIterator inherits AbstractIterator<int> {
+    private {
+        int pos = 0;
+    }
+
+    bool next() { return ++pos <= 2; }
+    bool valid() { return pos == 1 || pos == 2; }
+    int getValue() { return 7; }
+}
+
+class UntypedIterator inherits IntIterator {
+    private {
+        auto other;
+    }
+
+    constructor(auto o) { other = o; }
+    auto getValue() { return other; }
+}
+
+class GenericIterator<U> inherits IntIterator {
+    private {
+        U other;
+    }
+
+    constructor(U o) { other = o; }
+    U getValue() { return other; }
+}
+
+AbstractIterator<int> sub make_generic_iterator(auto v) {
+    switch (v.type()) {
+        case "integer": return new GenericIterator<int>(v);
+        case "string": return new GenericIterator<string>(v);
+        case "list": return new GenericIterator<list<auto>>(v);
+        case "hash": return new GenericIterator<hash<auto>>(v);
+    }
+    return new GenericIterator<Other>(v);
+}
+
+GenericParent<int> sub make_generic_child(auto v) {
+    switch (v.type()) {
+        case "integer": return new GenericChild<int, int>(1, v);
+        case "string": return new GenericChild<int, string>(1, v);
+        case "list": return new GenericChild<int, list<auto>>(1, v);
+        case "hash": return new GenericChild<int, hash<auto>>(1, v);
+    }
+    return new GenericChild<int, Other>(1, v);
+}
+
+IntParent sub make_int_child(auto v) {
+    switch (v.type()) {
+        case "integer": return new GenericIntChild<int>(v);
+        case "string": return new GenericIntChild<string>(v);
+        case "list": return new GenericIntChild<list<auto>>(v);
+        case "hash": return new GenericIntChild<hash<auto>>(v);
+    }
+    return new GenericIntChild<Other>(v);
+}
+
+# overloads with different return types: the type of the value of the argument decides which one runs
+hash<string, int> sub overloaded(int v) { return {"a": v}; }
+string sub overloaded(string v) { return v; }
+
+final class Overloaded {
+    hash<string, int> get(int v) { return {"a": v}; }
+    string get(string v) { return v; }
+    static hash<string, int> make(int v) { return {"a": v}; }
+    static string make(string v) { return v; }
+}
+
+class OpenOverloaded {
+    final hash<string, int> get(int v) { return {"a": v}; }
+}
+
+class DerivedOverloaded inherits OpenOverloaded {
+    string get(string v) { return v; }
+}
+
+string sub derived_overload(OpenOverloaded o, Source s) { return f_int_values(o.get(s.get_plain_int())); }
+
+string sub closure_element(hash<auto> v) {
+    hash<auto> h = {"a": 1};
+    set_value(\h, v);
+    code wrap = list<*hash<string, int>> sub (*hash<string, int> v) { return (v,); };
+    auto e = wrap(h)[0];
+    return e.a.type();
+}
+
+list<int> sub c_list(Source s, int b) { return m_list(s.get_plain_int(), b); }
+hash<string, int> sub c_hash(Source s, int b) { return m_make(s.get_plain_int(), b); }
+
+string sub merged_text(Source s) {
+    string a = "a";
+    return m_concat(m_forward(s.get_plain_string()), a).size().type() + m_concat(a, s.get_plain_string()).size().type();
+}
+
+class Source {
+    private {
+        *hash<auto> member;
+        hash<auto> plain_member = {};
+    }
+
+    *hash<auto> get_hash() { return {"a": 1}; }
+    *hash<Point> get_point() { return <Point>{"x": 1}; }
+    list<auto> get_values() { return (1, 2); }
+    hash<auto> get_entries() { return {"a": 1}; }
+    *list<auto> get_list() { return (1, 2); }
+    *Item get_item() { return new Item(); }
+    *string get_string() { return "abc"; }
+    *int get_int() { return 7; }
+    hash<auto> get_plain_hash() { return {"a": 1}; }
+    hash<Point> get_plain_point() { return <Point>{"x": 1}; }
+    list<auto> get_plain_list() { return (1, 2); }
+    string get_plain_string() { return "abc"; }
+    int get_plain_int() { return 7; }
+    softint get_soft() { return 7; }
+    Receiver get_receiver() { return new Receiver(); }
+    OpenReceiver get_open_receiver() { return new OpenReceiver(); }
+    DerivedReceiver get_derived_receiver() { return new DerivedReceiver(); }
+
+    GenericParent<int> get_generic() { return new GenericParent<int>(7); }
+    IntParent get_int_parent() { return new IntParent(); }
+    AbstractIterator<int> get_iterator() { return new IntIterator(); }
+    AbstractIterator<int> get_generic_iterator() { return new IntIterator(); }
+
+    private:internal hash<string, int> own_overloaded(int v) { return {"a": v}; }
+    private:internal string own_overloaded(string v) { return v; }
+
+    final *hash<auto> checked() { return get_hash(); }
+    final set(*hash<auto> v) { member = v; }
+    final *hash<auto> get() { return member; }
+    private:internal string own(*hash<auto> v) { return v.type(); }
+    private:internal string own_plain(hash<auto> v) { return v.type(); }
+    private:internal string own_int(*int v) { return v.type(); }
+    private:internal string own_string(*string v) { return v.type(); }
+    private:internal string own_default(*hash<auto> v = get_hash()) { return v.type(); }
+    static string fixed(*hash<auto> v) { return v.type(); }
+
+    string call(string name) {
+        switch (name) {
+            case "hash": return f_hash(get_hash());
+            case "point": return f_point(get_point());
+            case "list": return f_list(get_list());
+            case "item": return f_item(get_item());
+            case "string": return f_string(get_string());
+            case "int": return f_int(get_int());
+            case "plain-hash": return f_plain_hash(get_plain_hash());
+            case "plain-point": return f_plain_point(get_plain_point());
+            case "plain-list": return f_plain_list(get_plain_list());
+            case "plain-string": return f_plain_string(get_plain_string());
+            case "plain-int": return f_plain_int(get_plain_int());
+            case "soft": return f_soft(get_soft());
+            case "own-method": return own(get_hash());
+            case "own-method-plain": return own_plain(get_plain_hash());
+            case "static-method": return Source::fixed(get_hash());
+            case "default-argument": return own_default();
+            case "other-object": {
+                Item i();
+                return i.take(get_hash());
+            }
+            case "closure": {
+                code c = string sub (*hash<auto> v) { return v.type(); };
+                return c(get_hash());
+            }
+            case "result-member": return f_result(get_hash(), 1).type;
+            case "typed-code": {
+                code<*hash<auto>()> c = auto sub () { return get_hash(); };
+                return f_hash(c());
+            }
+            case "call-reference": {
+                code<*hash<auto>()> c = \get_hash();
+                return f_hash(c());
+            }
+            case "conditional": {
+                *hash<auto> h = {"b": 1};
+                return f_hash(name ? get_hash() : h);
+            }
+            case "auto-local": {
+                auto h = get_hash();
+                return f_hash(h);
+            }
+            case "auto-local-result-member": {
+                auto h = get_hash();
+                return f_result(h, 1).type;
+            }
+            case "auto-local-closure": {
+                auto h = get_hash();
+                code c = string sub (*hash<auto> v) { return v.type(); };
+                return c(h);
+            }
+            case "optional-for-int": return f_plain_int(get_int());
+            case "optional-int-and-hash": {
+                *int i = 7;
+                return f_int_hash(i, get_hash());
+            }
+            case "member": {
+                set(get_hash());
+                return f_hash(member);
+            }
+            case "getter": {
+                set(get_hash());
+                return f_hash(get());
+            }
+            case "checked-return": return f_hash(checked());
+            # a local hash or list with elements of any type that is replaced through a reference
+            case "replaced-hash": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                return f_int_values(h);
+            }
+            case "replaced-list": {
+                list<auto> l = (1, 2);
+                set_value(\l, get_values());
+                return f_int_list(l);
+            }
+            case "element-of-list": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                auto v = e_list(h)[0];
+                return v.a.type();
+            }
+            case "element-of-hash": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                auto v = e_hash(h).k;
+                return v.a.type();
+            }
+            case "element-of-ints": {
+                list<auto> l = (1, 2);
+                set_value(\l, get_values());
+                auto v = e_ints(l)[0];
+                return v[0].type();
+            }
+            case "element-static": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                auto v = Element::wrap(h)[0];
+                return v.a.type();
+            }
+            case "element-size": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                return e_list(h).size().type();
+            }
+            case "element-closure": return closure_element(get_entries());
+            # results of methods of an object whose class is not known when the code is compiled
+            case "receiver": return f_hash(get_receiver().give());
+            case "receiver-int": return f_plain_int(get_receiver().number());
+            case "receiver-string": return f_plain_string(get_receiver().text());
+            case "receiver-list": return f_int_list(get_receiver().numbers());
+            case "receiver-chain": return f_hash(get_receiver().same().give());
+            case "receiver-final-method": return f_hash(get_open_receiver().give());
+            case "receiver-inherited-method": return f_hash(get_derived_receiver().give());
+            case "receiver-own-method": return own(get_receiver().give());
+            case "receiver-conditional": return f_hash((name ? get_receiver() : new Receiver()).give());
+            case "receiver-code": {
+                code<Receiver()> c = auto sub () { return get_receiver(); };
+                return f_hash(c().give());
+            }
+            # results of methods that a child class declares with another type than its parent, or with no type
+            case "generic-child": return f_plain_int(get_generic().give());
+            case "generic-child-local": {
+                GenericParent<int> p = get_generic();
+                int n = p.give();
+                return f_plain_int(n);
+            }
+            case "generic-child-operator": {
+                GenericParent<int> p = get_generic();
+                return f_plain_int(p.give() - 1);
+            }
+            case "generic-int-child": return f_plain_int(get_int_parent().give());
+            case "generic-int-child-own-method": return own_int(get_int_parent().give());
+            case "iterator-value": {
+                AbstractIterator<int> i = get_iterator();
+                i.next();
+                return f_plain_int(i.getValue());
+            }
+            case "iterator-foreach": {
+                string rv = "";
+                foreach int v in (get_iterator()) {
+                    rv += f_plain_int(v);
+                }
+                return rv;
+            }
+            case "generic-iterator-value": {
+                AbstractIterator<int> i = get_generic_iterator();
+                i.next();
+                return f_plain_int(i.getValue());
+            }
+            case "generic-iterator-map": return (map f_plain_int($1), get_generic_iterator()).join("");
+            case "iterator-map": return (map f_plain_int($1), get_iterator()).join("");
+            # results of functions that return their arguments in a container through another function
+            case "composed-list": return c_list(self, 1)[1].type();
+            case "composed-hash": return c_hash(self, 1).b.type();
+            # the element of a list that select makes
+            case "selected-int": return f_int((select (get_int(),), $1.val() || True)[0]);
+            case "selected-string": return f_string((select (get_string(),), $1.val() || True)[0]);
+            case "selected-own-int": return own_int((select (get_int(),), $1.val() || True)[0]);
+            case "selected-own-string": return own_string((select (get_string(),), $1.val() || True)[0]);
+            # calls that can be merged with the use of their result, or through another function
+            case "merged-text": return merged_text(self);
+            case "merged-list": return m_list(get_plain_int(), 1)[1].type();
+            case "merged-hash": return m_make(get_plain_int(), 1).b.type();
+            case "merged-same": return m_forward(get_plain_string()).type();
+            # results of calls whose overload the value of another argument selects
+            case "overload-function": return f_int_values(overloaded(get_plain_int()));
+            case "overload-static": return f_int_values(Overloaded::make(get_plain_int()));
+            case "overload-method": {
+                Overloaded o();
+                return f_int_values(o.get(get_plain_int()));
+            }
+            case "overload-derived-class": {
+                DerivedOverloaded o();
+                return derived_overload(o, self);
+            }
+            case "overload-own-method": return f_int_values(own_overloaded(get_plain_int()));
+        }
+        throw "NO-CASE", name;
+    }
+
+    # sums, differences and products of two locals that can be unassigned: they have no value if both are
+    private:internal string sum(*int x, *int y) {
+        int a;
+        int b;
+        if (exists x) {
+            a = x;
+            b = y;
+        }
+        try {
+            return f_plain_int(a + b);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+    private:internal string difference() {
+        int a;
+        int b;
+        try {
+            return f_plain_int(a - b);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+    private:internal string product() {
+        int a;
+        int b;
+        try {
+            return f_plain_int(a * b);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    # calls whose arguments have types that are known when the code is compiled, results of int operators, and calls
+    # that can be merged with the use of their result
+    string known(string name) {
+        switch (name) {
+            case "known-local": {
+                *hash<Point> h = <Point>{"x": 1};
+                string rv;
+                for (int i = 0; i < Rounds; ++i) {
+                    rv = f_point(h);
+                }
+                return rv;
+            }
+            case "known-plain-local": {
+                hash<Point> h = <Point>{"x": 1};
+                string rv;
+                for (int i = 0; i < Rounds; ++i) {
+                    rv = f_plain_point(h);
+                }
+                return rv;
+            }
+            case "known-literal": {
+                string rv;
+                for (int i = 0; i < Rounds; ++i) {
+                    rv = f_plain_string("abc");
+                }
+                return rv;
+            }
+            # variables whose values are not all checked where they are stored
+            case "bound-loop-variable": {
+                list<hash<Point>> l = (<Point>{"x": 1},);
+                string rv;
+                for (int i = 0; i < Rounds; ++i) {
+                    foreach hash<Point> h in (l) {
+                        rv = f_plain_point(h);
+                    }
+                }
+                return rv;
+            }
+            case "bound-captured-variable": {
+                hash<Point> h = <Point>{"x": 1};
+                code c = sub () { h = <Point>{"x": 2}; };
+                string rv;
+                for (int i = 0; i < Rounds; ++i) {
+                    rv = f_plain_point(h);
+                }
+                c();
+                return rv;
+            }
+            case "bound-referenced-variable": {
+                hash<Point> h = <Point>{"x": 1};
+                reference<hash<Point>> r = \h;
+                string rv;
+                for (int i = 0; i < Rounds; ++i) {
+                    rv = f_plain_point(h);
+                }
+                r = <Point>{"x": 2};
+                return rv;
+            }
+            case "int-plus": {
+                int i = 7;
+                return f_plain_int(i + 1);
+            }
+            case "int-minus": {
+                int i = 7;
+                return f_plain_int(i - 1);
+            }
+            case "int-changed-by-reference": {
+                int i = 7;
+                reference<int> r = \i;
+                r = 9;
+                return f_plain_int(i - 1);
+            }
+            case "int-both-unassigned": return sum(1, 2) + " " + sum() + " " + difference() + " " + product();
+            case "int-one-unassigned": {
+                int a;
+                return f_plain_int(a + 1) + f_plain_int(a - 1) + f_plain_int(1 - a) + f_plain_int(a * 2);
+            }
+            case "int-bits-unassigned": {
+                int a;
+                int b;
+                return f_plain_int(a & b) + f_plain_int(a | b) + f_plain_int(a ^ b) + f_plain_int(~a)
+                    + f_plain_int(a << b) + f_plain_int(a >> b) + f_plain_int(a % 3);
+            }
+            case "int-optional": {
+                *int a;
+                *int b = 3;
+                return f_plain_int(a + 1) + f_plain_int(b + 1);
+            }
+            case "merged-concat": return m_concat(get_plain_string(), "x").size().toString();
+            case "merged-nested": return m_nested(get_plain_string()).size().toString();
+            case "merged-size": return m_size(get_plain_hash()).toString();
+            case "merged-value": return m_value(cast<hash<string, int>>(get_plain_hash()), "a").toString();
+            case "merged-forward": return m_forward(get_plain_string()).size().toString();
+            case "merged-member": {
+                int i;
+                int r = m_make((i = 6), get_plain_int()).b;
+                return sprintf("%d %d", r, i);
+            }
+            case "merged-element": {
+                int i;
+                int r = m_list((i = 6), get_plain_int())[1];
+                return sprintf("%d %d", r, i);
+            }
+            case "merged-out-of-range": {
+                int i;
+                *int r = m_list((i = 6), get_plain_int())[2];
+                return sprintf("%y %d", r, i);
+            }
+            case "merged-given-to-call": {
+                int i;
+                int r = m_b(m_make((i = 6), get_plain_int()));
+                return sprintf("%d %d", r, i);
+            }
+        }
+        throw "NO-CASE", name;
+    }
+}
+
+class Given inherits Source {
+    public {
+        auto value;
+        bool give = False;
+    }
+
+    private auto val(auto v) { return give ? value : v; }
+    auto get_hash() { return val({"a": 1}); }
+    auto get_point() { return val(<Point>{"x": 1}); }
+    list<auto> get_values() { return (val(1), 2); }
+    hash<auto> get_entries() { return {"a": val(1)}; }
+    auto get_list() { return val((1, 2)); }
+    auto get_item() { return val(new Item()); }
+    auto get_string() { return val("abc"); }
+    auto get_int() { return val(7); }
+    auto get_plain_hash() { return val({"a": 1}); }
+    auto get_plain_point() { return val(<Point>{"x": 1}); }
+    auto get_plain_list() { return val((1, 2)); }
+    auto get_plain_string() { return val("abc"); }
+    auto get_plain_int() { return val(7); }
+    auto get_soft() { return val(7); }
+    GenericParent<int> get_generic() { return give ? make_generic_child(value) : new GenericParent<int>(7); }
+    IntParent get_int_parent() { return give ? make_int_child(value) : new IntParent(); }
+    AbstractIterator<int> get_generic_iterator() { return give ? make_generic_iterator(value) : new IntIterator(); }
+    AbstractIterator<int> get_iterator() { return give ? new UntypedIterator(value) : new IntIterator(); }
+    auto get_receiver() { return give ? new OtherReceiver(value) : new Receiver(); }
+    auto get_open_receiver() { return give ? new OtherReceiver(value) : new OpenReceiver(); }
+    auto get_derived_receiver() { return give ? new OtherReceiver(value) : new DerivedReceiver(); }
+}
+
+const Values = {
+    "integer": 5,
+    "string": "zz",
+    "list": ("a", 2),
+    "hash": {"q": 1},
+};
+
+const Cases = ("hash", "point", "list", "item", "string", "int", "plain-hash", "plain-point", "plain-list",
+    "plain-string", "plain-int", "soft", "own-method", "own-method-plain", "static-method", "default-argument",
+    "other-object", "closure", "result-member", "typed-code", "call-reference", "conditional", "auto-local",
+    "auto-local-result-member", "auto-local-closure", "optional-for-int",
+    "optional-int-and-hash", "member", "getter", "checked-return",
+    "replaced-hash", "replaced-list", "element-of-list", "element-of-hash", "element-of-ints", "element-static",
+    "element-size", "element-closure",
+    "receiver", "receiver-int", "receiver-string", "receiver-list", "receiver-chain", "receiver-final-method",
+    "receiver-inherited-method", "receiver-own-method", "receiver-code",
+    "receiver-conditional", "composed-list", "composed-hash", "merged-text", "merged-list", "merged-hash",
+    "merged-same",
+    "selected-int", "selected-string", "selected-own-int", "selected-own-string",
+    "generic-child", "generic-child-local", "generic-child-operator", "generic-int-child",
+    "generic-int-child-own-method", "iterator-value", "iterator-foreach", "iterator-map",
+    "generic-iterator-value", "generic-iterator-map",
+%ifndef QoreDebug
+    # a debug library stops a program when another overload runs than the one chosen when parsing
+    "overload-function", "overload-static", "overload-method", "overload-derived-class", "overload-own-method",
+%endif
+);
+
+const KnownCases = ("known-local", "known-plain-local", "known-literal", "bound-loop-variable",
+    "bound-captured-variable", "bound-referenced-variable", "int-plus", "int-minus",
+    "int-changed-by-reference", "int-both-unassigned", "int-one-unassigned", "int-bits-unassigned", "int-optional",
+    "merged-concat", "merged-nested", "merged-size", "merged-value", "merged-forward",
+    "merged-member", "merged-element", "merged-out-of-range", "merged-given-to-call");
+
+sub show(Given g, string name) {
+    string result;
+    try {
+        result = g.call(name);
+    } catch (hash<ExceptionInfo> ex) {
+        # the interpreter and the compiled code refuse the element of a select with exceptions of different names
+        result = name =~ /^selected/ ? "refused" : ex.err;
+    }
+    printf("%s %s=%s\n", name, g.give ? g.value.type() : "declared", result);
+}
+
+Given g();
+foreach string name in (Cases) {
+    g.give = False;
+    for (int i = 0; i < Rounds; ++i) {
+        g.call(name);
+    }
+    show(g, name);
+    g.give = True;
+    foreach auto v in (Values.iterator()) {
+        g.value = v;
+        show(g, name);
+    }
+    g.value = new Other();
+    show(g, name);
+}
+
+g.give = False;
+foreach string name in (KnownCases) {
+    for (int i = 0; i < Rounds; ++i) {
+        g.known(name);
+    }
+%ifdef QoreDebug
+    int bound = dbg_aot_stack_bound_calls();
+%endif
+    string result;
+    for (int i = 0; i < Rounds; ++i) {
+        result = g.known(name);
+    }
+%ifdef QoreDebug
+    # the calls of a "known" case are made in a loop in it: 0 if they bind nothing, whatever the call of the case does
+    result += sprintf(" bound=%d", (dbg_aot_stack_bound_calls() - bound) / (Rounds * Rounds));
+%endif
+    printf("%s=%s\n", name, result);
+}

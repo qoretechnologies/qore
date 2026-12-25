@@ -64,6 +64,17 @@ int sub r(list<auto> l, int d) {
     return d;
 }
 
+#! has a proven type, so that the calls of rh() hand their temporary over to its fast entry
+const list<auto> KL = (1, "x");
+
+int sub rh(any a, list<auto> l, int d) {
+    int next = d + 1;
+    last = next;
+    rh((0, remove pool[next]), KL, next);
+    l = ();
+    return d;
+}
+
 int sub ra(any a, list<auto> l, int d) {
     last = 2 * d + 3;
     ra((0, remove pool[2 * d + 2]), (0, remove pool[2 * d + 3]), d + 1);
@@ -73,3 +84,4 @@ int sub ra(any a, list<auto> l, int d) {
 
 run("r", sub () { r((0, remove pool[0]), 0); });
 run("ra", sub () { ra((0, remove pool[0]), (0, remove pool[1]), 0); });
+run("rh", sub () { int d = 0; rh((0, remove pool[0]), KL, d); });

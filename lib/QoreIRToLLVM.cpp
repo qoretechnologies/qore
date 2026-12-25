@@ -258,6 +258,48 @@ static bool qore_ir_is_non_overridable_method_target(const QoreClass* qc,
     return method_variant && method_variant->isNonOverridable();
 }
 
+//! Returns true if the value of an expression is known to have the expression's parse-time type
+/** The parse-time type of an expression is not always a proof of the type of its value.  Only these are trusted:
+    - a value: a scalar literal or a constant, whose value the generated code holds; not a list or hash expression with
+      elements that are evaluated
+    - a local variable declared with a complete type if every store to it checks the value
+      (qore_ir_classify_local_stores()); not the variable of a foreach statement or a catch block, one that a closure
+      captures or that a reference is made to, a global or thread-local variable, or a variable declared \c auto,
+      \c hash<auto>, \c list<auto> (also with \c *) or with the type parameter of a generic function or class
+
+    The result of a call is not trusted: the class of the object, the values of the arguments and the version of the
+    module that provides the code decide at run time which code runs.
+*/
+static bool qore_ir_expr_type_is_proven(const QoreValue& v) {
+    const AbstractQoreNode* node = v.hasNode() ? v.getInternalNode() : nullptr;
+    if (!node) {
+        return true;
+    }
+    if (node->is_value()) {
+        return !node->needs_eval();
+    }
+    const auto* var = dynamic_cast<const VarRefNode*>(node);
+    if (!var || var->getType() != VT_LOCAL || !var->ref.id || !var->ref.id->hasKnownValueType()) {
+        return false;
+    }
+    const QoreTypeInfo* declared = var->ref.id->parseGetTypeInfoForInitialAssignment();
+    return QoreTypeInfo::hasType(declared) && !QoreTypeInfo::isReference(declared)
+        && !qore_type_contains_type_parameter(declared);
+}
+
+// documented in QoreIRToLLVM.h
+bool qore_ir_fast_entry_arg_must_bind(const QoreParseListNode* parse_args, const QoreListNode* args, int idx) {
+    // an argument that cannot be read here is bound: the binding checks its value against the type of the parameter
+    if (idx < 0) {
+        return true;
+    }
+    size_t i = static_cast<size_t>(idx);
+    if (parse_args) {
+        return i >= parse_args->size() || !qore_ir_expr_type_is_proven(parse_args->get(i));
+    }
+    return !args || i >= args->size() || !qore_ir_expr_type_is_proven(args->retrieveEntry(i));
+}
+
 // Pseudo dot-eval helpers such as size()/className() cannot be blindly inlined:
 // AST semantics first check object methods, then fall back to pseudo-method
 // dispatch (the built-in methods of hashes come before code stored in the hash,
@@ -1579,7 +1621,7 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
                 continue;
             }
             const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
-            if (!arg_ti) {
+            if (!arg_ti || qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)) {
                 return false;
             }
             if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
@@ -1703,6 +1745,10 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
         }
         const QoreTypeInfo* param_ti = sig->lv[static_cast<unsigned>(i)]->getTypeInfo();
         const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
+        if (QoreTypeInfo::hasType(param_ti) && param_ti != autoTypeInfo
+                && qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)) {
+            return false;
+        }
         if (param_ti && arg_ti
                 && QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
             continue;
@@ -1724,6 +1770,11 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
 
 //! Returns the facts of the argument \a i of a call: those that the lowering proved for it, if any (see
 //! QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522), or else the operand's facts in the IR
+/** \a lowered_facts is filled only by getLoweredNativeOperandFacts(), for the call of a closure where it is created and
+    of a known closure in the JIT.  It takes the type from the LLVM type of a value that is not NaN-boxed: such a value
+    is an int, float or bool, whatever the parse-time type of the argument is, so it proves the type as the declaration
+    of a local variable with checked stores does.
+*/
 static const QoreIRValueFacts* qore_ir_call_operand_facts(const QoreIRFunction* ir_func,
         const std::vector<QoreIRValue>& operands, int arg_start, int i,
         const std::vector<QoreIRValueFacts>* lowered_facts) {
@@ -1796,6 +1847,8 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         }
     }
 
+    // operand 0 of the call of a closure or a call reference is the callee; its arguments are numbered from 0
+    const bool call_ref = expr.hasNode() && dynamic_cast<const CallReferenceCallNode*>(expr.getInternalNode());
     bool relaxed_binding = false;
     bool relaxed_parsed_types = allow_relaxed_binding && arg_types;
     // the parsed types of the arguments refuse the call without native_guard_args: with them, the facts of an operand
@@ -1826,7 +1879,15 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         bool native_guardable = native_guard_args && !QoreTypeInfo::parseAcceptsReturns(param_ti, NT_NOTHING)
             && (QoreTypeInfo::isType(param_ti, NT_INT) || QoreTypeInfo::isType(param_ti, NT_FLOAT)
                 || QoreTypeInfo::isType(param_ti, NT_BOOLEAN));
-        if (!facts || !facts->type_info || guard_parsed_types) {
+        // the facts of an operand in the IR can rest on its parse-time type; those that the lowering proved do not
+        const bool lowered = lowered_facts && static_cast<size_t>(i) < lowered_facts->size()
+            && facts == &(*lowered_facts)[static_cast<size_t>(i)];
+        assert(!lowered || facts->representation == QoreIRValueRepresentation::NativeInt
+            || facts->representation == QoreIRValueRepresentation::NativeFloat
+            || facts->representation == QoreIRValueRepresentation::NativeBool);
+        if (!facts || !facts->type_info || guard_parsed_types
+                || (!lowered && qore_ir_fast_entry_arg_must_bind(parse_args, args,
+                    call_ref ? i : parsed_arg_start + i))) {
             if (native_guardable) {
                 (*native_guard_args)[i] = true;
                 continue;
@@ -2178,12 +2239,55 @@ bool qore_ir_nothing_return_needs_filter(const QoreTypeInfo* return_type) {
             || QoreTypeInfo::mayRequireFilter(return_type, QoreValue()));
 }
 
+//! Returns true for an instruction whose result a call-site summary makes itself
+/** A summary takes the place of a call: it reads the member of the object (LoadSelfMember, HashKeyAccess), an element
+    of a list or hash parameter (qore_aot_get_collection_op()), or makes a string from parameters, constants and the
+    results of functions that have such a summary.  The code that uses the result treats it as the result of a call,
+    whose type it does not rely on.
+*/
+static bool qore_ir_is_summary_result(QoreIROpcode opcode) {
+    switch (opcode) {
+        case QoreIROpcode::LoadSelfMember:
+        case QoreIROpcode::HashKeyAccess:
+        case QoreIROpcode::HashKeyAccessInt:
+        case QoreIROpcode::HashKeyAccessHash:
+        case QoreIROpcode::HashKeyAccessHashGuarded:
+        case QoreIROpcode::ListIndexDynamic:
+        case QoreIROpcode::AddAny:
+        case QoreIROpcode::AddString:
+        case QoreIROpcode::StringConcat:
+        case QoreIROpcode::ToString:
+        case QoreIROpcode::DotEvalMethodDirect:
+        case QoreIROpcode::CallDirect:
+        case QoreIROpcode::CallStaticDirect:
+        case QoreIROpcode::CallMethodDirect:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool qore_ir_function_returns_pass_through(const QoreIRFunction& func, const QoreTypeInfo* return_type) {
     // the returns of the function are checked in its own class context, not in that of the caller being compiled
     // (qore#5750)
     QoreIRClassContextHelper class_ctx(func);
     return_type = func.specializeType(return_type);
     size_t check_count = 0;
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
+    for (QoreIRBasicBlock* block : qore_ir_code_blocks(func)) {
+        for (const auto& inst : block->instructions) {
+            if (++check_count % 100 == 0 && qore_check_cancel(nullptr, "IR return conversion scan")) {
+                return false;
+            }
+            // the reference that a return takes to such a value is the same value
+            if (inst->result.isValid() && (qore_ir_is_summary_result(inst->opcode)
+                    || (inst->opcode == QoreIROpcode::RefSelf && inst->operands.size() == 1
+                        && known_values.count(inst->operands[0].id)))) {
+                known_values.insert(inst->result.id);
+            }
+        }
+    }
     // the returns of the code (QoreIRCodeBlocks): the return of the path of a debugger's request raises the error of a
     // missing value where the type needs a conversion (#6201)
     for (QoreIRBasicBlock* block : qore_ir_code_blocks(func)) {
@@ -2200,6 +2304,11 @@ bool qore_ir_function_returns_pass_through(const QoreIRFunction& func, const Qor
                         return false;
                     }
                     continue;
+                }
+                // a return type accepts any value of no declared type; for another one, only a value whose type is
+                // known, or that a summary makes, is returned unchanged
+                if (QoreTypeInfo::hasType(return_type) && !known_values.count(ret->value.id)) {
+                    return false;
                 }
                 const QoreIRValueFacts* facts = func.getValueFacts(ret->value);
                 // SSA facts do not type every value; the parser checked the returned expression's type
@@ -14288,6 +14397,36 @@ bool QoreIRToLLVM::callRefEntryCallEligible(const QoreIRInstruction* inst) const
 }
 
 // documented in QoreIRToLLVM.h
+const QoreIRValueFacts* QoreIRToLLVM::getKnownValueFacts(QoreIRValue value, QoreIRValueFacts& native_facts) const {
+    if (!current_ir_func) {
+        return nullptr;
+    }
+    const QoreIRValueFacts* facts = current_ir_func->getValueFacts(value);
+    auto it = values.find(value.id);
+    // a native value read from a list has its element beside it, which boxValue() gives in its place: the read
+    // converted the element, but nothing checked it
+    llvm::Type* type = !nanboxed_values.count(value.id) && !native_boxed_sources.count(value.id) && it != values.end()
+            && it->second
+        ? it->second->getType() : nullptr;
+    const bool is_int = type && type == i64_type;
+    const bool is_float = type && type == double_type;
+    if (!is_int && !is_float && (!type || type != i1_type)) {
+        return store_checked_values.count(value.id) ? facts : nullptr;
+    }
+    // a native value: an int, float or bool, as boxValue() takes it, also if the IR has no facts for it
+    const QoreIRValueRepresentation representation = is_int ? QoreIRValueRepresentation::NativeInt
+        : is_float ? QoreIRValueRepresentation::NativeFloat : QoreIRValueRepresentation::NativeBool;
+    if (facts && facts->representation == representation) {
+        return facts;
+    }
+    native_facts.type_info = is_int ? bigIntTypeInfo : is_float ? floatTypeInfo : boolTypeInfo;
+    native_facts.representation = representation;
+    native_facts.assigned_state = QoreIRAssignedState::Assigned;
+    native_facts.never_nothing = true;
+    return &native_facts;
+}
+
+// documented in QoreIRToLLVM.h
 void QoreIRToLLVM::getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
         std::vector<QoreIRValueFacts>& facts) const {
     facts.clear();
@@ -15920,7 +16059,8 @@ llvm::Value* QoreIRToLLVM::emitComplexConstructFromOperand(const QoreTypeInfo* t
     auto initializer_definition = value_definitions.find(init_id);
     bool hash_prechecked = is_hash && current_ir_func
         && initializer_definition != value_definitions.end()
-        && qore_ir_complex_hash_initializer_prechecked(*current_ir_func, initializer_definition->second, type_info);
+        && qore_ir_complex_hash_initializer_prechecked(*current_ir_func, initializer_definition->second, type_info,
+            store_checked_values);
 
     // the construction takes over the initializer's reference when it is its last use and the initializer has a
     // cleanup slot, so that a unique initializer is retyped in place and not copied, as the AST interpreter does (see
@@ -24217,6 +24357,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     stable_int_conversions.clear();
     stable_float_conversions.clear();
     nanboxed_values.clear();
+    qore_ir_find_checked_values(func, store_checked_values);
     native_boxed_sources.clear();
     reported_native_fast_entry_args.clear();
     native_boxed_source_kinds.clear();
@@ -25267,6 +25408,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         bool hash_init_enabled =
             !QORE_ENV_IS_SET("QORE_DISABLE_IR_FRESH_HASH_INIT");
         size_t candidate_count = 0;
+        // a container with an element that is not one of store_checked_values is checked by the store: the facts of the
+        // element can rest on its parse-time type
         for (const LocalVar* local : stored_local_order) {
             const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions.at(local);
             if (candidate_count++ && !(candidate_count % 100)
@@ -25322,7 +25465,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                         error = "cancelled during LLVM fresh list initializer analysis";
                         return false;
                     }
-                    if (!qore_ir_value_has_input_identical_type(
+                    if (!store_checked_values.count(element.id) || !qore_ir_value_has_input_identical_type(
                             func, element, element_type)) {
                         exact_elements = false;
                         break;
@@ -25368,7 +25511,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                                 func, element, &value_definitions);
                         if (!element_type
                                 || element_type == autoTypeInfo
-                                || element_type == anyTypeInfo) {
+                                || element_type == anyTypeInfo
+                                || !store_checked_values.count(element.id)) {
                             exact_elements = false;
                             break;
                         }
@@ -30408,9 +30552,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 const QoreTypeInfo* local_type = linst->local
                     ? specializeType(linst->local->getTypeInfoForLValue()) : nullptr;
-                return QoreTypeInfo::hasType(local_type) && nanboxed_values.count(inst->operands[0].id)
-                    && qore_ir_return_needs_coercion(local_type, current_ir_func
-                        ? current_ir_func->getValueFacts(inst->operands[0]) : nullptr);
+                // a native value is converted to the native type of the local by the store; the check below reads a
+                // NaN-boxed value and is never made for a native one, whose bits would be taken for another value
+                if (!QoreTypeInfo::hasType(local_type) || !nanboxed_values.count(inst->operands[0].id)) {
+                    return false;
+                }
+                // the facts of a value count only if the generated code made or checked it
+                QoreIRValueFacts native_facts;
+                return qore_ir_return_needs_coercion(local_type,
+                    getKnownValueFacts(inst->operands[0], native_facts));
             };
             auto check_native_local_value = [&]() -> llvm::Value* {
                 const QoreTypeInfo* local_type = linst->local
@@ -30418,6 +30568,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!native_local_value_needs_check()) {
                     return nullptr;
                 }
+                assert(nanboxed_values.count(inst->operands[0].id));
                 llvm::Function* func = builder->GetInsertBlock()->getParent();
                 llvm::BasicBlock* entry = &func->getEntryBlock();
                 llvm::IRBuilder<> alloca_builder(entry, entry->begin());
@@ -30675,8 +30826,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && (QoreTypeInfo::isHashType(local_ti)
                     || QoreTypeInfo::isListType(local_ti));
 
-            const QoreIRValueFacts* operand_facts = current_ir_func
-                ? current_ir_func->getValueFacts(inst->operands[0]) : nullptr;
+            // the facts of a boxed value count only if the generated code made or checked it
+            QoreIRValueFacts native_operand_facts;
+            const QoreIRValueFacts* operand_facts = getKnownValueFacts(inst->operands[0], native_operand_facts);
             bool exact_assigned_string = local_ti == stringTypeInfo
                 && operand_facts
                 && operand_facts->type_info == stringTypeInfo
@@ -32611,8 +32763,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return_type, timeoutTypeInfo);
             bool optional_timeout_return = QoreTypeInfo::equal(
                 return_type, timeoutOrNothingTypeInfo);
-            const QoreIRValueFacts* return_value_facts = current_ir_func
-                ? current_ir_func->getValueFacts(ret->value) : nullptr;
+            // only a value whose type is known is returned without the conversion
+            QoreIRValueFacts native_return_facts;
+            const QoreIRValueFacts* return_value_facts = getKnownValueFacts(ret->value, native_return_facts);
             bool coerce_return = false;
             // set when return_value is boxed here from a native scalar: that value already owns its
             // reference (a boxed big int or colliding double is a new node), so it takes no other
@@ -34978,7 +35131,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && initializer_definition != value_definitions.end()
                         && qore_ir_complex_hash_initializer_prechecked(
                             *current_ir_func, initializer_definition->second,
-                            typeInfo);
+                            typeInfo, store_checked_values);
 
                     const char* helper_name = nullptr;
                     if (aot_mode) {
@@ -35106,7 +35259,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && initializer_definition != value_definitions.end()
                     && qore_ir_hashdecl_literal_values_prechecked(
                         *current_ir_func, initializer_definition->second, hd,
-                        native_initializer_values);
+                        native_initializer_values, &store_checked_values);
                 if (values_prechecked) {
                     construct_flags |= QORE_RT_HASHDECL_VALUES_PRECHECKED;
                 }
@@ -42862,8 +43015,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
             auto helper = module.getOrInsertFunction("qore_rt_list_set_common_type",
-                    llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-            builder->CreateCall(helper, {list_boxed, state_int, getTypeInfoPointerArg(inst->element_type)});
+                    llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(helper, {list_boxed, state_int, getTypeInfoPointerArg(inst->element_type), xsink_arg});
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::HashSetKeyValueFold: {
@@ -43093,8 +43247,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!source) { return false; }
                 llvm::Value* source_boxed = boxValue(source, inst->operands[1].id);
                 auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type_from_source",
-                        llvm::FunctionType::get(void_type, {i64_type, i64_type}, false));
-                builder->CreateCall(helper, {list_boxed, source_boxed});
+                        llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
+                builder->CreateCall(helper, {list_boxed, source_boxed, xsink_arg});
+                emitExceptionCheck(module, llvm_func, inst);
                 return true;
             }
             if (aot_mode) {
@@ -43106,8 +43261,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
             auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type",
-                    llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-            builder->CreateCall(helper, {list_boxed, getTypeInfoPointerArg(inst->element_type)});
+                    llvm::FunctionType::get(void_type, {i64_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(helper, {list_boxed, getTypeInfoPointerArg(inst->element_type), xsink_arg});
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::GetObjectClass: {
@@ -43195,9 +43351,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         BatchCalleeParamKind param_kind =
                             getFastEntryParamKind(callee->second,
                                 static_cast<unsigned>(i));
+                        // a value read as an element of a container has the kind of the container's parse-time type:
+                        // its type is checked below like that of any other value
                         if (source_kind
                                 != native_boxed_source_kinds.end()
-                                && source_kind->second == param_kind) {
+                                && source_kind->second == param_kind
+                                && !qore_ir_fast_entry_arg_must_bind(parse_args, args, i)) {
                             continue;
                         }
                         bool dynamic_scalar =
@@ -44648,9 +44807,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* key_const = hka_key_ops.key;
             bool prehashed = qore_ir_use_prehashed_keys();
             bool preserve_weak_result = dot_eval_only_bases.count(inst->result.id);
-            bool known_hash = inst->opcode == QoreIROpcode::HashKeyAccessHash;
-            bool guarded_hash = inst->opcode == QoreIROpcode::HashKeyAccessHashGuarded;
-            if (guarded_hash && current_ir_func
+            // the helpers without a test of the base's type take only a base whose stores are checked: that a value is
+            // assigned says nothing about its type
+            bool checked_base = store_checked_values.count(inst->operands[0].id);
+            if (!checked_base) {
+                // the stores of a variable declared hash<auto> prove that it holds a hash, which is all that is needed
+                auto definition = value_definitions.find(inst->operands[0].id);
+                const LocalVar* local = definition != value_definitions.end()
+                        && definition->second->opcode == QoreIROpcode::LoadLocal
+                    ? static_cast<const QoreIRLocalInstruction*>(definition->second)->local : nullptr;
+                checked_base = local && local->storesChecked() && local->isAutoType()
+                    && QoreTypeInfo::isHashType(qore_get_value_type(local->parseGetTypeInfoForInitialAssignment()));
+            }
+            bool known_hash = inst->opcode == QoreIROpcode::HashKeyAccessHash && checked_base;
+            bool guarded_hash = inst->opcode == QoreIROpcode::HashKeyAccessHashGuarded
+                || (inst->opcode == QoreIROpcode::HashKeyAccessHash && !checked_base);
+            if (guarded_hash && checked_base && current_ir_func
                     && !QORE_ENV_IS_SET(
                         "QORE_DISABLE_IR_ASSIGNED_HASH_GUARD_ELISION")) {
                 bool weak_or_reference_local = false;
@@ -44763,8 +44935,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                     std::vector<QoreIRValue> assigned_values{
                         inst->operands[0]};
-                    hashdecl_base_assigned =
-                        qore_ir_values_proven_assigned_at(
+                    hashdecl_base_assigned = checked_base
+                        && qore_ir_values_proven_assigned_at(
                             *current_ir_func, inst, assigned_values);
                 }
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -46159,7 +46331,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && initializer_definition != value_definitions.end()
                     && qore_ir_complex_hash_initializer_prechecked(
                         *current_ir_func, initializer_definition->second,
-                        typeInfo);
+                        typeInfo, store_checked_values);
 
                 if (aot_mode) {
                     const char* helper_name = is_hash
@@ -46293,7 +46465,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && initializer_definition != value_definitions.end()
                 && qore_ir_hashdecl_literal_values_prechecked(
                     *current_ir_func, initializer_definition->second,
-                    nhdfh_inst->hd, native_initializer_values);
+                    nhdfh_inst->hd, native_initializer_values, &store_checked_values);
             if (values_prechecked) {
                 construct_flags |= QORE_RT_HASHDECL_VALUES_PRECHECKED;
             }
@@ -50615,26 +50787,41 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 ? data_it->second : builder->CreateCall(data_helper, {list_boxed});
             llvm::Value* entry = builder->CreateInBoundsGEP(i64_type, data, index_int);
             llvm::Value* boxed = builder->CreateLoad(i64_type, entry);
-            llvm::Value* is_nothing = builder->CreateICmpEQ(boxed,
-                llvm::ConstantInt::get(i64_type, VAL_NOTHING));
-            llvm::BasicBlock* nothing_block = llvm::BasicBlock::Create(
-                ctx, "typed_foreach.nothing", llvm_func);
+            // an immediate of the loop's type is taken as it is; any other element is checked out of line: a value held
+            // in a node, no value, or a value of another type, which raises an exception
+            llvm::Value* immediate;
+            if (inst->opcode == QoreIROpcode::TypedForeachNextInt) {
+                immediate = emitIsBoxedInt48(boxed);
+            } else if (inst->opcode == QoreIROpcode::TypedForeachNextFloat) {
+                immediate = emitIsBoxedFloat(boxed);
+            } else if (inst->opcode == QoreIROpcode::TypedForeachNextBool) {
+                immediate = builder->CreateOr(
+                    builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)),
+                    builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)));
+            } else {
+                // a short string (top 12 bits 0xFFC)
+                immediate = builder->CreateICmpEQ(
+                    builder->CreateLShr(boxed, llvm::ConstantInt::get(i64_type, 52)),
+                    llvm::ConstantInt::get(i64_type, 0xFFC));
+            }
+            llvm::BasicBlock* check_block = llvm::BasicBlock::Create(
+                ctx, "typed_foreach.check", llvm_func);
             llvm::BasicBlock* value_block = llvm::BasicBlock::Create(
                 ctx, "typed_foreach.value", llvm_func);
-            builder->CreateCondBr(is_nothing, nothing_block, value_block);
+            builder->CreateCondBr(immediate, value_block, check_block);
 
-            builder->SetInsertPoint(nothing_block);
-            auto error_helper = module.getOrInsertFunction(
-                "qore_rt_raise_typed_foreach_nothing",
-                llvm::FunctionType::get(void_type, {i32_type, ptr_type}, false));
-            builder->CreateCall(error_helper, {
+            builder->SetInsertPoint(check_block);
+            auto check_helper = module.getOrInsertFunction(
+                "qore_rt_check_typed_foreach_element",
+                llvm::FunctionType::get(void_type, {i32_type, i64_type, ptr_type}, false));
+            builder->CreateCall(check_helper, {
                 llvm::ConstantInt::get(i32_type,
                     inst->opcode == QoreIROpcode::TypedForeachNextFloat ? 1
                         : inst->opcode == QoreIROpcode::TypedForeachNextBool ? 2
                             : inst->opcode == QoreIROpcode::TypedForeachNextString ? 3 : 0),
-                xsink_arg});
+                boxed, xsink_arg});
             emitExceptionCheck(module, llvm_func, inst);
-            builder->CreateUnreachable();
+            builder->CreateBr(value_block);
 
             builder->SetInsertPoint(value_block);
             nanboxed_values.insert(inst->result.id);

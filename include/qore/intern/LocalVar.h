@@ -913,6 +913,40 @@ public:
     //! value on the stack of local variables is not the value of the variable
     static constexpr uint8_t AOT_NATIVE_WRITES = 2;
 
+    //! LocalVar::setStoresChecked(): no function that uses the variable has been classified
+    static constexpr uint8_t STORES_UNKNOWN = 0;
+    //! LocalVar::setStoresChecked(): every store checks the value
+    static constexpr uint8_t STORES_CHECKED = 1;
+    //! LocalVar::setStoresChecked(): at least one store does not check the value, or is not known to
+    static constexpr uint8_t STORES_UNCHECKED = 2;
+
+    //! Records if every store to the variable in a compiled function checks the value against the declared type
+    /** Set by qore_ir_classify_local_stores() for each function lowered that uses the variable, before any code is
+        generated for it.  A store that does not check the value in one function counts for all.
+    */
+    DLLLOCAL void setStoresChecked(bool checked) {
+        if (!checked) {
+            stores_checked.store(STORES_UNCHECKED, std::memory_order_relaxed);
+            return;
+        }
+        uint8_t expected = STORES_UNKNOWN;
+        stores_checked.compare_exchange_strong(expected, STORES_CHECKED, std::memory_order_relaxed);
+    }
+
+    //! Returns true if every store to the variable checks the value; false if that is not known
+    DLLLOCAL bool storesChecked() const {
+        return stores_checked.load(std::memory_order_relaxed) == STORES_CHECKED;
+    }
+
+    //! Returns true if the value of the variable is known to have the type that the compiler gives a read of it
+    /** Every store checks the value against the declared type.  The type of a read of a variable declared \c auto,
+        \c hash<auto> or \c list<auto> (also with \c *) is narrowed to that of the value assigned last, which a store
+        does not check and an operation such as push does not keep, so it is not known for such a variable.
+    */
+    DLLLOCAL bool hasKnownValueType() const {
+        return storesChecked() && !isAutoType();
+    }
+
     //! Records how the AOT-compiled function that declares the variable keeps it in native storage (issue #5890)
     /** Set when the AOT context of the function is built, from the flags of its local slot record, before the
         function runs; read by get_local_vars() and set_local_var_value() only (see
@@ -1722,6 +1756,8 @@ private:
         QoreValue& nval, bool assign) const;
     //! how the AOT-compiled function that declares the variable keeps it in native storage; see setAOTNativeStorage()
     std::atomic<uint8_t> aot_native_storage{0};
+    //! what the compiler knows of the stores to the variable; see setStoresChecked()
+    std::atomic<uint8_t> stores_checked{STORES_UNKNOWN};
 
     DLLLOCAL LocalVarValue* get_var() const {
         return thread_try_find_lvar(this);

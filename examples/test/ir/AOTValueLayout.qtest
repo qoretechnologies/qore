@@ -39,6 +39,14 @@ int sub weak_loop(int n) {
     }
     return t;
 }
+int sub object_loop(int n) {
+    object o = new C();
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += obj_size(o);
+    }
+    return t;
+}
 string sub freed_call() {
     list<int> w;
     {
@@ -61,8 +69,11 @@ string sub deleted_call() {
         return ex.err;
     }
 }
-printf(\"%d %s %s\\n\", weak_loop(3), freed_call(), deleted_call());
+printf(\"%d %d %s %s\\n\", weak_loop(3), object_loop(3), freed_call(), deleted_call());
 ";
+
+        #! the output of LiveSource
+        const LiveResult = "6 3 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR";
 
         #! a weakly designated list stored in another local: the local gets a copy of its own (qore#7342)
         const ShareSource = "%modern
@@ -87,6 +98,7 @@ main();
 
     constructor() : QUnit::Test("AOT value layout", "1.0", \ARGV) {
         addTestCase("the live-value check of a guarded call is inline", \liveCheck());
+        addTestCase("a freed list and a deleted object raise the error of the parameter", \liveModes());
         addTestCase("the weak share test of a store reads the layout of the running libqore", \weakShare());
         set_return_value(main());
     }
@@ -94,7 +106,10 @@ main();
     liveCheck() {
         string dump;
         string exe = compile("live", LiveSource, 3, "QORE_DUMP_IR_AFTER_OPT=1", \dump);
-        string fn = getFunction(dump, "weak_loop");
+        # the fast entry of the function, which holds the loop
+        *string entry = (dump =~ x/^define [^\n]*@"?(object_loop[^"(]*_fast_[^"(]*)"?\(/m)[0];
+        assertTrue(entry.val(), "object_loop() has a fast entry");
+        string fn = getDefinition(dump, entry);
         # the fast path tests the value inline: the helper is called only where the layout is not known
         list<string> blocks = getBlocks(fn);
         int calls;
@@ -104,7 +119,7 @@ main();
                 assertRegex("^layout_unknown", block, "the helper is called only for an unknown layout: " + block);
             }
         }
-        assertGt(0, calls, "the call of a weakly assigned local is checked: " + fn);
+        assertGt(0, calls, "the direct call with an object is checked: " + fn);
         # the offsets are read from the layout of the running libqore through a pointer of the code's own, with
         # invariant loads that are taken out of the loop: no block of the check reads them again
         int reads;
@@ -142,14 +157,61 @@ main();
         foreach string block in (blocks) {
             if (block =~ /label %live_node[0-9]*[,\s]/) {
                 ++node_preds;
-                assertEq(1, (regex_extract(block, "(= icmp )", Qore::RE_Global) ?? ()).size(),
-                    "one tag compare before the node path: " + block);
+                # none in the block if the value is the same in every iteration: the compare is then made before the
+                # loop
+                assertTrue((regex_extract(block, "(= icmp )", Qore::RE_Global) ?? ()).size() <= 1,
+                    "at most one tag compare before the node path: " + block);
             }
         }
+        int decided;
+        # a compare always decides: the condition of each branch to the node path is the result of one in the function
+        foreach string block in (blocks) {
+            *list<*string> cond = (block =~ x/br i1 (%[-A-Za-z0-9_.$]+), label %live_node[0-9]*[, ]/);
+            if (cond) {
+                ++decided;
+                assertGt(0, (select fn.split("\n"), trim($1).startsWith(cond[0] + " = icmp ")).size(),
+                    sprintf("%s, which decides about the node path, is a tag compare: %s", cond[0], fn));
+            }
+        }
+        assertEq(node_preds, decided, "every entry of the node path is decided by a condition: " + fn);
         assertGt(0, node_preds, "the node path is entered after a tag test: " + fn);
         # the results of the AST interpreter and IR execution: a freed list and a deleted object are no value for the
         # parameter (qore#7760)
-        checkRuns(exe, "6 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR");
+        checkRuns(exe, LiveResult);
+        # the call with an object that can be deleted is made directly, after the check
+        fn = getFunction(dump, "deleted_call");
+        assertRegex("@qore_rt_value_is_live\\(", fn, "the call with a deleted object is checked: " + fn);
+        # a weak assignment does not check the value, so a call with the variable binds the parameter, which checks that
+        # the list is still there: it is never made directly
+        foreach string name in (("weak_loop", "freed_call")) {
+            fn = getFunction(dump, name);
+            assertRegex("call [^\n]*@qore_rt_call_direct_aot", fn, name + ": the call binds the parameter: " + fn);
+            assertFalse(fn =~ /call [^\n]*@"?size_of[^\n(]*_fast/, name + ": the call is not made directly: " + fn);
+        }
+    }
+
+    #! a freed list and a deleted object are no value for a parameter in every way to run the program
+    liveModes() {
+        string path = tmp.path + DirSep + "live-modes.q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(LiveSource);
+        f.close();
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%s QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 QORE_JIT_TIMING=1 %s -b --exec-mode=%s %s",
+                getEnv(), qore, mode, path));
+            assertEq(0, r.rc, mode + ": " + r.stderr);
+            assertEq(LiveResult, trim(r.stdout), mode);
+            # the calls are made by native code in the modes that have it
+            if (mode == "jit" || mode == "tiered") {
+                foreach string name in (("weak_loop", "object_loop", "freed_call", "deleted_call")) {
+                    assertRegex("compiled '" + name + "@", r.trace.join("\n"), mode + ": native code of " + name);
+                }
+            }
+        }
+        string dump;
+        checkRuns(compile("live0", LiveSource, 0, "", \dump), LiveResult);
     }
 
     weakShare() {

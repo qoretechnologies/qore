@@ -59,6 +59,8 @@ class FunctionEntry;
 #include <llvm/TargetParser/Triple.h>
 
 class QoreIRFunction;
+class QoreListNode;
+class QoreParseListNode;
 struct QoreJITObjectLayout;
 struct QoreValueLayout;
 class QoreCallTargetCheckCache;
@@ -97,6 +99,13 @@ DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
 //! Returns true if the fast entry of \a variant cannot be called by a call that gives the callee a temporary argument
 //! (\a call_gives_args), which a parameter of the callee takes over (see QoreIRToLLVM.cpp)
 DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQoreFunctionVariant* variant);
+
+//! Returns true if argument \a idx of a call must be bound, as the type of its value is not proven
+/** \a parse_args or \a args are the arguments of the call.  Every test of whether a call can pass its arguments to the
+    native code of the callee without binding them uses this rule, in the LLVM lowering and in the AOT compiler (whose
+    fusions of calls the lowering must be able to emit); see QoreIRToLLVM.cpp
+*/
+DLLLOCAL bool qore_ir_fast_entry_arg_must_bind(const QoreParseListNode* parse_args, const QoreListNode* args, int idx);
 
 //! Returns true if the standard entry of \a func, which has a fast entry, can be a call of its fast entry (qore#8304)
 /** The function's own facts: no parameter takes its argument over, which only the standard entry's body binds so
@@ -844,6 +853,8 @@ private:
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
     std::unordered_set<uint32_t> direct_typed_list_read_sources;
     std::unordered_set<uint32_t> elided_typed_foreach_refself_values;
+    //! the boxed values that a store need not check if their facts say so; see qore_ir_find_checked_values()
+    std::unordered_set<uint32_t> store_checked_values;
     std::unordered_set<uint32_t> reusable_hashdecl_literal_values;
     // Single-use declaration initializers that can construct the target
     // container representation directly.
@@ -4654,6 +4665,18 @@ private:
     */
     DLLLOCAL void getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
             std::vector<QoreIRValueFacts>& facts) const;
+
+    //! Returns the facts of a value if its type is known, or nullptr
+    /** A store or return leaves out its check or conversion only because of these facts.  The type is known if the
+        generated code made or checked the value (store_checked_values), or if the value is held in its native
+        representation: as a double, a bool, or an \c i64 that is not recorded as NaN-boxed (nanboxed_values), which
+        boxValue() and the stores box as an int.  A native value that was read from a list (native_boxed_sources) is not
+        known: boxValue() gives the element itself, whose type is not checked.
+
+        @param value the value
+        @param native_facts set to the facts of a native value whose facts in the IR do not describe it as one
+    */
+    DLLLOCAL const QoreIRValueFacts* getKnownValueFacts(QoreIRValue value, QoreIRValueFacts& native_facts) const;
 
     //! Emits the call of \a inst through a call-reference entry with no argument or one native argument, if it has
     //! that shape (qore#5578)

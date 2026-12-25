@@ -9,9 +9,13 @@ module OwnedMethodModule {
     license = "MIT";
 }
 public namespace OwnedMethodModule {
+    # has a proven type, so that the calls with it hand their temporaries over to the fast entry of the callee
+    const list<auto> KL = (1, "x");
+
     public class Box {
         private { int offset = 1; }
         int length(list<auto> a) { int n = a.size(); a = (); return offset + n; }
+        int lengthBeside(any a, list<auto> l) { int n = l.size(); l = (); return offset + n; }
     }
     public class Marker {
         destructor() { printf("released\n"); }
@@ -20,6 +24,23 @@ public namespace OwnedMethodModule {
         replaceArg(list<auto> a) {
             a = ();
             printf("replaced\n");
+        }
+        replaceBeside(any a, list<auto> l) {
+            l = ();
+            printf("replaced beside\n");
+        }
+        static int forgetBeside(any a, list<auto> l) {
+            l = ();
+            return 4;
+        }
+        int nestedBeside(int n) {
+            replaceBeside((n, new Marker()), KL);
+            try {
+                replaceBeside((n, new Marker()), KL);
+                return FinalBox::forgetBeside(FinalBox::makeArg(n), KL);
+            } catch (hash<ExceptionInfo> e) {
+                rethrow;
+            }
         }
         static int forgetArg(*list<auto> a) {
             a = NOTHING;
@@ -42,6 +63,12 @@ public namespace OwnedMethodModule {
         Box b();
         FinalBox other();
         try { return b.length((n, n + 1)) + other.nested(n); }
+        catch (hash<ExceptionInfo> e) { rethrow; }
+    }
+    public int sub valueBeside(int n) {
+        Box b();
+        FinalBox other();
+        try { return b.lengthBeside((n, n + 1), KL) + other.nestedBeside(n); }
         catch (hash<ExceptionInfo> e) { rethrow; }
     }
 }

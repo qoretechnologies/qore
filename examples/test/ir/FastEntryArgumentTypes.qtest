@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the fast entries of the JIT
+# test-release-build: its rows for overloads run only in a release build, as a debug library stops a program there
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class FastEntryArgumentTypesTest
+
+#! The binding of typed parameters in native code, by the source of the argument
+/** The fixture calls functions, methods and closures whose parameters have declared types, with arguments whose type is
+    known only when the call is made (the results of methods, of code references and of members), and prints the type
+    that the callee was given or the error of the call.  These calls have the same results in every mode and compiled.
+
+    The calls whose arguments have types that are known when the code is compiled take the fast entry: in debug builds,
+    the fixture prints the number of calls that bound parameters on the stack (dbg_aot_stack_bound_calls()).
+*/
+class FastEntryArgumentTypesTest inherits QUnit::Test {
+    public {
+        const Env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/FastEntryArgumentTypes.qr";
+    }
+
+    constructor() : Test("fast entry argument types", "1.0", \ARGV) {
+        addTestCase("results in the interpreter", \interpreterTest());
+        addTestCase("results in every mode and compiled", \resultsTest());
+        addTestCase("a module that is replaced after the code that uses it was compiled", \replacedModuleTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the environment that makes the loader find the library of the build, for qore, qcc and the executables that
+    #! qcc makes (the variable of the platform: DYLD_LIBRARY_PATH on macOS, LD_LIBRARY_PATH elsewhere)
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    #! runs a program and returns the results of the cases; it must succeed and write nothing to stderr
+    /** @param native if set, the functions that make the calls and those that are called must have been compiled to
+        native code by the JIT: the compilation is synchronous, so the calls with values of other types, which come
+        after others with the declared types, run native code
+    */
+    private hash<string, string> run(string env, list<string> args, bool native = False) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + loaderEnv()
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        hash<string, string> rv;
+        foreach string line in (r.stdout.split("\n")) {
+            if (line.val()) {
+                int i = line.find("=");
+                rv{line.substr(0, i)} = line.substr(i + 1);
+            }
+        }
+        if (native) {
+            hash<string, bool> compiled;
+            foreach string line in (r.trace) {
+                *string name = (line =~ x/(?:compiled|batch-promoted callee) '(\w+)@/)[0];
+                if (name) {
+                    compiled{name} = True;
+                }
+            }
+            list<string> names = ("call", "known")
+                + (ReadOnlyFile::readTextFile(source) =~ x/^string sub (f_\w+)\(/gm);
+            assertEq((), (select names, !compiled{$1}), "functions that were not compiled");
+        }
+        return rv;
+    }
+
+    private interpreterTest() {
+        hash<string, string> r = run("", (qore, "--exec-mode=ast", source));
+        # a sample of the results that the other runs are compared with
+        assertEq("hash", r."hash declared");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."hash integer");
+        assertEq("hash", r."plain-point declared");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."plain-point hash");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."item object");
+        assertEq("integer", r."int integer");
+        assertEq("RUNTIME-TYPE-ERROR", r."default-argument list");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."closure string");
+        assertEq("integer", r."element-of-list integer");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."element-of-list string");
+        assertEq("hash", r."receiver declared");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."receiver integer");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq("integer", r."overload-function integer");
+            assertEq("RUNTIME-OVERLOAD-ERROR", r."overload-function string");
+        }
+        # every case with the declared type and five values, and the cases of the other list
+        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 73) * 6 + 22, r.size());
+    }
+
+    private resultsTest() {
+        hash<string, string> expected = run("", (qore, "--exec-mode=ast", source));
+        foreach string mode in (("ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, expected, run(Env, (qore, "--exec-mode=" + mode, source), mode != "ir"),
+                mode != "ir");
+        }
+        TmpDir dir("qore-fast-entry-argument-types-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = dir.path + "/fixture" + level;
+            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+                + sprintf("%s %s --strip-source -o %s %s", quote(TestInterpreter::require_qcc_compiler()), level,
+                    quote(executable), quote(source)), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, c.rc, c.out);
+            check("qcc " + level, expected, run("", (executable,)), True);
+        }
+    }
+
+    #! the types that a compiled module's functions are given by calls of a module that was replaced since
+    private replacedModuleTest() {
+        string head = "%%modern\nmodule %s { version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"test\"; "
+            "license = \"MIT\"; }\npublic namespace %s {\n";
+        hash<string, string> versions = {
+            "compiled": "public string sub take_values(hash<string, int> v) { return v.type(); }\n"
+                "public hash<string, int> sub get(int v) { return {\"a\": v}; }\n"
+                "public class Maker { static hash<string, int> get(int v) { return {\"a\": v}; } }\n"
+                "public class Base { }\npublic class Derived inherits Base { }\n",
+            "return-type": "public string sub take_values(hash<string, int> v) { return v.type(); }\n"
+                "public string sub get(int v) { return \"abc\"; }\n"
+                "public class Maker { static string get(int v) { return \"abc\"; } }\n"
+                "public class Base { }\npublic class Derived { }\n",
+            "overload": "public string sub take_values(hash<string, int> v) { return v.type(); }\n"
+                "public hash<string, int> sub get(int v) { return {\"a\": v}; }\n"
+                "public string sub get(string v) { return v; }\n"
+                "public class Maker { static hash<string, int> get(int v) { return {\"a\": v}; } "
+                "static string get(string v) { return v; } }\n"
+                "public class Base { }\npublic class Derived inherits Base { }\n",
+        };
+        string code = "string sub take(hash<string, int> v) { return v.type(); }\n"
+            "string sub take_base(Base v) { return v.type(); }\n"
+            "public class Number { int get() { return 1; } hash<string, int> values() { return {\"a\": 1}; } }\n"
+            "public class Text inherits Number { auto get() { return \"abc\"; } auto values() { return \"abc\"; } }\n"
+            "public string sub use_function(Number n) { return take(FastEntryProvider::get(n.get())); }\n"
+            "public string sub use_static(Number n) { return take(Maker::get(n.get())); }\n"
+            "public string sub use_object(Number n) { Derived d(); return take_base(d); }\n"
+            # a call of the other module's function
+            "public string sub use_values(Number n) { return take_values(n.values()); }\n}\n";
+        string program_code = "%modern\n%requires FastEntryUser\n"
+            "string sub call(string name, Number n) {\n"
+            "    try {\n        string rv;\n        for (int i = 0; i < 300; ++i) {\n"
+            "            rv = call_function(name, n);\n        }\n        return rv;\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n        return ex.err;\n    }\n}\n"
+            "foreach string name in ((\"use_function\", \"use_static\", \"use_object\", \"use_values\")) {\n"
+            "    printf(\"%s number=%s\\n\", name, call(name, new Number()));\n"
+            "    printf(\"%s text=%s\\n\", name, call(name, new Text()));\n"
+            "}\n";
+        string error = "RUNTIME-OVERLOAD-ERROR";
+        hash<string, hash<string, string>> expected = {
+            "compiled": {"use_function number": "hash", "use_function text": error, "use_static number": "hash",
+                "use_static text": error, "use_object number": "object", "use_object text": "object",
+                "use_values number": "hash", "use_values text": error},
+            "return-type": {"use_function number": error, "use_function text": error, "use_static number": error,
+                "use_static text": error, "use_object number": error, "use_object text": error,
+                "use_values number": "hash", "use_values text": error},
+            "overload": {"use_function number": "hash", "use_function text": error, "use_static number": "hash",
+                "use_static text": error, "use_object number": "object", "use_object text": "object",
+                "use_values number": "hash", "use_values text": error},
+        };
+
+        TmpDir dir("qore-fast-entry-replaced-module-");
+        foreach hash<auto> i in (versions.pairIterator()) {
+            mkdir(dir.path + "/" + i.key);
+            write(sprintf("%s/%s/FastEntryProvider.qm", dir.path, i.key), sprintf(head, "FastEntryProvider",
+                "FastEntryProvider") + i.value + "}\n");
+        }
+        string user = dir.path + "/FastEntryUser.qm";
+        write(user, replace(sprintf(head, "FastEntryUser", "FastEntryUser"), "%modern\n",
+            "%modern\n%requires FastEntryProvider\n") + code);
+        string program = dir.path + "/program.q";
+        write(program, program_code);
+        foreach string level in (("-O0", "-O3")) {
+            string out = dir.path + "/user" + level;
+            mkdir(out);
+            # the other module is compiled first: only the functions of a compiled module are called directly
+            foreach string version in (keys versions) {
+                string target = out + "/" + version;
+                mkdir(target);
+                compileModule(level, sprintf("%s/%s/FastEntryProvider.qm", dir.path, version), target, "");
+            }
+            compileModule(level, user, out, sprintf("QORE_MODULE_DIR=%s ", quote(out + "/compiled")));
+            foreach string version in (keys versions) {
+                # see the rows for overloads in the fixture
+                if (version == "overload" && Option::HAVE_LIBRARY_DEBUGGING) {
+                    continue;
+                }
+                assertEq(expected{version}, run(sprintf("QORE_MODULE_DIR=%s:%s ", quote(out + "/" + version),
+                    quote(out)), (qore, "--exec-mode=ast", program)), sprintf("%s: %s", level, version));
+            }
+        }
+    }
+
+    private compileModule(string level, string file, string target, string env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(loaderEnv() + env
+            + sprintf("%s %s -m -o %s %s", quote(TestInterpreter::require_qcc_compiler()), level,
+                quote(target + "/" + basename(file) + "od"), quote(file)), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+    }
+
+    #! compares the results of a run with the interpreter's
+    private check(string what, hash<string, string> expected, hash<string, string> actual, bool native) {
+        assertEq(expected.keys(), actual.keys(), what + ": the cases");
+        foreach hash<auto> i in (expected.pairIterator()) {
+            string name = what + ": " + i.key;
+            string value = actual{i.key};
+            # only the debug library counts the calls that bind parameters on the stack
+            if (i.key =~ /^(known|bound|int|merged)-/) {
+                if (i.key =~ /^known-/ && native && Option::HAVE_LIBRARY_DEBUGGING) {
+                    assertRegex(" bound=0$", value, name + " takes the fast entry");
+                }
+                if (i.key =~ /^bound-/ && native && Option::HAVE_LIBRARY_DEBUGGING) {
+                    assertRegex(" bound=[1-9]", value, name + " binds the parameter");
+                }
+                value =~ s/ bound=.*$//;
+                i.value =~ s/ bound=.*$//;
+            }
+            assertEq(i.value, value, name);
+        }
+    }
+}

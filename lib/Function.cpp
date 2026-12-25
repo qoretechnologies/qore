@@ -10750,7 +10750,10 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         lowering.startStackStats();
     }
     std::string error;
-    if (!lowering.lowerStatementBlock(statements, error)) {
+    const bool lowered = lowering.lowerStatementBlock(statements, error);
+    if (lowered) {
+        qore_ir_classify_local_stores(*func);
+    } else {
         delete func;
         // a request pending for the thread that stopped the lowering makes no failure (qore#8321)
         if (irLoweringStopped(found_count, raise_on_failure, stopped)) {

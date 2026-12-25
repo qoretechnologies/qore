@@ -45,13 +45,13 @@ static void checkScannedTypeNotCancellationPoint() {
             uint64_t bits = toBits(QoreValue(*input));
             switch (helper) {
                 case 0:
-                    qore_rt_list_set_scanned_type(bits, autoTypeInfo);
+                    qore_rt_list_set_scanned_type(bits, autoTypeInfo, &xsink);
                     break;
                 case 1:
                     qore_rt_list_set_scanned_type_by_type_path(bits, nullptr, 0, &xsink);
                     break;
                 default:
-                    qore_rt_list_set_scanned_type_from_source(bits, bits);
+                    qore_rt_list_set_scanned_type_from_source(bits, bits, &xsink);
                     break;
             }
         };

@@ -30,7 +30,10 @@
     (fast-entry-take-over-frame.q) raise the exception as in the AST interpreter and release the references that they
     were given: weak references show that no object given to them outlives them.  Every mode and the qcc executables at
     -O0 and -O3 must print the AST interpreter's output, and the qcc code must call the entry that takes the arguments
-    over.
+    over.  The type of the result of a call or of a list or hash expression is not proven when the code is compiled, so
+    a call that gives such a temporary to a parameter with a declared type binds its arguments, and releases the
+    temporary at the same place; one for a parameter without a declared type is handed over if the types of the call's
+    other arguments are proven.
 */
 class FastEntryTakeOverTest inherits QUnit::Test {
     private {
@@ -53,6 +56,7 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         addTestCase("a stack overflow in an entry that takes its arguments over", \testStackOverflow());
         addTestCase("the stack check of the large frame of an entry that takes its arguments over",
             \testFrameCheck());
+        addTestCase("temporaries that the parameter or the callee refuses", \testRefusedTemporaries());
         set_return_value(main());
     }
 
@@ -60,9 +64,45 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         return ReadOnlyFile::readTextFile(dir + "/fast-entry-take-over.expected");
     }
 
-    private string run(string mode) {
+    #! runs the program with temporaries that the parameter or the callee refuses in every mode and compiled
+    testRefusedTemporaries() {
+        string prog = dir + "/refused-temporary.q";
+        string expected_out = run("ast", prog);
+        # each round makes six lists with an object, which is released once, and gives four other objects
+        foreach hash<auto> i in ({"a": 9, "b": 9, "u": 3, "v": 3, "w": 3, "other": 3}.pairIterator()) {
+            assertEq(i.value, expected_out.split("destroyed " + i.key + "\n").size() - 1, "destroyed " + i.key);
+        }
+        assertEq(9, expected_out.split("caught a type error\n").size() - 1, "refused values");
+        string native_env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+        foreach string mode in (("ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -b --enable-debug "
+                "--exec-mode=%s %s", env, native_env, qore_bin, mode, prog), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+            assertEq(expected_out, r.stdout, mode);
+            if (mode != "ir") {
+                # the calls and the callees ran as native code
+                foreach string name in (("give", "give_failing", "write", "fail")) {
+                    assertTrue(r.trace.join("\n").find("compiled '" + name + "@") >= 0, mode + " compiles " + name);
+                }
+            }
+        }
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            return;
+        }
+        TmpDir tmp("qore-fast-entry-take-over-refused-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/refused-O%s", tmp.path, opt);
+            compile(qcc_bin, opt, exe, prog);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq(expected_out, r.stdout, "-O" + opt);
+        }
+    }
+
+    private string run(string mode, *string prog) {
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
-            "--exec-mode=%s %s", qore_bin, mode, src));
+            "--exec-mode=%s %s", qore_bin, mode, prog ?? src));
         assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
         return r.stdout;
     }
@@ -76,25 +116,39 @@ class FastEntryTakeOverTest inherits QUnit::Test {
     }
 
     testLaterJitBatch() {
+        # the parameter with a declared type binds the temporary, which the runtime gives to the callee
+        string calls = jitBatch("jit-cross-batch.q",
+            "release first\ncleared\nexit\nrelease second\ncleared\nexit\n"
+            "exit\nrelease second\ncaught CONSUME-ERROR\n2 2 -1\n");
+        assertTrue(calls =~ /\bcall [^@\n]*@qore_rt_call_fast_with_target_consume_args\(ptr @"consume@/,
+            "the later caller gives its temporary to the existing callee");
+        assertFalse(calls =~ /@"consume@[^"]*\.own\./, "the call binds its arguments");
+        # the one for a parameter without a declared type is handed over
+        calls = jitBatch("jit-cross-batch-beside.q", "cleared\nexit\nrelease first\ncleared\nexit\nrelease second\n"
+            "exit\nrelease second\ncaught CONSUME-ERROR\n2 2 -1\n");
+        assertTrue(calls =~ /\bcall [^@\n]*@"consume@[^"]*\.own\.110"\(/,
+            "the later caller hands its temporary to the existing callee");
+    }
+
+    #! runs \a prog in the JIT and returns the LLVM IR of the module of its second caller
+    private string jitBatch(string prog, string expected_out) {
         TmpDir tmp();
         string dump = tmp.path + "/jit.ll";
         int rc;
         # Inspect the call before LLVM can inline the owning entry.
         string out = backquote(sprintf("%s QORE_JIT_OPT_LEVEL=0 QORE_JIT_TIMING=1 QORE_JIT_SYNC_COMPILE=1 QORE_DUMP_LLVM_IR=1 %s -b "
-            "--exec-mode=jit %s/jit-cross-batch.q 2>%s", env, qore_bin, dir, dump), \rc);
+            "--exec-mode=jit %s/%s 2>%s", env, qore_bin, dir, prog, dump), \rc);
         assertEq(0, rc, out);
-        assertEq("release first\ncleared\nexit\nrelease second\ncleared\nexit\nexit\nrelease second\n"
-            "caught CONSUME-ERROR\n2 2 -1\n", out);
+        assertEq(expected_out, out);
         string ir = ReadOnlyFile::readTextFile(dump);
         list<string> batches = ir.split("; ModuleID = ");
         list<string> first = select batches, $1.startsWith("'qore_jit_batch_firstCaller@");
         list<string> second = select batches, $1.startsWith("'qore_jit_batch_secondCaller@");
         assertEq((1, 1), (first.size(), second.size()), "the callers were compiled in separate modules");
         assertTrue(first[0] =~ /^define [^\n]*@"consume@/m, "the first module defines the callee");
-        assertTrue(second[0] =~ /\bcall [^@\n]*@"consume@[^"]*\.own\.10"\(/,
-            "the later caller hands its temporary to the existing callee");
         assertTrue(ir =~ /compiled 'secondCaller@[^']+' and promoted to JIT tier/,
             "the module containing the owning entry and its handler installed successfully");
+        return second[0];
     }
 
     testAst() {
@@ -134,7 +188,8 @@ class FastEntryTakeOverTest inherits QUnit::Test {
     */
     testStackOverflow() {
         string prog = dir + "/fast-entry-take-over-overflow.q";
-        string expected_out = "r: STACK-LIMIT-EXCEEDED\nr: 0 alive\nra: STACK-LIMIT-EXCEEDED\nra: 0 alive\n";
+        string expected_out = "r: STACK-LIMIT-EXCEEDED\nr: 0 alive\nra: STACK-LIMIT-EXCEEDED\nra: 0 alive\n"
+            "rh: STACK-LIMIT-EXCEEDED\nrh: 0 alive\n";
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
             "--exec-mode=ast %s", qore_bin, prog));
         assertEq(0, r.rc, sprintf("ast: exit status (output: %y)", r.out));
@@ -144,13 +199,13 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/overflow-O%s", tmp.path, opt);
             compile(qcc_bin, opt, exe, prog);
-            # ra() is called through the copy of its fast entry that takes over both temporaries (mask 110), one of
-            # them for a parameter to which the entry takes no reference
+            # rh() is called through the copy of its fast entry that takes over its first two arguments (mask 110), one
+            # of them for a parameter to which the entry takes no reference
             int rc;
             string syms = backquote(sprintf("nm %s 2>&1", exe), \rc);
             assertEq(0, rc, sprintf("-O%s: nm: %s", opt, syms));
-            assertRegex("ra_any_list_auto__int_[^ \n]*_fast_[^ \n]*\\.own\\.110\n", syms,
-                sprintf("-O%s: ra() calls the copy that takes both temporaries over", opt));
+            assertRegex("rh_any_list_auto__int_[^ \n]*_fast_[^ \n]*\\.own\\.110\n", syms,
+                sprintf("-O%s: rh() calls the copy that takes its temporary over", opt));
             r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
             assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
             assertEq(expected_out, r.stdout, "-O" + opt);
@@ -179,7 +234,7 @@ class FastEntryTakeOverTest inherits QUnit::Test {
             int rc;
             string syms = backquote(sprintf("nm %s 2>&1", exe), \rc);
             assertEq(0, rc, sprintf("-O%s: nm: %s", opt, syms));
-            assertRegex("big_list_auto__int_[^ \n]*_fast_[^ \n]*\\.own\\.10\\.qore\\.frame\n", syms,
+            assertRegex("big_any_list_auto__int_[^ \n]*_fast_[^ \n]*\\.own\\.110\\.qore\\.frame\n", syms,
                 sprintf("-O%s: the copy of big()'s fast entry has a thunk", opt));
             r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
             assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
@@ -217,22 +272,23 @@ class FastEntryTakeOverTest inherits QUnit::Test {
             "2>%s", env, compiler, image, dir, dump), \rc);
         assertEq(0, rc, out);
         string ir = ReadOnlyFile::readTextFile(dump);
-        assertTrue(ir =~ /call [^@\n]*@"?[^ ("\n]*Box__length_[^ ("]*\.own\.1"?\(/,
+        assertTrue(ir =~ /call [^@\n]*@"?[^ ("\n]*Box__lengthBeside_[^ ("]*\.own\.11"?\(/,
             "the call in the module hands its temporary to the method");
         # the bodies with the caller's code: a standard entry that calls its fast entry has none (qore#8304)
-        list<string> bodies = select (ir =~ x/^(define [^\n@]*@"?[^ ("\n]*FinalBox__nested_[^\n]*\n[\s\S]*?)^\}/gm)
+        list<string> bodies = select (ir =~ x/^(define [^\n@]*@"?[^ ("\n]*FinalBox__nestedBeside_[^\n]*\n[\s\S]*?)^\}/gm)
             ?? (), !FastEntryTakeOverTest::isStandardEntryWrapper($1);
         assertTrue(bodies.size() > 0, "the module contains the caller");
         foreach string body in (bodies) {
-            list<string> calls = body =~ x/\b(call [^@\n]*@"?[^ ("\n]*FinalBox__replaceArg_[^ ("]*\.own\.1"?\()/g;
+            list<string> calls = body =~ x/\b(call [^@\n]*@"?[^ ("\n]*FinalBox__replaceBeside_[^ ("]*\.own\.11"?\()/g;
             assertEq(2, calls.size(), "the direct and invoking self calls both hand over their temporaries");
-            assertTrue(body =~ /call [^@\n]*@"?[^ ("\n]*FinalBox___static_forgetArg_[^ ("]*\.own\.1"?\(/,
+            assertTrue(body =~ /call [^@\n]*@"?[^ ("\n]*FinalBox___static_forgetBeside_[^ ("]*\.own\.11"?\(/,
                 "the static call keeps its ownership check in the try block");
         }
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR_ONLY=1 "
             "QORE_MODULE_DIR=%s %s -b %s/module-owner.q", env, tmp.path, qore_bin, dir));
         assertEq(0, r.rc, r.out);
-        assertEq("released\nreplaced\nreleased\nreplaced\nreleased\n6\n", r.stdout,
+        assertEq("released\nreplaced\nreleased\nreplaced\nreleased\n6\n"
+            "replaced beside\nreleased\nreplaced beside\nreleased\nreleased\n7\n", r.stdout,
             "the compiled methods release their parameter at its assignment");
     }
 
@@ -247,29 +303,34 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         assertEq(0, rc, "qcc -O3: " + out);
         assertTrue(is_file(exe), "qcc -O3 made no executable: " + out);
         string ir = ReadOnlyFile::readTextFile(ir_path);
-        # the entries of w() and F::s() that take their single argument over are defined and called
-        list<string> defined = (ir =~ x/^define [^@]*@"?([^"(]*\.own\.1)"?\(/gm) ?? ();
-        assertTrue((select defined, $1 =~ /^w_list_auto_/).size() > 0, sprintf("w(): %y", defined));
-        assertTrue((select defined, $1 =~ /^F___static_s_list_auto_/).size() > 0, sprintf("F::s(): %y", defined));
+        # the entries of hw() and HF::s() that take their arguments over are defined and called
+        list<string> defined = (ir =~ x/^define [^@]*@"?([^"(]*\.own\.11)"?\(/gm) ?? ();
+        assertTrue((select defined, $1 =~ /^hw_any_list_auto_/).size() > 0, sprintf("hw(): %y", defined));
+        assertTrue((select defined, $1 =~ /^HF___static_s_any_list_auto_/).size() > 0, sprintf("HF::s(): %y", defined));
         list<string> calls = select ir.split("\n"), $1 =~ /\bcall /;
         foreach string name in (defined) {
             assertTrue((select calls, $1.find("@" + name + "(") >= 0 || $1.find("@\"" + name + "\"(") >= 0).size() > 0,
                 name + " is called");
         }
-        # w2() takes over the temporary of its written first parameter, and not that of its second, which it only
-        # reads and borrows (the call releases it when it returns), w2b() that of its written second parameter
-        assertRegex("(?m)^define [^@]*@\"?w2_list_auto__list_auto_[^ (\"]*\\.own\\.10\"?\\(", ir, "w2()");
-        assertRegex("(?m)^define [^@]*@\"?w2b_list_auto__list_auto_[^ (\"]*\\.own\\.01\"?\\(", ir, "w2b()");
-        # outside_try calls the same static method, so only inspect calls emitted for in_try.
-        list<string> bodies = ir =~ x/^define [^\n@]*@"?in_try_[^\n]*\n([\s\S]*?)^\}/gm;
+        # hu() takes over the argument of its written second parameter, and not the temporary of its first, which it
+        # does not use (the call releases it when it returns)
+        assertRegex("(?m)^define [^@]*@\"?hu_auto_list_auto_[^ (\"]*\\.own\\.01\"?\\(", ir, "hu()");
+        # a temporary for a parameter with a declared type is not handed over: its call binds it
+        foreach string name in (("w", "wx", "xw", "w2", "w2b", "rec", "wl", "F___static_s", "C___static_s", "C__m")) {
+            assertTrue(ir.regex("(?m)^define [^@\\n]*@\"?" + name + "_list_"), name + "() is in the dump");
+        }
+        assertFalse(ir =~ /call [^@\n]*@"?(w|wx|xw|w2|w2b|rec|wl|F___static_s|C___static_s|C__m)_list_[^ ("]*\.own\./,
+            "the calls with temporaries for typed parameters bind them");
+        # hand_over_outside_try() calls static methods, too, so only inspect the calls of hand_over_in_try().
+        list<string> bodies = ir =~ x/^define [^\n@]*@"?hand_over_in_try_[^\n]*\n([\s\S]*?)^\}/gm;
         string in_try_body = bodies.join("\n");
         assertTrue(in_try_body.size() > 0, "the dump includes the caller");
-        assertEq((True, True), (in_try_body =~ /call [^@\n]*@"?C___static_s_list_auto_[^ ("]*\.own\.1"?\(/,
-            in_try_body =~ /call [^@\n]*@"?C__m_list_auto_[^ ("]*\.own\.1"?\(/),
-            "C::s() and c.m() inside try hand over their temporaries");
-        assertTrue(ir =~ /call [^@\n]*@"?Owner__consume_[^ ("]*\.own\.10"?\(/,
+        assertEq((True, True), (in_try_body =~ /call [^@\n]*@"?HC___static_s_any_list_auto_[^ ("]*\.own\.11"?\(/,
+            in_try_body =~ /call [^@\n]*@"?HC__m_any_list_auto_[^ ("]*\.own\.11"?\(/),
+            "HC::s() and c.m() inside try hand over their temporaries");
+        assertTrue(ir =~ /call [^@\n]*@"?HOwner__consume_any_[^ ("]*\.own\.110"?\(/,
             "the method that reads self runs with an owning parameter");
-        assertTrue(ir =~ /call [^@\n]*@"?FinalOwner__consume_[^ ("]*\.own\.1"?\(/,
+        assertTrue(ir =~ /call [^@\n]*@"?HFinalOwner__consume_any_[^ ("]*\.own\.11"?\(/,
             "a method of a final class runs with the explicit receiver");
         assertTrue(ir =~ /^declare extern_weak [^@\n]*@qore_rt_try_enter_native_method_v1\(/m
             && ir =~ /^declare extern_weak [^@\n]*@qore_rt_leave_native_method_v1\(/m,

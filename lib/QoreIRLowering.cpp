@@ -3127,6 +3127,30 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     return true;
 }
 
+//! Returns true if the value of the list expression of a foreach statement is certainly a list or no value
+/** The parse-time type of an expression is not always a proof of the type of its value, and a value that is not a list
+    is iterated with an iterator (an object of an iterator class) or as one element.  Only these are certain:
+    - a list literal, whose elements can have any type (the loop checks each element)
+    - a local variable declared with a list type, whose stores check the value; not one that a closure captures
+*/
+static bool qore_ir_foreach_source_is_list(const QoreValue& expr) {
+    const AbstractQoreNode* node = expr.hasNode() ? expr.getInternalNode() : nullptr;
+    if (!node) {
+        return false;
+    }
+    const qore_type_t t = node->getType();
+    if (t == NT_LIST || t == NT_PARSE_LIST) {
+        return true;
+    }
+    const auto* var = t == NT_VARREF ? static_cast<const VarRefNode*>(node) : nullptr;
+    if (!var || var->getType() != VT_LOCAL || !var->ref.id || var->ref.id->closureUse()) {
+        return false;
+    }
+    const QoreTypeInfo* declared = var->ref.id->parseGetTypeInfoForInitialAssignment();
+    return !QoreTypeInfo::isReference(declared) && (QoreTypeInfo::getUniqueReturnComplexList(declared)
+        || QoreTypeInfo::getReturnComplexListOrNothing(declared));
+}
+
 bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt, std::string& error) {
     // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
     const AbstractStatement* stmt = foreach_stmt;
@@ -3517,7 +3541,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     if (list_expr && !list_expr.isNothing()) {
         getForeachSource(list_expr, source);
     }
-    if (source) {
+    if (source || !qore_ir_foreach_source_is_list(list_expr)) {
         direct_typed_list = false;
     }
     QoreIRValue list_val;
@@ -9682,15 +9706,19 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
                 lv_expr.getInternalNode());
             if (hd) {
                 QoreIRValue key_val = lowerExpression(hd->getRight(), error);
-                if (key_val.isValid()) {
-                    selector_operands.push_back(key_val);
+                // without the operand the reference would evaluate the key as AST
+                if (!key_val.isValid()) {
+                    return QoreIRValue();
                 }
+                selector_operands.push_back(key_val);
             } else if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(
                     lv_expr.getInternalNode())) {
                 QoreIRValue index_val = lowerExpression(sb->getRight(), error);
-                if (index_val.isValid()) {
-                    selector_operands.push_back(index_val);
+                // without the operand the reference would evaluate the key as AST
+                if (!index_val.isValid()) {
+                    return QoreIRValue();
                 }
+                selector_operands.push_back(index_val);
             }
         }
         if (!exception_stack.empty()) {
@@ -25495,7 +25523,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         if (!qore_ir_map_value_type_is_exact(elem_type)) {
             // the AST interpreter gives the list the common type of its values, or else the value type of the
             // source (QoreSelectOperatorNode::evalImpl())
-            builder.createListSetScannedType(result_list, nullptr, input_list, select->loc);
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, input_list, select->loc));
         }
         builder.createBranch(final_block, select->loc);
 
@@ -25714,7 +25742,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
     }
     // the AST interpreter gives the list the common type of its values, or else the value type of the source
     // (QoreSelectOperatorNode::evalImpl())
-    builder.createListSetScannedType(result_list, nullptr, input_list, select->loc);
+    withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, input_list, select->loc));
 
     if (needs_runtime_unwrap_check) {
         // Runtime check: if input was a collection (list/object), return result_list as-is
@@ -29588,7 +29616,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             builder.createListSetCommonType(result_list, type_state_phi->result, root_ast_element_type, loc));
     } else if (scan_root_type) {
         // a select operator whose stages before it are select stages stores the values of the base source
-        builder.createListSetScannedType(result_list, nullptr, source, loc);
+        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc));
     } else if (build_result_list && root.set_common_type) {
         // the values have the exact element type of the nearest map stage, which is the type of the list
         withExceptionTarget(builder.createListSetScannedType(result_list, root_ast_element_type, QoreIRValue(), loc));

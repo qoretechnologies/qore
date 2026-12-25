@@ -1,0 +1,781 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of CheckedLocalStores.qtest: variables declared list<auto> and hash<auto>, whose type the compiler narrows
+# to that of the value assigned last, as values of typed containers; one line per call: the case, "declared" or "other"
+# for the values of the source, "=", and the types that the use saw or the error
+
+%modern
+%allow-weak-references
+
+hashdecl ListMember {
+    list<int> k;
+    int n = 1;
+}
+
+hashdecl NumberMember {
+    int n;
+    float f = 2.5;
+    bool b;
+}
+
+hashdecl HashMember {
+    hash<string, int> k;
+}
+
+class Source {
+    public {
+        int one = 1;
+    }
+
+    list<int> ints() { return (1, 2); }
+    list<list<int>> lists() { return ((1, 2), (3, 4)); }
+    hash<string, int> keys() { return {"a": 1}; }
+    list<float> floats() { return (1.5, 2.5); }
+    int num() { return 3; }
+    float ratio() { return 1.5; }
+    bool flag() { return True; }
+    auto next() { return 3; }
+    hash<string, string> texts() { return {"a": "x"}; }
+    string text() { return "x"; }
+    int size_of(list<int> l) { return l.size(); }
+    *int item(list<int> l, int i) { return l[i]; }
+    *int int_key(hash<string, int> h) { return h.a; }
+    *string text_key(hash<string, string> h) { return h.a; }
+}
+
+class OtherSource inherits Source {
+    auto ints() { return (1, "text"); }
+    auto lists() { return ((1, 2), (3, "text")); }
+    auto keys() { return {"a": "text"}; }
+    auto floats() { return (1.5, "text"); }
+    auto num() { return "text"; }
+    auto ratio() { return "text"; }
+    auto flag() { return "text"; }
+    auto next() { return "text"; }
+    auto texts() { return {"a": 5}; }
+    auto text() { return 5; }
+    auto size_of(list<int> l) { return "text"; }
+    auto item(list<int> l, int i) { return "text"; }
+    auto int_key(hash<string, int> h) { return "text"; }
+    auto text_key(hash<string, string> h) { return 5; }
+}
+
+# an iterator, and one whose values can have another type than the one that its base class declares
+class ValueIterator inherits AbstractIterator<int> {
+    public {
+        list<auto> values;
+        int pos = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++pos < values.size(); }
+    bool valid() { return pos >= 0 && pos < values.size(); }
+    int getValue() { return cast<int>(values[pos]); }
+}
+
+class OtherValueIterator inherits ValueIterator {
+    constructor(list<auto> values) : ValueIterator(values) {}
+    auto getValue() { return values[pos]; }
+}
+
+string sub types(list<auto> l) {
+    return foldl $1 + " " + $2, (map $1.type(), l);
+}
+
+string sub list_type(list<int> l) { return l.fullType() + " " + types(l); }
+string sub hash_type(hash<string, int> h) { return h.fullType() + " " + types(h.values()); }
+string sub lists_type(hash<string, list<int>> h) { return h.fullType() + " " + types(h.k); }
+string sub hashes_type(hash<string, hash<string, int>> h) { return h.fullType() + " " + types(h.k.values()); }
+string sub list_member(hash<ListMember> h) { return list_type(h.k); }
+string sub hash_member(hash<HashMember> h) { return hash_type(h.k); }
+
+# the value assigned last has the narrowed type if the source has its own values
+string sub list_constructor(Source s) {
+    list<auto> x = s.ints();
+    hash<string, list<int>> h({"k": x});
+    return lists_type(h);
+}
+string sub list_new(Source s) {
+    list<auto> x = s.ints();
+    hash<string, list<int>> h = new hash<string, list<int>>({"k": x});
+    return lists_type(h);
+}
+string sub list_direct(Source s) { list<auto> x = s.ints(); return lists_type(new hash<string, list<int>>({"k": x})); }
+string sub list_literal(Source s) { list<auto> x = s.ints(); hash<ListMember> h({"k": x}); return list_member(h); }
+string sub list_literal_all(Source s) {
+    list<auto> x = s.ints();
+    return list_member(new hash<ListMember>({"k": x, "n": 2}));
+}
+string sub list_store(Source s) { list<auto> x = s.ints(); list<int> y = x; return list_type(y); }
+string sub list_argument(Source s) { list<auto> x = s.ints(); list<int> y = x; return list_type(y) + list_type(x); }
+string sub list_elements(Source s) {
+    list<auto> x = s.ints();
+    list<list<int>> l = (x, x);
+    return l.fullType() + list_type(l[1]);
+}
+string sub list_assigned(Source s) {
+    list<auto> x = s.ints();
+    hash<string, list<int>> h = {"k": x};
+    return lists_type(h);
+}
+
+# an operation that keeps the narrowed type in the compiler
+string sub list_pushed(Source s) {
+    list<auto> x = (1, 2);
+    push x, s.next();
+    hash<string, list<int>> h({"k": x});
+    return lists_type(h);
+}
+string sub list_pushed_literal(Source s) {
+    list<auto> x = (1, 2);
+    push x, s.next();
+    hash<ListMember> h({"k": x});
+    return list_member(h);
+}
+string sub list_pushed_store(Source s) {
+    list<auto> x = (1, 2);
+    push x, s.next();
+    list<int> y = x;
+    return list_type(y);
+}
+string sub list_pushed_call(Source s) {
+    list<auto> x = s.ints();
+    push x, s.one;
+    hash<string, list<int>> h({"k": x});
+    return lists_type(h);
+}
+string sub hash_key_set(Source s) {
+    hash<auto> x = {"a": 1};
+    x.b = s.next();
+    hash<string, hash<string, int>> h({"k": x});
+    return hashes_type(h);
+}
+string sub hash_key_set_literal(Source s) {
+    hash<auto> x = {"a": 1};
+    x.b = s.next();
+    hash<HashMember> h({"k": x});
+    return hash_member(h);
+}
+
+string sub hash_constructor(Source s) {
+    hash<auto> x = s.keys();
+    hash<string, hash<string, int>> h({"k": x});
+    return hashes_type(h);
+}
+string sub hash_direct(Source s) {
+    hash<auto> x = s.keys();
+    return hashes_type(new hash<string, hash<string, int>>({"k": x}));
+}
+string sub hash_literal(Source s) { hash<auto> x = s.keys(); hash<HashMember> h({"k": x}); return hash_member(h); }
+string sub hash_store(Source s) { hash<auto> x = s.keys(); hash<string, int> y = x; return hash_type(y); }
+string sub hash_auto_value(Source s) {
+    hash<string, auto> x = s.keys();
+    hash<string, hash<string, int>> h({"k": x});
+    return hashes_type(h);
+}
+string sub hash_elements(Source s) {
+    hash<auto> x = s.keys();
+    list<hash<string, int>> l = (x, x);
+    return l.fullType() + " " + hash_type(l[1]);
+}
+
+# the variable is assigned a parameter in the first turn of the loop and read in the second
+string sub list_loop(Source s) { return list_loop_values(s.ints()); }
+string sub list_loop_values(list<auto> p) {
+    list<auto> x = (1, 2);
+    string rv;
+    for (int i = 0; i < 2; ++i) {
+        hash<string, list<int>> h({"k": x});
+        rv = lists_type(h);
+        x = p;
+    }
+    return rv;
+}
+string sub list_loop_literal(Source s) { return list_loop_literal_values(s.ints()); }
+string sub list_loop_literal_values(list<auto> p) {
+    list<auto> x = (1, 2);
+    string rv;
+    for (int i = 0; i < 2; ++i) {
+        hash<ListMember> h({"k": x});
+        rv = list_member(h);
+        x = p;
+    }
+    return rv;
+}
+string sub list_loop_store(Source s) { return list_loop_store_values(s.ints()); }
+string sub list_loop_store_values(list<auto> p) {
+    list<auto> x = (1, 2);
+    string rv;
+    for (int i = 0; i < 2; ++i) {
+        list<int> y = x;
+        rv = list_type(y);
+        x = p;
+    }
+    return rv;
+}
+
+# a read of a member of a hashdecl literal whose variable the compiler can replace with the values of its members
+string sub list_member_read(Source s) {
+    list<auto> x = s.ints();
+    hash<ListMember> h = new hash<ListMember>({"k": x, "n": 2});
+    return h.k.fullType() + " " + h.k[1].type() + " " + h.n;
+}
+string sub hash_member_read(Source s) {
+    hash<auto> x = s.keys();
+    hash<HashMember> h = new hash<HashMember>({"k": x});
+    return h.k.fullType() + " " + h.k.a.type();
+}
+
+# the variable is the argument of a parameter with the narrowed type
+string sub list_passed(Source s) { list<auto> x = s.ints(); return list_type(x); }
+string sub list_pushed_passed(Source s) { list<auto> x = (1, 2); push x, s.next(); return list_type(x); }
+string sub hash_passed(Source s) { hash<auto> x = s.keys(); return hash_type(x); }
+string sub hash_key_set_passed(Source s) { hash<auto> x = {"a": 1}; x.b = s.next(); return hash_type(x); }
+
+# a parameter that is assigned another value and returned as the narrowed type
+list<int> sub list_assigned_value(Source s, list<auto> x) { x = s.ints(); return x; }
+list<int> sub list_pushed_value(auto value, list<auto> x) { x = (1, 2); push x, value; return x; }
+list<int> sub list_kept_value(auto value, int n, list<auto> x) {
+    if (n) {
+        x = (1, 2);
+        push x, value;
+    }
+    return x;
+}
+hash<string, int> sub hash_assigned_value(Source s, hash<auto> x) { x = s.keys(); return x; }
+hash<string, int> sub hash_key_set_value(auto value, hash<auto> x) { x = {"a": 1}; x.b = value; return x; }
+list<auto> sub new_list(int n) { return (n, n); }
+hash<auto> sub new_hash(int n) { return {"c": n}; }
+string sub list_return(Source s) { list<int> l = list_assigned_value(s, new_list(5)); return list_type(l); }
+string sub list_pushed_return(Source s) {
+    auto l = list_pushed_value(s.next(), new_list(5));
+    return l.fullType() + " " + types(l);
+}
+string sub list_kept_return(Source s) {
+    auto l = list_kept_value(s.next(), 1, new_list(5));
+    return l.fullType() + " " + types(l);
+}
+string sub hash_return(Source s) { hash<string, int> h = hash_assigned_value(s, new_hash(5)); return hash_type(h); }
+string sub hash_key_set_return(Source s) {
+    auto h = hash_key_set_value(s.next(), new_hash(5));
+    return h.fullType() + " " + types(h.values());
+}
+
+# a variable of the function's body that is returned as the narrowed type
+list<int> sub list_body_value(Source s) { list<auto> x = s.ints(); return x; }
+list<int> sub list_push_body_value(auto value) { list<auto> x = (1, 2); push x, value; return x; }
+hash<string, int> sub hash_body_value(Source s) { hash<auto> x = s.keys(); return x; }
+hash<string, int> sub hash_key_set_body_value(auto value) { hash<auto> x = {"a": 1}; x.b = value; return x; }
+hash<string, int> sub hash_auto_body_value(Source s) { hash<string, auto> x = s.keys(); return x; }
+list<int> sub list_condition_value(auto value, int n) {
+    list<auto> x = (1, 2);
+    push x, value;
+    list<auto> y = (3, 4);
+    push y, value;
+    return n ? x : y;
+}
+list<int> sub list_or_value(auto value, int n) {
+    *list<auto> x;
+    if (n) {
+        x = (1, 2);
+        push x, value;
+    }
+    list<auto> y = (3, 4);
+    push y, value;
+    return x ?? y;
+}
+list<int> sub list_try_value(auto value) {
+    list<auto> x = (1, 2);
+    try {
+        push x, value;
+        return x;
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow;
+    }
+}
+list<int> sub list_on_exit_value(auto value) {
+    list<auto> x = (1, 2);
+    on_exit value = 1;
+    push x, value;
+    return x;
+}
+string sub returned(auto v) { return v.fullType() + " " + types(v.typeCode() == NT_HASH ? v.values() : v); }
+string sub list_body_return(Source s) { return returned(list_body_value(s)); }
+string sub list_push_body_return(Source s) { return returned(list_push_body_value(s.next())); }
+string sub hash_body_return(Source s) { return returned(hash_body_value(s)); }
+string sub hash_key_set_body_return(Source s) { return returned(hash_key_set_body_value(s.next())); }
+string sub hash_auto_body_return(Source s) { return returned(hash_auto_body_value(s)); }
+string sub list_condition_return(Source s) { return returned(list_condition_value(s.next(), 1)); }
+string sub list_or_return(Source s) { return returned(list_or_value(s.next(), 0)); }
+string sub list_try_return(Source s) { return returned(list_try_value(s.next())); }
+string sub list_on_exit_return(Source s) { return returned(list_on_exit_value(s.next())); }
+
+# the result of a select operator has the type of its values or else that of its source, also through a weak reference
+string sub select_list(Source s) { list<auto> x = (1, s.next()); return returned(select x, $1 != 7); }
+string sub select_weak_list(Source s) {
+    list<auto> x = (1, s.next());
+    auto y := x;
+    return returned(select y, $1 != 7);
+}
+string sub select_iterator(Source s) { OtherValueIterator i((1, s.next())); return returned(select i, $1 != 7); }
+string sub select_weak_iterator(Source s) {
+    OtherValueIterator i((1, s.next()));
+    auto y := i;
+    return returned(select y, $1 != 7);
+}
+
+# reads of a variable declared hash<auto> that need only the hash
+string sub hash_reads(Source s) {
+    hash<auto> x = s.keys();
+    x.b = s.next();
+    bool found = x.b ? True : False;
+    return x.a.type() + " " + x.b.type() + " " + found.type() + " " + (x.c ?? "none").type();
+}
+string sub list_reads(Source s) {
+    list<auto> x = s.ints();
+    push x, s.next();
+    string rv = x.size().toString();
+    foreach auto e in (x) {
+        rv += " " + e.type();
+    }
+    return rv + " " + x[1].type();
+}
+
+# a local list or hash of which only elements are read is replaced by its elements: only if their types are known
+string sub replaced_hashdecl(Source s) {
+    auto x = s.num();
+    hash<NumberMember> h = <NumberMember>{"n": x, "b": True};
+    return h.n.type() + " " + h.b.type();
+}
+string sub replaced_hashdecl_keys(Source s) {
+    auto x = s.flag();
+    hash<NumberMember> h({"n": 5, "f": 1.5, "b": x});
+    return h.n.type() + " " + h.b.type();
+}
+string sub replaced_list_int(Source s) {
+    auto x = s.num();
+    list<int> l = (x, 5);
+    return l[0].type() + " " + l[1].type();
+}
+string sub replaced_hash_int(Source s) {
+    auto x = s.num();
+    hash<string, int> h = {"a": x, "b": 5};
+    return h.a.type() + " " + h.b.type();
+}
+string sub replaced_list_float(Source s) {
+    auto x = s.ratio();
+    list<float> l = (x, 4.5);
+    return l[0].type() + " " + l[1].type();
+}
+string sub replaced_hash_float(Source s) {
+    auto x = s.ratio();
+    hash<string, float> h = {"a": x, "b": 4.5};
+    return h.a.type() + " " + h.b.type();
+}
+string sub replaced_list_bool(Source s) {
+    auto x = s.flag();
+    list<bool> l = (x, False);
+    return l[0].type() + " " + l[1].type();
+}
+string sub replaced_hash_bool(Source s) {
+    auto x = s.flag();
+    hash<string, bool> h = {"a": x, "b": False};
+    return h.a.type() + " " + h.b.type();
+}
+
+# the elements that an operator reads in their native form are assigned to a variable that keeps any value
+string sub element_int(Source s) {
+    *int x;
+    list<auto> r = map (x = $1), s.ints();
+    return x.type() + " " + types(r);
+}
+string sub element_float(Source s) {
+    *float x;
+    list<auto> r = map (x = $1), s.floats();
+    return x.type() + " " + types(r);
+}
+string sub element_pushed(Source s) {
+    list<auto> l = (1, 2);
+    push l, s.next();
+    *int x;
+    list<auto> r = map (x = $1), l;
+    return x.type() + " " + types(r);
+}
+
+# functions that only read a list or a hash: qcc makes the read in place of the call.  The argument, and the result of
+# an overriding method, can have another type; an element or a key that does not exist gives no value
+int sub size_of(list<int> l) { return l.size(); }
+*int sub item(list<int> l, int i) { return l[i]; }
+*int sub int_key(hash<string, int> h) { return h.a; }
+*string sub text_key(hash<string, string> h) { return h.a; }
+string sub read_size(Source s) {
+    int x = size_of(s.ints());
+    return x.type() + " " + x;
+}
+string sub read_item(Source s) {
+    *int none = item(s.ints(), 9);
+    *int x = item(s.ints(), 1);
+    list<auto> r = (x, none, item(s.ints(), 1) == 2);
+    return types(r);
+}
+string sub read_int_key(Source s) {
+    hash<string, int> h = {"b": 1};
+    *int none = int_key(h);
+    *int x = int_key(s.keys());
+    list<auto> r = (x, none, int_key(s.keys()) == 1);
+    return types(r);
+}
+string sub read_text_key(Source s) {
+    hash<string, string> h = {"b": "x"};
+    *string none = text_key(h);
+    *string x = text_key(s.texts());
+    list<auto> r = (x, none, text_key(s.texts()) == "x");
+    return types(r);
+}
+string sub method_size(Source s) {
+    int x = s.size_of((1, 2));
+    return x.type();
+}
+string sub method_item(Source s) {
+    *int x = s.item((1, 2), 1);
+    return x.type();
+}
+string sub method_int_key(Source s) {
+    *int x = s.int_key({"a": 1});
+    return x.type();
+}
+string sub method_text_key(Source s) {
+    *string x = s.text_key({"a": "x"});
+    return x.type();
+}
+
+# the argument of such a function is a list or a hash that the call makes: qcc can give the result without the call; each
+# element must have the type that the parameter declares, also one that is not read
+int sub size_of_floats(list<float> l) { return l.size(); }
+int sub size_of_bools(list<bool> l) { return l.size(); }
+int sub size_of_texts(list<string> l) { return l.size(); }
+int sub key_of(hash<string, int> h) { return h.a; }
+float sub key_of_floats(hash<string, float> h) { return h.a; }
+bool sub key_of_bools(hash<string, bool> h) { return h.a; }
+string sub key_of_texts(hash<string, string> h) { return h.a; }
+string sub made_size_int(Source s) {
+    auto x = s.num();
+    auto v = size_of((x, 1));
+    return v.type() + " " + v;
+}
+string sub made_size_float(Source s) {
+    auto x = s.ratio();
+    auto v = size_of_floats((x, 1.5));
+    return v.type() + " " + v;
+}
+string sub made_size_bool(Source s) {
+    auto x = s.flag();
+    auto v = size_of_bools((x, True));
+    return v.type() + " " + v;
+}
+string sub made_size_text(Source s) {
+    auto x = s.text();
+    auto v = size_of_texts((x, "y"));
+    return v.type() + " " + v;
+}
+# neither of the elements comes from the source, and one never has the type that the parameter declares; the call is not
+# in the try block, where qcc keeps it
+int sub size_of_mixed() {
+    int i = 1;
+    float f = 2.5;
+    return size_of((i, f));
+}
+string sub made_size_mixed(Source s) {
+    try {
+        return size_of_mixed().type();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused: " + ex.err;
+    }
+}
+string sub made_key_int(Source s) {
+    auto x = s.num();
+    auto v = key_of({"a": x});
+    return v.type();
+}
+string sub made_key_float(Source s) {
+    auto x = s.ratio();
+    auto v = key_of_floats({"a": x});
+    return v.type();
+}
+string sub made_key_bool(Source s) {
+    auto x = s.flag();
+    auto v = key_of_bools({"a": x});
+    return v.type();
+}
+string sub made_key_text(Source s) {
+    auto x = s.text();
+    auto v = key_of_texts({"a": x});
+    return v.type();
+}
+string sub made_key_not_read(Source s) {
+    auto x = s.num();
+    auto v = key_of({"a": 1, "b": x});
+    return v.type();
+}
+
+# functions that give their own parameter to a function that only reads it: qcc can put both bodies in the place of the
+# call; the inner function still refuses a list or a hash that it does not declare
+int sub nested_size_of(list<auto> l) { return size_of(l); }
+int sub nested_key_of(hash<auto> h) { return key_of(h); }
+int sub nested_size_right() { return nested_size_of((1, 2)); }
+int sub nested_size_wrong() { return nested_size_of((1, "x")); }
+int sub nested_key_right() { return nested_key_of({"a": 1}); }
+int sub nested_key_wrong() { return nested_key_of({"a": "x"}); }
+int sub nested_size_of_plain(list l) { return size_of(l); }
+int sub nested_plain_right() { return nested_size_of_plain((1, 2)); }
+int sub nested_plain_wrong() { return nested_size_of_plain((1, "x")); }
+int sub text_key_size(hash<string, string> h) { return h.a.size(); }
+int sub nested_text_key_size(hash<auto> h) { return text_key_size(h); }
+int sub nested_text_right() { return nested_text_key_size({"a": "x"}); }
+int sub nested_text_wrong() { return nested_text_key_size({"a": 5}); }
+string sub nested_plain(Source s) {
+    try {
+        return (s instanceof OtherSource ? nested_plain_wrong() : nested_plain_right()).type();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused: " + ex.err;
+    }
+}
+string sub nested_text(Source s) {
+    try {
+        return (s instanceof OtherSource ? nested_text_wrong() : nested_text_right()).type();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused: " + ex.err;
+    }
+}
+string sub nested_size(Source s) {
+    try {
+        return (s instanceof OtherSource ? nested_size_wrong() : nested_size_right()).type();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused: " + ex.err;
+    }
+}
+string sub nested_key(Source s) {
+    try {
+        return (s instanceof OtherSource ? nested_key_wrong() : nested_key_right()).type();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused: " + ex.err;
+    }
+}
+
+# a comparison with the result of such a function: qcc can compare in the place of the call; the result depends on the
+# other side, also if it has another type than the one that the compiler gives it
+bool sub compared_item(Source s) {
+    list<int> l = (0, 3);
+    auto x = s.num();
+    bool left = item(l, 0) == x;
+    bool right = x == item(l, 0);
+    bool different = item(l, 0) != x;
+    return left || right || !different;
+}
+bool sub compared_key(Source s) {
+    hash<string, int> h = {"a": 0};
+    auto x = s.num();
+    bool left = int_key(h) == x;
+    bool right = x == int_key(h);
+    bool different = int_key(h) != x;
+    return left || right || !different;
+}
+string sub compared_item_wrong(Source s) { return compared_item(s).toString(); }
+string sub compared_key_wrong(Source s) { return compared_key(s).toString(); }
+string sub compared_item_right(Source s) {
+    list<int> l = (0, 3);
+    auto x = s.num();
+    bool left = item(l, 1) == x;
+    bool right = x == item(l, 1);
+    bool different = item(l, 1) != x;
+    return sprintf("%y %y %y", left, right, different);
+}
+string sub compared_key_right(Source s) {
+    hash<string, int> h = {"a": 3};
+    auto x = s.num();
+    bool left = int_key(h) == x;
+    bool right = x == int_key(h);
+    bool different = int_key(h) != x;
+    return sprintf("%y %y %y", left, right, different);
+}
+# the length of a value's string, which qcc can compute from an int without the string
+string sub string_length(Source s) {
+    auto x = s.num();
+    return sprintf("%d %d", string(x).size(), string(x).length());
+}
+
+# a variable that only the block of a handler changes; an error of the block is thrown in place of the first one
+sub set_value(reference<auto> r, auto value) { r = value; }
+string sub handler_loop(Source s) {
+    list<int> x = (0,);
+    string error;
+    try {
+        on_error {
+            foreach x in (s.lists()) {
+            }
+        }
+        throw "FIRST";
+    } catch (hash<ExceptionInfo> ex) {
+        error = ex.err;
+    }
+    return error + " " + list_type(x);
+}
+string sub handler_nested(Source s) {
+    list<int> x = (0,);
+    string error;
+    try {
+        on_error {
+            on_exit {
+                foreach x in (s.lists()) {
+                }
+            }
+            error = "nested";
+        }
+        throw "FIRST";
+    } catch (hash<ExceptionInfo> ex) {
+        error += " " + ex.err;
+    }
+    return error + " " + list_type(x);
+}
+string sub handler_caught(Source s) {
+    list<int> x = (0,);
+    string error;
+    try {
+        on_error {
+            try {
+                throw "SECOND", "text", s.ints();
+            } catch (hash<ExceptionInfo> ex) {
+                x = ex.arg;
+            }
+        }
+        throw "FIRST";
+    } catch (hash<ExceptionInfo> ex) {
+        error = ex.err;
+    }
+    return error + " " + list_type(x);
+}
+string sub handler_reference(Source s) {
+    list<int> x = (0,);
+    string error;
+    try {
+        on_error {
+            set_value(\x, s.ints());
+        }
+        throw "FIRST";
+    } catch (hash<ExceptionInfo> ex) {
+        error = ex.err;
+    }
+    return error + " " + list_type(x);
+}
+
+sub run(string name, code test) {
+    Source declared();
+    OtherSource other();
+    string result;
+    # the calls with values of the declared type before the others, so that they run as native code
+    for (int i = 0; i < 300; ++i) {
+        result = test(declared);
+    }
+    printf("%s declared=%s\n", name, result);
+    try {
+        result = test(other);
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
+    }
+    printf("%s other=%s\n", name, result);
+}
+
+run("list_constructor", \list_constructor());
+run("list_new", \list_new());
+run("list_direct", \list_direct());
+run("list_literal", \list_literal());
+run("list_literal_all", \list_literal_all());
+run("list_store", \list_store());
+run("list_argument", \list_argument());
+run("list_elements", \list_elements());
+run("list_assigned", \list_assigned());
+run("list_pushed", \list_pushed());
+run("list_pushed_literal", \list_pushed_literal());
+run("list_pushed_store", \list_pushed_store());
+run("list_pushed_call", \list_pushed_call());
+run("hash_key_set", \hash_key_set());
+run("hash_key_set_literal", \hash_key_set_literal());
+run("hash_constructor", \hash_constructor());
+run("hash_direct", \hash_direct());
+run("hash_literal", \hash_literal());
+run("hash_store", \hash_store());
+run("hash_auto_value", \hash_auto_value());
+run("hash_elements", \hash_elements());
+run("list_loop", \list_loop());
+run("list_loop_literal", \list_loop_literal());
+run("list_loop_store", \list_loop_store());
+run("hash_reads", \hash_reads());
+run("list_reads", \list_reads());
+run("list_member_read", \list_member_read());
+run("hash_member_read", \hash_member_read());
+run("list_passed", \list_passed());
+run("list_pushed_passed", \list_pushed_passed());
+run("hash_passed", \hash_passed());
+run("hash_key_set_passed", \hash_key_set_passed());
+run("list_return", \list_return());
+run("list_pushed_return", \list_pushed_return());
+run("list_kept_return", \list_kept_return());
+run("hash_return", \hash_return());
+run("hash_key_set_return", \hash_key_set_return());
+run("list_body_return", \list_body_return());
+run("list_push_body_return", \list_push_body_return());
+run("hash_body_return", \hash_body_return());
+run("hash_key_set_body_return", \hash_key_set_body_return());
+run("hash_auto_body_return", \hash_auto_body_return());
+run("list_condition_return", \list_condition_return());
+run("list_or_return", \list_or_return());
+run("list_try_return", \list_try_return());
+run("list_on_exit_return", \list_on_exit_return());
+run("select_list", \select_list());
+run("select_weak_list", \select_weak_list());
+run("select_iterator", \select_iterator());
+run("select_weak_iterator", \select_weak_iterator());
+run("handler_loop", \handler_loop());
+run("handler_nested", \handler_nested());
+run("handler_caught", \handler_caught());
+run("handler_reference", \handler_reference());
+run("replaced_hashdecl", \replaced_hashdecl());
+run("replaced_hashdecl_keys", \replaced_hashdecl_keys());
+run("replaced_list_int", \replaced_list_int());
+run("replaced_hash_int", \replaced_hash_int());
+run("replaced_list_float", \replaced_list_float());
+run("replaced_hash_float", \replaced_hash_float());
+run("replaced_list_bool", \replaced_list_bool());
+run("replaced_hash_bool", \replaced_hash_bool());
+run("element_int", \element_int());
+run("element_float", \element_float());
+run("element_pushed", \element_pushed());
+run("read_size", \read_size());
+run("read_item", \read_item());
+run("read_int_key", \read_int_key());
+run("read_text_key", \read_text_key());
+run("method_size", \method_size());
+run("method_item", \method_item());
+run("method_int_key", \method_int_key());
+run("method_text_key", \method_text_key());
+run("made_size_int", \made_size_int());
+run("made_size_float", \made_size_float());
+run("made_size_bool", \made_size_bool());
+run("made_size_text", \made_size_text());
+run("made_size_mixed", \made_size_mixed());
+run("made_key_int", \made_key_int());
+run("made_key_float", \made_key_float());
+run("made_key_bool", \made_key_bool());
+run("made_key_text", \made_key_text());
+run("made_key_not_read", \made_key_not_read());
+run("nested_size", \nested_size());
+run("nested_key", \nested_key());
+run("nested_plain", \nested_plain());
+run("nested_text", \nested_text());
+run("compared_item_wrong", \compared_item_wrong());
+run("compared_key_wrong", \compared_key_wrong());
+run("compared_item_right", \compared_item_right());
+run("compared_key_right", \compared_key_right());
+run("string_length", \string_length());
