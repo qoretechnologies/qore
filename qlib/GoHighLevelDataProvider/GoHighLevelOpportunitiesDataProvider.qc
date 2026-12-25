@@ -209,7 +209,7 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
                 continue;
             }
             if (exists response.meta.total) {
-                if (page * page_size >= int(response.meta.total) || recs.size() >= int(response.meta.total)) {
+                if (recs.size() >= int(response.meta.total)) {
                     break;
                 }
                 ++page;

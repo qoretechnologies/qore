@@ -368,7 +368,11 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
                 } else if (!page_recs) {
                     break;
                 }
-                offset += page_recs.size() > 0 ? page_recs.size() : page_size;
+                if (!page_recs.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Lemlist API returned an empty page for %s while pagination "
+                        "indicates more records; cannot determine next offset", path);
+                }
+                offset += page_recs.size();
             } else {
                 if (!page_recs) {
                     break;

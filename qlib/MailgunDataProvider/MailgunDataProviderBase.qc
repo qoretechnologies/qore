@@ -530,8 +530,15 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
             }
             if (exists response.total_count) {
                 int total = int(response.total_count);
-                skip += page_items.size() > 0 ? page_items.size() : page_size;
-                if (skip >= total || records.size() >= total) {
+                if (records.size() >= total) {
+                    break;
+                }
+                if (!page_items.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Mailgun API returned an empty page for %s while total_count=%d > "
+                        "collected=%d; cannot determine next skip offset", path, total, records.size());
+                }
+                skip += page_items.size();
+                if (skip >= total) {
                     break;
                 }
             } else {

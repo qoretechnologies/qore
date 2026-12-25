@@ -244,11 +244,24 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
             # than the requested page_size (a partial page means last page)
             int total = response.page.total_rows ?? response.data.meta.total
                 ?? response.meta.total ?? 0;
-            if (total ? (offset + page_size >= total || results.size() >= total)
-                    : (!page_data || page_data.size() < page_size)) {
-                break;
+            if (total > 0) {
+                if (results.size() >= total) {
+                    break;
+                }
+                if (!page_data.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Deel API returned an empty page for %s while total=%d > "
+                        "collected=%d; cannot determine next offset", path, total, results.size());
+                }
+                offset += page_data.size();
+                if (offset >= total) {
+                    break;
+                }
+            } else {
+                if (!page_data || page_data.size() < page_size) {
+                    break;
+                }
+                offset += page_data.size();
             }
-            offset += page_size;
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(offset), ++page_num);
         }
         return results;

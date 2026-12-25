@@ -168,7 +168,7 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
                 continue;
             }
             if (exists response.total) {
-                if (page * page_size >= int(response.total) || recs.size() >= int(response.total)) {
+                if (recs.size() >= int(response.total)) {
                     break;
                 }
                 ++page;

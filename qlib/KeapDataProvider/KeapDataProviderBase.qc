@@ -243,8 +243,15 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
             if (exists response.count) {
                 int total = int(response.count);
-                offset += page_recs.size() > 0 ? page_recs.size() : page_size;
-                if (offset >= total || results.size() >= total) {
+                if (results.size() >= total) {
+                    break;
+                }
+                if (!page_recs.size()) {
+                    throw "PAGINATION-ERROR", sprintf("Keap API returned an empty page for %s while count=%d > "
+                        "collected=%d; cannot determine next offset", path, total, results.size());
+                }
+                offset += page_recs.size();
+                if (offset >= total) {
                     break;
                 }
                 AbstractDataProvider::checkPaginationProgress(\seen_tokens, "off:" + string(offset), ++page_count);
@@ -253,7 +260,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
             if (!page_recs || page_recs.size() < page_size) {
                 break;
             }
-            offset += page_size;
+            offset += page_recs.size();
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, "off:" + string(offset), ++page_count);
         }
         return results;

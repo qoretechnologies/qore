@@ -6,6 +6,9 @@
 public namespace BaseLinkerDataProvider {
 
 #! BaseLinker order returns collection data provider (<tt>getOrderReturns</tt>)
+/** @note BaseLinker's RPC API returns no continuation flag or total count; a page with fewer than
+    @ref OrderReturnsPageSize rows is the API's end-of-results signal.
+*/
 public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderBase {
     public {
         #! Provider info

@@ -216,7 +216,11 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
             if (!response.has_more) {
                 break;
             }
-            skip += page_size;
+            if (!response.data || !response.data.size()) {
+                throw "PAGINATION-ERROR", sprintf("Close API returned has_more=True for %s with an empty data page; "
+                    "cannot determine next _skip offset", path);
+            }
+            skip += response.data.size();
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(skip), ++page_num);
         }
         return results;

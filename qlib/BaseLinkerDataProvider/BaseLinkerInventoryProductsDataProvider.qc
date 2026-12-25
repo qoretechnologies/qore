@@ -8,6 +8,9 @@ public namespace BaseLinkerDataProvider {
 #! BaseLinker inventory products collection (<tt>getInventoryProductsList</tt>)
 /** Uses page-number pagination (1000 per page). Supplying <tt>product_id</tt> triggers
     a single-fetch via <tt>getInventoryProductsData</tt>.
+
+    @note BaseLinker's RPC API returns no continuation flag or total count; a page with fewer than
+    @ref InventoryProductsPageSize rows is the API's end-of-results signal.
 */
 public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProviderBase {
     public {

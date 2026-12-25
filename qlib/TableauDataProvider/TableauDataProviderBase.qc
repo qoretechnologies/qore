@@ -231,7 +231,11 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 break;
             }
             int total = int(pagination.totalAvailable);
-            if (page * DefaultPageSize >= total) {
+            if (results.size() >= total) {
+                break;
+            }
+            int eff_page_size = int(pagination.pageSize ?? 0);
+            if (eff_page_size > 0 && page * eff_page_size >= total) {
                 break;
             }
             ++page;

@@ -82,9 +82,12 @@
 #!     Page 0: r1 (miss), r2 (miss)
 #!     Page 1: r3 (hit),  r4 (hit)
 #!     Page 2: r5 (hit),  r6 (hit)
-#! - mode == "empty_mid":
-#!     Page 0: () (empty page with continuation to page 1)
-#!     Page 1: r3 (hit),  r4 (hit)
+#! - mode == "middle":
+#!     Page 0: r1 (miss), r2 (miss)
+#!     Page 1: () (empty middle page with continuation to page 2)
+#!     Page 2: r5 (hit),  r6 (hit)
+#! - mode == "totals":
+#!     Same rows as "normal", using total-only pagination metadata (Aftership, GoHighLevel)
 #! - mode == "bad_marker":
 #!     Returns a promised continuation with a missing/malformed or repeated cursor/link
 class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
@@ -129,14 +132,14 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
     }
 
     private list<hash<auto>> pageRows(int idx) {
-        if (mode == "empty_mid") {
-            return idx == 0 ? () : (idx == 1 ? Pages[1] : ());
+        if (mode == "middle" && idx == 1) {
+            return ();
         }
-        return idx < Pages.size() ? Pages[idx] : ();
+        return idx >= 0 && idx < Pages.size() ? Pages[idx] : ();
     }
 
     private int totalPages() {
-        return mode == "empty_mid" ? 2 : Pages.size();
+        return Pages.size();
     }
 
     private hash<string, string> parseQs(*string qs) {
@@ -204,14 +207,16 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             });
         }
 
-        # 3. GoHighLevel: POST /ghl/.../contacts/search (strict 2/page + meta.nextPage / cursor)
+        # 3. GoHighLevel: POST /ghl/.../contacts/search (strict 2/page + meta.nextPage / meta.total)
         if (path_only =~ /ghl.*contacts\/search$/) {
             if (mode == "bad_marker") {
                 return jsonResp(200, {"contacts": Pages[0], "cursor": "same"});
             }
             int idx = (jbody.page ?? 1) - 1;
             hash<auto!> resp = {"contacts": pageRows(idx)};
-            if (idx + 1 < totalPages()) {
+            if (mode == "totals") {
+                resp.total = 6;
+            } else if (idx + 1 < totalPages()) {
                 resp.meta = {"nextPage": idx + 2};
             } else {
                 resp.meta = {"nextPage": NOTHING};
@@ -236,10 +241,10 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 200, "hdr": resp_hdr, "body": make_json(pageRows(idx))};
         }
 
-        # 5. Close: GET contact/
+        # 5. Close: GET contact/ (strict 2/page, absolute record _skip)
         if (path_only =~ /close.*contact\/?$/) {
             int skip = params._skip ? params._skip.toInt() : 0;
-            int idx = skip / 100;
+            int idx = skip / 2;
             return jsonResp(200, {
                 "data": pageRows(idx),
                 "has_more": idx + 1 < totalPages(),
@@ -312,14 +317,13 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             return jsonResp(200, resp);
         }
 
-        # 11. Deel: GET /deel/.../contracts and /deel/.../time_offs
+        # 11. Deel: GET /deel/.../contracts (strict 2/page, absolute offset, true total_rows=6) and /deel/.../time_offs
         if (path_only =~ /deel.*contracts$/) {
             int off = params.offset ? params.offset.toInt() : 0;
-            int ps = params.limit ? params.limit.toInt() : 100;
-            int idx = ps > 0 ? (off / ps) : 0;
+            int idx = off / 2;
             return jsonResp(200, {
                 "data": pageRows(idx),
-                "page": {"total_rows": totalPages() * ps},
+                "page": {"total_rows": 6, "limit": 2, "offset": off},
             });
         }
         if (path_only =~ /deel.*time_offs$/) {
@@ -420,30 +424,22 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             });
         }
 
-        # 18. Lemlist: GET /lemlist/.../campaigns (STRICT: max 2 rows per page regardless of limit!)
+        # 18. Lemlist: GET /lemlist/.../campaigns (strict 2/page, absolute record offset)
         if (path_only =~ /lemlist.*campaigns\/r3$/) {
             return jsonResp(200, Pages[1][0]);
         }
         if (path_only =~ /lemlist.*campaigns$/) {
             int off = params.offset ? params.offset.toInt() : 0;
-            if (mode == "empty_mid") {
-                int idx = off == 0 ? 0 : 1;
-                return jsonResp(200, {
-                    "campaigns": pageRows(idx),
-                    "pagination": {"hasMore": idx == 0},
-                });
-            }
             int idx = off / 2;
-            return jsonResp(200, pageRows(idx));
+            return jsonResp(200, {
+                "campaigns": pageRows(idx),
+                "pagination": {"hasMore": idx + 1 < totalPages()},
+            });
         }
 
-        # 19. Mailgun: GET /v3/domains (strict 2/page + total_count) and /v3/lists/pages (paging.next)
+        # 19. Mailgun: GET /v3/domains (strict 2/page, absolute skip, true total_count=6) and /v3/lists/pages (paging.next)
         if (path_only =~ /v3\/domains$/) {
             int skip = params.skip ? params.skip.toInt() : 0;
-            if (mode == "empty_mid") {
-                int idx = skip == 0 ? 0 : 1;
-                return jsonResp(200, {"items": pageRows(idx), "total_count": 200});
-            }
             int idx = skip / 2;
             return jsonResp(200, {"items": pageRows(idx), "total_count": 6});
         }
@@ -536,24 +532,20 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             if (mode == "bad_marker") {
                 return jsonResp(200, {"items": (), "hasMore": True});
             }
-            if (mode == "empty_mid") {
-                return jsonResp(200, {"items": (), "hasMore": True});
-            }
             int idx = params.startingAfter == "r2" ? 1 : (params.startingAfter == "r4" ? 2 : 0);
             return jsonResp(200, {"items": pageRows(idx), "hasMore": idx + 1 < totalPages()});
         }
 
-        # 25. Tableau: POST /tableau/.../auth/signin and GET /tableau/.../projects
+        # 25. Tableau: POST /tableau/.../auth/signin and GET /tableau/.../projects (strict 2/page, pageSize=2, totalAvailable=6)
         if (path_only =~ /tableau.*auth\/signin$/) {
             --request_count;
             return jsonResp(200, {"credentials": {"token": "t1", "site": {"id": "s1"}}});
         }
         if (path_only =~ /tableau.*projects$/) {
             int idx = (params.pageNumber ? params.pageNumber.toInt() : 1) - 1;
-            int ps = params.pageSize ? params.pageSize.toInt() : 100;
             return jsonResp(200, {
                 "projects": {"project": pageRows(idx)},
-                "pagination": {"totalAvailable": totalPages() * ps},
+                "pagination": {"pageSize": 2, "pageNumber": idx + 1, "totalAvailable": 6},
             });
         }
 
@@ -568,24 +560,20 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             });
         }
 
-        # 27. Aftership: GET /aftership/.../returns (STRICT: max 2 rows per page + pagination.has_next_page!)
+        # 27. Aftership: GET /aftership/.../returns (strict 2/page + has_next_page or total-only)
         if (path_only =~ /aftership.*returns$/) {
             int idx = (params.page ? params.page.toInt() : 1) - 1;
             return jsonResp(200, {
                 "data": {
                     "returns": pageRows(idx),
-                    "pagination": {"has_next_page": idx + 1 < totalPages()},
+                    "pagination": mode == "totals" ? {"total": 6} : {"has_next_page": idx + 1 < totalPages()},
                 },
             });
         }
 
-        # 28. Unbounce: GET /unbounce/.../pages (strict 2/page + metadata.total_count)
+        # 28. Unbounce: GET /unbounce/.../pages (strict 2/page, absolute offset, true total_count=6)
         if (path_only =~ /unbounce.*pages$/) {
             int off = params.offset ? params.offset.toInt() : 0;
-            if (mode == "empty_mid") {
-                int idx = off == 0 ? 0 : 1;
-                return jsonResp(200, {"pages": pageRows(idx), "metadata": {"total_count": 200}});
-            }
             int idx = off / 2;
             return jsonResp(200, {"pages": pageRows(idx), "metadata": {"total_count": 6}});
         }
@@ -706,6 +694,8 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
             {"id": "1", "email_addresses": ({"email": "miss@example.com"},)},
             {"id": "2", "email_addresses": ({"email": "hit@example.com"},)},
         );
+        assertEq(0, AbstractDataProvider::countMatchingRecords((), {"email": "hit@example.com"}));
+        assertEq(2, AbstractDataProvider::countMatchingRecords(raw, NOTHING));
         assertEq(1, AbstractDataProvider::countMatchingRecords(raw, {"email": "hit@example.com"},
             NOTHING, hash<auto> sub (hash<auto> r) { return r + {"email": r.email_addresses[0].email}; }));
 
@@ -725,36 +715,36 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
         testSkip("json module is not available");
 %endif
         list<hash<auto>> providers = (
-            {"name": "AftershipReturns", "prov": new AftershipReturnsDataProvider(new AftershipRestClientIo({"url": url + "/aftership", "apikey": "k"})), "field": "approval_status", "opts": {}, "empty_mid": True},
-            {"name": "ApolloContacts", "prov": new ApolloContactsDataProvider(new ApolloRestClientIo({"url": url + "/apollo", "apikey": "k"})), "field": "first_name", "opts": {}, "empty_mid": True},
-            {"name": "BigCommerceCustomers", "prov": new BigCommerceCustomersDataProvider(new BigCommerceRestClientIo({"url": url, "store_hash": "s1", "token": "t"})), "field": "first_name", "opts": {}, "empty_mid": True},
-            {"name": "BitlyBitlinks", "prov": new BitlyBitlinksDataProvider(new RestClientIo({"url": url + "/bitly"})), "field": "title", "opts": {"group_guid": "g1"}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "ChargebeeCustomers", "prov": new ChargebeeCustomersDataProvider(new ChargebeeRestClientIo({"url": url + "/chargebee", "api_key": "k", "site": "test"})), "field": "first_name", "opts": {}, "int_offset": False, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "CirclePosts", "prov": new CirclePostsDataProvider(new RestClientIo({"url": url + "/circle"})), "field": "name", "opts": {}, "empty_mid": True},
-            {"name": "ClickFunnelsContacts", "prov": new ClickFunnelsContactsDataProvider(new ClickFunnelsRestClientIo({"url": url, "token": "t", "subdomain": "test", "workspace_id": "ws1"})), "field": "first_name", "opts": {"workspace_id": "ws1"}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "CloseContacts", "prov": new CloseContactsDataProvider(new CloseRestClientIo({"url": url + "/close", "apikey": "k"})), "field": "name", "opts": {}, "empty_mid": True},
-            {"name": "ConstantContactContacts", "prov": new ConstantContactContactsDataProvider(new RestClientIo({"url": url + "/cc"})), "field": "first_name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "DeelContracts", "prov": new DeelContractsDataProvider(new DeelRestClientIo({"url": url + "/deel", "token": "t"})), "field": "title", "opts": {}, "empty_mid": True},
-            {"name": "DeelTimeOffTypes", "prov": new DeelTimeOffTypesDataProvider(new DeelRestClientIo({"url": url + "/deel", "token": "t"})), "field": "name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-ERROR"},
-            {"name": "FreshBooksClients", "prov": new FreshBooksClientsDataProvider(new FreshBooksRestClientIo({"url": url, "token": "t", "account_id": "acct1"})), "field": "fname", "opts": {"account_id": "acct1"}, "empty_mid": True},
-            {"name": "FreshsalesContacts", "prov": new FreshsalesContactsDataProvider(new RestClientIo({"url": url + "/freshsales"})), "field": "first_name", "opts": {"view_id": 1}, "empty_mid": True},
-            {"name": "GoHighLevelContacts", "prov": new GoHighLevelContactsDataProvider(new GoHighLevelRestClientIo({"url": url + "/ghl", "token": "t"})), "field": "name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "GorgiasTickets", "prov": new GorgiasTicketsDataProvider(new RestClientIo({"url": url + "/gorgias"})), "field": "status", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "InstantlyCampaigns", "prov": new InstantlyCampaignsDataProvider(new InstantlyRestClientIo({"url": url + "/instantly", "apikey": "k"})), "field": "name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "KeapContacts", "prov": new KeapContactsDataProvider(new KeapRestClientIo({"url": url + "/keap", "token": "t"})), "field": "email", "val": "hit@example.com", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "KitBroadcasts", "prov": new KitBroadcastsDataProvider(new KitRestClientIo({"url": url, "apikey": "k"})), "field": "subject", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-ERROR"},
-            {"name": "LemlistCampaigns", "prov": new LemlistCampaignsDataProvider(new LemlistRestClientIo({"url": url + "/lemlist", "apikey": "k"})), "field": "name", "opts": {}, "empty_mid": True},
-            {"name": "MailgunDomains", "prov": new MailgunDomainsDataProvider(new MailgunRestClientIo({"url": url, "apikey": "k"})), "field": "state", "opts": {}, "empty_mid": True},
-            {"name": "MailgunMailingLists", "prov": new MailgunMailingListsDataProvider(new MailgunRestClientIo({"url": url, "apikey": "k"})), "field": "name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-ERROR"},
-            {"name": "OneDriveListItems", "prov": new OneDriveListItemsDataProvider(new RestClientIo({"url": url + "/onedrive"})), "field": "name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "SendCloudParcels", "prov": new SendCloudParcelsDataProvider(new RestClientIo({"url": url + "/sendcloud"})), "field": "name", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-ERROR"},
-            {"name": "SquarePayments", "prov": new SquarePaymentsDataProvider(new SquareRestClientIo({"url": url, "token": "t"})), "field": "status", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "SquarespaceOrders", "prov": new SquarespaceOrdersDataProvider(new SquarespaceRestClientIo({"url": url + "/squarespace", "apikey": "k"})), "field": "orderNumber", "opts": {}, "empty_mid": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
-            {"name": "SystemeIoContacts", "prov": new SystemeIoContactsDataProvider(new SystemeIoRestClientIo({"url": url + "/systemeio", "apikey": "k"})), "field": "email", "val": "hit@example.com", "opts": {}, "empty_mid_err": "PAGINATION-ERROR", "bad_err": "PAGINATION-ERROR"},
-            {"name": "TableauProjects", "prov": new TableauProjectsDataProvider(new TableauRestClientIo({"url": url + "/tableau", "token_name": "tn", "token_secret": "ts"})), "field": "name", "opts": {}, "empty_mid": True},
-            {"name": "TallyForms", "prov": new TallyFormsDataProvider(new TallyRestClientIo({"url": url + "/tally", "apikey": "k"})), "field": "name", "opts": {}, "empty_mid": True},
-            {"name": "UnbouncePages", "prov": new UnbouncePagesDataProvider(new RestClientIo({"url": url + "/unbounce"})), "field": "name", "opts": {}, "empty_mid": True},
-            {"name": "WaveAccounts", "prov": new WaveAccountsDataProvider(new WaveRestClientIo({"url": url + "/wave", "token": "t"})), "field": "name", "opts": {"businessId": "b1"}, "empty_mid": True},
+            {"name": "AftershipReturns", "prov": new AftershipReturnsDataProvider(new AftershipRestClientIo({"url": url + "/aftership", "apikey": "k"})), "field": "approval_status", "opts": {}, "totals": True},
+            {"name": "ApolloContacts", "prov": new ApolloContactsDataProvider(new ApolloRestClientIo({"url": url + "/apollo", "apikey": "k"})), "field": "first_name", "opts": {}},
+            {"name": "BigCommerceCustomers", "prov": new BigCommerceCustomersDataProvider(new BigCommerceRestClientIo({"url": url, "store_hash": "s1", "token": "t"})), "field": "first_name", "opts": {}},
+            {"name": "BitlyBitlinks", "prov": new BitlyBitlinksDataProvider(new RestClientIo({"url": url + "/bitly"})), "field": "title", "opts": {"group_guid": "g1"}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "ChargebeeCustomers", "prov": new ChargebeeCustomersDataProvider(new ChargebeeRestClientIo({"url": url + "/chargebee", "api_key": "k", "site": "test"})), "field": "first_name", "opts": {}, "int_offset": False, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "CirclePosts", "prov": new CirclePostsDataProvider(new RestClientIo({"url": url + "/circle"})), "field": "name", "opts": {}},
+            {"name": "ClickFunnelsContacts", "prov": new ClickFunnelsContactsDataProvider(new ClickFunnelsRestClientIo({"url": url, "token": "t", "subdomain": "test", "workspace_id": "ws1"})), "field": "first_name", "opts": {"workspace_id": "ws1"}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "CloseContacts", "prov": new CloseContactsDataProvider(new CloseRestClientIo({"url": url + "/close", "apikey": "k"})), "field": "name", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "ConstantContactContacts", "prov": new ConstantContactContactsDataProvider(new RestClientIo({"url": url + "/cc"})), "field": "first_name", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "DeelContracts", "prov": new DeelContractsDataProvider(new DeelRestClientIo({"url": url + "/deel", "token": "t"})), "field": "title", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "DeelTimeOffTypes", "prov": new DeelTimeOffTypesDataProvider(new DeelRestClientIo({"url": url + "/deel", "token": "t"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "FreshBooksClients", "prov": new FreshBooksClientsDataProvider(new FreshBooksRestClientIo({"url": url, "token": "t", "account_id": "acct1"})), "field": "fname", "opts": {"account_id": "acct1"}},
+            {"name": "FreshsalesContacts", "prov": new FreshsalesContactsDataProvider(new RestClientIo({"url": url + "/freshsales"})), "field": "first_name", "opts": {"view_id": 1}},
+            {"name": "GoHighLevelContacts", "prov": new GoHighLevelContactsDataProvider(new GoHighLevelRestClientIo({"url": url + "/ghl", "token": "t"})), "field": "name", "opts": {}, "totals": True, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "GorgiasTickets", "prov": new GorgiasTicketsDataProvider(new RestClientIo({"url": url + "/gorgias"})), "field": "status", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "InstantlyCampaigns", "prov": new InstantlyCampaignsDataProvider(new InstantlyRestClientIo({"url": url + "/instantly", "apikey": "k"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "KeapContacts", "prov": new KeapContactsDataProvider(new KeapRestClientIo({"url": url + "/keap", "token": "t"})), "field": "email", "val": "hit@example.com", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "KitBroadcasts", "prov": new KitBroadcastsDataProvider(new KitRestClientIo({"url": url, "apikey": "k"})), "field": "subject", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "LemlistCampaigns", "prov": new LemlistCampaignsDataProvider(new LemlistRestClientIo({"url": url + "/lemlist", "apikey": "k"})), "field": "name", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "MailgunDomains", "prov": new MailgunDomainsDataProvider(new MailgunRestClientIo({"url": url, "apikey": "k"})), "field": "state", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "MailgunMailingLists", "prov": new MailgunMailingListsDataProvider(new MailgunRestClientIo({"url": url, "apikey": "k"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "OneDriveListItems", "prov": new OneDriveListItemsDataProvider(new RestClientIo({"url": url + "/onedrive"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "SendCloudParcels", "prov": new SendCloudParcelsDataProvider(new RestClientIo({"url": url + "/sendcloud"})), "field": "name", "opts": {}, "bad_err": "PAGINATION-ERROR"},
+            {"name": "SquarePayments", "prov": new SquarePaymentsDataProvider(new SquareRestClientIo({"url": url, "token": "t"})), "field": "status", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "SquarespaceOrders", "prov": new SquarespaceOrdersDataProvider(new SquarespaceRestClientIo({"url": url + "/squarespace", "apikey": "k"})), "field": "orderNumber", "opts": {}, "bad_err": "PAGINATION-CYCLE-ERROR"},
+            {"name": "SystemeIoContacts", "prov": new SystemeIoContactsDataProvider(new SystemeIoRestClientIo({"url": url + "/systemeio", "apikey": "k"})), "field": "email", "val": "hit@example.com", "opts": {}, "middle_err": "PAGINATION-ERROR", "bad_err": "PAGINATION-ERROR"},
+            {"name": "TableauProjects", "prov": new TableauProjectsDataProvider(new TableauRestClientIo({"url": url + "/tableau", "token_name": "tn", "token_secret": "ts"})), "field": "name", "opts": {}},
+            {"name": "TallyForms", "prov": new TallyFormsDataProvider(new TallyRestClientIo({"url": url + "/tally", "apikey": "k"})), "field": "name", "opts": {}},
+            {"name": "UnbouncePages", "prov": new UnbouncePagesDataProvider(new RestClientIo({"url": url + "/unbounce"})), "field": "name", "opts": {}, "middle_err": "PAGINATION-ERROR"},
+            {"name": "WaveAccounts", "prov": new WaveAccountsDataProvider(new WaveRestClientIo({"url": url + "/wave", "token": "t"})), "field": "name", "opts": {"businessId": "b1"}},
         );
 
         foreach hash<auto> entry in (providers) {
@@ -763,7 +753,7 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
             hash<auto> base_opts = entry.opts;
             hash<auto> cond = {entry.field: entry.val ?? "hit"};
 
-            # Case 1 (normal, strict 2/page): cond + limit 1 -> ("r3",) in 2 requests
+            # Case 1a (normal, strict 2/page): cond + limit 1 -> ("r3",) in 2 requests
             handler.reset("normal");
             list<string> ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 1});
             int reqs_norm = handler.request_count;
@@ -783,20 +773,48 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
             assertEq((), ids, label + ": limit 0 -> ()");
             assertEq(0, handler.request_count, label + ": limit 0 -> 0 requests");
 
-            # Case 2 (empty_mid): empty page 1 with valid continuation -> page 2 hit (or throws on SystemeIo)
-            string em_summary;
-            if (entry.empty_mid_err) {
-                handler.reset("empty_mid");
-                assertThrows(entry.empty_mid_err, sub () {
+            # Case 1d (unfiltered): limit 3 -> ("r1", "r2", "r3") in 2 requests, offset, beyond-end, unlimited
+            handler.reset("normal");
+            ids = map $1.id, p.searchRecords(NOTHING, base_opts + {"limit": 3});
+            assertEq(("r1", "r2", "r3"), ids, label + ": unfiltered limit 3 -> (r1, r2, r3)");
+            assertEq(2, handler.request_count, label + ": unfiltered limit 3 stops after 2 requests");
+            if (entry.int_offset ?? True) {
+                handler.reset("normal");
+                ids = map $1.id, p.searchRecords(NOTHING, base_opts + {"offset": 2, "limit": 2});
+                assertEq(("r3", "r4"), ids, label + ": unfiltered offset 2 + limit 2 -> (r3, r4)");
+                handler.reset("normal");
+                ids = map $1.id, p.searchRecords(NOTHING, base_opts + {"offset": 99, "limit": 2});
+                assertEq((), ids, label + ": unfiltered beyond-end offset -> ()");
+            }
+            handler.reset("normal");
+            ids = map $1.id, p.searchRecords(NOTHING, base_opts);
+            assertEq(("r1", "r2", "r3", "r4", "r5", "r6"), ids, label + ": unfiltered unlimited -> all 6 rows");
+
+            # Case 2 (middle): populated page 1 -> empty page 2 -> hit on page 3
+            # Page-numbered / cursor providers advance to page 3 and return ("r5",);
+            # offset-only / last-id providers throw PAGINATION-ERROR instead of short-succeeding.
+            string mid_summary;
+            if (entry.middle_err) {
+                handler.reset("middle");
+                assertThrows(entry.middle_err, sub () {
                     map $1, p.searchRecords(cond, base_opts + {"limit": 1});
                 });
-                em_summary = sprintf("throws %s (%d req)", entry.empty_mid_err, handler.request_count);
+                assertEq(2, handler.request_count, label + ": middle empty page fails on request 2");
+                mid_summary = sprintf("throws %s (%d reqs)", entry.middle_err, handler.request_count);
             } else {
-                handler.reset("empty_mid");
+                handler.reset("middle");
                 ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 1});
-                assertEq(("r3",), ids, label + ": empty middle page continues to page 2");
-                assertEq(2, handler.request_count, label + ": empty middle page takes 2 requests");
-                em_summary = sprintf("(%d rows, %d reqs)", ids.size(), handler.request_count);
+                assertEq(("r5",), ids, label + ": empty middle page continues to page 3 -> (r5,)");
+                assertEq(3, handler.request_count, label + ": empty middle page takes 3 requests");
+                mid_summary = sprintf("(%d rows, %d reqs)", ids.size(), handler.request_count);
+            }
+
+            # Case 2b (totals): total-only pagination metadata without next-page flag
+            if (entry.totals) {
+                handler.reset("totals");
+                ids = map $1.id, p.searchRecords(cond, base_opts + {"limit": 1});
+                assertEq(("r3",), ids, label + ": total-only metadata cond + limit 1 -> (r3,)");
+                assertEq(2, handler.request_count, label + ": total-only metadata stops after 2 requests");
             }
 
             # Case 3 (bad_marker): missing/malformed or repeated cursor throws
@@ -810,8 +828,8 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
             }
 
             if (m_options.verbose > 2) {
-                printf("MATRIX %-24s | normal=(1 row, %d reqs) | empty_mid=%s | bad_marker=%s\n",
-                    label, reqs_norm, em_summary, bad_summary);
+                printf("MATRIX %-24s | normal=(1 row, %d reqs) | middle=%s | bad_marker=%s\n",
+                    label, reqs_norm, mid_summary, bad_summary);
             }
         }
 
@@ -841,10 +859,10 @@ public class SearchConditionLimitOffsetTest inherits QUnit::Test {
         assertEq(("r1", "r2", "r3", "r4"), mews_ids, "MewsRest advances Limitation.Cursor across pages");
         assertEq(2, handler.request_count, "MewsRest stops after 2 requests");
         assertEq("00000000-0000-0000-0000-000000000002", handler.requests[1].body.Limitation.Cursor);
-        handler.reset("empty_mid");
-        mews_ids = map $1.Id, mews.searchRecords(NOTHING, {"limit": 2});
-        assertEq(("r3", "r4"), mews_ids, "MewsRest continues past empty middle page");
-        assertEq(2, handler.request_count, "MewsRest empty_mid takes 2 requests");
+        handler.reset("middle");
+        mews_ids = map $1.Id, mews.searchRecords(NOTHING, {"limit": 4});
+        assertEq(("r1", "r2", "r5", "r6"), mews_ids, "MewsRest continues past empty middle page");
+        assertEq(3, handler.request_count, "MewsRest middle takes 3 requests");
         handler.reset("bad_marker");
         assertThrows("PAGINATION-CYCLE-ERROR", sub () {
             map $1, mews.searchRecords(NOTHING, {"limit": 2});

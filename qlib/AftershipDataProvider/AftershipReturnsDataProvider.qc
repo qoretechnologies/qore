@@ -176,7 +176,11 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
                     break;
                 }
             } else if (exists pag.total) {
-                if (page * page_size >= int(pag.total) || recs.size() >= int(pag.total)) {
+                int total = int(pag.total);
+                if (recs.size() >= total) {
+                    break;
+                }
+                if (exists pag.limit && int(pag.limit) > 0 && page * int(pag.limit) >= total) {
                     break;
                 }
             } else if (!page_recs || page_recs.size() < page_size) {

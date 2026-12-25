@@ -6,6 +6,9 @@
 public namespace BaseLinkerDataProvider {
 
 #! BaseLinker inventory prices collection data provider (<tt>getInventoryProductsPrices</tt>)
+/** @note BaseLinker's RPC API returns no continuation flag or total count; a page with fewer than
+    @ref InventoryProductsPageSize rows is the API's end-of-results signal.
+*/
 public class BaseLinkerInventoryPricesDataProvider inherits BaseLinkerDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
