@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapSourceVariableChangedTest
+
+#! map, select, foldl and foreach over a list held by a variable that their expression changes
+/** The loop iterates the list that the variable held when the loop started, also when the code that it calls
+    assigns or removes the variable or changes the list, for a variable of a function, of the top level of the
+    program, an object member and a global variable, each also the target of a weak assignment in the code; also
+    when the code raises an exception, for an iterator object, and with the elements of the list destroyed when the
+    loop ends.  The probes (map-source-variable-changed/probes.q) run in each execution mode in a child process, with
+    tiered execution at the IR tier and promoted to native code, and as qcc-compiled executables (-O0, -O3).  The
+    probes of map-source-variable-changed/after.q check that the loop lets the list go when it ends, also at a
+    return, a break or an exception, and that a loop that only reads the variable does not keep its list, so that a
+    change of the variable afterwards changes the list that a weak reference designates.
+*/
+class MapSourceVariableChangedTest inherits QUnit::Test {
+    public {
+        #! the result of each form but the last, which gives the variable after the loop too
+        const Rows = "e1e2e3e4 e1e2e3e4 e1e2e3e4 e1e2e3e4 e1e2e3e4 e1e2e3e4 e1e2e3e4 \"e1e2e3e4\" e1e2e3e4 e1e2e3e4 "
+            "e1e2e3e4";
+        const Expected = "assign: " + Rows + "/xy/ e1e2e3e4; "
+            "remove: " + Rows + "/null/ e1e2e3e4; "
+            "splice: " + Rows + "/e4/ e1e2e3e4; "
+            "push: " + Rows + "/e1e2e3e4e6/ e1e2e3e4; "
+            "elem: " + Rows + "/e1ze3e4/ e1e2e3e4; "
+            "throw: STOP STOP STOP STOP STOP STOP; "
+            "objects: e1e2e3e4/null v1,v2,v3,d1,d2,d3,end,r\n";
+        #! the output of after.q, as the AST interpreter gives it
+        const AfterExpected = "A 12:d1,d2,m; B 5/3 5/3; S 5/3 6/3 5/3; C r1:3 r2:3 3; D 3 3 3; E 5/3; "
+            "F null:dx,DX; T 5/3; G 2/3 2/3 3/4 2/2/3 1/3 2:m,d1,d2,m2; H 3/3 3/3 15/15/7\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("MapSourceVariableChanged", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("map over a variable that its expression changes in every mode", \testModes());
+        addTestCase("the list of a loop is let go when the loop ends", \testAfter());
+        set_return_value(main());
+    }
+
+    testModes() {
+        checkFile("probes.q", Expected);
+    }
+
+    testAfter() {
+        checkFile("after.q", AfterExpected);
+    }
+
+    checkFile(string name, string expected) {
+        string file = get_script_dir() + DirSep + "map-source-variable-changed" + DirSep + name;
+        string env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1 LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
+                env, qore_bin, mode, file));
+            assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", mode, res.out));
+            assertEq(expected, res.stdout, mode);
+        }
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=tiered "
+            "--jit-ir-threshold=1 --jit-jit-threshold=1 %s", env, qore_bin, file));
+        assertEq(0, res.rc, sprintf("tiered, promoted: exit status (output: %y)", res.out));
+        assertEq(expected, res.stdout, "tiered, promoted");
+
+        TmpDir tmp("qore-map-source-variable-changed-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "prog-" + name + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+                file));
+            assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
+            string lbl = "qcc " + opt;
+            res = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s", libqore_dir,
+                libqore_dir, exe));
+            assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", lbl, res.out));
+            assertEq(expected, res.stdout, lbl);
+            assertEq("", res.stderr, lbl + ": stderr");
+        }
+    }
+}

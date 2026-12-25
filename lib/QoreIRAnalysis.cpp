@@ -9577,8 +9577,13 @@ static bool qore_ir_is_hoistable_query_load(
         return false;
     }
     const auto& load = static_cast<const QoreIRLocalInstruction&>(inst);
+    // a load of a variable that is assigned with := or @=, or whose container a weak reference designates, holds a
+    // reference of its own, which nothing would release after the loop: a change of the variable afterwards would
+    // then copy its list or hash, which the weak reference would no longer see; the variable of a foreach loop is one
+    // too, as the parse of the weak assignment records it as for any other local
     return load.local && !load.is_closure && !load.is_ref
         && !load.local->closureUse() && !mutated.count(load.local)
+        && !load.local->isWeakAssigned() && !load.local->isWeakSource()
         && (qore_ir_is_assigned_boxed_string_or_list(func, inst.result)
             || qore_ir_is_assigned_boxed_hash(func, inst.result)
             || (qore_ir_is_boxed_hash(func, inst.result)

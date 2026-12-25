@@ -2418,6 +2418,19 @@ uint64_t qore_rt_load_local_weak(LocalVar* var, int8_t* owned_out, ExceptionSink
 */
 uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
 
+//! Loads a weak-assigned local for a use that owns the value read
+/** \a owned_out is set to 1 when the value is returned with a reference of its own, which the caller releases: a
+    value that the local holds itself or through a reference; the object of a weak reference is borrowed as
+    qore_rt_load_local_weak() borrows it
+*/
+uint64_t qore_rt_load_local_weak_owned(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
+
+//! Loads a weak-assigned local for a use that owns the value read through an AOT context slot
+/** @see qore_rt_load_local_weak_owned()
+*/
+uint64_t qore_rt_load_local_weak_owned_aot(QoreAOTContext* ctx, int32_t idx, int8_t* owned_out,
+        ExceptionSink* xsink);
+
 //! Loads a weak-assigned local that is the receiver of a method call through an AOT context slot
 /** @see qore_rt_load_local_weak_receiver()
 */

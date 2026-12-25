@@ -13800,7 +13800,8 @@ void QoreIRToLLVM::consumeValueUse(uint32_t value_id, llvm::Module& module,
         --uses_it->second;
     }
 
-    if (!release_weak_load || !weak_load_result_ids.count(value_id) || receiver_value_ids.count(value_id)) {
+    if (!release_weak_load || !weak_load_result_ids.count(value_id) || receiver_value_ids.count(value_id)
+            || weakLoadUsedInLoop(value_id)) {
         return;
     }
 
@@ -13808,6 +13809,81 @@ void QoreIRToLLVM::consumeValueUse(uint32_t value_id, llvm::Module& module,
         releaseCleanupForValueId(value_id, module);
         weak_load_result_ids.erase(value_id);
     }
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::weakLoadReleasedByOwner(uint32_t value_id) {
+    return weak_load_result_ids.count(value_id) && !receiver_value_ids.count(value_id);
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::weakLoadUsedInLoop(uint32_t value_id) {
+    auto cached = weak_load_loop_use.find(value_id);
+    if (cached != weak_load_loop_use.end()) {
+        return cached->second;
+    }
+    bool rv = false;
+    auto def_it = value_def_block.find(value_id);
+    if (current_ir_func && def_it != value_def_block.end() && def_it->second) {
+        const QoreIRBasicBlock* def_block = def_it->second;
+        // whether a block can be reached again from its end without passing through the load's block, through the
+        // terminators and the exception targets of the instructions
+        auto in_cycle_without_load = [def_block](const QoreIRBasicBlock* start) {
+            std::unordered_set<const QoreIRBasicBlock*> seen;
+            std::vector<const QoreIRBasicBlock*> work;
+            auto add_successors = [&work](const QoreIRBasicBlock* block) {
+                for (const auto& inst : block->instructions) {
+                    if (inst->exception_target) {
+                        work.push_back(inst->exception_target);
+                    }
+                    if (isTerminator(inst->opcode)) {
+                        qore_ir_visit_successors(*inst, [&work](QoreIRBasicBlock* succ) {
+                            work.push_back(succ);
+                        });
+                    }
+                }
+            };
+            add_successors(start);
+            while (!work.empty()) {
+                const QoreIRBasicBlock* block = work.back();
+                work.pop_back();
+                if (block == start) {
+                    return true;
+                }
+                if (block && block != def_block && seen.insert(block).second) {
+                    add_successors(block);
+                }
+            }
+            return false;
+        };
+        for (const auto& block : current_ir_func->blocks) {
+            if (block.get() == def_block) {
+                continue;
+            }
+            bool used = false;
+            for (const auto& inst : block->instructions) {
+                for (const auto& op : inst->operands) {
+                    if (op.id == value_id) {
+                        used = true;
+                        break;
+                    }
+                }
+                if (used) {
+                    break;
+                }
+            }
+            if (!used) {
+                continue;
+            }
+            // a use in a cycle that does not pass through the load
+            if (in_cycle_without_load(block.get())) {
+                rv = true;
+                break;
+            }
+        }
+    }
+    weak_load_loop_use.emplace(value_id, rv);
+    return rv;
 }
 
 void QoreIRToLLVM::setWeakLoadCleanup(uint32_t result_id, llvm::Value* result, llvm::AllocaInst* owned_flag,
@@ -24906,6 +24982,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     element_local_read_flags.clear();
     weak_load_result_ids.clear();
     owned_weak_load_ids.clear();
+    weak_load_loop_use.clear();
     receiver_value_ids.clear();
     weak_receiver_holds.clear();
     conditional_weak_receiver_holds.clear();
@@ -27034,7 +27111,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     && !qoreGetTerminator(builder->GetInsertBlock())) {
                 // a receiver lives until the end of its statement (receiver_value_ids)
                 for (const auto& op : inst->operands) {
-                    if (!weak_load_result_ids.count(op.id) || receiver_value_ids.count(op.id)) {
+                    if (!weak_load_result_ids.count(op.id) || receiver_value_ids.count(op.id)
+                            || weakLoadUsedInLoop(op.id)) {
                         continue;
                     }
                     auto uses_it = operand_remaining_uses.find(op.id);
@@ -29565,9 +29643,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // the receiver of a call keeps the object of a weak reference until the call returns, as the AST
                 // interpreter keeps the object of a method call (qore_rt_load_local_weak_receiver(), qore#6590)
                 const bool receiver_hold = receiver_value_ids.count(inst->result.id) > 0;
+                // a load that owns its value (auto_ref) takes a reference to a value that the local holds itself, as
+                // the owned load of any other local does: an expression that keeps the value while it runs other code
+                // (ex: the list that map iterates while it calls its expression) keeps it also when that code assigns
+                // or removes the variable; a load for a change in place (no auto_ref) keeps the borrow (qore#5832)
+                const bool owned_load = !receiver_hold && linst->auto_ref;
                 if (aot_mode) {
                     auto load_fn = module.getOrInsertFunction(receiver_hold
-                            ? "qore_rt_load_local_weak_receiver_aot" : "qore_rt_load_local_weak_aot",
+                            ? "qore_rt_load_local_weak_receiver_aot"
+                            : (owned_load ? "qore_rt_load_local_weak_owned_aot" : "qore_rt_load_local_weak_aot"),
                         llvm::FunctionType::get(i64_type,
                             {ptr_type, i32_type, ptr_type, ptr_type}, false));
                     int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
@@ -29580,7 +29664,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // the borrowed target and reports through owned_flag whether an owning value had
                     // to be returned instead (the local did not hold a weak reference).
                     auto load_fn = module.getOrInsertFunction(receiver_hold
-                            ? "qore_rt_load_local_weak_receiver" : "qore_rt_load_local_weak",
+                            ? "qore_rt_load_local_weak_receiver"
+                            : (owned_load ? "qore_rt_load_local_weak_owned" : "qore_rt_load_local_weak"),
                         llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
                     llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type,
                         reinterpret_cast<uint64_t>(linst->local));
@@ -50166,8 +50251,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             } else {
                 auto alloca_it = invoke_alloca_map.find(value_id);
-                if (inst->opcode == QoreIROpcode::ReleaseCallArgSource && alloca_it != invoke_alloca_map.end()
-                        && !alloca_it->second) {
+                if ((inst->opcode == QoreIROpcode::ReleaseCallArgSource || weakLoadReleasedByOwner(value_id))
+                        && alloca_it != invoke_alloca_map.end() && !alloca_it->second) {
                     promoteSsaEntryToAlloca(value_id, module, llvm_func);
                     alloca_it = invoke_alloca_map.find(value_id);
                 }
@@ -50185,8 +50270,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         phi_slot = true;
                     }
                 }
+                // the read of a weak-assigned local is released here too, when the operator or the statement that
+                // owns it ends on this path (a return out of a foreach releases its list before the loop's last
+                // ReleaseOwnedTemp is lowered), as well as at its last use (consumeValueUse()), which then finds the
+                // slot empty; a read that a loop uses in every round (weakLoadUsedInLoop()) is released only here.  Its
+                // slot holds the value only if the read owns it; a receiver lives until the end of its statement.
+                // No path uses the value after this release without running the load again, which stores a new value
+                // in the slot: the lowering emits the release only where the value's life ends on that path (after
+                // the operator's loop, on a return out of a foreach, in the exception cleanup that leaves the
+                // statement), as for every other read of a local that it releases; a block exit handler (on_exit),
+                // whether it is a function of its own or lowered inline, loads the variable again; and a load with a
+                // release is not moved out of a loop by either pass of QoreIRAnalysis.cpp that moves loads: the
+                // loop-invariant code motion moves a value only if all of its uses are reads in the loop
+                // (qore_ir_is_nonconsuming_scalar_use(), which a release is not), and the hoist of a bounded loop's
+                // list size moves only the read of the loop's condition, whose one use is the size.  The code that
+                // reads the slot afterwards (the release at the last use, the block's and the frame's cleanup) only
+                // releases what it holds, which is nothing then
                 if (alloca_it == invoke_alloca_map.end() || !alloca_it->second
-                        || (!phi_slot && (!nanboxed_values.count(value_id) || weak_load_result_ids.count(value_id)))) {
+                        || (!phi_slot && (!nanboxed_values.count(value_id)
+                            || (weak_load_result_ids.count(value_id) && !weakLoadReleasedByOwner(value_id))))) {
                     return true;
                 }
                 slot = alloca_it->second;
