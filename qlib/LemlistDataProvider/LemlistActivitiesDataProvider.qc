@@ -145,15 +145,9 @@ public class LemlistActivitiesDataProvider inherits LemlistDataProviderBase {
         if (exists search_options.isFirst) {
             params.isFirst = search_options.isFirst ? "true" : "false";
         }
-        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
 
-        auto response = doGet("/activities", params);
-        list<hash<auto>> records;
-        if (response.typeCode() == NT_LIST) {
-            records = response;
-        } else if (response.activities.typeCode() == NT_LIST) {
-            records = response.activities;
-        }
+        list<hash<auto>> records = fetchAllPages("/activities", "activities", params, where_cond, search_options,
+            recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

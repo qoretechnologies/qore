@@ -305,7 +305,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Fetches all pages from a V2 GET endpoint
-    /** V2 returns flat arrays with no pagination meta wrapper
+    /** V2 returns flat arrays with no pagination meta wrapper, continuation flag, or total count,
+        so a short page (\c size < @ref MaxPageSize) is the API's only end-of-results signal.
 
         @param path the API path (relative to /v2, without leading slash)
         @param params optional query parameters

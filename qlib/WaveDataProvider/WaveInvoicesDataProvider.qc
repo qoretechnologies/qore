@@ -200,10 +200,10 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
                     throw "GRAPHQL-ERROR", response.body.errors[0].message, response.body.errors;
                 }
                 *hash<auto> invoices = response.body.data.business.invoices;
-                if (!invoices || !invoices.edges || !invoices.edges.size()) {
+                if (!invoices) {
                     break;
                 }
-                foreach hash<auto> edge in (invoices.edges) {
+                foreach hash<auto> edge in (invoices.edges ?? ()) {
                     hash<auto> invoice = flattenEdges(edge.node);
                     if (invoice.invoiceNumber == search_options.invoiceNumber) {
                         # Also apply status filter if set
@@ -273,10 +273,13 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
 
         # Default: paginated list of all invoices
         hash<auto> vars = {"businessId": search_options.businessId};
-        int pageSize = search_options.limit ?? DefaultPageSize;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int pageSize = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
 
-        return new WaveRecordIterator(rest, ListInvoicesQuery, "business", "invoices",
-            vars, pageSize, recordType.getFields());
+        return new DefaultRecordIterator<hash<auto>>(
+            new WaveRecordIterator(rest, ListInvoicesQuery, "business", "invoices",
+                vars, pageSize, recordType.getFields()),
+            where_cond, search_options, recordType.getFields());
     }
 
     #! Returns static provider info

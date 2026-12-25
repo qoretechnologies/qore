@@ -226,14 +226,13 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 page_data = response{result_key} ?? ();
             }
 
-            if (!page_data) {
-                break;
-            }
-            results += page_data;
-            if (where_cond && target > 0) {
-                matched += AbstractDataProvider::countMatchingRecords(page_data, where_cond);
-                if (matched >= target) {
-                    break;
+            if (page_data) {
+                results += page_data;
+                if (where_cond && target > 0) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_data, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
                 }
             }
             if (!where_cond && target > 0 && results.size() >= target) {
@@ -245,7 +244,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
             # than the requested page_size (a partial page means last page)
             int total = response.page.total_rows ?? response.data.meta.total
                 ?? response.meta.total ?? 0;
-            if (total ? results.size() >= total : page_data.size() < page_size) {
+            if (total ? (offset + page_size >= total || results.size() >= total)
+                    : (!page_data || page_data.size() < page_size)) {
                 break;
             }
             offset += page_size;

@@ -69,20 +69,7 @@ public class TallyWebhooksDataProvider inherits TallyDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
         }
-        hash<auto> params = {};
-        if (search_options.page) params.page = search_options.page;
-        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
-        if (fetch_limit) params.limit = fetch_limit;
-
-        string path = "webhooks";
-        if (params) {
-            path += "?" + (
-                map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
-                    params.pairIterator()
-            ).join("&");
-        }
-        hash<auto> response = doRestCommand("GET", path);
-        list<hash<auto>> recs = response.body.webhooks ?? ();
+        list<hash<auto>> recs = fetchAllPages("webhooks", "webhooks", NOTHING, where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 

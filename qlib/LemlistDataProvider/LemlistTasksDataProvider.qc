@@ -113,18 +113,8 @@ public class LemlistTasksDataProvider inherits LemlistDataProviderBase {
                 recordType.getFields());
         }
 
-        hash<auto> params;
-        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
-
-        auto response = doGet("/tasks", params);
-        list<hash<auto>> records;
-        if (response.typeCode() == NT_LIST) {
-            records = response;
-        } else if (response.tasks.typeCode() == NT_LIST) {
-            records = response.tasks;
-        } else if (response.data.typeCode() == NT_LIST) {
-            records = response.data;
-        }
+        list<hash<auto>> records = fetchAllPages("/tasks", "tasks", NOTHING, where_cond, search_options,
+            recordType.getFields(), "data");
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

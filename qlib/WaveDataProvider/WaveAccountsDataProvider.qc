@@ -96,10 +96,13 @@ public class WaveAccountsDataProvider inherits WaveDataProviderBase {
                 recordType.getFields());
         }
         hash<auto> vars = {"businessId": search_options.businessId};
-        int pageSize = search_options.limit ?? DefaultPageSize;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int pageSize = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
 
-        return new WaveRecordIterator(rest, ListAccountsQuery, "business", "accounts",
-            vars, pageSize, recordType.getFields());
+        return new DefaultRecordIterator<hash<auto>>(
+            new WaveRecordIterator(rest, ListAccountsQuery, "business", "accounts",
+                vars, pageSize, recordType.getFields()),
+            where_cond, search_options, recordType.getFields());
     }
 
     #! Returns static provider info

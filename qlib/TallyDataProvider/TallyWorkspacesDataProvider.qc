@@ -62,18 +62,7 @@ public class TallyWorkspacesDataProvider inherits TallyDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
         }
-        hash<auto> params = {};
-        if (search_options.page) params.page = search_options.page;
-
-        string path = "workspaces";
-        if (params) {
-            path += "?" + (
-                map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
-                    params.pairIterator()
-            ).join("&");
-        }
-        hash<auto> response = doRestCommand("GET", path);
-        list<hash<auto>> recs = response.body.items ?? ();
+        list<hash<auto>> recs = fetchAllPages("workspaces", "items", NOTHING, where_cond, search_options, NOTHING, False);
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 

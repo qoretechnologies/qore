@@ -127,15 +127,9 @@ public class LemlistCampaignsDataProvider inherits LemlistDataProviderBase {
         if (search_options.status) {
             params.status = search_options.status;
         }
-        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
 
-        auto response = doGet("/campaigns", params);
-        list<hash<auto>> records;
-        if (response.typeCode() == NT_LIST) {
-            records = response;
-        } else if (response.campaigns.typeCode() == NT_LIST) {
-            records = response.campaigns;
-        }
+        list<hash<auto>> records = fetchAllPages("/campaigns", "campaigns", params, where_cond, search_options,
+            recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

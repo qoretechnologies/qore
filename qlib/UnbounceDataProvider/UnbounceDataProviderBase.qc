@@ -130,6 +130,10 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         @param params optional query parameters
         @param limit optional maximum number of results to return
         @return a list of all result records
+
+        @note When the Unbounce API response does not include \c metadata.total_count, no continuation
+        flag or total is provided by the service, so a short page (\c size < \c page_size) is treated
+        as the end of results.
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
             *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
@@ -143,7 +147,7 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         list<hash<auto>> results = ();
         int matched = 0;
         int offset = 0;
-        int page_size = limit ?? DefaultPageSize;
+        int page_size = (limit && limit < DefaultPageSize) ? limit : DefaultPageSize;
         hash<string, bool> seen_tokens = {};
         int page_num = 0;
         while (True) {
@@ -153,10 +157,11 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
             string url = path;
             url += "?" + buildQueryString(qparams);
             hash<auto> response = doRestRequest("GET", url);
-            if (response{result_key}) {
-                results += response{result_key};
+            list<auto> page_recs = response{result_key} ?? ();
+            if (page_recs) {
+                results += page_recs;
                 if (where_cond && target > 0) {
-                    matched += AbstractDataProvider::countMatchingRecords(response{result_key}, where_cond);
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
                     if (matched >= target) {
                         break;
                     }
@@ -166,10 +171,18 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
                 results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
-                break;
+            if (exists response.metadata.total_count) {
+                int total = int(response.metadata.total_count);
+                offset += page_recs.size() > 0 ? page_recs.size() : page_size;
+                if (offset >= total || results.size() >= total) {
+                    break;
+                }
+            } else {
+                if (!page_recs || page_recs.size() < page_size) {
+                    break;
+                }
+                offset += page_size;
             }
-            offset += page_size;
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(offset), ++page_num);
         }
         return results;

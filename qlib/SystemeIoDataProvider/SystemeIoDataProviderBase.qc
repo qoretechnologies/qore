@@ -173,13 +173,17 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                     if (response.hasMore) {
                         # Use the id of the last item as cursor
                         auto next_id = items[items.size() - 1].id;
-                        if (!exists next_id) {
-                            break;
+                        if (!exists next_id || !string(next_id).val()) {
+                            throw "PAGINATION-ERROR", sprintf("SystemeIo API returned hasMore=True for %s "
+                                "but the last item has no usable id", path);
                         }
                         AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(next_id), ++page_num);
                         req_params.startingAfter = next_id;
                         continue;
                     }
+                } else if (response.hasMore) {
+                    throw "PAGINATION-ERROR", sprintf("SystemeIo API returned hasMore=True for %s "
+                        "with an empty items page and no continuation cursor", path);
                 }
             }
             break;

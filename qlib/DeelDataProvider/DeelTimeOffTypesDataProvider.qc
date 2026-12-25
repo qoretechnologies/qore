@@ -114,7 +114,7 @@ public class DeelTimeOffTypesDataProvider inherits DeelDataProviderBase {
         if (fetch_limit && fetch_limit < page_size) {
             page_size = fetch_limit;
         }
-        hash<auto> params = {"pageSize": page_size};
+        hash<auto!> params = {"pageSize": page_size};
         if (search_options.contract_id) {
             params.contract_id = search_options.contract_id;
         }
@@ -126,19 +126,18 @@ public class DeelTimeOffTypesDataProvider inherits DeelDataProviderBase {
         while (True) {
             hash<auto> response = doGet("time_offs", params);
             list<auto> page_data = response{"data"} ?? ();
-            if (!page_data) {
-                break;
-            }
-            all_records += page_data;
-            if (target > 0) {
-                if (where_cond) {
-                    matched += AbstractDataProvider::countMatchingRecords(page_data, where_cond);
-                    if (matched >= target) {
+            if (page_data) {
+                all_records += page_data;
+                if (target > 0) {
+                    if (where_cond) {
+                        matched += AbstractDataProvider::countMatchingRecords(page_data, where_cond);
+                        if (matched >= target) {
+                            break;
+                        }
+                    } else if (all_records.size() >= target) {
+                        all_records = all_records[0..target - 1];
                         break;
                     }
-                } else if (all_records.size() >= target) {
-                    all_records = all_records[0..target - 1];
-                    break;
                 }
             }
             if (!response{"has_next_page"}) {
@@ -146,7 +145,7 @@ public class DeelTimeOffTypesDataProvider inherits DeelDataProviderBase {
             }
             *string next_cursor = response{"next"};
             if (!next_cursor) {
-                break;
+                throw "PAGINATION-ERROR", "Deel time_offs API returned has_next_page=True without a usable next cursor";
             }
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_cursor, ++page_num);
             params{"next"} = next_cursor;

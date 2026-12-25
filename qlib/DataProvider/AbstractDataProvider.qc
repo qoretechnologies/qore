@@ -7357,7 +7357,7 @@ string path = "order." + AbstractDataProvider::escapeFieldPathKey("Unit.Price");
         \c search_options.limit is not set or negative; or \c offset + \c limit (or \c limit when \c offset is not
         a positive integer) when no local condition is present and \c search_options.limit is positive
 
-        @since DataProvider 3.38
+        @since %DataProvider 3.36
     */
     static *int getFetchLimit(*hash<auto> where_cond, *hash<auto> search_options) {
         if (exists search_options.limit && search_options.limit == 0) {
@@ -7380,7 +7380,7 @@ string path = "order." + AbstractDataProvider::escapeFieldPathKey("Unit.Price");
         @return \c 0 if \c search_options.limit is \c 0, \c offset + \c limit (or \c limit when \c offset is not
         a positive integer) when \c search_options.limit is positive, or @ref nothing otherwise
 
-        @since DataProvider 3.38
+        @since %DataProvider 3.36
     */
     static *int getTargetRecordCount(*hash<auto> search_options) {
         if (!exists search_options.limit) {
@@ -7410,7 +7410,7 @@ string path = "order." + AbstractDataProvider::escapeFieldPathKey("Unit.Price");
         @throw PAGINATION-CYCLE-ERROR the service repeated a previously seen continuation token
         @throw PAGINATION-LIMIT-ERROR pagination exceeded \a max_pages
 
-        @since DataProvider 3.38
+        @since %DataProvider 3.36
     */
     static checkPaginationProgress(reference<hash<string, bool>> seen_tokens, string token, int page_count,
             int max_pages = 10000) {
@@ -7435,7 +7435,7 @@ string path = "order." + AbstractDataProvider::escapeFieldPathKey("Unit.Price");
 
         @return the number of matching records in \a records
 
-        @since DataProvider 3.38
+        @since %DataProvider 3.36
     */
     static int countMatchingRecords(list<auto> records, *hash<auto> where_cond,
             *hash<string, AbstractDataField> record_type, *code<hash<auto>(hash<auto>)> transform) {

@@ -306,6 +306,79 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
             throw "LEMLIST-API-ERROR", err_msg, response.body;
         }
     }
+
+    #! Fetches all pages from an offset-paginated Lemlist GET endpoint
+    /** @note Lemlist's list endpoints return bare arrays without a continuation flag, so pagination
+        advances \c offset by the number of returned records until an empty page is returned (or until
+        enough matching records have been collected for \c limit and \c offset).
+    */
+    private list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> base_params,
+            *hash<auto> where_cond, *hash<auto> search_options, *hash<string, AbstractDataField> record_type,
+            *string alt_key) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return ();
+        }
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (exists target && target == 0) {
+            return ();
+        }
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int page_size = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
+        int offset = 0;
+        list<hash<auto>> records = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+
+        while (True) {
+            hash<auto!> params = (base_params ?? {}) + {"limit": page_size, "offset": offset};
+            auto response = doGet(path, params);
+            list<hash<auto>> page_recs = ();
+            if (response.typeCode() == NT_LIST) {
+                page_recs = response;
+            } else if (response.typeCode() == NT_HASH) {
+                if (response{result_key}.typeCode() == NT_LIST) {
+                    page_recs = response{result_key};
+                } else if (alt_key && response{alt_key}.typeCode() == NT_LIST) {
+                    page_recs = response{alt_key};
+                }
+            }
+            if (page_recs) {
+                records += page_recs;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond, record_type);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (response.typeCode() == NT_HASH && response.pagination.typeCode() == NT_HASH) {
+                if (exists response.pagination.hasMore) {
+                    if (!response.pagination.hasMore) {
+                        break;
+                    }
+                } else if (exists response.pagination.nextPage) {
+                    if (!response.pagination.nextPage) {
+                        break;
+                    }
+                } else if (exists response.pagination.totalPages && exists response.pagination.currentPage) {
+                    if (int(response.pagination.currentPage) >= int(response.pagination.totalPages)) {
+                        break;
+                    }
+                } else if (!page_recs) {
+                    break;
+                }
+                offset += page_recs.size() > 0 ? page_recs.size() : page_size;
+            } else {
+                if (!page_recs) {
+                    break;
+                }
+                offset += page_recs.size();
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(offset), ++page_num);
+        }
+        return records;
+    }
 }
 
 } # namespace LemlistDataProvider

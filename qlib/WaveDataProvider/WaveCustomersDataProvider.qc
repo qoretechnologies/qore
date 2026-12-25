@@ -149,10 +149,10 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
                     throw "GRAPHQL-ERROR", response.body.errors[0].message, response.body.errors;
                 }
                 *hash<auto> customers = response.body.data.business.customers;
-                if (!customers || !customers.edges || !customers.edges.size()) {
+                if (!customers) {
                     break;
                 }
-                foreach hash<auto> edge in (customers.edges) {
+                foreach hash<auto> edge in (customers.edges ?? ()) {
                     hash<auto> customer = flattenEdges(edge.node);
                     if (customer.email && customer.email.lwr() == search_options.email.lwr()) {
                         results += customer;
@@ -175,10 +175,13 @@ public class WaveCustomersDataProvider inherits WaveDataProviderBase {
 
         # Default: paginated list of all customers
         hash<auto> vars = {"businessId": search_options.businessId};
-        int pageSize = search_options.limit ?? DefaultPageSize;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int pageSize = (fetch_limit && fetch_limit < DefaultPageSize) ? fetch_limit : DefaultPageSize;
 
-        return new WaveRecordIterator(rest, ListCustomersQuery, "business", "customers",
-            vars, pageSize, recordType.getFields());
+        return new DefaultRecordIterator<hash<auto>>(
+            new WaveRecordIterator(rest, ListCustomersQuery, "business", "customers",
+                vars, pageSize, recordType.getFields()),
+            where_cond, search_options, recordType.getFields());
     }
 
     #! Returns the record type for create operations

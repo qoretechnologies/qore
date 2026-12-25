@@ -127,16 +127,9 @@ public class LemlistLeadsDataProvider inherits LemlistDataProviderBase {
                 recordType.getFields());
         }
 
-        hash<auto> params;
-        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
-
-        auto response = doGet(sprintf("/campaigns/%s/leads", encode_url(search_options.campaignId, True)), params);
-        list<hash<auto>> records;
-        if (response.typeCode() == NT_LIST) {
-            records = response;
-        } else if (response.leads.typeCode() == NT_LIST) {
-            records = response.leads;
-        }
+        list<hash<auto>> records = fetchAllPages(
+            sprintf("/campaigns/%s/leads", encode_url(search_options.campaignId, True)),
+            "leads", NOTHING, where_cond, search_options, recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

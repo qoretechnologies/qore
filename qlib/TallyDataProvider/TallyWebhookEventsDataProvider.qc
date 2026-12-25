@@ -73,18 +73,8 @@ public class TallyWebhookEventsDataProvider inherits TallyDataProviderBase {
             throw "SEARCH-OPTION-ERROR", "missing required 'webhook_id' search option";
         }
 
-        hash<auto> params = {};
-        if (search_options.page) params.page = search_options.page;
-
-        string path = "webhooks/" + search_options.webhook_id + "/events";
-        if (params) {
-            path += "?" + (
-                map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
-                    params.pairIterator()
-            ).join("&");
-        }
-        hash<auto> response = doRestCommand("GET", path);
-        list<hash<auto>> recs = response.body.events ?? response.body.items ?? ();
+        list<hash<auto>> recs = fetchAllPages("webhooks/" + search_options.webhook_id + "/events",
+            "events", NOTHING, where_cond, search_options, "items", False);
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 

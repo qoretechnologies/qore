@@ -109,9 +109,6 @@ public class TallySubmissionsDataProvider inherits TallyDataProviderBase {
         }
 
         hash<auto> params = {};
-        if (search_options.page) params.page = search_options.page;
-        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
-        if (fetch_limit) params.limit = fetch_limit;
         if (search_options.filter) params.filter = search_options.filter;
         if (search_options.startDate) params.startDate = format_date("YYYY-MM-DDTHH:mm:SSZ",
             search_options.startDate);
@@ -119,15 +116,8 @@ public class TallySubmissionsDataProvider inherits TallyDataProviderBase {
             search_options.endDate);
         if (search_options.afterId) params.afterId = search_options.afterId;
 
-        string path = "forms/" + search_options.form_id + "/submissions";
-        if (params) {
-            path += "?" + (
-                map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
-                    params.pairIterator()
-            ).join("&");
-        }
-        hash<auto> response = doRestCommand("GET", path);
-        list<hash<auto>> recs = response.body.submissions ?? ();
+        list<hash<auto>> recs = fetchAllPages("forms/" + search_options.form_id + "/submissions",
+            "submissions", params, where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 

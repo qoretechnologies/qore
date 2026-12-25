@@ -134,27 +134,57 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
         }
-        hash<auto> params = {};
-        if (search_options.approval_status) params.approval_status = search_options.approval_status;
-        if (search_options.customer_email) params.customer_email = search_options.customer_email;
-        if (search_options.outcome) params.outcomes = search_options.outcome;
-        if (search_options.return_method) params.return_method = search_options.return_method;
-        if (search_options.order_name) params.order_name = search_options.order_name;
-        if (search_options.created_at_min) params.created_at_min = search_options.created_at_min;
-        if (search_options.created_at_max) params.created_at_max = search_options.created_at_max;
-        if (search_options.page) params.page = search_options.page;
-        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
-        if (fetch_limit) params.limit = fetch_limit;
+        hash<auto> base_params = {};
+        if (search_options.approval_status) base_params.approval_status = search_options.approval_status;
+        if (search_options.customer_email) base_params.customer_email = search_options.customer_email;
+        if (search_options.outcome) base_params.outcomes = search_options.outcome;
+        if (search_options.return_method) base_params.return_method = search_options.return_method;
+        if (search_options.order_name) base_params.order_name = search_options.order_name;
+        if (search_options.created_at_min) base_params.created_at_min = search_options.created_at_min;
+        if (search_options.created_at_max) base_params.created_at_max = search_options.created_at_max;
 
-        string path = "returns";
-        if (params) {
-            path += "?" + (
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int max_page_size = 50;
+        int page_size = (fetch_limit && fetch_limit < max_page_size) ? fetch_limit : max_page_size;
+        int page = search_options.page ? int(search_options.page) : 1;
+        list<hash<auto>> recs = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+
+        while (True) {
+            hash<auto!> params = base_params + {"page": page, "limit": page_size};
+            string path = "returns?" + (
                 map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
                     params.pairIterator()
             ).join("&");
+            hash<auto> response = doReturnsCommand("GET", path);
+            list<hash<auto>> page_recs = response.body.data.returns ?? ();
+            if (page_recs) {
+                recs += page_recs;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            *hash<auto> pag = response.body.data.pagination;
+            if (exists pag.has_next_page) {
+                if (!pag.has_next_page) {
+                    break;
+                }
+            } else if (exists pag.total) {
+                if (page * page_size >= int(pag.total) || recs.size() >= int(pag.total)) {
+                    break;
+                }
+            } else if (!page_recs || page_recs.size() < page_size) {
+                break;
+            }
+            ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
         }
-        hash<auto> response = doReturnsCommand("GET", path);
-        list<hash<auto>> recs = response.body.data.returns ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 

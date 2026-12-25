@@ -600,9 +600,15 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             *string cursor;
             try {
                 hash<UrlInfo> parsed = parse_url(next_url);
-                if (parsed.query) {
-                    # parse_url returns query as a string; extract cursor= param manually
-                    foreach string pair in (parsed.query.split("&")) {
+                *string qs;
+                if (parsed.path.val()) {
+                    int qpos = parsed.path.find("?");
+                    if (qpos >= 0) {
+                        qs = parsed.path.substr(qpos + 1);
+                    }
+                }
+                if (qs.val()) {
+                    foreach string pair in (qs.split("&")) {
                         list<string> kv = pair.split("=");
                         if (kv[0] == "cursor" && kv.size() > 1) {
                             cursor = decode_url(kv[1]);
@@ -610,11 +616,13 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                         }
                     }
                 }
-            } catch () {
-                break;
+            } catch (hash<ExceptionInfo> ex) {
+                throw "PAGINATION-ERROR", sprintf("SendCloud API returned malformed next URL %y for %s: %s: %s",
+                    next_url, path, ex.err, ex.desc);
             }
-            if (!cursor) {
-                break;
+            if (!cursor.val()) {
+                throw "PAGINATION-ERROR", sprintf("SendCloud API returned next URL %y for %s without a usable cursor",
+                    next_url, path);
             }
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
             qparams.cursor = cursor;

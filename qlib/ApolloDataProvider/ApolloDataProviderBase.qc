@@ -246,7 +246,11 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
                 results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
+            if (exists response.pagination.total_pages) {
+                if (page >= int(response.pagination.total_pages)) {
+                    break;
+                }
+            } else if (!response{result_key} || response{result_key}.size() < page_size) {
                 break;
             }
             ++page;
@@ -300,7 +304,11 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
                 results = results[0..target - 1];
                 break;
             }
-            if (!response{result_key} || response{result_key}.size() < page_size) {
+            if (exists response.pagination.total_pages) {
+                if (page >= int(response.pagination.total_pages)) {
+                    break;
+                }
+            } else if (!response{result_key} || response{result_key}.size() < page_size) {
                 break;
             }
             ++page;

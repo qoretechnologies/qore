@@ -113,14 +113,13 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
         if (exists search_options.subscribed) {
             params.subscribed = search_options.subscribed ? "yes" : "no";
         }
-        params.limit = AbstractDataProvider::getFetchLimit(where_cond, search_options) ?? DefaultPageSize;
 
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: list_address=%s params=%y", list_address,
             http_mask_value(params)));
 
         string path = sprintf("%s/lists/%s/members/pages", ApiV3, list_address);
-        hash<auto> response = doGet(path, params);
-        list<hash<auto>> records = response.items ?? ();
+        list<hash<auto>> records = fetchAllPagesPaging(path, params, where_cond, search_options,
+            recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());

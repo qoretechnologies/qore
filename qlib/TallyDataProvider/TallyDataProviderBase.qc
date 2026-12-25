@@ -361,5 +361,64 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
         }
         return False;
     }
+
+    #! Fetches pages from a paginated Tally GET endpoint until enough matching records are collected
+    private list<hash<auto>> fetchAllPages(string base_path, string result_key, *hash<auto> base_params,
+            *hash<auto> where_cond, *hash<auto> search_options, *string alt_key, bool supports_limit = True) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return ();
+        }
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        if (exists target && target == 0) {
+            return ();
+        }
+        int page = search_options.page ? int(search_options.page) : 1;
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int max_page_size = 50;
+        list<hash<auto>> recs = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+        while (True) {
+            hash<auto!> qparams = base_params ?? {};
+            qparams.page = page;
+            if (supports_limit) {
+                qparams.limit = (fetch_limit && fetch_limit < max_page_size) ? fetch_limit : max_page_size;
+            }
+            string path = base_path;
+            if (qparams) {
+                path += "?" + (
+                    map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
+                        qparams.pairIterator()
+                ).join("&");
+            }
+            hash<auto> response = doRestCommand("GET", path);
+            list<hash<auto>> page_recs = response.body{result_key}
+                ?? (alt_key ? response.body{alt_key} : NOTHING) ?? ();
+            if (page_recs) {
+                recs += page_recs;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            if (exists response.body.hasMore) {
+                if (!response.body.hasMore) {
+                    break;
+                }
+            } else if (exists response.body.totalPages) {
+                if (page >= int(response.body.totalPages)) {
+                    break;
+                }
+            } else {
+                break;
+            }
+            ++page;
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, string(page), ++page_num);
+        }
+        return recs;
+    }
 }
 }

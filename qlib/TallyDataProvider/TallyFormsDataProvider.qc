@@ -76,23 +76,12 @@ public class TallyFormsDataProvider inherits TallyDataProviderBase {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
         }
         hash<auto> params = {};
-        if (search_options.page) params.page = search_options.page;
-        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
-        if (fetch_limit) params.limit = fetch_limit;
         if (search_options.workspaceIds) params.workspaceIds =
             (search_options.workspaceIds.typeCode() == NT_LIST
                 ? search_options.workspaceIds.join(",")
                 : search_options.workspaceIds);
 
-        string path = "forms";
-        if (params) {
-            path += "?" + (
-                map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
-                    params.pairIterator()
-            ).join("&");
-        }
-        hash<auto> response = doRestCommand("GET", path);
-        list<hash<auto>> recs = response.body.items ?? ();
+        list<hash<auto>> recs = fetchAllPages("forms", "items", params, where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(recs), where_cond, search_options);
     }
 

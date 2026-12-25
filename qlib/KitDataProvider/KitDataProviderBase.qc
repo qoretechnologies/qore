@@ -199,9 +199,8 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
             after_cursor = response.pagination.end_cursor;
             if (!after_cursor) {
-                log(LoggerLevel::WARN, "Kit API returned has_next_page but no end_cursor "
-                    "for %s; results may be truncated", path);
-                break;
+                throw "PAGINATION-ERROR", sprintf("Kit API returned has_next_page=True for %s "
+                    "without a usable end_cursor", path);
             }
             AbstractDataProvider::checkPaginationProgress(\seen_tokens, after_cursor, ++page_num);
         }

@@ -162,33 +162,66 @@ public class AftershipTrackingsDataProvider inherits AftershipDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), where_cond, search_options);
         }
-        hash<auto> params = {};
-        if (search_options.keyword) params.keyword = search_options.keyword;
-        if (search_options.slug) params.slug = search_options.slug;
-        if (search_options.tag) params.tag = search_options.tag;
-        if (search_options.created_at_min) params.created_at_min = search_options.created_at_min;
-        if (search_options.created_at_max) params.created_at_max = search_options.created_at_max;
-        if (search_options.updated_at_min) params.updated_at_min = search_options.updated_at_min;
-        if (search_options.updated_at_max) params.updated_at_max = search_options.updated_at_max;
-        if (search_options.tracking_numbers) params.tracking_numbers = search_options.tracking_numbers;
-        if (search_options.order_id) params.order_id = search_options.order_id;
-        if (search_options.shipment_tags) params.shipment_tags = search_options.shipment_tags;
-        if (exists search_options.return_to_sender) params.return_to_sender = search_options.return_to_sender;
-        if (search_options.origin) params.origin = search_options.origin;
-        if (search_options.destination) params.destination = search_options.destination;
-        if (search_options.cursor) params.cursor = search_options.cursor;
-        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
-        if (fetch_limit) params.limit = fetch_limit;
+        hash<auto> base_params = {};
+        if (search_options.keyword) base_params.keyword = search_options.keyword;
+        if (search_options.slug) base_params.slug = search_options.slug;
+        if (search_options.tag) base_params.tag = search_options.tag;
+        if (search_options.created_at_min) base_params.created_at_min = search_options.created_at_min;
+        if (search_options.created_at_max) base_params.created_at_max = search_options.created_at_max;
+        if (search_options.updated_at_min) base_params.updated_at_min = search_options.updated_at_min;
+        if (search_options.updated_at_max) base_params.updated_at_max = search_options.updated_at_max;
+        if (search_options.tracking_numbers) base_params.tracking_numbers = search_options.tracking_numbers;
+        if (search_options.order_id) base_params.order_id = search_options.order_id;
+        if (search_options.shipment_tags) base_params.shipment_tags = search_options.shipment_tags;
+        if (exists search_options.return_to_sender) base_params.return_to_sender = search_options.return_to_sender;
+        if (search_options.origin) base_params.origin = search_options.origin;
+        if (search_options.destination) base_params.destination = search_options.destination;
 
-        string path = "trackings";
-        if (params) {
-            path += "?" + (
+        *int target = AbstractDataProvider::getTargetRecordCount(search_options);
+        *int fetch_limit = AbstractDataProvider::getFetchLimit(where_cond, search_options);
+        int max_page_size = 200;
+        int page_size = (fetch_limit && fetch_limit < max_page_size) ? fetch_limit : max_page_size;
+        *string cursor = search_options.cursor;
+        list<hash<auto>> trackings = ();
+        int matched = 0;
+        hash<string, bool> seen_tokens = {};
+        if (cursor.val()) {
+            seen_tokens{cursor} = True;
+        }
+        int page_num = 0;
+
+        while (True) {
+            hash<auto!> params = base_params + {"limit": page_size};
+            if (cursor.val()) {
+                params.cursor = cursor;
+            }
+            string path = "trackings?" + (
                 map sprintf("%s=%s", encode_url($1.key, True), encode_url(string($1.value), True)),
                     params.pairIterator()
             ).join("&");
+            hash<auto> response = doTrackingCommand("GET", path);
+            list<hash<auto>> page_recs = response.body.data.trackings ?? ();
+            if (page_recs) {
+                trackings += page_recs;
+                if (exists target) {
+                    matched += AbstractDataProvider::countMatchingRecords(page_recs, where_cond);
+                    if (matched >= target) {
+                        break;
+                    }
+                }
+            }
+            *hash<auto> pag = response.body.data.pagination;
+            *string next_cursor = pag.next_cursor;
+            if (pag.has_next_page) {
+                if (!next_cursor.val()) {
+                    throw "PAGINATION-ERROR", "Aftership trackings API returned has_next_page=True without next_cursor";
+                }
+            } else if (!next_cursor.val()) {
+                break;
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, next_cursor, ++page_num);
+            cursor = next_cursor;
         }
-        hash<auto> response = doTrackingCommand("GET", path);
-        list<hash<auto>> trackings = response.body.data.trackings ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(trackings), where_cond, search_options);
     }
 

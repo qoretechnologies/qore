@@ -249,8 +249,6 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
                             break;
                         }
                     }
-                } else {
-                    break;
                 }
                 if (response.next_starting_after) {
                     AbstractDataProvider::checkPaginationProgress(\seen_tokens,
@@ -316,8 +314,6 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
                             break;
                         }
                     }
-                } else {
-                    break;
                 }
                 if (response.next_starting_after) {
                     AbstractDataProvider::checkPaginationProgress(\seen_tokens,
