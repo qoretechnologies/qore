@@ -59,6 +59,11 @@ module LiveProviderTest {
     gives it fake credentials explicitly, as the mock-server tests do.  The guardrail requires this module in every
     test that loads such a client module.
 
+    @par Checking a test without contacting the provider
+    On Linux, run <tt>tools/check-test-network.py --build build-debug path/to/test.qtest</tt> from the source
+    root. The tool isolates each test on loopback and reports counts of outside DNS lookups and IP connections.
+    Use <tt>--show-targets</tt> only for private diagnosis. Keep that output out of shared logs.
+
     @par Example:
     @code{.py}
 %requires ../../LiveProviderTest.qm

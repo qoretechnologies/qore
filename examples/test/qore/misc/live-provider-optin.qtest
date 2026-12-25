@@ -204,6 +204,20 @@ class LiveProviderOptInTest inherits QUnit::Test {
         assertEq((), scanConnectionCalls("test.qtest", (sync, option, "}, True);"), False));
         assertEq((), scanConnectionCalls("test.qtest", (sync, option, ", \"url\": base_url});"), False));
         assertEq((), scanConnectionCalls("test.qtest", (sync, "\"apikey\": configured});"), False));
+        string remote_option = ", \"url\": \"https://vendor.example.invalid:443/api\"";
+        foreach string flag in ("", ", False") {
+            string end = "}" + flag + ");";
+            assertEq(1, scanConnectionCalls("test.qtest", (sync, option, remote_option + end), False).size());
+            assertEq(1, scanConnectionCalls("test.qtest", (sync, option, remote_option + end), True).size());
+            foreach string local_url in ("http://127.0.0.1:8000", "http://[::1]/api", "http://localhost") {
+                assertEq((), scanConnectionCalls("test.qtest", (sync, option,
+                    ", \"url\": \"" + local_url + "\"" + end), False));
+            }
+            assertEq((), scanConnectionCalls("test.qtest", (sync, option, ", \"url\": fixture_url" + end), False));
+            assertEq((), scanConnectionCalls("test.qtest", ("if (!LiveProvider::enabled(\"vendor\")) { return; }",
+                sync, option, remote_option + end), True));
+        }
+        assertEq((), scanConnectionCalls("test.qtest", (sync, option, remote_option + "}, True);"), False));
         assertEq((), scanConnectionCalls("test.qtest", ("# " + sync + option + "});",), False));
         assertEq((), scanConnectionCalls("test.qtest", ("if (!LiveProvider::enabled(\"vendor\")) { return; }",
             sync, option, "});"), True));
@@ -286,10 +300,17 @@ class LiveProviderOptInTest inherits QUnit::Test {
                 for (int j = i + 1; opts.find(";") < 0 && j < lines.size(); ++j) {
                     opts += " " + lines[j];
                 }
-                if (opts =~ /\}\s*(?:,\s*False\s*)?\)\s*;/ && opts !~ /["']url["']\s*:/
+                if (opts =~ /\}\s*(?:,\s*False\s*)?\)\s*;/
                         && opts =~ /["'](?:apikey|api_key|access_token|token|password|api_token)["']\s*:\s*["'][^"']+["']/) {
+                    if (opts =~ /["']url["']\s*:/) {
+                        # Only a literal authority is known here. Computed URLs commonly refer to a fixture.
+                        *string host = (opts =~ x/["']url["']\s*:\s*["'][\w+.-]+:\/\/(?:[^\/@"']+@)?(\[[\da-fA-F:.]+\]|[\w.-]+)(?=[:\/?#"'])/)[0];
+                        if (!host || host.lwr() =~ /^(?:localhost\.?|127\.\d+\.\d+\.\d+|\[::1\])$/) {
+                            continue;
+                        }
+                    }
                     rv += <LiveProviderReadInfo>{
-                        "file": file, "line": i + 1, "what": "synchronous vendor client connects by default",
+                        "file": file, "line": i + 1, "what": "synchronous vendor client connects without live opt-in",
                         "text": client[0] + " " + client[1],
                     };
                 }

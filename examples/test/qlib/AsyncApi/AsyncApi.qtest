@@ -602,7 +602,7 @@ public class AsyncApiTest inherits QUnit::Test {
     #! Test parsing of public, known-good AsyncAPI 3.0 schemas from GitHub
     publicSchemasTest() {
         if (!LiveProvider::enabled("asyncapi")) {
-            testSkip("Public AsyncAPI schemas require live provider opt-in");
+            testSkip("Public AsyncAPI schemas require QORE_TEST_LIVE_PROVIDERS=asyncapi");
         }
         string baseUrl = AsyncApiTest::getPublicSchemaBaseUrl();
 

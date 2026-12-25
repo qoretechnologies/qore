@@ -7,6 +7,7 @@ mount and setpriv, iproute2, strace, timeout and Python 3.9+. Example from a sou
 
 Each test gets a fresh network namespace, HOME, temporary directory and DNS
 responder (NXDOMAIN). Only connect calls are traced, never request bodies.
+Reports include counts per test by default. Keep --show-targets output private.
 This checks normal resolver and socket use in trusted tests. It cannot observe
 names resolved internally, unconnected UDP sends or requests via Unix sockets.
 Exit 0 for clean runs, 1 for findings or test failures, 2 if checks cannot run.
@@ -25,7 +26,7 @@ import threading
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def dns(sock):
+def dns(sock, show_targets):
     while True:
         packet, peer = sock.recvfrom(65535)
         pos = 12
@@ -38,7 +39,7 @@ def dns(sock):
             continue
         name = b".".join(labels).decode("ascii", "backslashreplace").lower()
         if name != "localhost" and not name.endswith(".localhost"):
-            print("lookup", ascii(name), flush=True)
+            print("lookup " + ascii(name) if show_targets else "lookup", flush=True)
         sock.sendto(packet[:2] + b"\x81\x83\x00\x01" + bytes(6) + packet[12:pos + 5], peer)
 
 
@@ -61,7 +62,8 @@ def isolated(command):
         subprocess.run(["mount", "--bind", path, "/etc/" + name], check=True)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", 53))
-    threading.Thread(target=dns, args=(sock,), daemon=True).start()
+    show_targets = os.environ.pop("QNET_SHOW_TARGETS") == "1"
+    threading.Thread(target=dns, args=(sock, show_targets), daemon=True).start()
     trace = home / "connect.log"
     with (home / "test.log").open("w") as log:
         # Drop the privileges used to mount the resolver files before running the test.
@@ -76,7 +78,7 @@ def isolated(command):
             for address in re.findall(r'(?:inet_addr\("|inet_pton\(AF_INET6, ")([0-9a-fA-F.:]+)"', line):
                 ip = ipaddress.ip_address(address)
                 if not (getattr(ip, "ipv4_mapped", None) or ip).is_loopback:
-                    print("connect", address)
+                    print("connect " + address if show_targets else "connect")
     with (home / "test.log").open(errors="replace") as log:
         for line in log:
             if re.fullmatch(r"Ran [0-9a-z (),]+", line.strip()):
@@ -84,11 +86,13 @@ def isolated(command):
     print("exit", rc)
 
 
-def run(command, env):
+def run(command, env, *, show_targets):
     with tempfile.TemporaryDirectory(prefix="qnet-") as home:
         result = subprocess.run(["unshare", "--user", "--map-current-user", "--net", "--mount",
                                  "--keep-caps", sys.executable, "-I", __file__, "--inside", *command],
-                                env=dict(env, HOME=home, TMPDIR=home, QNET_NAMESPACE="1"), text=True, capture_output=True)
+                                env=dict(env, HOME=home, TMPDIR=home, QNET_NAMESPACE="1",
+                                         QNET_SHOW_TARGETS="1" if show_targets else "0"),
+                                text=True, capture_output=True)
         if result.returncode or not result.stdout.splitlines() or result.stderr:
             raise RuntimeError(result.stderr.strip() or "namespace setup failed")
         return result.stdout.splitlines()
@@ -97,6 +101,8 @@ def run(command, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", required=True, type=Path)
+    parser.add_argument("--show-targets", action="store_true",
+                        help="include queried names and IP addresses for private diagnosis, never for shared logs")
     parser.add_argument("--build-modules-only", action="store_true",
                         help="exclude system module paths when the host has incompatible external modules")
     parser.add_argument("--mode", choices=["ast", "ir", "jit", "tiered"])
@@ -119,7 +125,7 @@ for host in ('probe.example.invalid', '192.0.2.1'):
     except OSError:
         continue
     raise SystemExit(1)
-"""], env)
+"""], env, show_targets=True)
     if not {"lookup 'probe.example.invalid'", "connect 192.0.2.1", "exit 0"} <= set(control):
         raise RuntimeError("DNS and connect control failed")
     failed = False
@@ -127,10 +133,19 @@ for host in ('probe.example.invalid', '192.0.2.1'):
         cmd = [build / "qore", "--enable-debug"]
         if args.mode:
             cmd.append("--exec-mode=" + args.mode)
-        lines = run([*cmd, test], env)
+        lines = run([*cmd, test], env, show_targets=args.show_targets)
+        failed |= lines[-1] != "exit 0"
+        for event in ("lookup", "connect"):
+            hits = [line for line in lines if line.partition(" ")[0] == event]
+            if hits:
+                failed = True
+                print(test, event, len(hits), flush=True)
+                if args.show_targets:
+                    for hit in hits:
+                        print(test, hit, flush=True)
         for line in lines:
-            print(test, line, flush=True)
-        failed |= lines[-1] != "exit 0" or any(s.startswith(("lookup ", "connect ")) for s in lines)
+            if line.startswith(("Ran ", "exit ")):
+                print(test, line, flush=True)
     return int(failed)
 
 

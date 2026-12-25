@@ -249,7 +249,7 @@ public class Http2IntegrationTest inherits QUnit::Test {
     */
     testExternal() {
         if (!LiveProvider::enabled("httpbin")) {
-            testSkip("The external HTTP/2 case requires live provider opt-in");
+            testSkip("The external HTTP/2 case requires QORE_TEST_LIVE_PROVIDERS=httpbin");
         }
         HTTPClient client({
             "url": "https://httpbin.org",
