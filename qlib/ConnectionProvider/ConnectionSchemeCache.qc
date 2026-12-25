@@ -831,12 +831,30 @@ public class ConnectionSchemeCache {
                 ConnectionSchemeCache::runDetached(sub () { init(); });
                 return;
             }
-            if (host_registrant && ConnectionSchemeCache::callerUnderIsolationDomain()) {
-                SandboxManager::callWithSystemPolicy(init);
+            if (host_registrant && ConnectionSchemeCache::callerUnderIsolationDomain()
+                    && ConnectionSchemeCache::canUseHostAuthority()) {
+                # called by name, so that any Program can load the module
+                call_static_method("SandboxManager", "callWithSystemPolicy", init);
                 return;
             }
         }
         init();
+    }
+
+    #! Returns @ref True if this module may use Qore::SandboxManager::callWithSystemPolicy() (qore#9620)
+    /** It may not if code that may not use the \c UNCONTROLLED_API functional domain loaded the module first: a pending
+        initialization then runs for a sandboxed caller as it is called, governed by the caller's sandbox.  Asked with a
+        call that does nothing, so that no exception of an initialization is taken for the refusal
+    */
+    private:internal static bool canUseHostAuthority() {
+        try {
+            return call_static_method("SandboxManager", "callWithSystemPolicy", bool sub () { return True; });
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "INVALID-FUNCTION-ACCESS") {
+                return False;
+            }
+            rethrow;
+        }
     }
 
     #! Returns @ref True if the isolation domain of one tenant governs the calling code (qore#9620)
