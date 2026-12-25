@@ -39,7 +39,7 @@
 module KlaviyoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Klaviyo";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -195,6 +195,10 @@ module KlaviyoDataProvider {
 */
 /** @page klaviyodataproviderrelnotes Release Notes
 
+
+    @section klaviyodataproviderv1_2 KlaviyoDataProvider v1.2
+    - fixed the reading of a filter with more than one predicate, which was not divided into its predicates
+      (<a href="https://github.com/qoretechnologies/qore/issues/10047">issue 10047</a>)
 
     @section klaviyodataproviderv1_1 KlaviyoDataProvider v1.1
     - the actions of the module are registered in one list with

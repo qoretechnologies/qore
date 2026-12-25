@@ -774,7 +774,7 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
     private static bool matchesGlob(string name, string pattern, bool ignore_case) {
         # translate the glob into an anchored regex so matching does not depend on the filesystem
         string re = "";
-        foreach string c in (pattern.split("")) {
+        foreach string c in (pattern =~ x/(.)/sg) {
             switch (c) {
                 case "*": re += ".*"; break;
                 case "?": re += "."; break;

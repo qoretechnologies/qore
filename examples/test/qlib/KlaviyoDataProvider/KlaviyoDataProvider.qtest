@@ -488,6 +488,13 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
         assertEq("equals(messages.channel,\"email\"),contains(name,\"launch\")",
             camp.unflatten({"channel": "email", "name": "launch"}).req.query.filter,
             "and both options build one filter, in declaration order");
+        # every predicate is read back, also with a comma, a bracket or a quote in a value (qore#10047)
+        foreach hash<auto> req in (
+            {"channel": "email", "name": "launch"},
+            {"channel": "sms", "name": "a, (b) [\"c\"] é"},
+        ) {
+            assertEq(req, camp.flatten(camp.unflatten(req)){req.keys()});
+        }
 
         # a value the codec cannot place is reported rather than silently widening the filter
         assertThrows("KLAVIYO-FILTER-ERROR", "does not publish",

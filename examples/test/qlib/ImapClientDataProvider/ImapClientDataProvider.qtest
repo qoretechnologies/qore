@@ -387,6 +387,7 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
         addTestCase("watch checkpoint semantics", \watchCheckpointTests());
         addTestCase("stream identity covers only the scan-defining options", \watchStreamIdentityTests());
         addTestCase("a failed sweep stops instead of skipping", \watchOrderingTests());
+        addTestCase("attachment name patterns", \attachmentGlobTests());
         set_return_value(main());
     }
 
@@ -990,5 +991,34 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
             assertTrue(av.display_name.val(),
                 sprintf("mechanism %y has a display name", av.value));
         }
+    }
+
+    attachmentGlobTests() {
+        # name, pattern, result with and without regard to the letter case (qore#10047)
+        foreach list<auto> row in (
+            ("invoice.pdf", "*.pdf", True, True),
+            ("invoice.PDF", "*.pdf", False, True),
+            ("invoice.pdf.txt", "*.pdf", False, False),
+            ("invoicexpdf", "*.pdf", False, False),
+            ("invoice-12.pdf", "invoice-*.pdf", True, True),
+            ("order-12.pdf", "invoice-*.pdf", False, False),
+            ("a1.txt", "a?.txt", True, True),
+            ("a.txt", "a?.txt", False, False),
+            ("a12.txt", "a?.txt", False, False),
+            ("é1.txt", "é?.*", True, True),
+            ("r(1)+[a]{2}^$|\\.txt", "r(1)+[a]{2}^$|\\.t?t", True, True),
+            ("invoice.pdf", "*", True, True),
+            ("invoice.pdf", "invoice.pdf", True, True),
+        ) {
+            assertEq(row[2], AttachmentGlob::matches(row[0], row[1], False), sprintf("%y: %y", row[1], row[0]));
+            assertEq(row[3], AttachmentGlob::matches(row[0], row[1], True), sprintf("%y: %y, any case", row[1], row[0]));
+        }
+    }
+}
+
+# gives access to the private pattern matching
+class AttachmentGlob inherits ImapAttachmentWatchDataProvider {
+    static bool matches(string name, string pattern, bool ignore_case) {
+        return ImapAttachmentWatchDataProvider::matchesGlob(name, pattern, ignore_case);
     }
 }

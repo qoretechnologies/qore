@@ -439,7 +439,7 @@ public class KlaviyoCodecs {
         bool in_string = False;
         bool escaped = False;
         string current = "";
-        foreach string c in (filter.split("")) {
+        foreach string c in (filter =~ x/(.)/sg) {
             if (escaped) {
                 escaped = False;
                 current += c;
