@@ -12062,9 +12062,11 @@ static int qore_list_check_values(QoreListNode* list, const QoreTypeInfo* elemen
 static void qore_list_set_result_type(QoreListNode* list, const QoreTypeInfo* common_type,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     qore_list_private* priv = qore_list_private::get(*list);
-    if (QoreTypeInfo::hasType(element_type) && common_type != element_type && priv->length
-            && QoreTypeInfo::getUniqueReturnComplexList(priv->complexTypeInfo) != element_type
-            && !(QoreTypeInfo::hasType(common_type) && QoreTypeInfo::superSetOf(element_type, common_type))) {
+    // the common type does not tell if the element type accepts the values: it has no subtype of a date, and a union or
+    // a nested container can refuse or convert a value whose type it includes; nested containers can have
+    // the element type itself as their common type when only one of them has it
+    if (QoreTypeInfo::hasType(element_type) && priv->length
+            && QoreTypeInfo::getUniqueReturnComplexList(priv->complexTypeInfo) != element_type) {
         if (qore_list_check_values(list, element_type, xsink)) {
             return;
         }

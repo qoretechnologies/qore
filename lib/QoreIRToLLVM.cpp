@@ -30552,8 +30552,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 const QoreTypeInfo* local_type = linst->local
                     ? specializeType(linst->local->getTypeInfoForLValue()) : nullptr;
-                // a native value is converted to the native type of the local by the store; the check below reads a
-                // NaN-boxed value and is never made for a native one, whose bits would be taken for another value
+                // any other native value has the kind of the local, or is an int for a float, which the store
+                // converts; the check below reads a NaN-boxed value and is never made for a native one, whose bits
+                // would be taken for another value
                 if (!QoreTypeInfo::hasType(local_type) || !nanboxed_values.count(inst->operands[0].id)) {
                     return false;
                 }
@@ -30568,7 +30569,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (!native_local_value_needs_check()) {
                     return nullptr;
                 }
-                assert(nanboxed_values.count(inst->operands[0].id));
+                // a native operand of another kind was boxed for the check above
+                assert(native_operand_checked || nanboxed_values.count(inst->operands[0].id));
                 llvm::Function* func = builder->GetInsertBlock()->getParent();
                 llvm::BasicBlock* entry = &func->getEntryBlock();
                 llvm::IRBuilder<> alloca_builder(entry, entry->begin());
