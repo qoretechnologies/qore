@@ -97,11 +97,27 @@ class OwningStaticContextTest inherits QUnit::Test {
             + "dtor param-recv\n"
             + "dtor param-recv-unsafe\n"
             + "param-recv=41:41\n"
-            + "threads=7150,7250,7350,7450\n"
+            + "threads=19150,19350,19550,19750\n"
             + "restricted-po=1\n"
             + "restricted-fs=INVALID-FUNCTION-ACCESS\n"
             + "before-del=42\n"
-            + "after-del=PROGRAM-ERROR\n";
+            + "after-del=PROGRAM-ERROR\n"
+            # the same calls with an argument of a proven type, which hand their temporaries over
+            + "hand-over scalar=inv1:14\n"
+            + "dtor hand-over\n"
+            + "hand-over obj=inv1:15\n"
+            + "dtor hand-over-throw\n"
+            + "hand-over obj-throw=inv1:caught:DTOR-ERR:hand-over-throw\n"
+            + "sf_throw released\n"
+            + "dtor hand-over-body\n"
+            + "hand-over body-throw=inv1:caught:SF-THROW:boom\n"
+            + "hand-over div-ok=inv1:20\n"
+            + "hand-over div-zero=inv1:caught:DIVISION-BY-ZERO\n"
+            + "hand-over po=inv1:po=0\n"
+            + "hand-over auto-elem=inv1:16\n"
+            + "dtor hand-over-recv\n"
+            + "dtor hand-over-recv-unsafe\n"
+            + "hand-over param-recv=41:41\n";
     }
 
     testModes() {

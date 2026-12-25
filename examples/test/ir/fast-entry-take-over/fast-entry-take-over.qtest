@@ -230,7 +230,9 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR_ONLY=1 "
             "QORE_MODULE_DIR=%s %s -b %s/module-owner.q", env, tmp.path, qore_bin, dir));
         assertEq(0, r.rc, r.out);
-        assertEq("released\nreplaced\nreleased\nreplaced\nreleased\n6\n", r.stdout,
+        assertEq("released\nreplaced\nreleased\nreplaced\nreleased\n6\n"
+            # the calls with an argument of a proven type: the parameter with the object is released when the call ends
+            "replaced beside\nreleased\nreplaced beside\nreleased\nreleased\n7\n", r.stdout,
             "the compiled methods release their parameter at its assignment");
     }
 
