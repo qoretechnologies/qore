@@ -59,6 +59,7 @@ int QoreSquareBracketsRangeOperatorNode::parseInitImpl(QoreValue& val, QoreParse
     fh.unsetFlags(PF_RETURN_VALUE_IGNORED);
 
     assert(!typeInfo);
+    negative_offsets = parse_check_parse_option(PO_NEGATIVE_OFFSETS);
 
     QoreParseAnalysis seq_analysis;
     QoreParseAnalysis start_analysis;
@@ -208,10 +209,6 @@ QoreValue QoreSquareBracketsRangeOperatorNode::evalImpl(RuntimeConfig& rc, bool&
     // sequence that the expression gave, as in every other execution mode
     holdBorrowedSequence(seq);
 
-    QoreParseOptions po = rc.getParseOptions() ? rc.getParseOptions() : runtime_get_parse_options();
-    bool broken_list_range = semantic_policy.brokenListRange();
-    bool negative_offsets = static_cast<bool>(po & PO_NEGATIVE_OFFSETS);
-
     ValueEvalRefHolder start_index(rc, e[1], xsink);
     if (*xsink)
         return QoreValue();
@@ -221,7 +218,7 @@ QoreValue QoreSquareBracketsRangeOperatorNode::evalImpl(RuntimeConfig& rc, bool&
     if (*xsink)
         return QoreValue();
 
-    return slice(*seq, *start_index, *stop_index, broken_list_range, negative_offsets, xsink);
+    return slice(*seq, *start_index, *stop_index, semantic_policy.brokenListRange(), negative_offsets, xsink);
 }
 
 QoreValue QoreSquareBracketsRangeOperatorNode::sliceThroughReference(const QoreValue& seq_value,
@@ -383,18 +380,16 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getFunctionalI
     ValueEvalRefHolder stop_index(rc, e[2], xsink);
     if (*xsink)
         return nullptr;
-    QoreParseOptions po = rc.getParseOptions() ? rc.getParseOptions() : runtime_get_parse_options();
-    return getSliceIterator(seq, *start_index, *stop_index, po, value_type, xsink, semantic_policy);
+    return getSliceIterator(seq, *start_index, *stop_index, negative_offsets, value_type, xsink, semantic_policy);
 }
 
 FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterator(ValueEvalRefHolder& seq,
-        const QoreValue start_index, const QoreValue stop_index, QoreParseOptions po, FunctionalValueType& value_type,
-        ExceptionSink* xsink, LexicalSemanticPolicy semantic_policy) {
+        const QoreValue start_index, const QoreValue stop_index, bool negative_offsets,
+        FunctionalValueType& value_type, ExceptionSink* xsink, LexicalSemanticPolicy semantic_policy) {
     value_type = list;
 
     if (seq->getType() == NT_LIST || seq->getType() == NT_BUFFER) {
         bool broken_list_range = semantic_policy.brokenListRange();
-        bool negative_offsets = static_cast<bool>(po & PO_NEGATIVE_OFFSETS);
         int64 start, stop, seq_size;
         if (getEffectiveRange(*seq, start, stop, seq_size, start_index, stop_index, broken_list_range,
                 negative_offsets, xsink)) {
@@ -422,8 +417,8 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
     }
 
     // any other sequence: its value is made from the sequence and the indices
-    ValueHolder res(slice(*seq, start_index, stop_index, semantic_policy.brokenListRange(),
-        static_cast<bool>(po & PO_NEGATIVE_OFFSETS), xsink), xsink);
+    ValueHolder res(slice(*seq, start_index, stop_index, semantic_policy.brokenListRange(), negative_offsets, xsink),
+        xsink);
 
     if (*xsink) {
         return nullptr;

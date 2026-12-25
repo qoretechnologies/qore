@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RangeSourceOptionsTest
+
+#! An operator follows the options of the source that it is written in, whatever code runs it and however often
+/** In a Program whose sources have different options, a range with a negative bound took its option from the Program or
+    from the code that ran: in %modern code, it gave an empty value once its function had been compiled, and as the
+    default value of a parameter always, as an index with a negative offset, since default values were initialized with
+    the options of the Program (qore#10053).  Every function is called until it is compiled, in every
+    execution mode, and must give the same value each time
+*/
+class RangeSourceOptionsTest inherits QUnit::Test {
+    private {
+        #! functions of a source with its own %modern options, and their values
+        const Modern = {
+            "getl()[-2..-1]": (2, 3),
+            "getl()[-2..]": (2, 3),
+            "getl()[..-2]": (1, 2),
+            "getl()[-1..-2]": (3, 2),
+            "getl()[-3..-1][-2..-1]": (2, 3),
+            "getl()[0, -2..-1]": (1, 2, 3),
+            "getl()[-1]": 3,
+            "getl()[one()..-1]": (2, 3),
+            "'abcdef'[-2..-1]": "ef",
+            "<010203>[-2..-1]": <0203>,
+            "map $1 * 2, getl()[-2..-1]": (4, 6),
+            "select getl()[-2..-1], $1 > 2": (3,),
+            "foldl $1 + $2, getl()[-2..-1]": 5,
+            "getl()[-2..-1].size() == 2 ? 'yes' : 'no'": "yes",
+            "loop()": 5,
+            "in_closure()": (2, 3),
+            "in_background()": (2, 3),
+            "removed()": (1,),
+            "extracted()": (1,),
+            "(new M()).r": (2, 3),
+            "M::sr": (2, 3),
+            "M::CR": (2, 3),
+            "default_range()": (2, 3),
+            "default_range_map()": (4, 6),
+            "default_index()": 3,
+            "M::defaultRange()": (2, 3),
+            "(new M()).methodDefaults()": (3, (2, 3)),
+            "(new M()).k": (3, (2, 3)),
+            "default_closure()": (2, 3),
+            "pop_error()": "POP-ERROR",
+            "shift_error()": "SHIFT-ERROR",
+            "push_error()": "PUSH-ERROR",
+            "legacy_range()": (),
+            "legacy_default_range()": (),
+        };
+
+        const ModernSource = "%push-parse-options
+%modern
+list<auto> sub getl() { return (1, 2, 3); }
+int sub one() { return 1; }
+class M {
+    public {
+        list<auto> r = getl()[-2..-1];
+        static list<auto> sr = getl()[-2..-1];
+        const CR = (1, 2, 3)[-2..-1];
+        list<auto> k;
+    }
+    constructor(auto i = getl()[-1], list<auto> l = getl()[-2..-1]) { k = (i, l); }
+    list<auto> methodDefaults(auto i = getl()[-1], list<auto> l = getl()[-2..-1]) { return (i, l); }
+    static list<auto> defaultRange(list<auto> l = getl()[-2..-1]) { return l; }
+}
+auto sub loop() { int n = 0; foreach auto x in (getl()[-2..-1]) { n += x; } return n; }
+auto sub in_closure() { code c = auto sub () { return getl()[-2..-1]; }; return c(); }
+auto sub in_background() { Queue q(); list<auto> l = getl(); background q.push(l[-2..-1]); return q.get(20s); }
+auto sub removed() { list<auto> l = getl(); remove l[-2..-1]; return l; }
+auto sub extracted() { list<auto> l = getl(); extract l, -2; return l; }
+auto sub default_range(list<auto> l = getl()[-2..-1]) { return l; }
+auto sub default_range_map(list<auto> l = (map $1 * 2, getl()[-2..-1])) { return l; }
+auto sub default_index(int i = getl()[-1]) { return i; }
+auto sub default_closure() { code c = auto sub (list<auto> l = getl()[-2..-1]) { return l; }; return c(); }
+auto sub pop_error() { auto x = 1; try { return pop x; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub shift_error() { auto x = 1; try { return shift x; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub push_error() { auto x = 1; try { push x, 1; return x; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+";
+
+        #! functions of a legacy source in the same Program, which has no negative offsets
+        const Legacy = {
+            "legacy_range()": (),
+            "legacy_string()": "",
+            "legacy_index()": NOTHING,
+            "legacy_pop()": NOTHING,
+            "legacy_default_range()": (),
+            "legacy_default_index()": NOTHING,
+            "legacy_default_pop()": NOTHING,
+            "default_range()": (2, 3),
+            "default_index()": 3,
+            "getl()[-2..-1]": (),
+        };
+
+        const LegacySource = "
+list sub legacy_getl() { return (1, 2, 3); }
+any sub legacy_range() { my $l = legacy_getl(); return $l[-2..-1]; }
+any sub legacy_string() { my $s = 'abcdef'; return $s[-2..-1]; }
+any sub legacy_index() { my $l = legacy_getl(); return $l[-1]; }
+any sub legacy_pop() { my $x = 1; return pop $x; }
+any sub legacy_default_index(any $i = legacy_getl()[-1]) { return $i; }
+our $legacy_int = 1;
+any sub legacy_default_pop(any $i = pop $legacy_int) { return $i; }
+any sub legacy_default_range(any $l = legacy_getl()[-2..-1]) { return $l; }
+";
+
+        #! more calls than a function needs to be compiled at the default threshold
+        const Calls = 130;
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : QUnit::Test("RangeSourceOptionsTest", "1.0", \ARGV) {
+        foreach hash<auto> mode in (Modes.pairIterator()) {
+            addTestCase(mode.key, \modeTest(), (mode.value,));
+        }
+        set_return_value(main());
+    }
+
+    modeTest(ExecMode mode) {
+        string modern = ModernSource;
+        foreach hash<auto> i in (Modern.pairIterator()) {
+            modern += sprintf("auto sub modern_%d() { return %s; }\n", $#, i.key);
+        }
+        string legacy = LegacySource;
+        foreach hash<auto> i in (Legacy.pairIterator()) {
+            legacy += sprintf("any sub legacy_%d() { return %s; }\n", $#, i.key);
+        }
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending(modern, "modern");
+        p.parsePending(legacy, "legacy");
+        p.parseCommit();
+        p.setExecMode(mode);
+
+        foreach hash<auto> i in (Modern.pairIterator()) {
+            check(p, "modern_" + $#, "modern: " + i.key, i.value);
+        }
+        foreach hash<auto> i in (Legacy.pairIterator()) {
+            check(p, "legacy_" + $#, "legacy: " + i.key, i.value);
+        }
+    }
+
+    private check(Program p, string func, string desc, auto expected) {
+        for (int i = 1; i <= Calls; ++i) {
+            auto value = p.callFunction(func);
+            # one assertion for each function, or the first call that gives another value
+            if (value !== expected || i == Calls) {
+                assertEq(expected, value, sprintf("%s: call %d", desc, i));
+                break;
+            }
+        }
+    }
+}

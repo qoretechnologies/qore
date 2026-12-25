@@ -5251,6 +5251,9 @@
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)
+    - the default value of a parameter has the parse options of the file that declares it, also in a file with
+      @ref push-parse-options "%push-parse-options"; it had those of the @ref Qore::Program "Program"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10053">issue 10053</a>)
     - @ref summarize now groups rows with equal keys and @ref subcontext visits each row in the group
       (<a href="https://github.com/qoretechnologies/qore/issues/9923">issue 9923</a>)
     - an object in a cycle of references is destroyed also after a module replaced one of its members through the C++

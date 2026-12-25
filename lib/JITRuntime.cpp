@@ -27693,7 +27693,7 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
             ValueEvalRefHolder seq(xsink);
             seq.setValue(operand.refSelf(), true);
             iter = QoreSquareBracketsRangeOperatorNode::getSliceIterator(seq, fromBits(first_bits),
-                fromBits(second_bits), runtime_get_parse_options(), value_type, xsink);
+                fromBits(second_bits), qore_compiled_code_negative_offsets(), value_type, xsink);
             break;
         }
         case QoreIRIteratorSourceKind::Indexes: {

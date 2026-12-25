@@ -3765,6 +3765,9 @@ int UserSignature::pushParam(VarRefNode* v, QoreValue defArg, bool needs_types) 
     defaultArgList.push_back(defArg);
     if (defArg) {
         addDefaultArgument(str, defArg);
+        if (!default_value_pwo) {
+            default_value_pwo.reset(new ParseWarnOptions(qore_program_private::getParseWarnOptions(getProgram())));
+        }
     }
 
     if (v->explicitScope()) {
@@ -4106,6 +4109,13 @@ int UserSignature::resolve() {
             if (default_value_pflag) {
                 parse_context.setFlags(default_value_pflag);
             }
+            // the default value is initialized with the parse options and warnings of its declaration, as the
+            // initializer of a member is (qore#6292): the signature can be resolved when they are no longer in effect
+            // (a file with %push-parse-options) (qore#10053)
+            std::optional<ParseWarnHelper> pwh;
+            if (default_value_pwo) {
+                pwh.emplace(*default_value_pwo);
+            }
             if (parse_init_value(defaultArgList[i], parse_context) && !err) {
                 err = -1;
             }
@@ -4131,6 +4141,7 @@ int UserSignature::resolve() {
         }
     }
     parseTypeList.clear();
+    default_value_pwo.reset();
 
     // redo signature
     str.clear();
