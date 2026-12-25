@@ -150,6 +150,20 @@ hash<auto> opts = {
 WebSocketClient wsc(sub (data msg) { printf("Received: %y\n", msg); }, opts);
 wsc.setAsyncApiValidator(asyncapi, "myChannel");
     @endcode
+
+    @section asyncapi_check_limit Limit of the Checks of a Value
+
+    The alternatives of a composition (\c oneOf, \c anyOf, \c not and the members of an \c allOf) check the same value
+    one after the other, and this is multiplied at each level of compositions that are nested in each other.  The checks
+    made in them are therefore counted with the limit of the data types; see @ref dataprovider_check_limit.  When it is
+    reached, the validation of the message ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the message,
+    only that its check would take too long, so no other alternative, message or operation is tried.
+
+    Checks outside of compositions are not counted, so a long array needs none of them.  A valid message can reach the
+    limit, too, if its schema checks the same parts more than once: with an \c allOf or a \c not, or with a \c oneOf or
+    \c anyOf that has several alternatives for lists or objects, or one beside the \c items or \c properties of the
+    same schema.  Such a message can have about 900,000 values at most, and fewer if several alternatives or members
+    check the same values.
 */
 /** @page asyncapi_generator AsyncApi Schema Generator
 
@@ -1124,6 +1138,10 @@ hash<auto> headers = {};
                     msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \candidateHeaders);
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # the end of the check says nothing about the message
+                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                    rethrow;
+                }
                 lastEx = ex;
                 continue;
             }
@@ -1177,6 +1195,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     private {
         #! Reference to parent schema
         AsyncApi3Schema asyncapi;
+    }
+
+    private:internal {
+        #! If more than one part of the schema checks the parts of a value
+        /** Not set in a restored schema whose data does not have it; it is then found again for each check */
+        *bool checks_parts_again;
     }
 
     #! Constructor
@@ -1295,10 +1319,75 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!type) {
             type = "any";
         }
+        checks_parts_again = checksPartsAgain();
+    }
+
+    #! Runs check() for a value that is not a part of another value and returns the normalized value
+    private:internal auto getCheckedOutermostValue(bool serialize, bool request, string channel, string operation,
+            string pname, auto value) {
+        return ValueCheckBudget::run(value, auto sub () {
+            SchemaObject::check(serialize, request, channel, operation, pname, \value);
+            return value;
+        });
+    }
+
+    #! Returns @ref True if more than one part of the schema checks the parts of a value
+    private:internal bool checksPartsAgain() {
+        int n = items || properties || additionalProperties.typeCode() == NT_OBJECT ? 1 : 0;
+        n += (allOf ?? ()).size() + (notSchema ? 1 : 0);
+        foreach SchemaObject schema in ((oneOf ?? ()) + (anyOf ?? ())) {
+            # an alternative that is only "null" refuses any other value at once
+            if (schema.type != "null" || schema.allOf || schema.oneOf || schema.anyOf || schema.notSchema) {
+                ++n;
+            }
+        }
+        return n > 1;
+    }
+
+    #! Returns @ref True if the check of an object as an alternative refuses it
+    /** This decides nothing that check() does not decide: it finds, without checking the other parts of the object, a
+        required property that is missing or a property that names another kind of object.  The only exception is a
+        property that a member of an "allOf" of this schema converts before its constant is compared, such as a date to
+        text: the constant is compared with the value as it was given.
+
+        @param value the object
+
+        @return @ref True if the object is refused; @ref False means only that it has to be checked
+    */
+    private:internal bool excludesObject(hash<auto> value) {
+        if (type != "object") {
+            return False;
+        }
+        foreach string key in (keys required) {
+            if (!value.hasKey(key)) {
+                return True;
+            }
+        }
+        foreach hash<auto> i in (value.pairIterator()) {
+            *SchemaObject prop = properties{i.key};
+            if (prop && exists i.value && (exists prop.constValue
+                ? i.value != prop.constValue
+                : (prop.enumValues && prop.type == "string" && !prop.format && i.value.typeCode() == NT_STRING
+                    && !prop.enumValues{i.value}))) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Validates a value against this schema
+    /** @throw SCHEMA-VALIDATION-ERROR the value does not match the schema
+        @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended, as it needs too many checks in the alternatives of
+        compositions; see @ref asyncapi_check_limit
+    */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        if (!budget) {
+            value = getCheckedOutermostValue(serialize, request, channel, operation, pname, value);
+            return;
+        }
+        budget.useCheck(value);
+
         # Handle nullable
         if (!exists value && nullable) {
             return;
@@ -1309,9 +1398,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y; got: %y", pname, constValue, value);
         }
 
+        int mode = checks_parts_again ?? checksPartsAgain() ? budget.getMode(value) : ValueCheckBudget::NotCounted;
+        int start = budget.enter(mode);
+        on_exit budget.leave(mode);
+
         # Handle allOf - must match all schemas
         if (allOf) {
             foreach SchemaObject schema in (allOf) {
+                budget.useAlternative(mode, start, value);
                 schema.check(serialize, request, channel, operation, pname, \value);
             }
         }
@@ -1320,12 +1414,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (oneOf) {
             int matches = 0;
             foreach SchemaObject schema in (oneOf) {
+                budget.useAlternative(mode, start, value);
+                if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
+                    continue;
+                }
                 try {
                     auto testVal = value;
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     ++matches;
-                } catch () {
-                    # ignore errors
+                } catch (hash<ExceptionInfo> ex) {
+                    if (budget.isUsedUp()) {
+                        rethrow;
+                    }
+                    # the value does not match this schema
                 }
             }
             if (matches == 0) {
@@ -1340,13 +1441,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (anyOf) {
             bool matched = False;
             foreach SchemaObject schema in (anyOf) {
+                budget.useAlternative(mode, start, value);
+                if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
+                    continue;
+                }
                 try {
                     auto testVal = value;
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     matched = True;
                     break;
-                } catch () {
-                    # ignore errors
+                } catch (hash<ExceptionInfo> ex) {
+                    if (budget.isUsedUp()) {
+                        rethrow;
+                    }
+                    # the value does not match this schema
                 }
             }
             if (!matched) {
@@ -1356,11 +1464,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle not - must NOT match the schema
         if (notSchema) {
+            budget.useAlternative(mode, start, value);
             try {
                 auto testVal = value;
                 notSchema.check(serialize, request, channel, operation, pname, \testVal);
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema", pname);
-            } catch () {
+            } catch (hash<ExceptionInfo> ex) {
+                if (budget.isUsedUp()) {
+                    rethrow;
+                }
                 # Expected to fail
             }
         }
@@ -1743,6 +1855,10 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     op.value.validateMessage(\msg, \headers);
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
+                    # the end of the check says nothing about the message
+                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                        rethrow;
+                    }
                     lastEx = ex;  # Store the error and try next operation
                 }
             }
@@ -1768,6 +1884,10 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     op.value.validateMessage(\msg, \hdrs);
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
+                    # the end of the check says nothing about the message
+                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                        rethrow;
+                    }
                     lastEx = ex;  # Store the error and try next operation
                 }
             }

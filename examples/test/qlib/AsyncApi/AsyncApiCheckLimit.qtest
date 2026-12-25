@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires AsyncApiDataProvider
+%requires WebSocketClient
+%requires json
+
+%exec-class AsyncApiCheckLimitTest
+
+#! A transport that sends nothing
+class TestTransport inherits AbstractAsyncApiTransport {
+    send(string channel, auto msg, *hash<auto> headers) {
+    }
+
+    string getProtocol() {
+        return "test";
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    connect() {
+    }
+}
+
+#! The checks of one value in the alternatives of compositions are limited; the limit changes no other result
+class AsyncApiCheckLimitTest inherits QUnit::Test {
+    private {
+        const Limit = "SCHEMA-CHECK-LIMIT-ERROR";
+        const Invalid = "SCHEMA-VALIDATION-ERROR";
+
+        #! Accepts every message
+        const Anything = {"title": "anything"};
+    }
+
+    constructor() : Test("AsyncApi check limit", "1.0", \ARGV) {
+        addTestCase("small values have the same results as before", \smallTest());
+        addTestCase("large flat values are accepted", \flatTest());
+        addTestCase("objects that name their kind are accepted at many levels", \kindTest());
+        addTestCase("a small deep value ends with the error of the limit", \deepTest());
+        addTestCase("a check of a long list or a wide object counts as more than one", \wideTest());
+        addTestCase("the error of the limit is not taken as a refusal", \callerTest());
+        set_return_value(main());
+    }
+
+    #! Skips the test case if the module does not limit the checks
+    /** The checks of a value with many levels would then take very long; the module that is loaded is asked, as it can
+        be another one than that of this source tree
+    */
+    private requireLimit() {
+        try {
+            # the class that counts the checks is not known in modules without the limit
+            Program p(PO_NEW_STYLE);
+            p.parse("%requires AsyncApi\nbool sub active() { return exists ValueCheckBudget::getCurrent(); }\n",
+                "limit");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("%y has no limit of the checks: %s", get_module_hash().AsyncApi.filename, ex.err));
+        }
+    }
+
+    #! Returns an API with an operation in each direction for each payload schema
+    /** @param payloads the payload schemas, each of a message
+        @param schemas the schemas of the components
+        @param operations the number of operations; each message belongs to one, in turn
+    */
+    private static string makeApi(list<auto> payloads, hash<auto> schemas = {}, int operations = 1) {
+        hash<auto> messages = map {"m" + $#: {"payload": $1}}, payloads;
+        hash<auto> ops = {};
+        for (int i = 0; i < operations; ++i) {
+            list<hash<auto>> refs = ();
+            for (int m = i; m < payloads.size(); m += operations) {
+                push refs, {"$ref": "#/channels/c/messages/m" + m};
+            }
+            ops{"in" + i} = {"action": "receive", "channel": {"$ref": "#/channels/c"}, "messages": refs};
+            ops{"out" + i} = {"action": "send", "channel": {"$ref": "#/channels/c"}, "messages": refs};
+        }
+        return make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "channels": {"c": {"address": "c", "messages": messages}},
+            "operations": ops,
+            "components": {"schemas": schemas},
+        });
+    }
+
+    #! Returns the schemas of nested objects that check the next level twice
+    private static hash<auto> makeSchemas(string kind, int levels) {
+        hash<auto> rv = {};
+        for (int i = 0; i < levels; ++i) {
+            hash<auto> node = {
+                "type": "object",
+                "properties": {"n": {"$ref": "#/components/schemas/s" + (i + 1)}},
+            };
+            switch (kind) {
+                case "own":
+                    rv{"s" + i} = node + {"allOf": (node,)};
+                    break;
+                case "list":
+                    node = {"type": "array", "items": {"$ref": "#/components/schemas/s" + (i + 1)}};
+                    rv{"s" + i} = {"allOf": (node, node)};
+                    break;
+                case "not":
+                    rv{"s" + i} = node + {"not": node + {"title": "other"}};
+                    break;
+                case "null":
+                    # an alternative for "null" that checks the object with a composition of its own
+                    rv{"s" + i} = {"oneOf": ({"type": "null", "allOf": (node,)}, node)};
+                    break;
+                case "kind":
+                    list<auto> nodes = ();
+                    foreach string name in ("a", "b", "c") {
+                        push nodes, node + {"properties": node.properties + {"kind": {"const": name}}};
+                    }
+                    rv{"s" + i} = {"oneOf": nodes};
+                    break;
+                default:
+                    rv{"s" + i} = {kind: (node, node + {"title": "other"})};
+                    break;
+            }
+        }
+        rv{"s" + levels} = {"type": "object", "required": ("leaf",), "properties": {"leaf": {"type": "string"}}};
+        return rv;
+    }
+
+    private static auto makeValue(string kind, int levels, auto leaf) {
+        # the containers have no declared types for their parts, which would otherwise be as deep as the value
+        auto rv = AsyncApiCheckLimitTest::makeHolder("leaf", leaf);
+        for (int i = 0; i < levels; ++i) {
+            if (kind == "list") {
+                list<auto!> outer = ();
+                push outer, rv;
+                rv = outer;
+            } else {
+                rv = AsyncApiCheckLimitTest::makeHolder("n", rv);
+                if (kind == "kind") {
+                    rv.kind = "c";
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns an object with one property
+    private static hash<auto> makeHolder(string name, auto value) {
+        hash<auto!> rv = {};
+        rv{name} = value;
+        return rv;
+    }
+
+    private static AsyncApi3Schema load(string api) {
+        return AsyncApi3Loader::fromString(api, True);
+    }
+
+    private static AsyncApi3Schema makeNested(string kind, int levels, list<auto> more = (), int operations = 1) {
+        return load(makeApi(({"$ref": "#/components/schemas/s0"},) + more, makeSchemas(kind, levels), operations));
+    }
+
+    private string check(AsyncApi3Schema api, auto value, bool send = False) {
+        try {
+            if (send) {
+                hash<auto> headers = {};
+                api.validateOutgoingMessage("c", \value, \headers);
+            } else {
+                api.validateIncomingMessage("c", \value, {});
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    private smallTest() {
+        hash<string, string> valid = {
+            "anyOf": "ok",
+            # both alternatives match
+            "oneOf": Invalid,
+            "allOf": "ok",
+            "own": "ok",
+            "list": "ok",
+            # a known fault: "not" never refuses a value
+            "not": "ok",
+            "null": "ok",
+            "kind": "ok",
+        };
+        foreach hash<auto> i in (valid.pairIterator()) {
+            foreach int levels in (1, 2, 3) {
+                AsyncApi3Schema api = makeNested(i.key, levels);
+                string desc = sprintf("%s, %d levels", i.key, levels);
+                assertEq(i.value, check(api, makeValue(i.key, levels, "x")), desc);
+                assertEq(i.value, check(api, makeValue(i.key, levels, "x"), True), desc + ", sent");
+                assertEq(Invalid, check(api, makeValue(i.key, levels, 1)), desc + ", bad leaf");
+            }
+        }
+
+        # the message is not changed if it is refused
+        AsyncApi3Schema api = load(makeApi(({
+            "type": "object",
+            "properties": {"when": {"type": "string", "format": "date-time"}, "z": {"type": "integer"}},
+        },)));
+        auto value = {"when": 2026-01-02, "z": "no"};
+        assertThrows(Invalid, \api.validateIncomingMessage(), ("c", \value, {}));
+        assertEq({"when": 2026-01-02, "z": "no"}, value);
+    }
+
+    private flatTest() {
+        list<auto!> records = ();
+        for (int i = 0; i < 10000; ++i) {
+            push records, {"id": i, "b": "x"};
+        }
+        # an alternative that certainly refuses a record does not check its other parts
+        list<auto> types = ();
+        for (int i = 0; i < 10; ++i) {
+            push types, {
+                "type": "object",
+                "required": ("id" + (i == 9 ? "" : i.toString()),),
+                "properties": {"id": {"type": "integer"}, "b": {"type": "string"}},
+            };
+        }
+        assertEq("ok", check(load(makeApi(({"type": "array", "items": {"oneOf": types}},))), records), "records");
+
+        list<auto> numbers = xrange(0, 49999);
+        assertEq("ok", check(load(makeApi(({"type": "array", "items": {"type": "integer"}},))), numbers), "numbers");
+        assertEq("ok", check(load(makeApi(({"oneOf": ({"type": "null"}, {
+            "type": "array",
+            "items": {"type": "integer"},
+        })},))), numbers), "numbers or null");
+        assertEq("ok", check(load(makeApi(({"type": "array", "items": {
+            "anyOf": ({"type": "string"}, {"type": "integer"}),
+        }},))), numbers), "strings or numbers");
+    }
+
+    private kindTest() {
+        requireLimit();
+        assertEq("ok", check(makeNested("kind", 40), makeValue("kind", 40, "x")));
+        assertEq(Invalid, check(makeNested("kind", 40), makeValue("kind", 40, 1)));
+    }
+
+    private deepTest() {
+        requireLimit();
+        foreach string kind in ("anyOf", "oneOf", "allOf", "own", "list", "not", "null") {
+            AsyncApi3Schema api = makeNested(kind, 40);
+            foreach bool send in (False, True) {
+                # the first alternative of "anyOf" accepts a valid value
+                assertEq(Limit, check(api, makeValue(kind, 40, kind == "anyOf" ? 1 : "x"), send),
+                    kind + (send ? ", sent" : ""));
+            }
+        }
+        AsyncApi3Schema api = makeNested("oneOf", 40);
+        auto value = makeValue("oneOf", 40, "a text of the message");
+        try {
+            api.validateIncomingMessage("c", \value, {});
+            fail("the check was not ended");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Limit, ex.err);
+            assertRegex("check of the value was ended", ex.desc);
+            assertFalse(ex.desc =~ /a text of the message/, "the message is not given");
+        }
+        # the next check starts again
+        assertEq("ok", check(makeNested("allOf", 3), makeValue("allOf", 3, "x")));
+    }
+
+    private wideTest() {
+        requireLimit();
+        # each alternative checks each element, and the last one is refused
+        list<auto> numbers = xrange(0, 999);
+        numbers += "x";
+        foreach int alternatives in (10, 110) {
+            hash<auto> array = {"type": "array", "items": {"type": "integer"}};
+            list<auto> types = map array, xrange(1, alternatives + 1);
+            assertEq(alternatives == 10 ? Invalid : Limit, check(load(makeApi(({"anyOf": types},))), numbers),
+                sprintf("%d alternatives for a list", alternatives));
+        }
+
+        # nested alternatives that all refuse the value at the last level: an object that has another constant, and an
+        # array at its first element
+        hash<string, hash<auto>> last = {
+            "object": {"type": "object", "properties": {"last": {"const": "x"}}},
+            "array": {"type": "array", "items": {"type": "string"}},
+        };
+        foreach hash<auto> i in (last.pairIterator()) {
+            hash<auto> schemas = {};
+            for (int level = 0; level < 4; ++level) {
+                hash<auto> node = {
+                    "type": "object",
+                    "properties": {"n": {"$ref": "#/components/schemas/s" + (level + 1)}},
+                };
+                schemas{"s" + level} = {"anyOf": (node, node, node, node)};
+            }
+            schemas.s4 = {"anyOf": map i.value, xrange(1, i.key == "object" ? 11 : 6)};
+            AsyncApi3Schema api = load(makeApi(({"$ref": "#/components/schemas/s0"},), schemas));
+            foreach int parts in (3, 1000) {
+                hash<auto!> object = {"last": "y"};
+                list<auto!> array = (1,);
+                for (int j = 1; j < parts; ++j) {
+                    object{"p" + j} = j;
+                    push array, "a";
+                }
+                auto value = i.key == "object" ? object : array;
+                for (int level = 0; level < 4; ++level) {
+                    value = AsyncApiCheckLimitTest::makeHolder("n", value);
+                }
+                assertEq(parts == 3 ? Invalid : Limit, check(api, value), sprintf("%s, %d parts", i.key, parts));
+            }
+        }
+    }
+
+    private callerTest() {
+        requireLimit();
+        auto value = makeValue("oneOf", 40, "x");
+        # the second message accepts the value if the error is taken as a refusal by the first one
+        foreach int operations in (1, 2) {
+            AsyncApi3Schema api = makeNested("oneOf", 40, (Anything,), operations);
+            foreach bool send in (False, True) {
+                assertEq(Limit, check(api, value, send), sprintf("%d operations, send: %y", operations, send));
+            }
+        }
+
+        WebSocketClient client(\self.ignore(), {"url": "ws://127.0.0.1:1"});
+        client.setAsyncApiValidator(makeNested("oneOf", 40), "c");
+        auto msg = value;
+        assertThrows(Limit, \client.validateIncomingMessage(), \msg);
+
+        # the data provider reports it, too
+        AbstractDataProvider prov = new AsyncApiDataProvider(makeNested("oneOf", 40), new TestTransport())
+            .getChildProviderPath("c/out0");
+        assertThrows(Limit, \prov.doRequest(), value);
+    }
+
+    private ignore(auto msg) {
+    }
+}
