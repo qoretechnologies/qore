@@ -1,0 +1,1462 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires RestClient
+%requires RestSchemaValidator
+%requires Swagger
+%requires DataProvider
+%requires RestClientDataProvider
+%requires json
+%requires reflection
+%requires FsUtil
+
+%exec-class GenericApiCallSandboxTest
+
+#! Records the requests; answers token requests with a new token and other requests with "OK" for the current token
+class TokenHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received: method, path, authorization, the test header and the body
+        Queue requests();
+    }
+
+    private {
+        #! the number of the current token
+        int token_no = 0;
+        #! the lock for token_no
+        Mutex lck();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string b = body ? (body.typeCode() == NT_BINARY ? binary_to_string(body) : body) : NOTHING;
+        if (hdr.path =~ /token$/) {
+            requests.push("token");
+            string tok;
+            {
+                lck.lock();
+                on_exit lck.unlock();
+                tok = sprintf("t%d", ++token_no);
+            }
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json(
+                {"access_token": tok, "token_type": "Bearer", "expires_in": 3600}),
+                {"Content-Type": "application/json"}));
+        }
+        string current;
+        {
+            lck.lock();
+            on_exit lck.unlock();
+            current = sprintf("Bearer t%d", token_no);
+        }
+        if (hdr.authorization != current) {
+            requests.push(sprintf("%s %s 401", hdr.method, hdr.path));
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(401, make_json({"error": "invalid_token"}),
+                {"Content-Type": "application/json"}));
+        }
+        if (hdr.path =~ /fail/) {
+            requests.push(sprintf("%s %s 500", hdr.method, hdr.path));
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(500, make_json({"error": "failed"}),
+                {"Content-Type": "application/json"}));
+        }
+        requests.push(sprintf("%s %s %s %s", hdr.method, hdr.path, hdr."x-test" ?? "-", b ?? "-"));
+        return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json("OK"),
+            {"Content-Type": "application/json"}));
+    }
+
+    #! makes the current token invalid, so that the next request gets a 401 response and the client a new token
+    invalidate() {
+        lck.lock();
+        on_exit lck.unlock();
+        ++token_no;
+    }
+
+    #! returns the requests received since the last call
+    list<string> take() {
+        list<string> rv = ();
+        while (!requests.empty()) {
+            push rv, requests.get();
+        }
+        return rv;
+    }
+}
+
+#! A validator that records whether it has validated a request
+class RecordingValidator inherits NullRestSchemaValidator {
+    public {
+        # a Counter, as the validator is used by code that cannot change its members
+        Counter calls();
+        #! the class of the logger of each view
+        Queue loggers();
+    }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        calls.inc();
+        loggers.push(view.logger ? view.logger.className() : "none");
+        return NullRestSchemaValidator::runInView(view, code);
+    }
+}
+
+#! Keeps every message that is logged
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("message-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages logged since the last call
+    list<string> take() {
+        AutoLock al(lck);
+        on_exit msgs = ();
+        return msgs;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+#! A client whose copyWithUrl() returns an object that exists already instead of its copy
+class ForeignCopyClient inherits RestClient {
+    public {
+        RestClient other;
+    }
+
+    constructor(hash<auto> opts, RestClient other) : RestClient(opts, True) {
+        self.other = other;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new RestClient(opts, True);
+    }
+
+    AbstractRestClient copyWithUrl(string new_url) {
+        # the copy that RestClient::copyWithUrl() makes is dropped
+        RestClient::copyWithUrl(new_url);
+        return other;
+    }
+}
+
+#! A client whose copyWithUrl() makes two copies with the method of its base class and returns one of them
+class TwoCopiesClient inherits RestClient {
+    public {
+        #! True: the second copy is returned instead of the first
+        bool second;
+    }
+
+    constructor(hash<auto> opts, bool second) : RestClient(opts, True) {
+        self.second = second;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new RestClient(opts, True);
+    }
+
+    AbstractRestClient copyWithUrl(string new_url) {
+        AbstractRestClient a = RestClient::copyWithUrl(new_url);
+        AbstractRestClient b = RestClient::copyWithUrl(new_url);
+        return second ? b : a;
+    }
+}
+
+#! A client whose setters record that they are called, and whose copies have a logger of their own
+class RecordingClient inherits RestClient {
+    public {
+        #! the setters called, in all of the copies too
+        Queue calls;
+        #! the logger that copyWithUrl() gives the copy
+        *Logger copy_logger;
+    }
+
+    constructor(hash<auto> opts, Queue calls, *Logger copy_logger) : RestClient(opts, True) {
+        self.calls = calls;
+        self.copy_logger = copy_logger;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new RecordingClient(opts, calls);
+    }
+
+    AbstractRestClient copyWithUrl(string new_url) {
+        RecordingClient rv = cast<RecordingClient>(RestClient::copyWithUrl(new_url));
+        if (copy_logger) {
+            rv.setLogger(copy_logger);
+        }
+        return rv;
+    }
+
+    setValidatorOf(RestClient client) {
+        calls.push("setValidatorOf");
+        RestClient::setValidatorOf(client);
+    }
+
+    setLogger(*LoggerInterface logger) {
+        calls.push("setLogger");
+        RestClient::setLogger(logger);
+    }
+
+    #! Methods with the names of the owner checks: nothing asks the class of a client who owns it
+    bool isObjectOwnedByCaller(*object obj) {
+        calls.push("isObjectOwnedByCaller");
+        return True;
+    }
+
+    checkObjectOwnedByCaller(*object obj, *string what) {
+        calls.push("checkObjectOwnedByCaller");
+    }
+
+    #! Returns the setters called since the last call
+    list<string> take() {
+        list<string> rv = ();
+        while (!calls.empty()) {
+            push rv, calls.get();
+        }
+        return rv;
+    }
+}
+
+#! A client that keeps each of its copies with the options that the copy is made with
+class OptionsClient inherits RestClient {
+    public {
+        #! hashes with "opts" and "copy"
+        Queue copies;
+    }
+
+    constructor(hash<auto> opts, Queue copies) : RestClient(opts, True) {
+        self.copies = copies;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        OptionsClient rv(opts, copies);
+        copies.push({"opts": opts, "copy": rv});
+        return rv;
+    }
+}
+
+#! A client whose copySelf() uses only the URL of the options
+class UrlCopyClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new UrlCopyClient({"url": opts.url});
+    }
+}
+
+#! A client whose getLogger() returns another logger than the one that it has
+class OtherLoggerClient inherits RestClient {
+    public {
+        Logger other;
+    }
+
+    constructor(hash<auto> opts, Logger other) : RestClient(opts, True) {
+        self.other = other;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new OtherLoggerClient(opts, other);
+    }
+
+    *LoggerInterface getLogger() {
+        return other;
+    }
+}
+
+#! A data provider of the host that holds a client
+class HoldingProvider inherits AbstractDataProvider {
+    private {
+        RestClient rest;
+    }
+
+    constructor(RestClient rest) {
+        self.rest = rest;
+    }
+
+    string getName() {
+        return "holding";
+    }
+
+    private *object getRestClientForGenericCallImpl() {
+        return rest;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": "holding",
+            "desc": "holds a client",
+            "type": "HoldingProvider",
+            "constructor_options": {},
+        };
+    }
+}
+
+#! A client whose copyWithUrl() constructs the copy itself
+class OwnCopyClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    AbstractRestClient copyWithUrl(string new_url) {
+        return new OwnCopyClient(getConstructorOptions() + {"url": new_url});
+    }
+}
+
+const TenantSrc = "%new-style
+%requires RestClientDataProvider
+auto sub tenant_creates(object rest, hash<auto> req) {
+    return (new RestClientDataProvider::GenericApiCallProvider(rest)).doRequest(req);
+}
+auto sub tenant_calls(object prov, hash<auto> req) {
+    return prov.doRequest(req);
+}
+auto sub tenant_runs(code c) {
+    return c();
+}
+auto sub tenant_own_client(string url, hash<auto> opts, hash<auto> req) {
+    RestClient::RestClient rest({'url': url} + opts, True);
+    return (new RestClientDataProvider::GenericApiCallProvider(rest)).doRequest(req);
+}
+object sub tenant_provider(object rest) {
+    return new RestClientDataProvider::GenericApiCallProvider(rest);
+}
+object sub copy_with_settings(object rest) {
+    return rest.copyWithSettings();
+}
+sub set_url_path_mask(object rest) {
+    rest.setUrlPathMask();
+}
+sub replace_validator_in_constructor(object rest) {
+    new Planter(rest);
+}
+class Planter inherits RestClient::RestClient {
+    constructor(object foreign) : RestClient::RestClient({'url': 'http://127.0.0.1:1'}, True) {
+        foreign.setValidator(new RestSchemaValidator::NullRestSchemaValidator());
+    }
+}
+class TenantCopyClient inherits RestClient::RestClient {
+    public {
+        object other;
+    }
+    constructor(hash<auto> opts, object other) : RestClient::RestClient(opts, True) {
+        self.other = other;
+    }
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new RestClient::RestClient(opts, True);
+    }
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        RestClient::RestClient::copyWithUrl(new_url);
+        return other;
+    }
+}
+#! a client class of the tenant that its copies are made of
+class PlainTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+}
+#! a client class of the tenant whose copies are of another class, made by the tenant
+class OtherCopyTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new RestClient::RestClient(opts, True);
+    }
+}
+#! a client class of the tenant whose copyWithUrl() constructs the copy itself
+class OwnCopyTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        return new OwnCopyTenantClient(getConstructorOptions() + {'url': new_url});
+    }
+}
+#! a client class of the tenant whose setters record what they get
+our list<string> set_calls = ();
+class RecordingTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+    setValidatorOf(RestClient::RestClient client) {
+        push set_calls, 'validator';
+        RestClient::RestClient::setValidatorOf(client);
+    }
+    setLogger(*Logger::LoggerInterface logger) {
+        push set_calls, !logger ? 'no logger' : (logger instanceof Logger::RestrictedLogger ? 'restricted' : 'raw');
+        RestClient::RestClient::setLogger(logger);
+    }
+}
+list sub take_set_calls() {
+    list rv = set_calls;
+    set_calls = ();
+    return rv;
+}
+our *list<string> notes;
+our string test_file;
+sub set_test_file(string path) {
+    test_file = path;
+}
+#! records with whose rights the method of a class of the tenant runs
+sub note(string what) {
+    string access;
+    try {
+        ReadOnlyFile f(test_file);
+        access = 'file read';
+    } catch (hash<ExceptionInfo> ex) {
+        access = ex.err;
+    }
+    push notes, sprintf('%s %s %s', what, Qore::SandboxManager::isSandboxed() ? 'sandboxed' : 'free', access);
+}
+list sub take_notes() {
+    *list rv = notes;
+    notes = ();
+    return rv ?? ();
+}
+#! a client class of the tenant with overrides of what the generic API call provider calls for the copy
+class NotingTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        note('copyWithUrl');
+        return RestClient::RestClient::copyWithUrl(new_url);
+    }
+    setValidatorOf(RestClient::RestClient client) {
+        note('setValidatorOf');
+    }
+    setLogger(*Logger::LoggerInterface logger) {
+        note(sprintf('setLogger(%s)', logger ? logger.className() : 'nothing'));
+    }
+}
+#! a client class of the tenant that has methods and members with the names of the owner checks and of the owner
+class ClaimingTenantClient inherits RestClient::RestClient {
+    public {
+        bool isObjectOwnedByCaller = True;
+        bool owned = True;
+    }
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+    bool isObjectOwnedByCaller(*object obj) {
+        push notes, 'isObjectOwnedByCaller';
+        return True;
+    }
+    checkObjectOwnedByCaller(*object obj, *string what) {
+        push notes, 'checkObjectOwnedByCaller';
+    }
+}
+object sub copy_with_url(object rest) {
+    return rest.copyWithUrl(rest.getUrl());
+}
+object sub copy_for_setup(object rest) {
+    return rest.copyWithSettings(False);
+}
+string sub set_plain_settings(object rest) {
+    rest.setSerialization('yaml');
+    rest.replaceDefaultHeaders({'X-Test': 't'});
+    return rest.getSerialization();
+}
+#! gives the object that copies of the classes below return
+our code give_copy;
+sub set_give_copy(code c) {
+    give_copy = c;
+}
+#! gives a class of the tenant to another Program
+sub give_class(Program p, string cls) {
+    p.importClass(cls);
+}
+#! a client class of the tenant whose copyWithUrl() returns another object; its settings differ from the defaults
+class OtherClientTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient::RestClient(opts, True) {
+    }
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        return give_copy(self, new_url);
+    }
+    *Logger::LoggerInterface getLogger() {
+        return new Logger::Logger('tenant', Logger::LoggerLevel::getLevelAll());
+    }
+    hash<auto> getDefaultHeaders() {
+        return {'X-Test': 'tenant'};
+    }
+}
+#! a client class of the tenant whose copySelf() returns another object
+class OtherSelfTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient::RestClient(opts, True) {
+    }
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return give_copy(self, opts.url);
+    }
+}
+#! a client class of the tenant that has RestClient make a copy and returns another object
+class OtherAfterCopyTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient::RestClient(opts, True) {
+    }
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        object made = RestClient::RestClient::copyWithUrl(new_url);
+        return give_copy(self, new_url);
+    }
+}
+#! a client class of the tenant with the constructor for TLS credentials
+class TlsTenantClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect, *hash<RestClient::RestConnectionTlsCredentials> credentials)
+            : RestClient::RestClient(opts, True, credentials) {
+    }
+}
+object sub make_client(string cls, hash<auto> opts) {
+    switch (cls) {
+        case 'RecordingTenantClient': return new RecordingTenantClient(opts);
+        case 'OwnCopyTenantClient': return new OwnCopyTenantClient(opts);
+        case 'OtherClientTenantClient': return new OtherClientTenantClient(opts);
+        case 'OtherSelfTenantClient': return new OtherSelfTenantClient(opts);
+        case 'PlainTenantClient': return new PlainTenantClient(opts);
+        case 'OtherCopyTenantClient': return new OtherCopyTenantClient(opts);
+    }
+    return new RestClient::RestClient(opts, True);
+}
+object sub tenant_copy_with_settings(object c) {
+    return c.copyWithSettings();
+}
+object sub tenant_copy_client(hash<auto> opts, object other) {
+    return new TenantCopyClient(opts, other);
+}
+sub set_validator_of(object rest, object other) {
+    rest.setValidatorOf(other);
+}
+sub set_validator(object rest, object v) {
+    rest.setValidator(v);
+}
+sub set_logger(object obj, *object logger) {
+    obj.setLogger(logger);
+}
+";
+
+public class GenericApiCallSandboxTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TokenHandler handler();
+        string url;
+        Program tenant;
+        #! the logger of the other clients of the host
+        Logger other_logger("other", LoggerLevel::getLevelAll());
+        #! what other_logger logs
+        MessageLog other_log();
+        #! a client of the host that is copied by host code
+        *RestClient source;
+        #! the Programs of host classes that inherit classes of the sandboxed Program
+        list<Program> host_programs = ();
+    }
+
+    constructor() : QUnit::Test("GenericApiCallSandbox", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("api", "", MimeTypeJson, handler);
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        tenant = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.parse(TenantSrc, "tenant");
+        other_logger.addAppender(other_log);
+
+        addTestCase("rows", \rowsTest());
+        addTestCase("copy settings", \copySettingsTest());
+        addTestCase("logger, validator and options of a copy", \copyOptionsTest());
+        addTestCase("foreign client", \foreignClientTest());
+        addTestCase("copies of clients of tenant classes", \tenantClassCopyTest());
+        addTestCase("clients of the host", \hostClientTest());
+        addTestCase("clients of the tenant", \tenantClientTest());
+        addTestCase("lent clients", \lentClientTest());
+        addTestCase("other clients", \otherClientTest());
+        addTestCase("new copies", \newCopyTest());
+        addTestCase("rights of sandboxed code", \ownRightsTest());
+        addTestCase("clients with a schema file", \schemaFileTest());
+        addTestCase("clients with CA locations", \caLocationTest());
+        addTestCase("validator of restricted code", \restrictedValidatorTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! the options of a client that gets an OAuth2 token from the server
+    private hash<auto> getOptions(bool with_validator) {
+        hash<auto> opts = {
+            "url": url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+            "headers": {"X-Test": "h"},
+        };
+        if (with_validator) {
+            opts.validator = SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "t", "version": "1"},
+                "basePath": "/v1",
+                "paths": {
+                    "/x": {
+                        "get": {
+                            "operationId": "getx",
+                            "produces": ("application/json",),
+                            "responses": {"200": {"description": "ok", "schema": {"type": "string"}}},
+                        },
+                        "post": {
+                            "operationId": "postx",
+                            "consumes": ("application/json",),
+                            "produces": ("application/json",),
+                            "parameters": ({"in": "body", "name": "body", "schema": {"type": "object"}},),
+                            "responses": {"200": {"description": "ok", "schema": {"type": "string"}}},
+                        },
+                    },
+                },
+            }), True);
+        }
+        return opts;
+    }
+
+    #! makes the generic API call in the given way
+    private auto call(string way, RestClient rest, hash<auto> req) {
+        switch (way) {
+            case "tenant creates":
+                return tenant.callFunction("tenant_creates", rest, req);
+            case "host code called by the tenant":
+                return tenant.callFunction("tenant_runs", auto sub () {
+                    return (new GenericApiCallProvider(rest)).doRequest(req);
+                });
+            case "callGoverned":
+                return SandboxManager::callGoverned(auto sub () {
+                    return (new GenericApiCallProvider(rest)).doRequest(req);
+                }, tenant);
+            case "host creates":
+                return tenant.callFunction("tenant_calls", new GenericApiCallProvider(rest), req);
+            case "no sandbox":
+                return (new GenericApiCallProvider(rest)).doRequest(req);
+        }
+        throw "TEST-ERROR", way;
+    }
+
+    rowsTest() {
+        # the rows that failed, so that every row is reported
+        list<string> failed = ();
+        foreach bool with_validator in ((False, True)) {
+            string prefix = with_validator ? "v1/" : "";
+            foreach string way in ("tenant creates", "host code called by the tenant", "callGoverned",
+                    "host creates", "no sandbox") {
+                foreach hash<auto> req in ({"method": "GET", "path": "/x"},
+                        {"method": "POST", "path": "/x", "body": {"b": 2}}) {
+                    string row = sprintf("%s, %s, validator: %y", way, req.method, with_validator);
+                    RestClient rest(getOptions(with_validator), True);
+                    # the host's client has a token
+                    rest.restDoRequest("GET", "/x");
+                    handler.take();
+                    string body = req.body ? make_json(req.body) : "-";
+                    string expected = sprintf("%s %sx h %s", req.method, prefix, body);
+                    try {
+                        hash<auto> resp = call(way, rest, req);
+                        assertEq(200, resp.status, row);
+                        assertEq("OK", resp.body, row);
+                        assertEq((expected,), handler.take(), row);
+                        # after a token refresh
+                        handler.invalidate();
+                        resp = call(way, rest, req);
+                        assertEq(200, resp.status, row + " after a token refresh");
+                        assertEq((sprintf("%s %sx 401", req.method, prefix), "token", expected), handler.take(),
+                            row + " after a token refresh");
+                    } catch (hash<ExceptionInfo> ex) {
+                        handler.take();
+                        push failed, sprintf("%s: %s: %s", row, ex.err, ex.desc);
+                    }
+                }
+            }
+        }
+        assertEq((), failed);
+        # a client that the tenant created itself
+        foreach hash<auto> req in ({"method": "GET", "path": "/x"},
+                {"method": "POST", "path": "/x", "body": {"b": 2}}) {
+            hash<auto> resp = tenant.callFunction("tenant_own_client", url, getOptions(False) - "url", req);
+            assertEq(200, resp.status, "tenant's own client " + req.method);
+            handler.take();
+        }
+    }
+
+    #! Returns client.copyWithSettings(), called by name so that the test also runs with a RestClient without it
+    private static object copyOf(object client) {
+        return client.copyWithSettings();
+    }
+
+    #! Returns the logger that a client holds, whoever asks
+    private static auto heldLogger(object client) {
+        return cast<NormalMember>(Class::forName("Logger::LoggerWrapper").getMember("logger")).getValue(client);
+    }
+
+    copySettingsTest() {
+        # the copy of the provider has the settings that the host made on its client after creating it
+        foreach string way in ("tenant creates", "host code called by the tenant", "callGoverned", "host creates",
+                "no sandbox") {
+            # a client with a validator of its options, which its copies get from the options, and another validator
+            # set later, which the copy of the provider uses as the client does
+            RestClient rest(getOptions(True), True);
+            RecordingValidator v();
+            rest.setValidator(v);
+            MessageLog mlog();
+            Logger logger("host", LoggerLevel::getLevelAll());
+            logger.addAppender(mlog);
+            rest.setLogger(logger);
+            rest.replaceDefaultHeaders({"X-Test": "later"});
+            rest.restDoRequest("GET", "/x");
+            handler.take();
+            mlog.take();
+            int calls = v.calls.getCount();
+            hash<auto> resp = call(way, rest, {"method": "POST", "path": "/x", "body": {"b": 3}});
+            assertEq(200, resp.status, way);
+            assertEq(("POST x later {\"b\":3}",), handler.take(), way);
+            assertGt(calls, v.calls.getCount(), way + ": the validator of the client is used");
+            assertGt(0, mlog.take().size(), way + ": the copy logs into the logger of the client");
+        }
+
+        # the copy itself
+        RestClient rest(getOptions(False), True);
+        RecordingValidator v();
+        rest.setValidator(v);
+        Logger logger("host", LoggerLevel::getLevelAll());
+        rest.setLogger(logger);
+        object copy = tenant.callFunction("copy_with_settings", rest);
+        assertTrue(copy != rest);
+        assertTrue(copy.getValidator() === v);
+        # the copy that the tenant's code makes holds the logger only in a RestrictedLogger, which logs into it, whether
+        # the tenant's code makes it or host code that it calls; getLogger() of such a copy gives no other logger to
+        # anybody, so the member is read
+        assertTrue(heldLogger(copy) instanceof RestrictedLogger, "copy made by the tenant");
+        assertTrue(heldLogger(tenant.callFunction("tenant_runs", object sub () { return copyOf(rest); }))
+            instanceof RestrictedLogger, "copy made by host code called by the tenant");
+        assertTrue(heldLogger(copyOf(rest)) === logger, "copy made by the host");
+        MessageLog hlog();
+        logger.addAppender(hlog);
+        copy.getLogger().info("message of the copy");
+        assertEq(("message of the copy",), hlog.take());
+        # the tenant's code gets the logger only in a RestrictedLogger
+        object l = tenant.callFunction("tenant_runs", auto sub () { return copy.getLogger(); });
+        assertTrue(l instanceof RestrictedLogger);
+        # the copy is not the tenant's: it cannot change it
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \tenant.callFunction(), ("set_validator", copy,
+            new NullRestSchemaValidator()));
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \tenant.callFunction(), ("set_logger", copy, NOTHING));
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \tenant.callFunction(), ("set_url_path_mask", copy));
+        assertTrue(copy.getValidator() === v);
+        # the host's code gets the copy as with copyWithUrl()
+        RestClient hcopy = copyOf(rest);
+        assertTrue(hcopy.getValidator() === v);
+        assertTrue(hcopy.getLogger() === logger);
+
+        # a masking client logs into the logger that it has now, and so does its copy, not into that of the constructor
+        MessageLog first_log();
+        Logger first("first", LoggerLevel::getLevelAll());
+        first.addAppender(first_log);
+        RestClient masking(getOptions(False) + {"logger": first}, True);
+        masking.setUrlPathMask(string sub (string p) { return replace(p, "s3cr3t", "<masked>"); });
+        masking.setLogger(logger);
+        foreach hash<auto> i in ({
+            "host": copyOf(masking),
+            "tenant": tenant.callFunction("copy_with_settings", masking),
+        }.pairIterator()) {
+            first_log.take();
+            hlog.take();
+            i.value.info("path /s3cr3t/x");
+            assertEq((), first_log.take(), i.key + ": the logger of the constructor");
+            assertEq(("path /<masked>/x",), hlog.take(), i.key + ": the logger that the client has now");
+        }
+
+        # the secret in the URL path stays masked in the log and in errors of the copy
+        RestClient secret(getOptions(False) + {"url": url + "/s3cr3t"}, True);
+        secret.setUrlPathMask(string sub (string p) { return replace(p, "s3cr3t", "<masked>"); });
+        MessageLog mlog();
+        Logger slogger("host", LoggerLevel::getLevelAll());
+        slogger.addAppender(mlog);
+        secret.setLogger(slogger);
+        secret.restDoRequest("GET", "/x");
+        handler.take();
+        mlog.take();
+        foreach string way in ("tenant creates", "host code called by the tenant", "callGoverned", "host creates",
+                "no sandbox") {
+            foreach string method in ("GET", "POST") {
+                string row = way + " " + method;
+                hash<auto> req = {"method": method, "path": "/fail"} + (method == "POST" ? {"body": {"b": 1}} : {});
+                string text;
+                try {
+                    hash<auto> resp = call(way, secret, req);
+                    text = sprintf("%y", resp);
+                } catch (hash<ExceptionInfo> ex) {
+                    text = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+                }
+                assertEq((sprintf("%s s3cr3t/fail 500", method),), handler.take(), row);
+                assertRegex("<masked>", text, row + ": the error shows the masked path");
+                assertNRegex("s3cr3t", text, row + ": error");
+                list<string> msgs = mlog.take();
+                assertGt(0, msgs.size(), row + ": log");
+                assertEq((), (select msgs, $1 =~ /s3cr3t/), row + ": log");
+            }
+        }
+    }
+
+    copyOptionsTest() {
+        # a copy with the settings of the client, and the copy of the provider, has the logger and the validator that
+        # the client has when the copy is made, both in the same copy; every copy has the logger, and every other
+        # option of the client once and unchanged
+        TmpDir tmp();
+        string path = tmp.path + "/swagger.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        }));
+        f.close();
+
+        MessageLog first_log();
+        Logger first("first", LoggerLevel::getLevelAll());
+        first.addAppender(first_log);
+        MessageLog second_log();
+        Logger second("second", LoggerLevel::getLevelAll());
+        second.addAppender(second_log);
+
+        hash<auto> base = getOptions(False) + {
+            "timeout": 12s,
+            "send_encoding": "gzip",
+            # the client keeps the names in lower case
+            "sensitive_headers": ("x-own",),
+        };
+        hash<string, hash<auto>> clients = {
+            "validator option": base + {"validator": new RecordingValidator()},
+            "swagger option": base + {"swagger": path},
+            "no schema": base,
+        };
+        hash<string, hash<auto>> loggers = {
+            "constructor's logger": {"constructor": True, "logger": first},
+            "replaced": {"constructor": True, "set": True, "logger": second},
+            "removed": {"constructor": True, "set": True},
+            "only set later": {"set": True, "logger": second},
+            "no logger": {},
+        };
+        # how the copy is made; "restrict": the code that makes it may not receive the logger itself; "settings": the
+        # client gives the copy its settings; "url": copyWithUrl() alone
+        hash<string, hash<auto>> ways = {
+            "copyWithUrl()": {
+                "code": sub (RestClient rest) { rest.copyWithUrl(rest.getUrl()); },
+                "url": True,
+            },
+            "copyWithSettings()": {"code": sub (RestClient rest) { copyOf(rest); }, "settings": True},
+            "copyWithSettings(), tenant": {
+                "code": sub (RestClient rest) { tenant.callFunction("copy_with_settings", rest); },
+                "settings": True,
+                "restrict": True,
+            },
+            "provider": {"code": sub (RestClient rest) { new GenericApiCallProvider(rest); }},
+            "provider, tenant": {
+                "code": sub (RestClient rest) { tenant.callFunction("tenant_provider", rest); },
+                "settings": True,
+                "restrict": True,
+            },
+        };
+        # code that is restricted from external information without a sandbox gets no logger of the host either
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        restricted.parse("object sub copy_with_settings(object rest) { return rest.copyWithSettings(); }
+object sub copy_with_url(object rest) { return rest.copyWithUrl(rest.getUrl()); }", "restricted");
+        ways += {
+            "copyWithUrl(), restricted code": {
+                "code": sub (RestClient rest) { restricted.callFunction("copy_with_url", rest); },
+                "restrict": True,
+                "url": True,
+            },
+            "copyWithSettings(), restricted code": {
+                "code": sub (RestClient rest) { restricted.callFunction("copy_with_settings", rest); },
+                "settings": True,
+                "restrict": True,
+            },
+        };
+        # the options that a copy can have besides those of the client: its token, and the validator beside the option
+        # that it was loaded for, so that it is not loaded again
+        list<string> token_opts = ("token", "token_type", "oauth2_token_expiry", "oauth2_refresh_token");
+        foreach hash<auto> c in (clients.pairIterator()) {
+            foreach hash<auto> l in (loggers.pairIterator()) {
+                hash<auto> opts = c.value + (l.value.constructor ? {"logger": first} : {});
+                OptionsClient rest(opts, new Queue());
+                if (l.value.set) {
+                    rest.setLogger(l.value.logger);
+                }
+                RecordingValidator v();
+                rest.setValidator(v);
+                rest.restDoRequest("GET", "/x");
+                handler.take();
+                foreach hash<auto> w in (ways.pairIterator()) {
+                    string row = sprintf("%s, %s, %s", c.key, l.key, w.key);
+                    call_function(w.value.code, rest);
+                    assertEq(1, rest.copies.size(), row + ": copies");
+                    hash<auto> made = rest.copies.get();
+                    RestClient copy = made.copy;
+
+                    *LoggerInterface logger = heldLogger(copy);
+                    if (!l.value.logger) {
+                        assertEq(NOTHING, logger, row + ": no logger");
+                        assertFalse(exists made.opts.logger, row + ": no logger option");
+                    } else if (w.value.restrict) {
+                        assertTrue(logger instanceof RestrictedLogger, row + ": restricted logger");
+                        assertTrue(made.opts.logger instanceof RestrictedLogger, row + ": restricted logger option");
+                    } else {
+                        assertTrue(logger === l.value.logger, row + ": the logger of the client");
+                        assertTrue(made.opts.logger === l.value.logger, row + ": logger option");
+                    }
+                    first_log.take();
+                    second_log.take();
+                    copy.info("message");
+                    assertEq(l.value.logger === first ? ("message",) : (), first_log.take(), row + ": first logger");
+                    assertEq(l.value.logger === second ? ("message",) : (), second_log.take(),
+                        row + ": second logger");
+
+                    if (w.value.url && opts.swagger) {
+                        # the copy loads the schema of its option and keeps that validator
+                        assertTrue(copy.getValidator() instanceof SwaggerSchema, row + ": the validator of the option");
+                    } else {
+                        assertTrue(copy.getValidator() === v, row + ": the validator of the client");
+                    }
+                    if (w.value.settings && opts.swagger) {
+                        assertTrue(made.opts.validator === v, row + ": validator option");
+                    } else {
+                        assertTrue(made.opts.validator === opts.validator, row + ": validator option");
+                    }
+
+                    list<string> kept = keys (opts - ("logger", "validator"));
+                    assertEq(opts{kept}, made.opts{kept}, row + ": the options of the client");
+                    assertEq((), keys (made.opts - kept - ("logger", "validator") - token_opts),
+                        row + ": other options");
+                    assertEq(rest.getUrl(), copy.getUrl(), row + ": URL");
+                }
+            }
+        }
+
+        # copyWithSettings() gives the copy both also if the class makes its copy without them
+        UrlCopyClient rest(getOptions(False) + {"logger": first});
+        rest.setLogger(second);
+        RecordingValidator v();
+        rest.setValidator(v);
+        assertEq(NOTHING, heldLogger(rest.copyWithUrl(url)));
+        object copy = copyOf(rest);
+        assertTrue(heldLogger(copy) === second, "copy without the logger option");
+        assertTrue(copy.getValidator() === v, "copy without the logger option: validator");
+        copy = tenant.callFunction("copy_with_settings", rest);
+        assertTrue(heldLogger(copy) instanceof RestrictedLogger, "copy without the logger option, tenant");
+        assertTrue(copy.getValidator() === v, "copy without the logger option, tenant: validator");
+
+        # the copy has the logger that the client has, also if getLogger() of the class returns another one
+        OtherLoggerClient own(getOptions(False) + {"logger": second}, first);
+        assertTrue(own.getLogger() === first);
+        assertTrue(heldLogger(own.copyWithUrl(url)) === second, "own getLogger(), copyWithUrl()");
+        assertTrue(heldLogger(copyOf(own)) === second, "own getLogger(), copyWithSettings()");
+    }
+
+    foreignClientTest() {
+        RestClient rest(getOptions(False), True);
+        RecordingValidator v();
+        rest.setValidator(v);
+        Logger logger("host", LoggerLevel::getLevelAll());
+        rest.setLogger(logger);
+        RestClient other(getOptions(True), True);
+        rest.setUrlPathMask(string sub (string p) { return p; });
+
+        # sandboxed code cannot change a client that its sandbox did not create
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "change the validator of", \tenant.callFunction(),
+            ("set_validator_of", rest, other));
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "change the validator of", \tenant.callFunction(),
+            ("set_validator", rest, new NullRestSchemaValidator()));
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "change the logger of", \tenant.callFunction(),
+            ("set_logger", rest, NOTHING));
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "change the URL path mask of", \tenant.callFunction(),
+            ("set_url_path_mask", rest));
+        # also not in the constructor of a client class of its own
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "change the validator of", \tenant.callFunction(),
+            ("replace_validator_in_constructor", rest));
+        # nor through the provider, whose logger is its own
+        object prov = tenant.callFunction("tenant_provider", rest);
+        tenant.callFunction("set_logger", prov, NOTHING);
+        assertTrue(rest.getValidator() === v);
+        assertTrue(rest.getLogger() === logger);
+        assertTrue(rest.hasUrlPathMask());
+
+        # copyWithSettings() refuses an override of copyWithUrl() that returns an object that exists already, and
+        # does not give it the settings: of a host's subclass and of a tenant's
+        RestClient victim(getOptions(False), True);
+        AbstractRestSchemaValidator victim_v = victim.getValidator();
+        ForeignCopyClient fc(getOptions(True), victim);
+        assertThrows("REST-COPY-ERROR", \copyOf(), fc);
+        assertThrows("REST-COPY-ERROR", \tenant.callFunction(), ("tenant_runs", object sub () { return copyOf(fc); }));
+        object tc = tenant.callFunction("tenant_copy_client", getOptions(True), victim);
+        assertThrows("REST-COPY-ERROR", \tenant.callFunction(), ("copy_with_settings", tc));
+        assertTrue(victim.getValidator() === victim_v);
+        assertNothing(victim.getLogger());
+
+        # of two copies that an override makes, only the first one gets the settings and can be returned
+        TwoCopiesClient first_copy(getOptions(True), False);
+        first_copy.setValidator(v);
+        assertTrue(copyOf(first_copy).getValidator() === v, "the first copy");
+        TwoCopiesClient second_copy(getOptions(True), True);
+        assertThrows("REST-COPY-ERROR", \copyOf(), second_copy);
+        assertThrows("REST-COPY-ERROR", \tenant.callFunction(), ("tenant_runs",
+            object sub () { return copyOf(second_copy); }));
+    }
+
+    #! Returns a client of a class that the sandboxed Program declares, made by the host
+    private RestClient hostMakes(string cls, *hash<auto> opts) {
+        return cast<RestClient>(Class::forName(tenant, cls).newObject(getOptions(False) + opts));
+    }
+
+    #! Returns the requests received since the last call without the token requests
+    private list<string> takeCalls() {
+        return select handler.take(), $1 != "token";
+    }
+
+    #! the provider that the host makes for its client uses the setters of the class of the client for the copy
+    hostClientTest() {
+        hash<auto> req = {"method": "GET", "path": "/x"};
+        # a client of a class that a sandboxed Program declares
+        RestClient tc = hostMakes("PlainTenantClient");
+        RecordingValidator v();
+        tc.setValidator(v);
+        assertEq(200, (new GenericApiCallProvider(tc)).doRequest(req).status, "class of a sandboxed Program");
+        assertEq(("GET x h -",), takeCalls(), "class of a sandboxed Program");
+        assertGt(0, v.calls.getCount(), "class of a sandboxed Program: the validator of the client is used");
+
+        # the methods of such a class run with the rights of its Program, not with those of the host, and get the
+        # logger of the host only in a RestrictedLogger
+        MessageLog mlog();
+        Logger logger("host", LoggerLevel::getLevelAll());
+        logger.addAppender(mlog);
+        tenant.callFunction("set_test_file", get_script_path());
+        ReadOnlyFile readable(get_script_path());
+        RestClient nc = hostMakes("NotingTenantClient", {"logger": logger});
+        tenant.callFunction("take_notes");
+        new GenericApiCallProvider(nc);
+        assertEq(("copyWithUrl sandboxed FILESYSTEM-ACCESS-DENIED", "setValidatorOf sandboxed FILESYSTEM-ACCESS-DENIED",
+            "setLogger(RestrictedLogger) sandboxed FILESYSTEM-ACCESS-DENIED"), tenant.callFunction("take_notes"));
+
+        # nor is the class asked who owns the client
+        new GenericApiCallProvider(hostMakes("ClaimingTenantClient"));
+        assertEq((), tenant.callFunction("take_notes"));
+
+        # the setters of a class of the host are called for the validator and the logger of the copy
+        RecordingClient rec(getOptions(False), new Queue());
+        rec.setLogger(logger);
+        rec.take();
+        GenericApiCallProvider prov(rec);
+        assertEq(("setValidatorOf", "setLogger"), rec.take(), "setters");
+        assertEq(200, prov.doRequest(req).status, "setters");
+
+        # the client's logger replaces one that an override of copyWithUrl() gives the copy
+        MessageLog other_log();
+        Logger other("other", LoggerLevel::getLevelAll());
+        other.addAppender(other_log);
+        RecordingClient lc(getOptions(False), new Queue(), other);
+        lc.setLogger(logger);
+        GenericApiCallProvider lprov(lc);
+        mlog.take();
+        other_log.take();
+        assertEq(200, lprov.doRequest(req).status, "logger of the copy");
+        assertGt(0, mlog.take().size(), "logger of the copy: the client's");
+        assertEq((), other_log.take(), "logger of the copy: that of copyWithUrl()");
+        takeCalls();
+
+        # an override of copyWithUrl() that constructs the copy itself is accepted from the host
+        assertEq(200, (new GenericApiCallProvider(new OwnCopyClient(getOptions(False)))).doRequest(req).status,
+            "own copy");
+        assertEq(("GET x h -",), takeCalls(), "own copy");
+    }
+
+    #! Returns the settings of a client that the generic API call provider sets for its copy
+    private hash<auto> getState(RestClient rest) {
+        # the server gets the path with or without another encoding of the percent sign
+        handler.take();
+        rest.get("/a%20b");
+        return {
+            "path": takeCalls(),
+            "encoding": rest.getEncoding(),
+            "error_passthru": rest.getErrorPassthru(),
+            "serialization": rest.getSerialization(),
+            "send_encoding": rest.getSendEncoding(),
+            "allow_any_response": rest.getAllowAnyResponse(),
+            "connection_path": rest.getConnectionPath(),
+            "headers": rest.getDefaultHeaders(),
+            "validator": rest.getValidator().uniqueHash(),
+        };
+    }
+
+    #! Returns a client of the host whose settings differ from those of the clients of the tenant
+    private RestClient makeOther(*string cls) {
+        hash<auto> opts = {
+            "headers": {"X-Test": "other"},
+            "validator": new RecordingValidator(),
+            "logger": other_logger,
+        };
+        RestClient rv = cls ? hostMakes(cls, opts) : new RestClient(getOptions(False) + opts, True);
+        rv.setSerialization("yaml");
+        rv.setSendEncoding("gzip");
+        rv.setAllowAnyResponse(True);
+        rv.setErrorPassthru(True);
+        rv.setConnectionPath("other");
+        rv.setEncoding("iso-8859-1");
+        return rv;
+    }
+
+    #! Returns a client of a class of the host that inherits a class of the sandboxed Program
+    /** @param copy_self True: the class of the host has a copySelf() of its own
+    */
+    private RestClient hostInherits(string cls, hash<auto> opts, bool copy_self = False) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        push host_programs, p;
+        tenant.callFunction("give_class", p, cls);
+        p.parse(sprintf("%%requires RestClient
+class Sub inherits %s {
+    constructor(hash<auto> opts, *softbool do_not_connect) : %s(opts) {}
+    %s
+}
+object sub make(hash<auto> opts) { return new Sub(opts); }", cls, cls, copy_self
+            ? "private RestClient::AbstractRestClient copySelf(hash<auto> opts) { "
+                "return RestClient::RestClient::copySelf(opts); }"
+            : ""), "host");
+        return cast<RestClient>(p.callFunction("make", opts));
+    }
+
+    #! a client that the class of a sandboxed Program returns instead of a copy is not changed by the host
+    otherClientTest() {
+        # the clients that the class returns instead of a copy; each one is kept in "other" by the host
+        RestClient other;
+        Queue requests();
+        Queue clients();
+        background sub () {
+            while (requests.get()) {
+                clients.push(makeOther());
+            }
+        }();
+        on_exit requests.push(False);
+        hash<string, code> others = {
+            "existing": object sub (object client, string new_url) {
+                return other;
+            },
+            "constructed by host code during the call": object sub (object client, string new_url) {
+                return other = makeOther();
+            },
+            "constructed by another thread during the call": object sub (object client, string new_url) {
+                requests.push(True);
+                return other = clients.get(20s);
+            },
+            "of the sandboxed class, constructed by host code during the call": object sub (object client,
+                    string new_url) {
+                return other = makeOther("PlainTenantClient");
+            },
+            "copy of another client made by host code during the call": object sub (object client, string new_url) {
+                return other = cast<RestClient>(source.copyWithUrl(source.getUrl()));
+            },
+        };
+        # with other settings than those of the client whose copy is made
+        source = makeOther();
+        hash<string, code> makers = {
+            "made by the tenant": RestClient sub (string cls) {
+                return cast<RestClient>(tenant.callFunction("make_client", cls, getOptions(False)));
+            },
+            "made by the host": RestClient sub (string cls) {
+                return hostMakes(cls);
+            },
+            "of a host class": RestClient sub (string cls) {
+                return hostInherits(cls, getOptions(False));
+            },
+        };
+        hash<string, code> ways = {
+            "provider": sub (RestClient client) {
+                new GenericApiCallProvider(client);
+            },
+            "__call__": sub (RestClient client) {
+                (new HoldingProvider(client)).getChildProviderEx("__call__");
+            },
+        };
+        foreach string cls in ("OtherClientTenantClient", "OtherSelfTenantClient") {
+            foreach hash<auto> m in (makers.pairIterator()) {
+                foreach hash<auto> o in (others.pairIterator()) {
+                    foreach hash<auto> w in (ways.pairIterator()) {
+                        string row = sprintf("%s %s, %s, %s", cls, m.key, o.key, w.key);
+                        other = makeOther();
+                        hash<auto> before;
+                        code give = o.value;
+                        tenant.callFunction("set_give_copy", object sub (object client, string new_url) {
+                            object rv = give(client, new_url);
+                            before = getState(cast<RestClient>(rv));
+                            return rv;
+                        });
+                        RestClient client = m.value(cls);
+                        assertThrows("REST-COPY-ERROR", w.value, client, row);
+                        assertEq(before, getState(other), row);
+                        other_log.take();
+                        other.getLogger().info(row);
+                        assertEq((row,), other_log.take(), row);
+                    }
+                }
+            }
+        }
+
+        # nor if RestClient made a copy of the client in the call and the class returns another one
+        RestClient after = hostMakes("OtherAfterCopyTenantClient");
+        hash<auto> new_state;
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) {
+            other = makeOther();
+            new_state = getState(other);
+            return other;
+        });
+        assertThrows("REST-COPY-ERROR", ways.provider, after, "another client after a copy");
+        assertEq(new_state, getState(other), "another client after a copy");
+
+        # a refusal does not change what copyWithUrl() of the client accepts afterwards
+        RestClient refused = hostMakes("OtherSelfTenantClient");
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) {
+            return new RestClient(getOptions(False), True);
+        });
+        assertThrows("REST-COPY-ERROR", ways.provider, refused, "new client of the host");
+        assertTrue(refused.copyWithUrl(refused.getUrl()) != refused, "copyWithUrl() after a refusal");
+
+        # nor is a client of the sandboxed Program that existed before accepted, or the client itself
+        object own = tenant.callFunction("make_client", "PlainTenantClient", getOptions(False));
+        hash<auto> own_state = getState(cast<RestClient>(own));
+        RestClient client = makers."made by the tenant"("OtherClientTenantClient");
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) { return own; });
+        assertThrows("REST-COPY-ERROR", ways.provider, client, "existing client of the tenant");
+        assertEq(own_state, getState(cast<RestClient>(own)), "existing client of the tenant");
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) { return client; });
+        assertThrows("REST-COPY-ERROR", ways.provider, client, "the client itself");
+        takeCalls();
+    }
+
+    #! what sandboxed code can do with a client is not changed by the check of the copies that the host sets up
+    ownRightsTest() {
+        # with a lent client, whose copies belong to the owner of the client
+        RestClient rest(getOptions(True), True);
+        AbstractRestSchemaValidator v = rest.getValidator();
+        assertEq("yaml", tenant.callFunction("set_plain_settings", rest));
+        assertEq(("t", "yaml"), (rest.getDefaultHeaders()."X-Test", rest.getSerialization()));
+        foreach string func in ("copy_with_url", "copy_for_setup") {
+            object copy = tenant.callFunction(func, rest);
+            assertTrue(copy != rest, func);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \tenant.callFunction(), ("set_validator", copy,
+                new NullRestSchemaValidator()), func);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \tenant.callFunction(), ("set_logger", copy, NOTHING), func);
+            assertEq("yaml", tenant.callFunction("set_plain_settings", copy), func);
+        }
+        # an override of a host class returns what it returns, as with copyWithUrl()
+        RestClient victim(getOptions(False), True);
+        ForeignCopyClient fc(getOptions(True), victim);
+        foreach string func in ("copy_with_url", "copy_for_setup") {
+            assertTrue(tenant.callFunction(func, fc) == victim, func);
+        }
+        # with its own client
+        object own = tenant.callFunction("make_client", "PlainTenantClient", getOptions(False));
+        foreach string func in ("copy_with_url", "copy_for_setup") {
+            object copy = tenant.callFunction(func, own);
+            tenant.callFunction("set_validator", copy, v);
+            assertTrue(copy.getValidator() === v, func);
+        }
+        # a copy method of its own class can return any object to its own code
+        object oc = tenant.callFunction("make_client", "OtherClientTenantClient", getOptions(False));
+        tenant.callFunction("set_give_copy", object sub (object client, string new_url) { return victim; });
+        assertTrue(tenant.callFunction("copy_with_url", oc) == victim);
+        assertThrows("REST-COPY-ERROR", \tenant.callFunction(), ("copy_for_setup", oc));
+    }
+
+    #! new copies of the clients of a sandboxed Program's classes are accepted from the host
+    newCopyTest() {
+        hash<auto> req = {"method": "GET", "path": "/x"};
+        foreach string cls in ("PlainTenantClient", "OtherCopyTenantClient", "OwnCopyTenantClient") {
+            foreach RestClient client in (hostMakes(cls),
+                    cast<RestClient>(tenant.callFunction("make_client", cls, getOptions(False)))) {
+                assertEq(200, (new GenericApiCallProvider(client)).doRequest(req).status, cls);
+                assertEq(("GET x h -",), takeCalls(), cls);
+            }
+        }
+        # of a host class that inherits a class of the sandboxed Program
+        assertEq(200, (new GenericApiCallProvider(hostInherits("PlainTenantClient", getOptions(False)))).doRequest(req)
+            .status);
+        # the copy that the sandboxed class constructs in copySelf() does not belong to the class of the host and is
+        # refused; the class of the host can have RestClient construct the copy
+        assertThrows("REST-COPY-ERROR", sub () {
+            new GenericApiCallProvider(hostInherits("OtherCopyTenantClient", getOptions(False)));
+        });
+        assertEq(200, (new GenericApiCallProvider(hostInherits("OtherCopyTenantClient", getOptions(False), True)))
+            .doRequest(req).status, "copySelf() of the host class");
+        # with the credentials of a connection
+        string cert_dir = get_script_dir() + "/../ConnectionProvider";
+        RestClient tls = cast<RestClient>(Class::forName(tenant, "TlsTenantClient").newObject(getOptions(False), True,
+            <RestConnectionTlsCredentials>{
+                "cert": new SSLCertificate(ReadOnlyFile::readTextFile(cert_dir + "/mycert.pem")),
+                "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(cert_dir + "/mykey.pem"), "password"),
+            }));
+        assertEq(200, (new GenericApiCallProvider(tls)).doRequest(req).status, "TLS credentials");
+        assertEq(("GET x h -", "GET x h -", "GET x h -"), takeCalls());
+    }
+
+    #! the provider that sandboxed code makes for its own client also accepts a copy that the class constructs
+    tenantClientTest() {
+        hash<auto> req = {"method": "GET", "path": "/x"};
+        object oc = tenant.callFunction("make_client", "OwnCopyTenantClient", getOptions(False));
+        assertEq(200, tenant.callFunction("tenant_creates", oc, req).status, "tenant");
+        assertEq(200, (new GenericApiCallProvider(cast<RestClient>(oc))).doRequest(req).status, "host");
+        assertEq(("GET x h -", "GET x h -"), takeCalls());
+    }
+
+    #! the copy of a lent client uses the schema that the client loaded; the schema file is not read again
+    schemaFileTest() {
+        TmpDir tmp();
+        hash<auto> schema = {
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        };
+        hash<string, hash<auto>> schemas = {
+            "swagger": {"swagger": "2.0"} + schema,
+            "openapi3": {"openapi": "3.0.0"} + schema,
+        };
+        foreach hash<auto> i in (schemas.pairIterator()) {
+            string path = tmp.path + "/" + i.key + ".json";
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json(i.value));
+            f.close();
+            RestClient rest(getOptions(False) + {i.key: path}, True);
+            tenant.callFunction("set_test_file", path);
+            tenant.callFunction("note", i.key);
+            assertEq((i.key + " sandboxed FILESYSTEM-ACCESS-DENIED",), tenant.callFunction("take_notes"));
+            assertTrue(tenant.callFunction("copy_with_settings", rest).getValidator() === rest.getValidator(), i.key);
+            assertEq("GenericApiCallProvider", tenant.callFunction("tenant_provider", rest).className(), i.key);
+            # code of the tenant that gives the path itself still has the file read with its own rights
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \tenant.callFunction(), ("make_client", "PlainTenantClient",
+                getOptions(False) + {i.key: path}));
+            # the copy uses the validator that the client has now, not that of the option
+            RecordingValidator v();
+            rest.setValidator(v);
+            assertTrue(tenant.callFunction("copy_with_settings", rest).getValidator() === v, i.key);
+        }
+    }
+
+    #! a lent client with a CA location by name works, but sandboxed code that cannot read it cannot copy the client
+    caLocationTest() {
+        TmpDir tmp();
+        string file = tmp.path + "/ca.pem";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.close();
+        hash<auto> req = {"method": "GET", "path": "/x"};
+        foreach hash<auto> i in ({"ssl_ca_file": file, "ssl_ca_path": tmp.path}.pairIterator()) {
+            RestClient rest(getOptions(False) + {i.key: i.value}, True);
+            assertEq("OK", tenant.callFunction("tenant_runs", auto sub () { return rest.get("/x").body; }), i.key);
+            # refused when the provider is created, before any connection
+            takeCalls();
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \tenant.callFunction(), ("tenant_creates", rest, req), i.key);
+            assertEq((), handler.take(), i.key);
+            assertEq(200, (new GenericApiCallProvider(rest)).doRequest(req).status, i.key + ": host");
+            takeCalls();
+        }
+    }
+
+    #! a validator that restricted code gave a client gets the host's logger only in a RestrictedLogger in the copy too
+    restrictedValidatorTest() {
+        RecordingValidator v();
+        RestClient rest(getOptions(False), True);
+        # code restricted only by parse options may set the validator of the host's client
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        restricted.parse("sub set_validator(object rest, object v) { rest.setValidator(v); }", "restricted");
+        restricted.setParseOptions(PO_NO_EXTERNAL_INFO);
+        restricted.callFunction("set_validator", rest, v);
+        RestClient copy = copyOf(rest);
+        copy.setLogger(new Logger("host", LoggerLevel::getLevelAll()));
+        while (!v.loggers.empty()) {
+            v.loggers.get();
+        }
+        copy.get("/x");
+        assertGt(0, v.loggers.size());
+        while (!v.loggers.empty()) {
+            assertEq("RestrictedLogger", v.loggers.get());
+        }
+        takeCalls();
+    }
+
+    #! a sandboxed caller, and host code that it calls, gets the copy that the lent client gives its settings
+    lentClientTest() {
+        hash<auto> req = {"method": "GET", "path": "/x"};
+        RecordingClient rec(getOptions(False), new Queue());
+        rec.setLogger(new Logger("host", LoggerLevel::getLevelAll()));
+        OwnCopyClient oc(getOptions(False));
+        RestClient cc = hostMakes("ClaimingTenantClient");
+        rec.take();
+        handler.take();
+        tenant.callFunction("take_notes");
+        hash<string, code> ways = {
+            "tenant": auto sub (object client) {
+                return tenant.callFunction("tenant_creates", client, req);
+            },
+            "host code called by the tenant": auto sub (object client) {
+                return tenant.callFunction("tenant_runs", auto sub () {
+                    return (new GenericApiCallProvider(cast<RestClient>(client))).doRequest(req);
+                });
+            },
+        };
+        foreach hash<auto> i in (ways.pairIterator()) {
+            code way = i.value;
+            assertEq(200, way(rec).status, i.key);
+            assertEq(("GET x h -",), takeCalls(), i.key);
+            # neither the setters of the class nor its answers to who owns the client are used
+            assertEq((), rec.take(), i.key);
+            assertThrows("REST-COPY-ERROR", way, oc, i.key);
+            assertEq((), takeCalls(), i.key);
+            # nor is a class of the sandboxed Program itself, whose object the host made and owns, asked
+            assertEq(200, way(cc).status, i.key);
+            assertEq((), tenant.callFunction("take_notes"), i.key);
+            assertEq(("GET x h -",), takeCalls(), i.key);
+        }
+    }
+
+    tenantClassCopyTest() {
+        # the copies of clients of the tenant's classes and of the module's class get the settings, by the tenant and
+        # by the host, also in a background thread: the validator set after the client was created, not the one of
+        # its options
+        foreach string cls in ("PlainTenantClient", "OtherCopyTenantClient", "RestClient") {
+            object c = tenant.callFunction("make_client", cls, getOptions(True));
+            AbstractRestSchemaValidator v = new RecordingValidator();
+            c.setValidator(v);
+            object copy = tenant.callFunction("tenant_copy_with_settings", c);
+            assertTrue(copy != c, cls);
+            assertTrue(copy.getValidator() === v, cls + ": tenant");
+            copy = copyOf(c);
+            assertTrue(copy.getValidator() === v, cls + ": host");
+            Queue q();
+            background q.push(copyOf(c));
+            assertTrue(q.get().getValidator() === v, cls + ": background thread");
+            # the generic API call provider is created for the client by the host and by the tenant
+            assertEq("GenericApiCallProvider", (new GenericApiCallProvider(c)).className(), cls + ": host");
+            assertEq("GenericApiCallProvider", tenant.callFunction("tenant_provider", c).className(), cls + ": tenant");
+        }
+
+        # the copy of a client of a tenant's class gets the logger of the host only in a RestrictedLogger, whoever makes
+        # the copy, and the setters of the class are not called
+        object c = tenant.callFunction("make_client", "RecordingTenantClient", getOptions(True));
+        Logger logger("host", LoggerLevel::getLevelAll());
+        c.setLogger(logger);
+        foreach string who in ("host", "tenant") {
+            tenant.callFunction("take_set_calls");
+            object copy = who == "host" ? copyOf(c) : tenant.callFunction("copy_with_settings", c);
+            assertEq((), tenant.callFunction("take_set_calls"), who + ": the setters");
+            assertTrue(heldLogger(copy) instanceof RestrictedLogger, who + ": the logger that the copy holds");
+        }
+    }
+}

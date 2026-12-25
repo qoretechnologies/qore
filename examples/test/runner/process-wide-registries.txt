@@ -826,6 +826,7 @@ getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTran
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
+gate - qlib/RestClient.qm RestClient::checkNewCopy  # accepts only a new copy from a class of a sandboxed Program
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
