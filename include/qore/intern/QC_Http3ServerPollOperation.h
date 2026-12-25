@@ -446,13 +446,17 @@ public:
 
     //! Drops a stream key registered with @ref registerStreamCloseNotify()
     /** @param stream_key composite key "session_id:stream_id"
+
+        @return true if the stream could no longer carry data to the peer (see isStreamPeerClosed()): the record of it
+        is dropped here, so a listener that is registered later would not learn of it
     */
-    DLLLOCAL void deregisterStreamCloseNotify(const std::string& stream_key) {
+    DLLLOCAL bool deregisterStreamCloseNotify(const std::string& stream_key) {
         AutoLocker al(op_lock);
         close_notify_streams.erase(stream_key);
-        peer_closed_streams.erase(stream_key);
+        bool closed = peer_closed_streams.erase(stream_key) > 0;
         // a wakeup that arrives after the listener is gone records pending data that nothing reads any more
         pending_stream_data.erase(stream_key);
+        return closed || h3_state.load(std::memory_order_acquire) == H3State::CLOSED;
     }
 
     //! Returns true if the given stream can no longer carry data to the peer

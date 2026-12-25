@@ -1055,9 +1055,8 @@ static QoreStringNode* socket_exec_recv_string(QoreObject* self, QoreSocketObjec
     return QoreStringNodeValueHelper(*result).getReferencedValue();
 }
 
-static BinaryNode* socket_exec_recv_binary(QoreObject* self, QoreSocketObject* s, int64 size,
-        int timeout_ms, ExceptionSink* xsink) {
-    ValueHolder result(socket_exec_recv_value(self, s, size, timeout_ms, false, xsink), xsink);
+static BinaryNode* socket_exec_get_binary(QoreValue value, ExceptionSink* xsink) {
+    ValueHolder result(value, xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -1070,6 +1069,21 @@ static BinaryNode* socket_exec_recv_binary(QoreObject* self, QoreSocketObject* s
         return nullptr;
     }
     return result.release().get<BinaryNode>();
+}
+
+static BinaryNode* socket_exec_recv_binary(QoreObject* self, QoreSocketObject* s, int64 size,
+        int timeout_ms, ExceptionSink* xsink) {
+    return socket_exec_get_binary(socket_exec_recv_value(self, s, size, timeout_ms, false, xsink), xsink);
+}
+
+// checks the maximum size of a read of the available data
+static int socket_check_max_size(int64 max_size, const char* meth, ExceptionSink* xsink) {
+    if (max_size <= 0 || max_size > std::numeric_limits<ssize_t>::max()) {
+        xsink->raiseException("SOCKET-RECV-ERROR", "Socket::%s(): the maximum size must be greater than zero; got "
+            QLLD, meth, max_size);
+        return -1;
+    }
+    return 0;
 }
 
 static BinaryNode* socket_exec_recv_bytes(QoreObject* self, QoreSocketObject* s, size_t size,
@@ -1673,14 +1687,27 @@ static int socket_exec_read_http_chunked_trailers(QoreObject* self, QoreSocketOb
         int timeout_ms, const char* owner_name, ExceptionSink* xsink, QoreHashNode* info = nullptr,
         bool* has_trailers = nullptr) {
     QoreString trailers(s->getEncoding());
+    // the timeout is the time for the whole section: a peer that sends its lines one by one gets no more
+    int64 end_us = timeout_ms >= 0 ? q_clock_getmicros_monotonic() + static_cast<int64>(timeout_ms) * 1000 : 0;
+    int line_timeout_ms = timeout_ms;
     unsigned cancel_check = 0;
     while (true) {
         if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "socket chunked trailer read")) {
             return -1;
         }
+        // a line that is there is taken also without time left for the first one (a timeout of 0)
+        if (timeout_ms >= 0 && !trailers.empty()) {
+            int64 left_us = end_us - q_clock_getmicros_monotonic();
+            if (left_us <= 0) {
+                xsink->raiseException("SOCKET-TIMEOUT", "timed out after %d ms reading the trailer section of a "
+                    "chunked body", timeout_ms);
+                return -1;
+            }
+            line_timeout_ms = static_cast<int>((left_us + 999) / 1000);
+        }
 
         // the lines of the trailer section count together against the limit
-        SimpleRefHolder<QoreStringNode> line(socket_exec_recv_http_line(self, s, timeout_ms, owner_name, xsink,
+        SimpleRefHolder<QoreStringNode> line(socket_exec_recv_http_line(self, s, line_timeout_ms, owner_name, xsink,
             "chunked body trailer", trailers.size()));
         if (*xsink) {
             return -1;
@@ -3668,6 +3695,43 @@ AbstractPollOperation<auto> Socket::startPollRecvData() {
     return rv.release();
 }
 
+//! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object that receives the available data, up to a maximum size
+/** The operation is done as soon as it has data: it takes what can be read without waiting, but never more than
+    \a max_size bytes; data after that stays in the socket for the next read.
+
+    @param max_size the most bytes to receive; must be greater than zero
+
+    @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object; its
+    @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" call returns a binary object
+    after a successful poll, which is empty if the peer closed the connection
+
+    @throw SOCKET-RECV-ERROR \a max_size is not greater than zero
+
+    @see Socket::recvAvailableBinary()
+
+    @since %Qore 3.0
+*/
+AbstractPollOperation<auto> Socket::startPollRecvAvailableBinary(int max_size) [flags=NAMED_ARGS] {
+    if (socket_check_max_size(max_size, "startPollRecvAvailableBinary", xsink)) {
+        return QoreValue();
+    }
+    s->ref();
+    ReferenceHolder<SocketPollOperationBase> poller(
+        new SocketRecvAvailablePollOperation(xsink, static_cast<size_t>(max_size), s, false), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    poller->setSelf(*rv);
+    poller.release();
+
+    if (!*xsink) {
+        qore_poll_op_set_member(rv, "sock", self->objectRefSelf(), xsink);
+        qore_poll_op_set_member(rv, "goal", new QoreStringNode("received"), xsink);
+    }
+    return rv.release();
+}
+
 //! Returns a poll operation that closes the connection so that the peer can read everything sent before it
 /** Closing a TCP connection while data from the peer is still unread makes the system reset the connection, and a
     reset can make the peer discard data that it has received but not yet read, such as a final error response.  A
@@ -5147,6 +5211,116 @@ while (sock.isOpen()) {
 */
 binary Socket::recvBinary(softint size = 0, timeout timeout_ms = -1) [flags=NAMED_ARGS] {
     return socket_exec_recv_binary(self, s, size, timeout_ms, xsink);
+}
+
+//! Appends the data that is available on the socket to a binary object, up to a maximum size
+/** The call waits until there is data and then takes what can be read without waiting any longer, but never more than
+    \a max_size bytes; data after that stays in the socket for the next read.  Unlike @ref recvBinary() with a
+    positive size, it does not wait for the whole size, so that a slow peer can be told from one that sends nothing,
+    and a call that times out has normally taken nothing from the connection.
+
+    The data is received directly into the memory of \a data: a large body that arrives in many parts is not copied.
+    This needs a variable that holds the only reference to its value during the call: with \c body.size() in the
+    arguments of the call, for example, the value is copied first; count the bytes received instead, as in the example.
+
+    @par Example:
+    @code{.py}
+binary body = binary();
+int have = 0;
+while (have < content_length) {
+    # the next request on the connection is not touched
+    int received = sock.recvAvailableBinary(\body, content_length - have, 30s);
+    if (!received) {
+        throw "INCOMPLETE-BODY", "the peer closed the connection";
+    }
+    have += received;
+}
+    @endcode
+
+    @par Events:
+    @ref EVENT_PACKET_READ
+
+    @param data the data received is appended to this value; a variable without a value is taken as an empty one.  If the
+    call raises an exception, it keeps its value, except if the memory for the data cannot be allocated: then it is
+    empty.  While the call waits, the variable has an empty value; it must not be used by another thread
+    @param max_size the most bytes to receive; must be greater than zero.  A call can receive less than that also if more
+    data is there
+    @param timeout_ms the time to wait for data in milliseconds; a negative value (the default) waits without a limit.
+    Note that like all %Qore functions and methods taking timeout values, a
+    @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
+
+    @return the number of bytes received; 0 if the peer has closed the connection and no data remains, in which case the
+    socket is closed.  A read that returns the last data can have seen the end of the connection already: the socket is
+    then closed, and the next call raises \c SOCKET-NOT-OPEN
+
+    @throw SOCKET-NOT-OPEN the socket is not connected
+    @throw SOCKET-CLOSED another thread closed the socket while the read was waiting
+    @throw SOCKET-RECV-ERROR the variable for the data has a value of another type, \a max_size is not greater than zero,
+    there was an error receiving the data, or the memory for the data could not be allocated
+    @throw SOCKET-TIMEOUT no data arrived in the timeout period
+    @throw SOCKET-SSL-ERROR there was an SSL error while reading data from the socket
+
+    @note On a TLS connection, data can be read only in complete TLS records (at most 16 KiB each): if a part of a record
+    is there, the call waits for the rest of it, also if it has other data already, and closes the connection if it does
+    not arrive in time; with that record it returns, whether or not a part of the next one is there
+
+    @see
+    - Socket::recvBinary()
+    - Socket::startPollRecvAvailableBinary()
+
+    @since %Qore 3.0
+*/
+int Socket::recvAvailableBinary(reference<binary> data, int max_size, timeout timeout_ms = -1) [flags=NAMED_ARGS] {
+    if (socket_check_max_size(max_size, "recvAvailableBinary", xsink)) {
+        return QoreValue();
+    }
+    // the memory of the value is given to the operation; the variable is not locked while the call waits
+    SimpleRefHolder<BinaryNode> buffer;
+    bool has_value = true;
+    {
+        QoreTypeSafeReferenceHelper ref(data, xsink);
+        if (!ref) {
+            return QoreValue();
+        }
+        // the variable can be declared with another type that accepts binary values
+        if (ref.getType() == NT_BINARY) {
+            BinaryNode* b = static_cast<BinaryNode*>(ref.getUnique());
+            if (*xsink) {
+                return QoreValue();
+            }
+            size_t len = b->size();
+            buffer = len ? new BinaryNode(b->giveBuffer(), len) : new BinaryNode;
+        } else if (ref.getType() == NT_NOTHING) {
+            has_value = false;
+            buffer = new BinaryNode;
+        } else {
+            xsink->raiseException("SOCKET-RECV-ERROR", "Socket::recvAvailableBinary(): the variable for the data must "
+                "have a binary value or no value; got type '%s'", ref.getTypeName());
+            return QoreValue();
+        }
+    }
+    size_t start_size = buffer->size();
+
+    s->ref();
+    SocketRecvAvailablePollOperation* poller = new SocketRecvAvailablePollOperation(xsink,
+        static_cast<size_t>(max_size), s, false, true, buffer.release());
+    // for takeBuffer() after the call, which takes the other reference
+    poller->ref();
+    ReferenceHolder<SocketRecvAvailablePollOperation> poller_holder(poller, xsink);
+    ExceptionSink recv_sink;
+    socket_exec_recv_poll(self, s, poller, timeout_ms, "recvAvailableBinary", &recv_sink).discard(&recv_sink);
+    buffer = poller->takeBuffer(&recv_sink);
+    poller_holder = nullptr;
+    size_t received = recv_sink ? 0 : buffer->size() - start_size;
+    if (has_value || !recv_sink) {
+        // the value is restored also if the read failed
+        QoreTypeSafeReferenceHelper ref(data, xsink);
+        if (ref) {
+            ref.assign(buffer.release());
+        }
+    }
+    xsink->assimilate(recv_sink);
+    return *xsink ? QoreValue() : QoreValue(static_cast<int64>(received));
 }
 
 //! Receives data from the socket and writes the bytes to an @ref OutputStream
@@ -11528,6 +11702,46 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
         return QoreValue();
     }
     return s->readQuicStreamDataBlock(session_id, stream_id, (int)timeout_ms, xsink);
+}
+
+//! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object that reads the data of an HTTP/3 request body that has arrived, or waits for it
+/** The operation is done as soon as the stream has data, or when it is complete: it is @ref readQuicStreamDataBlock()
+    without a thread that waits.
+
+    @param session_id the QUIC session ID (from \c cx."header-info".session_id)
+    @param stream_id the HTTP/3 stream ID (from \c cx."header-info".stream_id)
+
+    @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object; its
+    @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" call returns a binary object
+    after a successful poll, or @ref nothing if the stream is complete.  The poll raises the exceptions that
+    @ref readQuicStreamDataBlock() raises, except for the timeout
+
+    @throw QUIC-ERROR if session_id or stream_id is invalid
+
+    @see @ref readQuicStreamDataBlock()
+
+    @since %Qore 3.0
+*/
+AbstractPollOperation<auto> Socket::startPollReadQuicStreamData(int session_id, int stream_id) [flags=NAMED_ARGS] {
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
+        return QoreValue();
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return QoreValue();
+    }
+    ReferenceHolder<SocketPollOperationBase> poller(
+        new QoreSocketObjectQuicStreamDataPollOperation(s, session_id, stream_id), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    poller->setSelf(*rv);
+    poller.release();
+
+    if (!*xsink) {
+        qore_poll_op_set_member(rv, "sock", self->objectRefSelf(), xsink);
+        qore_poll_op_set_member(rv, "goal", new QoreStringNode("received"), xsink);
+    }
+    return rv.release();
 }
 
 //! Check if an HTTP/3 stream has received END_STREAM

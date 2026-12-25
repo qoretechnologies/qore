@@ -12051,13 +12051,21 @@ QoreHashNode* SocketShutdownPollOperation::continuePoll(ExceptionSink* xsink) {
     return nullptr;
 }
 
-SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_socket_private* sock) : sock(sock),
-        bin(new BinaryNode) {
+SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_socket_private* sock,
+        size_t max_size, BinaryNode* buffer) : sock(sock), bin(buffer ? buffer : new BinaryNode),
+        start_size(bin->size()), max_size(max_size) {
+    // a large buffer is filled by large reads from the start
+    while (next_size < MaxReadSize && next_size < start_size) {
+        next_size *= 2;
+    }
     // first take any data in the socket buffer
     if (sock->buflen) {
-        bin->append(sock->rbuf + sock->bufoffset, sock->buflen);
-        sock->buflen = 0;
-        sock->bufoffset = 0;
+        size_t read_size = max_size ? QORE_MIN(sock->buflen, max_size) : sock->buflen;
+        bin->append(sock->rbuf + sock->bufoffset, read_size);
+        sock->buflen -= read_size;
+        // the data after the maximum stays in the buffer for the next read
+        sock->bufoffset = sock->buflen ? sock->bufoffset + read_size : 0;
+        io = isFull(start_size + read_size);
         //printd(5, "SocketRecvPacketPollState::SocketRecvPacketPollState() wrote %d bytes of memory from buffer to "
         //    "bin\n", (int)bin->size());
     }
@@ -12091,12 +12099,18 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
 
     unsigned loop = 0;
 
-    size_t realsize = getBytesReceived();
+    // the size of the data in the buffer, with the data that was there before
+    size_t realsize = start_size + getBytesReceived();
+    // true if this call goes on with a TLS record that had arrived in part
+    bool resumed = retrying;
 
     while (true) {
+        size_t read_size = getReadSize(realsize);
         // ensure space in the binary object to write the socket data
-        if (!retrying && bin->preallocate(realsize + DEFAULT_SOCKET_BUFSIZE)) {
-            xsink->outOfMemory();
+        if (!retrying && bin->preallocate(getAllocSize(realsize + read_size))) {
+            // the size depends on the data of the peer: only this read fails; the buffer has been freed
+            xsink->raiseException("SOCKET-RECV-ERROR", "the memory for the data to receive could not be allocated "
+                "(%zu bytes)", getAllocSize(realsize + read_size));
             return -1;
         }
 
@@ -12106,12 +12120,12 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read",
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + realsize)),
-                DEFAULT_SOCKET_BUFSIZE, SslAction::READ, real_io);
+                read_size, SslAction::READ, real_io);
             if (*xsink) {
                 assert(!real_io);
                 bin->setSize(realsize);
                 // if we have received data, we must return it
-                if (realsize) {
+                if (realsize > start_size) {
                     xsink->clear();
                     io = true;
                     return 0;
@@ -12122,15 +12136,22 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 if (real_io) {
                     realsize += real_io;
                 }
+                adjustReadSize(read_size, real_io);
                 bin->setSize(realsize);
-                // unconditionally done if the socket is closed
-                if (!sock->isOpen()) {
+                // unconditionally done if the socket is closed or no more data may be taken
+                if (!sock->isOpen() || isFull(realsize)) {
+                    io = true;
+                    return 0;
+                }
+                // with a maximum, the operation ends with the record it had to wait for: with a peer that sends
+                // steadily, a part of the next record is always there, and reading on would never end
+                if (max_size && resumed) {
                     io = true;
                     return 0;
                 }
                 // done if we have performed max_nonblock_ops loops
                 if (++loop >= max_nonblock_ops) {
-                    if (realsize) {
+                    if (realsize > start_size) {
                         io = true;
                         return 0;
                     }
@@ -12145,7 +12166,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 return rc;
             }
             bin->setSize(realsize);
-            if (realsize) {
+            if (realsize > start_size) {
                 io = true;
                 return 0;
             }
@@ -12158,13 +12179,14 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
 #else
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + realsize)),
 #endif
-                DEFAULT_SOCKET_BUFSIZE, 0);
+                read_size, 0);
             //printd(5, "SocketRecvPacketPollState::continuePoll() rc: %d errno: %d bin: %d)\n", rc, errno,
             //    (int)realsize);
             if (rc >= 0) {
                 if (rc) {
                     realsize += rc;
                 }
+                adjustReadSize(read_size, static_cast<size_t>(rc));
                 bin->setSize(realsize);
                 // done if we have received no data ((rc == 0) => EOF)
                 if (!rc) {
@@ -12172,8 +12194,8 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                     io = true;
                     return 0;
                 }
-                // done if we have done max_nonblock_ops loops
-                if (++loop >= max_nonblock_ops) {
+                // done if no more data may be taken, or if we have done max_nonblock_ops loops
+                if (isFull(realsize) || ++loop >= max_nonblock_ops) {
                     //printd(5, "SocketRecvPacketPollState::continuePoll() DONE bin: %d)\n", (int)bin->size());
                     io = true;
                     return 0;
@@ -12186,7 +12208,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
             if (errno == EINTR) {
                 // do not allow more than max_nonblock_ops loops at a time
                 if (++loop >= max_nonblock_ops) {
-                    if (realsize) {
+                    if (realsize > start_size) {
                         //printd(5, "SocketRecvPacketPollState::continuePoll() DONE (I/O) bin: %d)\n",
                         //    (int)bin->size());
                         io = true;
@@ -12197,7 +12219,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 }
                 continue;
             }
-            if (realsize) {
+            if (realsize > start_size) {
                 io = true;
                 return 0;
             }
@@ -22429,8 +22451,12 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketRecvPollOperat
     int64 recv_bytes = 0;
     if (!rc) {
         // get output data
+        const SocketRecvPacketPollState* packet = dynamic_cast<const SocketRecvPacketPollState*>(b->poll_state.get());
+        // data that was in the buffer before was not received
+        size_t start_size = packet ? packet->getStartSize() : 0;
         SimpleRefHolder<BinaryNode> d(b->poll_state->takeOutput().get<BinaryNode>());
-        recv_bytes = d ? static_cast<int64>(d->size()) : 0;
+        assert(!d || d->size() >= start_size);
+        recv_bytes = d ? static_cast<int64>(d->size() - start_size) : 0;
         bool ok = true;
         if (b->to_string && d) {
             size_t len = d->size();
@@ -22540,6 +22566,67 @@ int SocketRecvDataPollOperation::initPollState(ExceptionSink* xsink) {
 }
 
 bool SocketRecvDataPollOperation::abortNeedsClose() const {
+    if (poll_state) {
+        assert(dynamic_cast<SocketRecvPacketPollState*>(poll_state.get()));
+        return reinterpret_cast<SocketRecvPacketPollState*>(poll_state.get())->mustCloseOnAbort();
+    }
+    return true;
+}
+
+SocketRecvAvailablePollOperation::SocketRecvAvailablePollOperation(ExceptionSink* xsink, size_t max_size,
+        QoreSocketObject* sock, bool to_string, bool defer_init, BinaryNode* buffer)
+        : SocketRecvPollOperationBase(sock, to_string), max_size(max_size), buffer(buffer),
+        start_size(buffer ? buffer->size() : 0) {
+    assert(max_size);
+    // the buffer is returned as it is
+    assert(!buffer || !to_string);
+    controller_deferred_init = defer_init;
+    controller_deferred_tid = defer_init ? q_gettid() : -1;
+    if (defer_init) {
+        return;
+    }
+
+    AutoLocker al(sock->priv->m);
+    initPollState(xsink);
+}
+
+int SocketRecvAvailablePollOperation::initPollState(ExceptionSink* xsink) {
+    assert(sock->priv->m.trylock());
+    if (initialized) {
+        return 0;
+    }
+    if (initIntern(xsink)) {
+        return -1;
+    }
+
+    // initIntern() has checked that the socket is open
+    poll_state.reset(new SocketRecvPacketPollState(xsink, qore_socket_private::get(*sock->priv->socket), max_size,
+        buffer ? buffer->binRefSelf() : nullptr));
+    if (*xsink) {
+        qore_socket_poll_claim::releaseLocked(this);
+        return -1;
+    }
+    initialized = true;
+    return 0;
+}
+
+BinaryNode* SocketRecvAvailablePollOperation::takeBuffer(ExceptionSink* xsink) {
+    AutoLocker al(sock->priv->m);
+    if (poll_state) {
+        // the I/O thread writes to the buffer only through the poll state, with the lock held
+        abortLocked(xsink);
+        poll_state.reset();
+    }
+    if (buffer && !received) {
+        // an unfinished read can leave reserved space at the end; the buffer is empty if its memory could not be
+        // allocated
+        buffer->setSize(start_size);
+    }
+    data.discard();
+    return buffer.release();
+}
+
+bool SocketRecvAvailablePollOperation::abortNeedsClose() const {
     if (poll_state) {
         assert(dynamic_cast<SocketRecvPacketPollState*>(poll_state.get()));
         return reinterpret_cast<SocketRecvPacketPollState*>(poll_state.get())->mustCloseOnAbort();

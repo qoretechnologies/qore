@@ -467,6 +467,23 @@ public:
     */
     DLLLOCAL bool jitCompileDeferred();
 
+    //! Returns true if the pattern was compiled
+    /** The parser keeps the object of a pattern that could not be compiled until the parse ends with the recorded
+        error, and code can run before that (ex: a function that the initializer of a constant calls)
+    */
+    DLLLOCAL bool isCompiled() const {
+        return p;
+    }
+
+    //! Checks that the pattern was compiled; must be called before the pattern is used
+    /** @param xsink if not nullptr, the exception sink for the \c REGEX-COMPILATION-ERROR exception
+
+        @return 0 if the pattern was compiled, -1 if not
+    */
+    DLLLOCAL int checkCompiled(ExceptionSink* xsink) const {
+        return p ? 0 : notCompiled(xsink);
+    }
+
 protected:
     //! Compiles PCRE2 JIT code unconditionally onto @a p; returns true on success
     DLLLOCAL bool compileJitNow();
@@ -479,6 +496,9 @@ protected:
     bool has_pattern_cache = false;
     //! true if a single-threaded one-shot regex deferred JIT compilation and may compile lazily on limit errors
     bool jit_deferred = false;
+
+    //! Raises the exception of checkCompiled(); returns -1
+    DLLLOCAL int notCompiled(ExceptionSink* xsink) const;
 };
 
 #endif

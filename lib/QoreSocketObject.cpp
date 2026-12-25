@@ -615,182 +615,98 @@ private:
     bool flush = false;
 };
 
-class QoreSocketObjectQuicStreamDataPollOperation : public SocketPollOperationBase {
-public:
-    DLLLOCAL QoreSocketObjectQuicStreamDataPollOperation(QoreSocketObject* sock, int64_t session_id,
-            int64_t stream_id)
-            : sock(sock), session_id(session_id), stream_id(stream_id) {
-        sock->ref();
-    }
-
-    DLLLOCAL ~QoreSocketObjectQuicStreamDataPollOperation() override {
-        ExceptionSink xsink;
-        cleanup(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
-        sock->deref(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
-    }
-
-    DLLLOCAL virtual bool goalReached() const override {
-        return done;
-    }
-
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        done = true;
-        data.discard();
-        cleanup(xsink);
-    }
-
-    DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
-        if (done) {
-            return nullptr;
-        }
-
-        int rc = checkData(xsink);
-        if (rc != 1) {
-            cleanup(xsink);
-            return nullptr;
-        }
-
-        if (!registered && registerWaiter(xsink)) {
-            done = true;
-            cleanup(xsink);
-            return nullptr;
-        }
-
-        rc = checkData(xsink);
-        if (rc != 1) {
-            cleanup(xsink);
-            return nullptr;
-        }
-
-        if (!wake_requested) {
-            wake_requested = true;
-            wakeIoThread(xsink);
-            if (*xsink) {
-                done = true;
-                cleanup(xsink);
-                return nullptr;
-            }
-        }
-
-        return getSocketPollInfoHash(xsink, SOCK_POLLIN);
-    }
-
-    DLLLOCAL virtual QoreValue getOutput() const override {
-        return data ? data->refSelf() : QoreValue();
-    }
-
-    DLLLOCAL virtual const char* getStateImpl() const override {
-        return done ? "quic-stream-data-read" : "waiting-quic-stream-data";
-    }
-
-    DLLLOCAL BinaryNode* takeOutput() {
-        return data.release();
-    }
-
-private:
-    DLLLOCAL bool ensureSession(ExceptionSink* xsink) {
-        if (session) {
-            return true;
-        }
-        session = qore_socket_object_get_quic_session(sock, session_id);
-        if (!session) {
-            done = true;
-            xsink->raiseException("QUIC-ERROR", "no QUIC session with id %lld on this socket",
-                (long long)session_id);
-            return false;
-        }
+bool QoreSocketObjectQuicStreamDataPollOperation::ensureSession(ExceptionSink* xsink) {
+    if (session) {
         return true;
     }
+    session = qore_socket_object_get_quic_session(sock, session_id);
+    if (!session) {
+        done = true;
+        xsink->raiseException("QUIC-ERROR", "no QUIC session with id %lld on this socket",
+            (long long)session_id);
+        return false;
+    }
+    return true;
+}
 
-    DLLLOCAL int checkData(ExceptionSink* xsink) {
-        if (!ensureSession(xsink)) {
-            return -1;
-        }
-        if (session->isMarkedClosed()) {
-            done = true;
-            xsink->raiseException("QUIC-ERROR",
-                "QUIC session closed during stream read (session %lld, stream %lld)",
-                (long long)session_id, (long long)stream_id);
-            return -1;
-        }
-
-        bool complete = false;
-        bool credit_due;
-        QoreValue chunk = session->takeStreamData(stream_id, complete, &credit_due);
-        if (credit_due) {
-            // the credit granted is sent by the session's poll operation, which the wake-up runs again
-            qore_http_stream_wake_socket(sock->getIoIdentityHash());
-        }
-        if (chunk.getType() == NT_BINARY) {
-            data = chunk.take<BinaryNode>();
-            done = true;
-            return 0;
-        }
-        if (complete) {
-            done = true;
-            // a body that exceeded the maximum size ends with an error after its buffered bytes, so it can never be
-            // taken for a complete body
-            if (session->isStreamBodyTooLarge(stream_id)) {
-                xsink->raiseException("HTTP-BODY-TOO-LARGE", "HTTP/3 request body on stream %lld exceeds the "
-                    "maximum request body size", (long long)stream_id);
-                return -1;
-            }
-            // a body that ended before the client's FIN ends with an error, so it can never be taken for a
-            // complete body
-            if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
-                xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
-                    "client sent FIN: %s", (long long)stream_id, reason);
-                return -1;
-            }
-            return 0;
-        }
-        return 1;
+QoreHashNode* QoreSocketObjectQuicStreamDataPollOperation::continuePoll(ExceptionSink* xsink) {
+    if (done) {
+        return nullptr;
     }
 
-    DLLLOCAL int registerWaiter(ExceptionSink* xsink) {
-        if (!ensureSession(xsink)) {
-            return -1;
-        }
-        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        session->registerStreamDataWaiter(*obj, xsink);
-        if (*xsink) {
-            return -1;
-        }
-        waiter_sock_obj = obj.release();
-        registered = true;
+    int rc = checkData(xsink);
+    if (rc != 1) {
+        cleanup(xsink);
+        return nullptr;
+    }
+
+    if (!registered && registerWaiter(xsink)) {
+        done = true;
+        cleanup(xsink);
+        return nullptr;
+    }
+
+    rc = checkData(xsink);
+    if (rc != 1) {
+        cleanup(xsink);
+        return nullptr;
+    }
+
+    if (!wake_requested) {
+        wake_requested = true;
+        // the session's poll operation sends the credit for the data that was taken before: a client that has used
+        // up its window sends nothing until then; woken by the socket, not with wakeIoThread(), which does
+        // nothing if this operation runs in another one
+        qore_http_stream_wake_socket(sock->getIoIdentityHash());
+    }
+
+    return getSocketPollInfoHash(xsink, SOCK_POLLIN);
+}
+
+int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink) {
+    if (!ensureSession(xsink)) {
+        return -1;
+    }
+    if (session->isMarkedClosed()) {
+        done = true;
+        xsink->raiseException("QUIC-ERROR",
+            "QUIC session closed during stream read (session %lld, stream %lld)",
+            (long long)session_id, (long long)stream_id);
+        return -1;
+    }
+
+    bool complete = false;
+    bool credit_due;
+    QoreValue chunk = session->takeStreamData(stream_id, complete, &credit_due);
+    if (credit_due) {
+        // the credit granted is sent by the session's poll operation, which the wake-up runs again
+        qore_http_stream_wake_socket(sock->getIoIdentityHash());
+    }
+    if (chunk.getType() == NT_BINARY) {
+        data = chunk.take<BinaryNode>();
+        done = true;
         return 0;
     }
-
-    DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj && session) {
-            session->unregisterStreamDataWaiter(waiter_sock_obj, xsink);
-            registered = false;
+    if (complete) {
+        done = true;
+        // a body that exceeded the maximum size ends with an error after its buffered bytes, so it can never be
+        // taken for a complete body
+        if (session->isStreamBodyTooLarge(stream_id)) {
+            xsink->raiseException("HTTP-BODY-TOO-LARGE", "HTTP/3 request body on stream %lld exceeds the "
+                "maximum request body size", (long long)stream_id);
+            return -1;
         }
-        if (waiter_sock_obj) {
-            waiter_sock_obj->deref(xsink);
-            waiter_sock_obj = nullptr;
+        // a body that ended before the client's FIN ends with an error, so it can never be taken for a
+        // complete body
+        if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
+            xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
+                "client sent FIN: %s", (long long)stream_id, reason);
+            return -1;
         }
+        return 0;
     }
-
-    QoreSocketObject* sock;
-    std::shared_ptr<QuicSession> session;
-    SimpleRefHolder<BinaryNode> data;
-    QoreObject* waiter_sock_obj = nullptr;
-    int64_t session_id;
-    int64_t stream_id;
-    bool done = false;
-    bool registered = false;
-    bool wake_requested = false;
-};
+    return 1;
+}
 
 class QoreSocketObjectQuicDatagramPollOperation : public SocketPollOperationBase {
 public:
@@ -4375,15 +4291,28 @@ static int qore_socket_object_exec_read_http_chunked_trailers(QoreSocketObject* 
         int timeout_ms, const char* owner_name, ExceptionSink* xsink, QoreHashNode* info = nullptr,
         bool* has_trailers = nullptr) {
     QoreString trailers(s->getEncoding());
+    // the timeout is the time for the whole section: a peer that sends its lines one by one gets no more
+    int64 end_us = timeout_ms >= 0 ? q_clock_getmicros_monotonic() + static_cast<int64>(timeout_ms) * 1000 : 0;
+    int line_timeout_ms = timeout_ms;
     unsigned cancel_check = 0;
     while (true) {
         if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "socket chunked trailer read")) {
             return -1;
         }
+        // a line that is there is taken also without time left for the first one (a timeout of 0)
+        if (timeout_ms >= 0 && !trailers.empty()) {
+            int64 left_us = end_us - q_clock_getmicros_monotonic();
+            if (left_us <= 0) {
+                xsink->raiseException("SOCKET-TIMEOUT", "timed out after %d ms reading the trailer section of a "
+                    "chunked body", timeout_ms);
+                return -1;
+            }
+            line_timeout_ms = static_cast<int>((left_us + 999) / 1000);
+        }
 
         // the lines of the trailer section count together against the limit
         SimpleRefHolder<QoreStringNode> line(
-            qore_socket_object_exec_recv_http_line(s, timeout_ms, owner_name, xsink, "chunked body trailer",
+            qore_socket_object_exec_recv_http_line(s, line_timeout_ms, owner_name, xsink, "chunked body trailer",
                 trailers.size()));
         if (*xsink) {
             return -1;
@@ -6768,6 +6697,12 @@ bool QoreSocketObject::isHttp2StreamRemoteClosed(int32_t stream_id) const {
         return true;
     }
     return rv;
+}
+
+bool qore_socket_object_private::isHttp2StreamBodyReceived(int32_t stream_id) const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    // a stream that was reset has no remote end: it is closed or gone
+    return !h2 || h2->isStreamRemoteClosed(stream_id) || h2->isStreamClosed(stream_id);
 }
 
 bool qore_socket_object_private::isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const {

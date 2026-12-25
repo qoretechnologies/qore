@@ -185,6 +185,8 @@ scoped lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse 1
 scoped lib/QC_Socket.qpp Socket::startPollReadHttp2Request 1
 scoped lib/QC_Socket.qpp Socket::startPollReadHttpBody 1
 scoped lib/QC_Socket.qpp Socket::startPollReadHttpHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollReadQuicStreamData 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvAvailableBinary 1
 scoped lib/QC_Socket.qpp Socket::startPollRecvBinary 1
 scoped lib/QC_Socket.qpp Socket::startPollRecvData 1
 scoped lib/QC_Socket.qpp Socket::startPollRecvFrom 1
@@ -713,6 +715,8 @@ state lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse shared-held #
 state lib/QC_Socket.qpp Socket::startPollReadHttp2Request shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollReadHttpBody shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollReadHttpHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollReadQuicStreamData shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvAvailableBinary shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollRecvBinary shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollRecvData shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollRecvFrom shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)

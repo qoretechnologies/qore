@@ -29,7 +29,7 @@
 %allow-weak-references
 
 %requires Logger >= 1.3
-%requires HttpServerUtil >= 1.9
+%requires HttpServerUtil >= 1.19
 %requires AsyncSocketIo
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.4";
+    version = "1.5";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,13 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_5 Version 1.5
+    - the bodies of requests that the I/O thread reads must arrive within the limits of the listener (see
+      @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate"), and a body above the
+      maximum size is not read
+    - an HTTP/2 or HTTP/3 request whose client resets it before a handler thread has taken it is dropped, also if its body
+      is complete
 
     @subsection httpserverasyncio_v1_4 Version 1.4
     - the registration of a stream's listener ends with the stream: the server gives the handler of an HTTP/2 or HTTP/3
@@ -435,6 +442,8 @@ public namespace HttpServerAsyncIo {
           \c register_body_queue to receive inbound DATA chunks (NOTHING sentinel = END_STREAM)
           and writes outgoing DATA via \c Socket::sendHttp2StreamData(), which
           delegates enqueue/wake handling to the async I/O controller
+        - \c deferred_body: the part of the body that was collected before the request was dispatched, only if
+          @ref HttpAsyncTarget::canDeferRequestBody() allowed it; for the code of the server, which gives it to no handler
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame (e.g., GET with
           no body); when \c True, \c body_streaming is \c False and there is no body to read
         - \c io_wake: a code closure to call after queuing outgoing data to wake the I/O thread
@@ -462,6 +471,7 @@ public namespace HttpServerAsyncIo {
         - \c session_id: The QUIC session ID
         - \c stream_id: The HTTP/3 stream ID (needed for sending response)
         - \c body_streaming: \c True when the stream has not received END_STREAM on HEADERS
+        - \c deferred_body: as for HTTP/2; the rest of the body is read from the stream
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame
         - \c watch_response_send: a closure that takes a \c code<nothing(bool)> callback and must be
           called before the response is submitted on the stream; the callback is then called exactly once, on a
