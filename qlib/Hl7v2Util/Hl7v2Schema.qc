@@ -425,6 +425,28 @@ public namespace Hl7v2Util {
 
         private:internal {
             static Mutex schema_mutex();
+
+            #! The schemes of the locations that are cached; the value tells if a request can use TLS
+            /** All the settings of such a location are in its text.  A location with another scheme is read each time,
+                in particular a \c conn:// location, whose settings are those that the connection with the name has
+                when the location is read.
+            */
+            const CachedLocationSchemes = {
+                "data": False,
+                "file": False,
+                "ftp": False,
+                "ftps": True,
+                "http": True,
+                "https": True,
+                "rest": True,
+                "rests": True,
+                "sftp": False,
+            };
+
+            #! The options that name a file, or another location, that the read of a location uses
+            const FileOptions = (
+                "ssh2_private_key", "ssh2_public_key", "ssl_cert_path", "ssl_key_path", "swagger",
+            );
         }
 
         #! Loads a schema from a Qore value file
@@ -439,6 +461,14 @@ public namespace Hl7v2Util {
             delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot delete it; other
             code reads the file itself and gets a schema of its own, which is not cached
 
+            Local files and locations whose settings are all in the location string are cached; a schema of a remote
+            location is cached for the process-wide TLS verification mode that it is read in (see
+            @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()").  A schema of a \c conn://
+            location, of a location with an option whose value is read from another location, evaluated or a relative
+            path, or of a scheme that is not one of the \c FileLocationHandler module is read each time and not cached,
+            as the same location can give another server or other settings later; keep the schema returned to use it
+            again.  A relative path is that of a file in the current directory of the call.
+
             @throw SANDBOX-REGISTRATION-ERROR the publication of the schema was refused; nothing is cached
             @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
             nothing is cached
@@ -450,11 +480,15 @@ public namespace Hl7v2Util {
             # the host, or through an object of the host that it was given: a schema that is read for it records its
             # sandbox, so that its publication would be refused (qore#8245): the decision is the rule by which a new
             # object records it (SandboxManager::recordsCreationProvenance()); parse options alone restrict nothing here
-            if (!DataProvider::mayRegisterShared() || SandboxManager::recordsCreationProvenance()) {
+            *hash<string, string> info;
+            if (DataProvider::mayRegisterShared() && !SandboxManager::recordsCreationProvenance()) {
+                info = Hl7v2SchemaRegistry::getCacheInfo(path);
+            }
+            if (!info) {
                 return new Hl7v2Schema(cast<hash>(Hl7v2SchemaValueSerializer::deserialize(
                     FileLocationHandler::getTextFileFromLocation(path))));
             }
-            string key = normalize_dir(path);
+            string key = info.key;
             if (!reload) {
                 AutoLock al(schema_mutex);
                 if (schema_cache{key}) {
@@ -462,7 +496,7 @@ public namespace Hl7v2Util {
                 }
             }
 
-            string contents = FileLocationHandler::getTextFileFromLocation(path);
+            string contents = FileLocationHandler::getTextFileFromLocation(info.location);
             hash data = cast<hash>(Hl7v2SchemaValueSerializer::deserialize(contents));
             Hl7v2Schema schema(data);
             # a cached schema is used by every caller: it is published (registered, and frozen) before it is stored,
@@ -473,6 +507,94 @@ public namespace Hl7v2Util {
             AutoLock al(schema_mutex);
             schema_cache{key} = schema;
             return schema;
+        }
+
+        #! Returns the key of a location in the cache and the location to read for it
+        /** The process-wide TLS verification mode is read once, for both: a schema that is cached for the strict mode
+            is read with \c ssl_verify_cert set, so that a change of the mode during the read does not matter.  An
+            option of the location itself is not changed.  The current directory is read once as well: a relative path
+            of a file is made absolute with it, for both.
+
+            @return a hash with the keys \c key and \c location, or @ref nothing if the location is not cached
+        */
+        private:internal static *hash<string, string> getCacheInfo(string path) {
+            # the option string, as FileLocationHandler takes it
+            *string opt_str = (path =~ x/(\{.*\})$/)[0];
+            # the value of an option can come from another location or an expression
+            if (opt_str =~ /\$|%EVAL=/) {
+                return;
+            }
+            *string scheme = (path =~ x/^([A-Za-z0-9_][A-Za-z0-9_+.-]*):\/\//)[0];
+            if (!scheme) {
+                *string file = Hl7v2SchemaRegistry::getAbsolutePath(path);
+                return file ? {"key": normalize_dir(file), "location": file} : NOTHING;
+            }
+            *bool tls = CachedLocationSchemes{scheme};
+            if (!exists tls) {
+                return;
+            }
+            if (scheme == "file") {
+                *string file = Hl7v2SchemaRegistry::getAbsolutePath(path.substr(7));
+                return file ? {"key": "file://" + file, "location": "file://" + file} : NOTHING;
+            }
+            auto opts;
+            if (opt_str) {
+                try {
+                    opts = parse_to_qore_value(opt_str);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancellation of the thread or an interruption of the program is no error of the options
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    # the read reports the error
+                    return;
+                }
+                if (opts.typeCode() != NT_HASH || !opts) {
+                    return;
+                }
+                # a relative path is that of another file when the current directory changes
+                foreach string opt in (FileOptions) {
+                    if (exists opts{opt} && !absolute_path(opts{opt}.toString())) {
+                        return;
+                    }
+                }
+            }
+            if (!tls) {
+                return {"key": path, "location": path};
+            }
+            if (get_global_tls_verify_mode() != TlsVerifyMode::Strict) {
+                return {"key": "tolerant:" + path, "location": path};
+            }
+            hash<string, string> rv = {"key": "strict:" + path, "location": path};
+            if (!opt_str) {
+                rv.location += "{ssl_verify_cert=True}";
+                return rv;
+            }
+            # an option without a value is not set, and cannot be given again
+            if (opts.hasKey("ssl_verify_cert") && !exists opts.ssl_verify_cert) {
+                return;
+            }
+            if (!exists opts.ssl_verify_cert) {
+                splice rv.location, -opt_str.length(), 1, "{ssl_verify_cert=True,";
+            }
+            return rv;
+        }
+
+        #! Returns the path of a file with the current directory if it is relative
+        /** The path can have an option string at its end; it is not normalized, as that can give another file
+
+            @return the absolute path, or @ref nothing if it would not be read as the path given
+        */
+        private:internal static *string getAbsolutePath(string path) {
+            if (absolute_path(path)) {
+                return path;
+            }
+            string dir = getcwd();
+            # the option string of a location starts with its first brace
+            if (!path || (path =~ /\}$/ && dir.find("{") != -1)) {
+                return;
+            }
+            return dir + DirSep + path;
         }
 
         # process-wide registry getter (qore#8245)
