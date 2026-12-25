@@ -8540,10 +8540,77 @@ public:
         return walk<true>(nullptr, ti, 0);
     }
 
+    //! Appends the parts of a wildcard or union type that its return specs do not lead to, with their depths, and
+    //! returns -1 if wildcard and union types are nested in it more deeply than the walks read
+    /** The specs of "? extends X" and of a union are copies of those of X and of the members, also through nested
+        unions and wildcards, so they lead to all but the signature of a code type and the target of a reference type
+        that is not the first one (\a target is that of the first one, or null); those of "? super X" do not lead to X.
+        The other parts are not given, as the types nested in them would then be visited twice for each such type on a
+        path.  Each nested union or wildcard is read once, and first where it is nested the least.
+    */
+    DLLLOCAL static int addHiddenParts(std::vector<std::pair<const QoreTypeInfo*, int>>& parts,
+            const QoreTypeInfo* ti, const QoreTypeInfo* target, int depth) {
+        // a wildcard or union type: its own parts are read in its place; a union is told by its flag, as
+        // QoreTypeInfo::getUnionType() gives none for a union whose first member takes any value
+        auto is_open = [] (const QoreTypeInfo* t) -> bool {
+            return t->isUnion() || QoreTypeInfo::getWildcardType(t) == t;
+        };
+        // before anything is allocated, as most types are neither
+        if (!is_open(ti)) {
+            return 0;
+        }
+        std::vector<std::pair<const QoreTypeInfo*, int>> todo {{ti, depth}};
+        std::unordered_set<const QoreTypeInfo*> seen {ti};
+        std::unordered_set<const QoreTypeInfo*> seen_targets {target};
+        auto part = [&parts, &todo, &seen, &seen_targets, &is_open] (const QoreTypeInfo* t, int d) {
+            if (!t) {
+                return;
+            }
+            if (is_open(t)) {
+                if (seen.insert(t).second) {
+                    todo.emplace_back(t, d);
+                }
+            } else if (t->isComplexCode()) {
+                if (seen.insert(t).second) {
+                    parts.emplace_back(t, d);
+                }
+            } else if (const QoreTypeInfo* rt = QoreTypeInfo::getReferenceTarget(t)) {
+                if (seen_targets.insert(rt).second) {
+                    parts.emplace_back(t, d);
+                }
+            }
+        };
+        for (size_t i = 0; i < todo.size(); ++i) {
+            const auto [t, d] = todo[i];
+            if (d > QORE_TYPE_WALK_MAX_DEPTH) {
+                return -1;
+            }
+            if (t->isUnion()) {
+                const QoreUnionTypeInfo* uti = static_cast<const QoreUnionTypeInfo*>(t);
+                for (const QoreOrphanablePtr<const QoreTypeInfo>& m : uti->getOrphanableMemberTypes()) {
+                    part(m.get(), d + 1);
+                }
+                continue;
+            }
+            const QoreWildcardTypeInfo* wti = QoreTypeInfo::getWildcardType(t);
+            assert(wti);
+            const QoreTypeInfo* bound = wti->getBound();
+            if (wti->getKind() != QoreWildcardKind::Super) {
+                part(bound, d + 1);
+            } else if (bound && seen.insert(bound).second) {
+                // given whole: nothing of it is in the specs, and its own hidden parts are read with it
+                parts.emplace_back(bound, d + 1);
+            }
+        }
+        return 0;
+    }
+
     //! Adds the declarations of the targets of the reference types in \a ti, at any depth, to \a p, and returns -1
     //! if the walk of add() would stop at its depth limit in \a ti or in such a target (qore#6948)
     /** For qore_type_for_each_declaration(), which must not take a walk that was cut short, or that does not follow
-        the targets of references, for one that finds every declaration; the caller holds the type lock
+        the targets of references, for one that finds every declaration; the caller holds the type lock.  The type
+        arguments of a hashdecl are not walked, as its members are not: \a f of that function gets the hashdecl and
+        reads what it needs of it.
     */
     DLLLOCAL static int addCheckedTargets(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth, int targets) {
@@ -8553,12 +8620,24 @@ public:
         if (depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return -1;
         }
-        if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
+        const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti);
+        if (target) {
             // a reference of a reference of ...: bounded like the walk
             if (targets > QORE_TYPE_WALK_MAX_DEPTH || addCheckedTargets(p, target, 0, targets + 1)) {
                 return -1;
             }
             add(p, target, 0);
+        }
+        // also what the specs of a wildcard or union type do not lead to
+        std::vector<std::pair<const QoreTypeInfo*, int>> parts;
+        if (addHiddenParts(parts, ti, target, depth)) {
+            return -1;
+        }
+        for (const auto& i : parts) {
+            if (addCheckedTargets(p, i.first, i.second, targets)) {
+                return -1;
+            }
+            add(p, i.first, 0);
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;

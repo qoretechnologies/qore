@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class SandboxReflectionNestedTypesTest
+
+# HostC6948n and HostBox6948n must stay in the test's own Program: the types that name a class of a Program made with
+# "new Program" are kept in another way, so the cases would then pass without what they check
+
+#! a class of the host whose static variable the test sets
+class HostC6948n {
+    public {
+        static auto sv;
+    }
+}
+
+#! a generic class of the host, for the types with wildcards
+class HostBox6948n<T> {
+    public {
+        *T v;
+    }
+}
+
+#! A registration of a \c Type judges the declarations that the type names in wildcard and union types, too
+class SandboxReflectionNestedTypesTest inherits QUnit::Test {
+    private {
+        #! the sandboxed Program
+        Program pgm;
+
+        const Types = {
+            "super bound": "HostBox6948n<? super HostC6948n>",
+            "super bound: union": "HostBox6948n<? super union<int, code<HostC6948n()>>>",
+            "extends bound: code": "HostBox6948n<? extends code<HostC6948n()>>",
+            "extends bound: union with code": "HostBox6948n<? extends union<int, code<HostC6948n()>>>",
+            "extends bound: union with references":
+                "HostBox6948n<? extends union<reference<int>, reference<HostC6948n>>>",
+            "union with code": "union<int, code<HostC6948n()>>",
+            "union with a code parameter": "union<int, code<nothing(HostC6948n)>>",
+            "union with references": "union<reference<int>, reference<HostC6948n>>",
+            "union in a union with code": "union<int, union<string, code<HostC6948n()>>>",
+            "union in a union with references": "union<int, union<reference<int>, reference<HostC6948n>>>",
+            "union with any first": "union<any, code<HostC6948n()>>",
+            "union in a union with any first": "union<int, union<any, code<HostC6948n()>>>",
+            "extends bound: union with any first": "HostBox6948n<? extends union<any, code<HostC6948n()>>>",
+        };
+
+        #! the types of a Program that is deleted, with the number of its declarations that each is built on
+        const HeldTypes = {
+            "Box<? super Foo>": 2,
+            "union<int, code<Foo()>>": 1,
+        };
+    }
+
+    constructor() : QUnit::Test("SandboxReflectionNestedTypesTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        pgm.parse("code sub get_code() { return string sub () { return 'x'; }; }", "tenant-6948n");
+
+        addTestCase("the declarations in wildcard and union types are checked", \nestedTypesTest());
+        addTestCase("a type object keeps the declarations of a deleted Program until it is released", \releaseTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        HostC6948n::sv = NOTHING;
+    }
+
+    nestedTypesTest() {
+        # accepted while the static variable of the class holds nothing
+        foreach hash<auto> i in (Types.pairIterator()) {
+            assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", new Type(i.value)), i.key);
+        }
+        HostC6948n::sv = pgm.callFunction("get_code");
+        on_exit HostC6948n::sv = NOTHING;
+        foreach hash<auto> i in (Types.pairIterator()) {
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "sandbox",
+                \SandboxManager::checkProcessWideRegistrationOf(), ("probe", new Type(i.value)), i.key);
+        }
+    }
+
+    #! returns an object for a list type of the type, which a Program that is deleted declares
+    /** This Program makes the object, so that nothing else keeps the type: an object made by the other Program would
+        keep that one, and with it the types that it looked up while it was parsed, with their retired declarations
+    */
+    private static object hold(string type) {
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("class Foo { }
+class Box<T> { public { *T v; } }
+auto sub get() { list<%s> l = (); return l; }
+", type), "deleted-6948n");
+        object rv = Type::getType(p.callFunction("get"));
+        delete p;
+        return rv;
+    }
+
+    #! returns the numbers of declarations, without the retired ones and with them, and of derived types, after a scan
+    private static hash<auto> scan() {
+        call_function("dbg_type_retirement_free");
+        int live = call_function("dbg_live_type_declarations");
+        return {
+            "kept": live - call_function("dbg_retired_type_declarations"),
+            "declarations": live,
+            "types": call_function("dbg_type_retirement_info")."live mortal derived types",
+        };
+    }
+
+    releaseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the declarations and types that are not freed are counted");
+        }
+        foreach hash<auto> i in (HeldTypes.pairIterator()) {
+            # what the first use makes and keeps is not counted
+            hold(i.key);
+            scan();
+            hash<auto> before = scan();
+            object t = hold(i.key);
+            hash<auto> held = scan();
+            assertEq(before.kept + i.value, held.kept, i.key + ": the declarations are kept");
+            assertGt(before.types, held.types, i.key + ": the type is kept");
+            remove t;
+            assertEq(before, scan(), i.key + ": the declarations and the type are freed by the first scan");
+        }
+    }
+}
