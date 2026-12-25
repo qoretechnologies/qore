@@ -2774,6 +2774,8 @@ public namespace RestHandler {
                 || err == "ENCODING-CONVERSION-ERROR"
                 || err == "DESERIALIZATION-ERROR"
                 || err == "SCHEMA-VALIDATION-ERROR"
+                # the check of the request by its schema needed too many steps and was ended
+                || err == "SCHEMA-CHECK-LIMIT-ERROR"
                 # a query parameter name that decodes to a NUL character
                 || err == "URI-QUERY-ERROR";
         }
