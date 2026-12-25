@@ -206,7 +206,10 @@ class YamlScalarResolutionTest inherits QUnit::Test {
 
     testQuotedStrings() {
         foreach string scalar in (("", "-", ".", "-.", "+.", ".e3", "+", "n", ".n",
-                ".inf", "+.Inf", "-.INF", ".nan", ".NaN", ".NAN", ".5", "5.", "1e3", "42")) {
+                ".inf", "+.Inf", "-.INF", ".nan", ".NaN", ".NAN", ".5", "5.", "1e3", "42",
+                # signed integers of 18 digits and the limits of a 64-bit integer (#10122)
+                "100000000000000000", "-100000000000000000", "+999999999999999999", "-9223372036854775808",
+                "9223372036854775807")) {
             assertScalar("'" + scalar + "'", scalar);
             assertScalar("\"" + scalar + "\"", scalar);
             assertScalar("!!str '" + scalar + "'", scalar);
