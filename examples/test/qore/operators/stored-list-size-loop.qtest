@@ -207,16 +207,22 @@ class StoredListSizeLoopTest inherits QUnit::Test {
             foreach string change in (("none", "shift", "clear", "grow")) {
                 # control: the size read in the condition keeps the reads without a check (not for a list assigned
                 # twice, as by the clear change)
-                foreach string kind in (change == "clear" ? () : ("for_size", "while_size", "nested_own")) {
+                list<string> own_size = change == "clear" ? () : ("for_size", "while_size", "nested_own");
+                # the outer loop of nested_size changes the list with shift, so that no size is read before it: the
+                # inner loop reads the size where it starts, after the change (#9879)
+                if (change == "shift") {
+                    own_size += "nested_size";
+                }
+                foreach string kind in (own_size) {
                     string name = sprintf("%s_%s_%s", kind, type, change);
                     ok = (bounded{name} ?? 0) > 0 && ok;
                     assertGt(0, bounded{name} ?? 0, name + ": reads without a check (control)");
                 }
                 foreach string kind in (("for_bound", "while_bound", "for_down", "while_down", "outer_bound",
                         "step_size", "nested_size")) {
-                    # the inner loop of nested_size takes the size of the outer loop; it has no row with a list that
-                    # grows
-                    if (kind == "nested_size" && change == "grow") {
+                    # the inner loop of nested_size takes the size of an outer loop that does not change the list (see
+                    # above for shift); it has no row with a list that grows
+                    if (kind == "nested_size" && change =~ /^(shift|grow)$/) {
                         continue;
                     }
                     string name = sprintf("%s_%s_%s", kind, type, change);
