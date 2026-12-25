@@ -115,6 +115,197 @@ auto sub counted_variable_hash(auto v) { auto l = v; return {"a": (first True, (
 auto sub counted_variable_loop(auto v) { for (int i = 0; i < 2; ++i) { auto l = v; return first (map $1, l); } }
 auto sub counted_parameter(auto v) { return first (map $1, v); }
 auto sub counted_new(auto v) { return first (map $1, new Item()); }
+auto sub rounds_counted_first_1(auto v) {
+    auto l;
+    for (int i = 0; i < 1; ++i) {
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 0 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_counted_first_2(auto v) {
+    auto l;
+    for (int i = 0; i < 2; ++i) {
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 1 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_counted_first_3(auto v) {
+    auto l;
+    for (int i = 0; i < 3; ++i) {
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 2 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_counted_first_select(auto v) {
+    auto l;
+    for (int i = 0; i < 2; ++i) {
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first True, (select l, True)), i < 1 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_counted_first_remove(auto v) {
+    auto l;
+    for (int i = 0; i < 2; ++i) {
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 1 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+            remove l;
+        }
+    }
+    return 2;
+}
+auto sub rounds_uncounted_first_1(auto v) {
+    auto l;
+    for (int i = 0; i < 1; ++i) {
+        if (!(i % 2)) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 0 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_uncounted_first_2(auto v) {
+    auto l;
+    for (int i = 0; i < 2; ++i) {
+        if (!(i % 2)) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 1 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_uncounted_first_3(auto v) {
+    auto l;
+    for (int i = 0; i < 3; ++i) {
+        if (!(i % 2)) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 2 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_uncounted_first_select(auto v) {
+    auto l;
+    for (int i = 0; i < 3; ++i) {
+        if (!(i % 2)) { l := v; } else { l = v; }
+        try {
+            return ((first True, (select l, True)), i < 2 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_uncounted_first_remove(auto v) {
+    auto l;
+    for (int i = 0; i < 3; ++i) {
+        if (!(i % 2)) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 2 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+            remove l;
+        }
+    }
+    return 2;
+}
+auto sub rounds_counted_only(auto v) {
+    auto l;
+    for (int i = 0; i < 3; ++i) {
+        if (False) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 2 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_uncounted_only(auto v) {
+    auto l;
+    for (int i = 0; i < 3; ++i) {
+        if (True) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 2 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_declared_inside(auto v) {
+    for (int i = 0; i < 2; ++i) {
+        auto l;
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 1 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
+auto sub rounds_raised_outside(auto v) {
+    auto l;
+    try {
+        for (int i = 0; i < 2; ++i) {
+            if (i % 2) { l := v; } else { l = v; }
+            auto r = ((first (map $1, l)), i < 1 ? 1 : raise());
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 2;
+}
+auto sub closure_first(auto v) { auto l; l := v; code c = auto sub () { return l; }; return first l; }
+auto sub closure_count(auto v) { auto l; l := v; code c = auto sub () { return l; }; return count True, l; }
+auto sub closure_count_map(auto v) {
+    auto l; l := v; code c = auto sub () { return l; }; return count True, (map $1, l);
+}
+auto sub closure_any(auto v) { auto l; l := v; code c = auto sub () { return l; }; return any id($#) < 9, l; }
+auto sub closure_all(auto v) {
+    auto l; l := v; code c = auto sub () { return l; }; return all id($#) < 9, (map $1, l);
+}
+auto sub closure_take(auto v) { auto l; l := v; code c = auto sub () { return l; }; return take 1, (map $1, l); }
+auto sub closure_in_closure(auto v) {
+    auto l;
+    l := v;
+    code c = auto sub () { code d = auto sub () { return l; }; return d(); };
+    return first (map $1, l);
+}
+auto sub closure_in_closure_count(auto v) {
+    auto l;
+    l := v;
+    code c = auto sub () { code d = auto sub () { return l; }; return d(); };
+    return {"a": (count True, l), "b": c()};
+}
+auto sub rounds_closure(auto v) {
+    auto l;
+    code c = auto sub () { return l; };
+    for (int i = 0; i < 2; ++i) {
+        if (i % 2) { l := v; } else { l = v; }
+        try {
+            return ((first (map $1, l)), i < 1 ? raise() : 1);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return 2;
+}
 
 # gives the type of the result and says when the destructor ran: the object has ten owners beside the variable, and the
 # destructor must run once, with the last of them
@@ -208,7 +399,30 @@ const Names = ("return_map",
     "counted_variable_hash",
     "counted_variable_loop",
     "counted_parameter",
-    "counted_new");
+    "counted_new",
+    "rounds_counted_first_1",
+    "rounds_counted_first_2",
+    "rounds_counted_first_3",
+    "rounds_counted_first_select",
+    "rounds_counted_first_remove",
+    "rounds_uncounted_first_1",
+    "rounds_uncounted_first_2",
+    "rounds_uncounted_first_3",
+    "rounds_uncounted_first_select",
+    "rounds_uncounted_first_remove",
+    "rounds_counted_only",
+    "rounds_uncounted_only",
+    "rounds_declared_inside",
+    "rounds_raised_outside",
+    "closure_first",
+    "closure_count",
+    "closure_count_map",
+    "closure_any",
+    "closure_all",
+    "closure_take",
+    "closure_in_closure",
+    "closure_in_closure_count",
+    "rounds_closure");
 
 # the functions become native code after some calls, if the mode has it
 int sub rounds(string name) {
@@ -285,6 +499,29 @@ counted_variable_hash: hash object
 counted_variable_loop: object
 counted_parameter: object
 counted_new: object, others 2
+rounds_counted_first_1: list object integer
+rounds_counted_first_2: list object integer
+rounds_counted_first_3: list object integer
+rounds_counted_first_select: list object integer
+rounds_counted_first_remove: list object integer
+rounds_uncounted_first_1: list object integer
+rounds_uncounted_first_2: list object integer
+rounds_uncounted_first_3: list object integer
+rounds_uncounted_first_select: list object integer
+rounds_uncounted_first_remove: list object integer
+rounds_counted_only: list object integer
+rounds_uncounted_only: list object integer
+rounds_declared_inside: list object integer
+rounds_raised_outside: string
+closure_first: object
+closure_count: integer
+closure_count_map: integer
+closure_any: bool
+closure_all: bool
+closure_take: list object
+closure_in_closure: object
+closure_in_closure_count: hash integer object
+rounds_closure: list object integer
 iterator return_map: integer
 iterator return_map_condition: integer
 iterator return_map_no_match: nothing
@@ -342,6 +579,29 @@ iterator counted_variable_hash: hash integer
 iterator counted_variable_loop: integer
 iterator counted_parameter: integer
 iterator counted_new: object, others 2
+iterator rounds_counted_first_1: list integer integer
+iterator rounds_counted_first_2: list integer integer
+iterator rounds_counted_first_3: list nothing integer
+iterator rounds_counted_first_select: list integer integer
+iterator rounds_counted_first_remove: list integer integer
+iterator rounds_uncounted_first_1: list integer integer
+iterator rounds_uncounted_first_2: list integer integer
+iterator rounds_uncounted_first_3: list nothing integer
+iterator rounds_uncounted_first_select: list nothing integer
+iterator rounds_uncounted_first_remove: list nothing integer
+iterator rounds_counted_only: list nothing integer
+iterator rounds_uncounted_only: list nothing integer
+iterator rounds_declared_inside: list integer integer
+iterator rounds_raised_outside: string
+iterator closure_first: integer
+iterator closure_count: integer
+iterator closure_count_map: integer
+iterator closure_any: bool
+iterator closure_all: bool
+iterator closure_take: list integer
+iterator closure_in_closure: integer
+iterator closure_in_closure_count: hash integer object
+iterator rounds_closure: list integer integer
 list return_map: integer
 list return_map_condition: integer
 list return_map_no_match: nothing
@@ -399,6 +659,29 @@ list counted_variable_hash: hash integer
 list counted_variable_loop: integer
 list counted_parameter: integer
 list counted_new: object, others 2
+list rounds_counted_first_1: list integer integer
+list rounds_counted_first_2: list integer integer
+list rounds_counted_first_3: list integer integer
+list rounds_counted_first_select: list integer integer
+list rounds_counted_first_remove: list integer integer
+list rounds_uncounted_first_1: list integer integer
+list rounds_uncounted_first_2: list integer integer
+list rounds_uncounted_first_3: list integer integer
+list rounds_uncounted_first_select: list integer integer
+list rounds_uncounted_first_remove: list integer integer
+list rounds_counted_only: list integer integer
+list rounds_uncounted_only: list integer integer
+list rounds_declared_inside: list integer integer
+list rounds_raised_outside: string
+list closure_first: integer
+list closure_count: integer
+list closure_count_map: integer
+list closure_any: bool
+list closure_all: bool
+list closure_take: list integer
+list closure_in_closure: integer
+list closure_in_closure_count: hash integer list
+list rounds_closure: list integer integer
 hash return_map: hash integer
 hash return_map_condition: hash integer
 hash return_map_no_match: nothing
@@ -454,7 +737,30 @@ hash counted_variable_hash: hash hash
 hash counted_variable_loop: hash integer
 hash counted_parameter: hash integer
 hash counted_new: object, others 2
-300 calls: 171
+hash rounds_counted_first_1: list hash integer
+hash rounds_counted_first_2: list hash integer
+hash rounds_counted_first_3: list hash integer
+hash rounds_counted_first_select: list hash integer
+hash rounds_counted_first_remove: list hash integer
+hash rounds_uncounted_first_1: list hash integer
+hash rounds_uncounted_first_2: list hash integer
+hash rounds_uncounted_first_3: list hash integer
+hash rounds_uncounted_first_select: list hash integer
+hash rounds_uncounted_first_remove: list hash integer
+hash rounds_counted_only: list hash integer
+hash rounds_uncounted_only: list hash integer
+hash rounds_declared_inside: list hash integer
+hash rounds_raised_outside: string
+hash closure_first: hash string integer
+hash closure_count: integer
+hash closure_count_map: integer
+hash closure_any: bool
+hash closure_all: bool
+hash closure_take: list hash
+hash closure_in_closure: hash integer
+hash closure_in_closure_count: hash integer hash
+hash rounds_closure: list hash integer
+300 calls: 240
 ';
 
         #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes

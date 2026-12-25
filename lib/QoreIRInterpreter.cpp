@@ -4057,6 +4057,20 @@ static QORE_INTERN_NOINLINE void qore_ir_release_unwinding_slots(const IRCallFra
     });
 }
 
+//! Takes the slot of a load off the list of the slots whose references the frame releases for the local
+/** The slot is on the list (IRCallFrame::local_load_slots) from an earlier run of the same load, which took a reference
+    to another value of the variable.  This run borrows the value: an object as the base of a method call or by a weak
+    reference, a string, list or hash that a += changes in place, or the source of an iterator.
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_unregister_load_slot(IRCallFrame& frame, uint32_t local_slot,
+        uint32_t id) {
+    frame.load_slot_registered[id] = false;
+    if (local_slot < frame.local_load_slots.size()) {
+        std::vector<uint32_t>& slots = frame.local_load_slots[local_slot];
+        slots.erase(std::remove(slots.begin(), slots.end(), id), slots.end());
+    }
+}
+
 //! Releases the locals of a scope that an exception leaves, last declared first, as the end of the block releases them
 //! (#5867)
 /** The values that the frame caches for them are released, and the value of a local on the runtime stack, which the
@@ -18359,7 +18373,15 @@ load_local_done:
                     // a borrowed value left in this slot from an earlier iteration.
                     clearSlotForOverwrite(local_inst->result.id);
                     setValueSlotDirect(values, local_inst->result.id, out);
+                    // only for a value with a reference: a slot that stays on the list with a number is released
+                    // without effect
+                    auto unregisterLoadSlot = [&](uint32_t id) QORE_IR_LAMBDA_INLINE {
+                        if (id < load_slot_registered.size() && load_slot_registered[id]) [[unlikely]] {
+                            qore_ir_unregister_load_slot(frame, local_inst->slot_id, id);
+                        }
+                    };
                     if (!local_flags && out.hasNode()) {
+                        unregisterLoadSlot(local_inst->result.id);
                         // the receiver of a call keeps the object of a weak reference until the call returns, as the
                         // AST interpreter keeps the object of a method call (qore_object_private::startCall()), so
                         // that a method that removes the last strong reference to its object can still use it; the
@@ -18381,6 +18403,7 @@ load_local_done:
                         // Every non-owned node result borrows its local's reference.
                         // Clear the slot after its final consumer so scope cleanup
                         // cannot mistake the stale alias for an owned reference.
+                        unregisterLoadSlot(local_inst->result.id);
                         trackBorrowedTemp(local_inst->result.id);
                     }
                 }
