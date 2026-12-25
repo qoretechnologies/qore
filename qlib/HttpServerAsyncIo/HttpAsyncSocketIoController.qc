@@ -2620,10 +2620,16 @@ public class HttpAsyncSocketIoController {
         The callback is put behind a holder: the watch and the poll operation hold only the holder, and the callback
         is released in the handler-pool task that calls it (qore#7989).
 
+        If the poll operation refuses the callback (see the exception below), it is not called: the caller gets the
+        exception, and the response can be sent without the watch.
+
         @param target the async target of the connection
         @param callback the callback for the result; the caller hands it over (<tt>remove</tt>)
         @param watch registers the watch with the stream's poll operation; returns @ref False "False" if the
         connection is closed
+
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the poll operation, which refuses the
+        callback (see @ref sandbox_registered_objects)
     */
     private watchMultiplexedResponseSend(HttpAsyncTarget target, code<nothing(bool)> callback,
             code<bool(code<nothing(bool)>)> watch) {
@@ -2635,6 +2641,11 @@ public class HttpAsyncSocketIoController {
                 dispatchResponseSendResult(target, after_send, sent);
             });
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+                # not a result of the transmission: the code that gave the callback has to know that it is not called
+                # (qore#9746)
+                rethrow;
+            }
             logIntern(LoggerLevel::DEBUG, "cannot watch the transmission of a multiplexed response: %s: %s", ex.err,
                 log_get_masked_exception_desc(ex));
         }
@@ -8261,10 +8272,12 @@ public class HttpAsyncSocketIoController {
                         # Wake the socket to flush any data queued during
                         # header send (SSE events, WS frames)
                         wakeSocketIfPresent(cinfo.sock, uh, "HTTP/2 submit failure resume");
-                    } else if (cinfo.after_send) {
+                    } else if (cinfo.after_send || cinfo.return_to_idle_after_send) {
                         # the response has been written; report it, then keep the connection if the response
-                        # allows it
-                        dispatchResponseSendResult(cinfo.target, cinfo.after_send, True);
+                        # allows it; the callback is missing if it was refused (see writeResponseEntry())
+                        if (cinfo.after_send) {
+                            dispatchResponseSendResult(cinfo.target, cinfo.after_send, True);
+                        }
                         if (cinfo.return_to_idle_after_send && cinfo.sock.isOpen()) {
                             addIdleConnection(cinfo.sock, cinfo.listener, cinfo.cx, cinfo.target, cinfo.ttl);
                         } else {
@@ -9643,35 +9656,25 @@ public class HttpAsyncSocketIoController {
         if (response_delay > 0ms && has_been_stopped) {
             response_delay = 0ms;
         } else if (response_delay > 0ms) {
-            bool stopped;
-            {
-                AutoWriteLock al(m_pin);
-                # stopped since the check above: the connection is closed, as during the stop
-                if (stopping || has_been_stopped) {
-                    try { sock.close(); } catch () {}
-                    stopped = True;
-                } else {
-                    # the connection holds the after_send callback's holder while the response waits, so that a removal
-                    # of the connection reports the response as not sent (see endConnectionSseStream(),
-                    # cancelDelayedResponses())
-                    auto new_entry4 = <HttpActiveConnectionInfo>{
-                        "sock": sock,
-                        "listener": linfo.listener,
-                        "cx": cx,
-                        "target": target,
-                        "state": HttpConnectionState::ResponseDelay,
-                        "ttl": result.ttl ?? DefaultIdleTimeout,
-                        "ssl": linfo.ssl,
-                        "after_send": after_send,
-                    };
-                    (connections{uh} @= (draining ? withDrainToken(uh, new_entry4) : new_entry4));
-                }
-            }
-            if (stopped) {
-                # the response is not sent
+            # the connection holds the after_send callback's holder while the response waits, so that a removal of the
+            # connection reports the response as not sent (see endConnectionSseStream(), cancelDelayedResponses())
+            *hash<HttpActiveConnectionInfo> entry = writeResponseEntry(uh, <HttpActiveConnectionInfo>{
+                "sock": sock,
+                "listener": linfo.listener,
+                "cx": cx,
+                "target": target,
+                "state": HttpConnectionState::ResponseDelay,
+                "ttl": result.ttl ?? DefaultIdleTimeout,
+                "ssl": linfo.ssl,
+                "after_send": after_send,
+            }, True);
+            if (!entry) {
+                # stopped since the check above: the response is not sent
                 notifyResponseSent(target, after_send, False);
                 return;
             }
+            # none if the connection refused it
+            after_send = entry.after_send;
             if (deferRequestResult(uh, response_delay, sub () {
                     handleRequestResult(sock, uh, linfo, cx, result, target, after_send);
                 })) {
@@ -9771,14 +9774,10 @@ public class HttpAsyncSocketIoController {
                     "stream_op": send_op,
                     "ssl": linfo.ssl,
                     "after_send": after_send,
-                    "return_to_idle_after_send": !result.close && result.return_to_idle,
+                    "return_to_idle_after_send": exists after_send && !result.close && result.return_to_idle,
                     "ttl": result.ttl ?? DefaultIdleTimeout,
                 };
-                hash<HttpActiveConnectionInfo> cinfo;
-                {
-                    AutoWriteLock al(m_pin);
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
-                }
+                hash<HttpActiveConnectionInfo> cinfo = writeResponseEntry(uh, new_cinfo);
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
                 logIntern(LoggerLevel::ERROR, "Error starting stream send for %y: %s: %s",
@@ -9899,14 +9898,10 @@ public class HttpAsyncSocketIoController {
                         "stream_op": send_op,
                         "ssl": linfo.ssl,
                         "after_send": after_send,
-                        "return_to_idle_after_send": !result.close && result.return_to_idle,
+                        "return_to_idle_after_send": exists after_send && !result.close && result.return_to_idle,
                         "ttl": result.ttl ?? DefaultIdleTimeout,
                     };
-                    hash<HttpActiveConnectionInfo> cinfo;
-                    {
-                        AutoWriteLock al(m_pin);
-                        cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
-                    }
+                    hash<HttpActiveConnectionInfo> cinfo = writeResponseEntry(uh, new_cinfo);
                     submitConnectionOp(uh, cinfo);
                     return;
                 }
@@ -10003,6 +9998,59 @@ public class HttpAsyncSocketIoController {
             addIdleConnection(sock, linfo.listener, cx, target,
                 result.ttl ?? DefaultIdleTimeout, reuse_op);
         }
+    }
+
+    #! Writes the entry of a connection whose HTTP/1.x response is sent, or waits to be sent
+    /** If a process-wide registration accepted this object, its connections are part of a registered object, which
+        refuses the after_send callback of a sandboxed Program.  The response is then sent without the callback, as over
+        HTTP/2 and HTTP/3 (see @ref watchMultiplexedResponseSend()): the refusal is logged, and the callback is called
+        once with @ref False "False", as no result of the transmission is known (qore#9746).  Any other error is
+        raised, also the refusal of another value of the entry.
+
+        @param uh the key of the connection's entry
+        @param entry the entry
+        @param unless_stopped if @ref True "True", the socket is closed and no entry is written if the controller is
+        stopping or was stopped
+
+        @return the entry written, which has no \c after_send if it was refused, or @ref nothing "nothing" if
+        \a unless_stopped is @ref True "True" and the controller was stopped
+    */
+    private *hash<HttpActiveConnectionInfo> writeResponseEntry(string uh, hash<HttpActiveConnectionInfo> entry,
+            bool unless_stopped = False) {
+        *Priv::HttpAfterSendHolder refused;
+        *hash<ExceptionInfo> refusal;
+        *hash<HttpActiveConnectionInfo> rv;
+        try {
+            rv = writeResponseEntryIntern(uh, entry, unless_stopped);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-REGISTRATION-ERROR" || !entry.after_send) {
+                rethrow;
+            }
+            refusal = ex;
+            refused = remove entry.after_send;
+        }
+        if (refusal) {
+            # raises the exception again if the callback was not the reason
+            rv = writeResponseEntryIntern(uh, entry, unless_stopped);
+            logIntern(LoggerLevel::ERROR, "cannot report the transmission result of the response for %y to its "
+                "after_send callback: %s: %s", uh, refusal.err, log_get_masked_exception_desc(refusal));
+            dispatchResponseSendResult(entry.target, refused, False);
+        }
+        return rv;
+    }
+
+    #! Writes the entry; see writeResponseEntry()
+    private *hash<HttpActiveConnectionInfo> writeResponseEntryIntern(string uh, hash<HttpActiveConnectionInfo> entry,
+            bool unless_stopped) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        AutoWriteLock al(m_pin);
+        if (unless_stopped && (stopping || has_been_stopped)) {
+            # the connection is closed, as during the stop
+            try { entry.sock.close(); } catch () {}
+            return NOTHING;
+        }
+        return (connections{uh} @= (draining ? withDrainToken(uh, entry) : entry));
     }
 
     #! Reports the transmission result of an HTTP/1.x response to its after_send callback, if any
@@ -12694,6 +12742,9 @@ hashdecl HttpActiveConnectionInfo {
     *HttpAfterSendHolder after_send;
 
     #! True if the connection is returned to the idle pool once the response with after_send has been sent
+    /** Set only for a response that had an after_send callback, also if the connection refused the callback (see
+        HttpAsyncSocketIoController::writeResponseEntry())
+    */
     bool return_to_idle_after_send = False;
 }
 

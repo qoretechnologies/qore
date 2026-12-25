@@ -173,17 +173,15 @@ Queue::copy() {
     @since %Qore 0.8.4 this method takes a timeout parameter
  */
 nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    // a queue that a process-wide registration accepted gets plain data or registered objects only from code that a
-    // sandbox governs (qore#7882); the mark is tested inline, as push() is on the hot path
-    if (qore_object_private::get(*self)->isRegistered()
-            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "push a value to", xsink)) {
-        return QoreValue();
-    }
     if (pre_check_timeout(timeout_ms, xsink)) {
         return QoreValue();
     }
+    // a queue that a process-wide registration accepted gets plain data or registered objects only from code that a
+    // sandbox governs (qore#7882); tested when the value is stored, as the queue can be registered while the call
+    // waits (qore#9766)
+    QoreStoredValueCheck check(self, value, "push a value to");
     bool to;
-    q->push(xsink, self, value.refSelf(), timeout_ms, &to);
+    qore_queue_private::get(*q)->push(xsink, self, value.refSelf(), timeout_ms, to, &check);
     queue_check_timeout(to, timeout_ms, xsink);
 }
 
@@ -204,16 +202,13 @@ nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     @since %Qore 0.8.4 this method takes a timeout parameter
  */
 nothing Queue::insert(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    // as push() (qore#7882)
-    if (qore_object_private::get(*self)->isRegistered()
-            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "insert a value in", xsink)) {
-        return QoreValue();
-    }
     if (pre_check_timeout(timeout_ms, xsink)) {
         return QoreValue();
     }
+    // as push() (qore#7882, qore#9766)
+    QoreStoredValueCheck check(self, value, "insert a value in");
     bool to;
-    q->insert(xsink, self, value.refSelf(), timeout_ms, &to);
+    qore_queue_private::get(*q)->insert(xsink, self, value.refSelf(), timeout_ms, to, &check);
     queue_check_timeout(to, timeout_ms, xsink);
 }
 

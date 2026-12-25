@@ -404,10 +404,18 @@ QoreHashNode* Http3ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
     // Check if handshake completed (inner state transitions to "reading")
     const char* inner_state = inner_op->getStateImpl();
     if (inner_state && !strcmp(inner_state, "reading")) {
+        auto session = inner_op->getSession();
+        if (session) {
+            // before the first request can be made
+            if (no_datagrams) {
+                session->setApplicationReadsNoDatagrams();
+            } else {
+                session->setApplicationReleasesStreams();
+            }
+        }
         setOpenState(H3State::READING, "handshake-done");
 
         // Get session ID from the QUIC session
-        auto session = inner_op->getSession();
         if (session) {
             session_id.store(session->getSessionId(), std::memory_order_release);
         }
@@ -902,7 +910,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             if (is_end && !streaming_consumer && !buffered) {
                 std::shared_ptr<QuicSession> session = inner_op->getSession();
                 if (session) {
-                    session->releaseStream(stream_id_val);
+                    session->releaseStreamRecords(stream_id_val);
                 }
 #ifdef DEBUG
                 if (!action) {
@@ -1612,6 +1620,8 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     bool need_cancel = false;
     AbstractAsyncAction* dispatch_action = registerStream(stream_id, action, need_cancel, xsink);
     if (need_cancel || *xsink) {
+        // the caller does not get the stream's ID
+        releaseStream(stream_id, true);
         if (dispatch_action) {
             ExceptionSink clean_xsink;
             dispatch_action->deref(&clean_xsink);
@@ -3598,12 +3608,17 @@ nothing Http3ClientPollOperationBase::waitForMigration(int request_id, timeout t
     connection does not keep a record for every stream the server reset.  Releasing a stream without records is a
     no-op.
 
+    The session also keeps the datagrams (RFC 9221, RFC 9297) of a stream that have not been read, and takes those that
+    arrive after the end of the response, until this is called: a caller that makes requests without a stream handle
+    must release each stream.  A Queue that is still registered for them
+    (@ref Qore::Socket::registerQuicDatagramQueue() "Socket::registerQuicDatagramQueue()") is unregistered.
+
     @param stream_id the ID of the stream
 
     @since %Qore 3.0
 */
 nothing Http3ClientPollOperationBase::releaseStream(int stream_id) [flags=NAMED_ARGS] {
-    priv->releaseStream(stream_id);
+    priv->releaseStream(stream_id, true);
 }
 
 //! Phase 1: advisory capacity check under lock

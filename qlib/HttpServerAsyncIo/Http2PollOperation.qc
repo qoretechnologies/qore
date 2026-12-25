@@ -100,18 +100,24 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     bool watchResponseSend(int stream_id, code<nothing(bool)> callback) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
+        # a callback that is replaced is released after the lock, as its release can run code that uses this operation
+        *code<nothing(bool)> old;
         {
             AutoLock al(stream_listener_mutex);
             if (response_send_closed) {
                 return False;
             }
+            # a copy: a store that is refused (in an operation that a process-wide registration accepted) keeps it
+            old = response_send_callbacks{stream_id};
             response_send_callbacks{stream_id} = callback;
         }
+        # released after the lock, too
+        *code<nothing(bool)> failed;
         try {
             registerResponseSendWatch(stream_id);
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(stream_listener_mutex);
-            remove response_send_callbacks{stream_id};
+            failed = remove response_send_callbacks{stream_id};
             rethrow;
         }
         return True;
@@ -199,7 +205,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         *object old;
         {
             AutoLock al(stream_listener_mutex);
-            old = remove stream_listeners{stream_id};
+            # a copy: see watchResponseSend()
+            old = stream_listeners{stream_id};
             stream_listeners{stream_id} = listener;
         }
         # The listener looks at the stream once by itself: onStreamData() drops a notification that comes before the

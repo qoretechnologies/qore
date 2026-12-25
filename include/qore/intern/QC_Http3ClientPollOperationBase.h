@@ -298,6 +298,15 @@ public:
             : 0;
     }
 
+    //! Tells that no code can read datagrams of the connection: it belongs to a C++ connection (HTTPClient)
+    /** Its requests are not released, unlike those of the stream handles of the Qore class
+        (QuicSession::setApplicationReleasesStreams()), so datagrams would be kept until the connection closes.  Called
+        once at construction, before the connection starts
+    */
+    DLLLOCAL void setNoDatagrams() {
+        no_datagrams = true;
+    }
+
     //! Sets the state of the open connection (READING or WAIT_READ) unless it was closed meanwhile; I/O thread only
     /** H3State::CLOSED is final.  Other threads close the operation too: a submitting thread records a refused
         submission with setSubmitError(), and abort() runs on any thread.  Such a close can happen while the I/O
@@ -377,12 +386,14 @@ public:
     }
 
     //! Releases the records that the session keeps for a stream that the caller is done with
-    /** Application threads; see QuicSession::releaseStream()
+    /** @param stream_id the stream ID
+        @param application true if the application is done with the stream, which drops the datagrams that it has not
+        read (QuicSession::releaseStream()); false when the response has ended (QuicSession::releaseStreamRecords())
     */
-    DLLLOCAL void releaseStream(int64_t stream_id) {
+    DLLLOCAL void releaseStream(int64_t stream_id, bool application = false) {
         int64_t sid = session_id.load(std::memory_order_acquire);
         if (sock_obj && sid) {
-            qore_socket_object_private(sock_obj).releaseQuicStream(sid, stream_id);
+            qore_socket_object_private(sock_obj).releaseQuicStream(sid, stream_id, application);
         }
     }
 
@@ -533,6 +544,9 @@ private:
     /** The start of the connection plus its connect timeout (see setConnectTimeout()); immutable after construction
     */
     int64_t settings_deadline_us = 0;
+
+    //! True if no code can read datagrams of the connection (see setNoDatagrams()); immutable after construction
+    bool no_datagrams = false;
 
     //! A connection migration requested by an application thread with requestMigration()
     struct MigrationRequest {

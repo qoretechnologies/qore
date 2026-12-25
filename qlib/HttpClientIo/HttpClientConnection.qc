@@ -930,11 +930,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     */
     private final dropSubmittedRequest(int stream_id) {
         try {
+            # also when the request has ended already or its cancel fails
+            on_exit releaseDroppedRequestImpl(stream_id);
             cancelRequest(stream_id);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err,
                 log_get_masked_exception_desc(ex));
         }
+    }
+
+    #! Releases what the connection keeps for a request that was cancelled and that nobody else can release
+    private releaseDroppedRequestImpl(int stream_id) {
     }
 
     #! Wakes the I/O controller or poll notifier to flush pending writes

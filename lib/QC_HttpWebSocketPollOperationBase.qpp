@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/QC_HttpWebSocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
@@ -45,6 +46,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 
 #include <typeinfo>
+#include <utility>
 
 /** @cond INTERNAL */
 
@@ -956,21 +958,16 @@ void HttpWebSocketPollOperationPriv::queueSendRawFrame(const BinaryNode* data, E
     pushSendFrame(static_cast<BinaryNode*>(data->refSelf()), xsink);
 }
 
-void HttpWebSocketPollOperationPriv::setFrameCallback(ResolvedCallReferenceNode* cb, ExceptionSink* xsink) {
-    // the options of the code that sets the callback, which it runs with (qore#6208); the old ones are released
-    // after the lock, as their references to Programs can be the last ones
-    QoreThreadRuntimeParseOptions po = cb ? QoreThreadRuntimeParseOptions::capture() : QoreThreadRuntimeParseOptions();
-    {
-        AutoLocker al(m);
-        if (frame_callback) {
-            frame_callback->deref(xsink);
-        }
-        frame_callback = cb;
-        std::swap(frame_callback_po.po, po.po);
-        std::swap(frame_callback_po.override, po.override);
-        // the callback runs for the code that set it, with its restrictions (qore#6844)
-        std::swap(frame_callback_po.caller_domain_restrictions, po.caller_domain_restrictions);
-    }
+void HttpWebSocketPollOperationPriv::setFrameCallback(ResolvedCallReferenceNode* cb,
+        QoreThreadRuntimeParseOptions& po, ReferenceHolder<ResolvedCallReferenceNode>& old) {
+    assert(!old);
+    AutoLocker al(m);
+    old = frame_callback;
+    frame_callback = cb;
+    std::swap(frame_callback_po.po, po.po);
+    std::swap(frame_callback_po.override, po.override);
+    // the callback runs for the code that set it, with its restrictions (qore#6844)
+    std::swap(frame_callback_po.caller_domain_restrictions, po.caller_domain_restrictions);
 }
 
 void HttpWebSocketPollOperationPriv::dispatchFrameCallback(ExceptionSink* xsink) {
@@ -1221,39 +1218,32 @@ void HttpWebSocketPollOperationPriv::cleanup(ExceptionSink* xsink) {
     // QPP destructor (where the user thread races the I/O thread) and from
     // ~HttpWebSocketPollOperationPriv() (where refcount is already 0 and the
     // acquisition is uncontended); both paths are safe.
-    AutoLocker al(m);
-    releaseSendOp(xsink);
-    releaseRecvOp(xsink);
-    reassembler.clear(xsink);
-    decoder.clear();
-    skip_bytes = 0;
-    fragment_bytes = 0;
-    protocol_failed = false;
-    protocol_reason.clear();
+    // the values are released after the lock, as their release can run Qore code (qore#9746)
+    Queue* old_recv_queue;
+    QoreObject* old_recv_queue_obj;
+    Queue* old_send_queue;
+    QoreObject* old_send_queue_obj;
+    ResolvedCallReferenceNode* old_frame_callback;
+    WsIoThreadFrameHandler* old_io_frame_handler;
+    QoreSocketObject* old_sock;
+    {
+        AutoLocker al(m);
+        releaseSendOp(xsink);
+        releaseRecvOp(xsink);
+        reassembler.clear(xsink);
+        decoder.clear();
+        skip_bytes = 0;
+        fragment_bytes = 0;
+        protocol_failed = false;
+        protocol_reason.clear();
 
-    if (recv_queue) {
-        recv_queue->deref(xsink);
-        recv_queue = nullptr;
-    }
-    if (recv_queue_obj) {
-        recv_queue_obj->deref(xsink);
-        recv_queue_obj = nullptr;
-    }
-    if (send_queue) {
-        send_queue->deref(xsink);
-        send_queue = nullptr;
-    }
-    if (send_queue_obj) {
-        send_queue_obj->deref(xsink);
-        send_queue_obj = nullptr;
-    }
-    if (frame_callback) {
-        frame_callback->deref(xsink);
-        frame_callback = nullptr;
-    }
-    if (io_frame_handler) {
-        io_frame_handler->deref(xsink);
-        io_frame_handler = nullptr;
+        old_recv_queue = std::exchange(recv_queue, nullptr);
+        old_recv_queue_obj = std::exchange(recv_queue_obj, nullptr);
+        old_send_queue = std::exchange(send_queue, nullptr);
+        old_send_queue_obj = std::exchange(send_queue_obj, nullptr);
+        old_frame_callback = std::exchange(frame_callback, nullptr);
+        old_io_frame_handler = std::exchange(io_frame_handler, nullptr);
+        old_sock = std::exchange(sock, nullptr);
     }
     // the recorded error is taken under the lock that its readers hold, and released after it
     QoreHashNode* old_error_info;
@@ -1263,12 +1253,29 @@ void HttpWebSocketPollOperationPriv::cleanup(ExceptionSink* xsink) {
         error_info = nullptr;
         has_error.store(false, std::memory_order_release);
     }
+    if (old_recv_queue) {
+        old_recv_queue->deref(xsink);
+    }
+    if (old_recv_queue_obj) {
+        old_recv_queue_obj->deref(xsink);
+    }
+    if (old_send_queue) {
+        old_send_queue->deref(xsink);
+    }
+    if (old_send_queue_obj) {
+        old_send_queue_obj->deref(xsink);
+    }
+    if (old_frame_callback) {
+        old_frame_callback->deref(xsink);
+    }
+    if (old_io_frame_handler) {
+        old_io_frame_handler->deref(xsink);
+    }
     if (old_error_info) {
         old_error_info->deref(xsink);
     }
-    if (sock) {
-        sock->deref(xsink);
-        sock = nullptr;
+    if (old_sock) {
+        old_sock->deref(xsink);
     }
 }
 
@@ -1629,6 +1636,11 @@ nothing HttpWebSocketPollOperationBase::sendRawFrame(binary frame_data) [flags=N
     Pass @ref nothing to clear the callback.
 
     @param callback the callback, or @ref nothing to clear
+
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the operation, and the callback is code of a
+    sandboxed %Program, or the caller is governed by a sandbox and would remove the callback or set one that is not
+    registered; the code of a sandboxed %Program is refused also if host code sets it, as the operation calls the
+    callback itself (see @ref sandbox_registered_objects)
 */
 nothing HttpWebSocketPollOperationBase::setFrameCallback(*code callback) [flags=NAMED_ARGS] {
     // the callback runs on the controller's workers, outside the sandbox of the code that sets it: code that may
@@ -1638,11 +1650,27 @@ nothing HttpWebSocketPollOperationBase::setFrameCallback(*code callback) [flags=
             "HttpWebSocketPollOperationBase::setFrameCallback()", xsink)) {
         return QoreValue();
     }
+    // the options of the code that sets the callback, which it runs with (qore#6208); the callback replaced and its
+    // options are released after the lock and the pin of a registered operation (qore#9746), as their references to
+    // Programs can be the last ones
+    QoreThreadRuntimeParseOptions po = callback
+        ? QoreThreadRuntimeParseOptions::capture()
+        : QoreThreadRuntimeParseOptions();
+    ReferenceHolder<ResolvedCallReferenceNode> old(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948); the code of a
+    // sandboxed Program is refused here also for code that no sandbox governs, as in a member of a registered object,
+    // while a Queue or Channel takes it from that code: those only carry a value to a reader, which decides what to do
+    // with it, but the operation itself calls the callback, on a worker of the I/O controller and with the options of
+    // the code that set it, not with those of the sandbox (qore#9746)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the frame callback of", xsink)) {
+        return QoreValue();
+    }
     ResolvedCallReferenceNode* callback_ptr = nullptr;
     if (callback) {
         callback_ptr = callback->refRefSelf();
     }
-    priv->setFrameCallback(callback_ptr, xsink);
+    priv->setFrameCallback(callback_ptr, po, old);
 }
 
 //! Sets the send timeout in milliseconds

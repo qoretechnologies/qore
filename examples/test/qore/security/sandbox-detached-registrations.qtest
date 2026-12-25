@@ -146,7 +146,7 @@ LazySharedValue sub host_lazy_data() {
     return v;
 }
 
-#! the host creates a channel (an unmarked builtin class without a value visitor)
+#! the host creates a channel (an unmarked builtin class whose values the check reads, but that is not registrable)
 Channel sub host_unmarked_channel() {
     return new Channel();
 }

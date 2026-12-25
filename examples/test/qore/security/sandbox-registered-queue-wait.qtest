@@ -1,0 +1,359 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - which waiting thread a signal of a condition variable wakes when a stored value is refused
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredQueueWaitTest
+
+#! the bound of every wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! what the host lends its tenant
+our auto lent;
+
+auto sub lent_get() {
+    return lent;
+}
+
+#! an object of the host
+class HostObject {
+    public {
+        int i = 1;
+    }
+}
+
+#! The values that a call stores in a Queue that is registered while the call waits for a free entry (qore#9766)
+/** Code that a sandbox governs stores only plain data or registered objects in a registered queue.  The rule applies
+    when the value is stored, not only when the call starts.
+
+    A debug build of the library reports when a thread is blocked in a wait; no test waits for a fixed time.
+*/
+class SandboxRegisteredQueueWaitTest inherits QUnit::Test {
+    private {
+        Program tenant;
+        hash<string, bool> reg_keys;
+        int key_seq = 0;
+        #! the queues with calls that wait
+        list<auto> queues();
+
+        const RaceRounds = 300;
+
+        #! the methods of a queue that can wait before they store a value
+        const Methods = ("push", "insert");
+    }
+
+    public {
+        const TenantSource = "
+code sub tenant_closure() {
+    return int sub () { return 1; };
+}
+
+string sub store(string method, string kind, timeout limit) {
+    auto v;
+    switch (kind) {
+        case 'code': v = tenant_closure(); break;
+        case 'data': v = {'a': (1, 'x')}; break;
+        case 'lent': v = lent_get().object; break;
+    }
+    Queue q = lent_get().queue;
+    try {
+        if (method == 'push') {
+            q.push(v, limit);
+        } else {
+            q.insert(v, limit);
+        }
+        return 'stored';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredQueueWaitTest", "1.0", \ARGV) {
+        tenant = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.importFunction("lent_get");
+        tenant.parse(TenantSource, "tenant");
+
+        addTestCase("registered while a sandboxed call waits", \waitTest());
+        addTestCase("a refused value leaves the free entry to the next writer", \nextWriterTest());
+        addTestCase("a waiting call of the host", \hostTest());
+        addTestCase("clear while calls wait", \clearTest());
+        addTestCase("the timeout of a waiting call", \timeoutTest());
+        addTestCase("the queue is deleted while a call waits", \deleteTest());
+        addTestCase("an error status is set while a call waits", \errorTest());
+        addTestCase("registered before the call", \registeredTest());
+        addTestCase("a queue that is not registered", \unregisteredTest());
+        addTestCase("a registration at the same time as a store", \raceTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # ends the calls that a failed test left waiting; a test deletes its queue
+        foreach auto q in (queues) {
+            try {
+                q.setError("TEST-END", "the test ended");
+            } catch (hash<ExceptionInfo> ex) {
+                # deleted by its test
+            }
+        }
+        remove lent;
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! a sandboxed call that waits when the host registers the queue: the registration does not wait for it
+    waitTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            foreach hash<auto> i in ({
+                "code": "SANDBOX-REGISTRATION-ERROR",
+                "lent": "SANDBOX-REGISTRATION-ERROR",
+                "data": "stored",
+            }.pairIterator()) {
+                string label = sprintf("%s %s", method, i.key);
+                Queue q = lend();
+                Queue<string> result = startTenant(method, i.key);
+                register(q);
+                assertEq(1, q.getWriteWaiting(), label + ": the call still waits");
+                assertEq("host", q.get(HangGuard));
+                assertEq(i.value, result.get(HangGuard), label);
+                assertEq(i.value == "stored" ? 1 : 0, q.size(), label + ": the value in the queue");
+            }
+            # an object that is registered itself
+            Queue q = lend();
+            register(lent.object);
+            Queue<string> result = startTenant(method, "lent");
+            register(q);
+            q.get(HangGuard);
+            assertEq("stored", result.get(HangGuard), method + ": a registered object");
+            assertEq(1, q.size());
+        }
+    }
+
+    nextWriterTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            Queue q = lend();
+            Queue<string> result = startTenant(method, "code");
+            Queue<string> host = startHost(q, "next");
+            register(q);
+            # one entry becomes free
+            q.get(HangGuard);
+            assertEq("SANDBOX-REGISTRATION-ERROR", result.get(HangGuard), method);
+            assertEq("stored", host.get(HangGuard), method + ": the entry goes to the call that still waits");
+            assertEq("next", q.get(HangGuard));
+        }
+    }
+
+    #! code that no sandbox governs stores what it wants, as before
+    hostTest() {
+        needDebug();
+        Queue q = lend();
+        code c = tenant.callFunction("tenant_closure");
+        Queue<string> host = startHost(q, c);
+        register(q);
+        q.get(HangGuard);
+        assertEq("stored", host.get(HangGuard));
+        assertEq(c, q.get(HangGuard));
+        q.push(c);
+        assertEq(1, q.size(), "without a wait");
+    }
+
+    clearTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            Queue q = lend();
+            Queue<string> result = startTenant(method, "code");
+            Queue<string> host = startHost(q, "next");
+            register(q);
+            q.clear();
+            assertEq("SANDBOX-REGISTRATION-ERROR", result.get(HangGuard), method);
+            assertEq("stored", host.get(HangGuard), method);
+            assertEq("next", q.get(HangGuard));
+            assertEq(0, q.size());
+        }
+    }
+
+    timeoutTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            # registered while the call waits; no entry becomes free.  A machine that is too slow to register the queue
+            # before the timeout gets a longer one
+            Queue q;
+            Queue<string> result;
+            bool registered_in_wait = False;
+            for (int limit = 500; !registered_in_wait && limit < 60000; limit *= 4) {
+                q = lend();
+                Queue<int> tids();
+                result = new Queue<string>();
+                background sub () {
+                    tids.push(gettid());
+                    result.push(tenant.callFunction("store", method, "data", limit));
+                }();
+                bool waits = call_function("dbg_wait_for_cancellable_wait", tids.get(HangGuard), limit);
+                register(q);
+                registered_in_wait = waits && result.empty();
+                assertEq("QUEUE-TIMEOUT", result.get(HangGuard), sprintf("%s: a timeout of %d ms", method, limit));
+            }
+            assertTrue(registered_in_wait, method + ": registered during the wait");
+            # registered before the call: the check does not end the timeout
+            assertEq("QUEUE-TIMEOUT", tenant.callFunction("store", method, "data", 10ms), method);
+            assertEq("QUEUE-TIMEOUT", tenant.callFunction("store", method, "data", -1), method + ": without a wait");
+            assertEq(1, q.size());
+        }
+    }
+
+    deleteTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            Queue q = lend();
+            Queue<string> result = startTenant(method, "code");
+            string k = register(q);
+            set_app_registry(k, NOTHING);
+            *string err;
+            try {
+                delete q;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("QUEUE-ERROR", err, method + ": the deletion reports the waiting call");
+            assertEq("QUEUE-ERROR", result.get(HangGuard), method + ": the waiting call");
+        }
+    }
+
+    errorTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            Queue q = lend();
+            Queue<string> result = startTenant(method, "data");
+            register(q);
+            q.setError("HOST-ERROR", "test");
+            assertEq("HOST-ERROR", result.get(HangGuard), method);
+            q.clearError();
+            assertEq(0, q.size(), method);
+        }
+    }
+
+    registeredTest() {
+        foreach string method in (Methods) {
+            Queue q = lend();
+            register(q);
+            # refused at once, although the queue is full
+            assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("store", method, "code", 0), method);
+            q.get(HangGuard);
+            assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("store", method, "code", 0), method);
+            assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("store", method, "lent", 0), method);
+            assertEq(0, q.size(), method + ": nothing was stored");
+            assertEq("stored", tenant.callFunction("store", method, "data", 0), method);
+            assertEq({"a": (1, "x")}, q.get(HangGuard), method);
+        }
+    }
+
+    unregisteredTest() {
+        needDebug();
+        foreach string method in (Methods) {
+            Queue q = lend();
+            Queue<string> result = startTenant(method, "code");
+            q.get(HangGuard);
+            assertEq("stored", result.get(HangGuard), method + ": after a wait");
+            assertTrue(q.get(HangGuard).callp(), method);
+            assertEq("stored", tenant.callFunction("store", method, "code", 0), method + ": without a wait");
+            assertTrue(q.get(HangGuard).callp(), method);
+        }
+    }
+
+    #! whatever the order is, a registered queue never holds the code of the sandbox
+    raceTest() {
+        int both = 0;
+        int neither = 0;
+        for (int i = 0; i < RaceRounds; ++i) {
+            Queue q();
+            lent = {"queue": q};
+            Counter ready(2);
+            Queue<string> result();
+            string method = Methods[i % 2];
+            background sub () {
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                result.push(tenant.callFunction("store", method, "code", 0));
+            }();
+            ready.dec();
+            ready.waitForZero(HangGuard);
+            bool registered = True;
+            try {
+                register(q);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+                registered = False;
+            }
+            bool stored = result.get(HangGuard) == "stored";
+            if (stored && registered) {
+                ++both;
+            } else if (!stored && !registered) {
+                ++neither;
+            }
+        }
+        assertEq(0, both, "no registered queue has the value");
+        assertEq(0, neither, "one of the two succeeds");
+    }
+
+    #! ----- helpers -----
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+    }
+
+    #! returns a full queue with one entry, and lends it to the tenant with an object of the host
+    private Queue lend() {
+        Queue q(1);
+        q.push("host");
+        queues += q;
+        lent = {"queue": q, "object": new HostObject()};
+        return q;
+    }
+
+    private string register(auto v) {
+        string k = sprintf("q9766-%d-%d", ++key_seq, getpid());
+        reg_keys{k} = True;
+        set_app_registry(k, v);
+        return k;
+    }
+
+    #! starts a call in a thread of its own, and returns its result queue when the call waits
+    private Queue<string> start(code c) {
+        Queue<int> tids();
+        Queue<string> result();
+        background sub () {
+            tids.push(gettid());
+            result.push(c());
+        }();
+        int tid = tids.get(HangGuard);
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 60000), "the call waits");
+        return result;
+    }
+
+    private Queue<string> startTenant(string method, string kind, timeout limit = 0) {
+        return start(string sub () { return tenant.callFunction("store", method, kind, limit); });
+    }
+
+    private Queue<string> startHost(Queue q, auto v) {
+        return start(string sub () {
+            q.push(v);
+            return "stored";
+        });
+    }
+}

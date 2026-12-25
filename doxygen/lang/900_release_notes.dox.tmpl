@@ -742,6 +742,12 @@
     @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate"
     (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>, <a href="https://github.com/qoretechnologies/qore/issues/9520">issue 9520</a>).
 
+    @par HTTP/3 Requests Made Without a Stream Handle Must Be Released
+    Code that makes requests with @ref Qore::Http3ClientPollOperationBase "Http3ClientPollOperationBase" itself, without
+    a stream handle, must call
+    @ref Qore::Http3ClientPollOperationBase::releaseStream() "Http3ClientPollOperationBase::releaseStream()" for each
+    request; what the connection keeps for it otherwise stays until the connection ends.
+
     @par Server-Sent Events Clients Below the Minimum Send Rate Are Dropped
     An SSE stream on any HTTP version, also HTTP/1.x, now drops a client that takes less than the listener's
     \c stream_send_min_rate (default 1 KiB/s) while data waits for it; the listener's rate is a floor of the server's
@@ -4280,8 +4286,8 @@
         9539</a>)
       - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered
         (see @ref http1_16; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref http1_17, @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11,
-        @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_18, @ref http1_17, @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12,
+        @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
@@ -5388,6 +5394,9 @@
       shared it since, which left the earlier weak references, also of other threads, with a freed, empty container
       (<a href="https://github.com/qoretechnologies/qore/issues/9615">issue 9615</a>)
 
+    - @ref Qore::Thread::Queue::clear() "Queue::clear()" wakes as many waiting writers as entries became free; before,
+      it woke only one, and the others went on waiting although the queue had room
+      (<a href="https://github.com/qoretechnologies/qore/issues/9772">issue 9772</a>)
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
       (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)

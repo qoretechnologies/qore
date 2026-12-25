@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - which threads the signals of a condition variable wake when several writers wait
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class QueueClearWritersTest
+
+#! Tests that every writer of a full queue that can store its value after the queue was changed does so (qore#9772)
+/** No test waits for a fixed time: a debug build of the library reports when a thread is blocked in a wait
+*/
+class QueueClearWritersTest inherits QUnit::Test {
+    private {
+        #! how long a call that must end can take
+        const Limit = 60s;
+
+        #! the queues of the tests
+        list<Queue> queues();
+    }
+
+    constructor() : QUnit::Test("Queue clear with waiting writers", "1.0", \ARGV) {
+        addTestCase("clear with as many writers as entries", \asManyTest());
+        addTestCase("clear with more writers than entries", \moreTest());
+        addTestCase("clear with fewer writers than entries", \fewerTest());
+        addTestCase("each value taken lets one writer in", \takeTest());
+        addTestCase("a writer that ends without storing leaves the others", \cancelTest());
+        addTestCase("an error status ends the wait of every writer", \errorTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # ends the calls that a failed test left waiting
+        map $1.setError("TEST-END", "the test ended"), queues;
+    }
+
+    #! writes the value in a thread of its own; its thread ID is pushed on \a tids, its result on \a done
+    private static write(Queue q, int v, bool use_insert, Queue<int> tids, Queue<hash<auto>> done) {
+        tids.push(gettid());
+        try {
+            if (use_insert) {
+                q.insert(v);
+            } else {
+                q.push(v);
+            }
+            done.push({"v": v});
+        } catch (hash<ExceptionInfo> ex) {
+            done.push({"v": v, "err": ex.err});
+        }
+    }
+
+    #! starts \a count writers on a full queue; returns their thread IDs when all of them wait
+    private list<int> startWriters(Queue q, int count, bool use_insert, Queue<hash<auto>> done) {
+        list<int> rv;
+        Queue<int> tids();
+        for (int i = 0; i < count; ++i) {
+            background QueueClearWritersTest::write(q, 10 + i, use_insert, tids, done);
+            int tid = tids.get(Limit);
+            assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 60000), sprintf("writer %d waits", i));
+            rv += tid;
+        }
+        assertEq(count, q.getWriteWaiting(), "all writers wait");
+        return rv;
+    }
+
+    private Queue fullQueue(int max) {
+        Queue rv(max);
+        queues += rv;
+        map rv.push($1), xrange(0, max);
+        return rv;
+    }
+
+    #! returns the values of the calls that ended, each without an error; fails if there are fewer than \a count
+    private list<int> ended(Queue<hash<auto>> done, int count, string msg) {
+        list<int> rv;
+        for (int i = 0; i < count; ++i) {
+            hash<auto> h = done.get(Limit);
+            assertNothing(h.err, msg);
+            rv += h.v;
+        }
+        return sort(rv);
+    }
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+    }
+
+    asManyTest() {
+        needDebug();
+        foreach bool use_insert in ((False, True)) {
+            Queue q = fullQueue(3);
+            Queue<hash<auto>> done();
+            startWriters(q, 3, use_insert, done);
+            q.clear();
+            assertEq((10, 11, 12), ended(done, 3, "no other call frees an entry"));
+            assertEq(3, q.size());
+            assertEq(0, q.getWriteWaiting());
+        }
+    }
+
+    moreTest() {
+        needDebug();
+        Queue q = fullQueue(2);
+        Queue<hash<auto>> done();
+        startWriters(q, 5, False, done);
+        q.clear();
+        list<int> first = ended(done, 2, "one for each entry");
+        assertEq(2, q.size(), "the queue is full again");
+        q.clear();
+        list<int> second = ended(done, 2, "one for each entry");
+        q.clear();
+        list<int> third = ended(done, 1, "the last writer");
+        assertEq((10, 11, 12, 13, 14), sort(first + second + third));
+        assertEq(1, q.size());
+    }
+
+    fewerTest() {
+        needDebug();
+        Queue q = fullQueue(4);
+        Queue<hash<auto>> done();
+        startWriters(q, 2, False, done);
+        q.clear();
+        assertEq((10, 11), ended(done, 2, "both writers"));
+        assertEq(2, q.size());
+    }
+
+    takeTest() {
+        needDebug();
+        foreach bool use_pop in ((False, True)) {
+            Queue q = fullQueue(2);
+            Queue<hash<auto>> done();
+            startWriters(q, 2, False, done);
+            list<int> l;
+            for (int i = 0; i < 2; ++i) {
+                if (use_pop) {
+                    q.pop(Limit);
+                } else {
+                    q.get(Limit);
+                }
+                l += ended(done, 1, "a value was taken");
+            }
+            assertEq((10, 11), sort(l));
+            assertEq(2, q.size());
+        }
+    }
+
+    cancelTest() {
+        needDebug();
+        Queue q = fullQueue(2);
+        Queue<hash<auto>> done();
+        list<int> tids = startWriters(q, 3, False, done);
+        cancel_thread(tids[0]);
+        assertEq({"v": 10, "err": "THREAD-CANCELLED"}, done.get(Limit));
+        q.clear();
+        assertEq((11, 12), ended(done, 2, "the writers left"));
+        assertEq(2, q.size());
+    }
+
+    errorTest() {
+        needDebug();
+        Queue q = fullQueue(2);
+        Queue<hash<auto>> done();
+        startWriters(q, 3, False, done);
+        q.setError("TEST-ERROR", "test");
+        list<auto> errs = map done.get(Limit).err, xrange(0, 3);
+        assertEq(("TEST-ERROR", "TEST-ERROR", "TEST-ERROR"), errs);
+        assertEq(0, q.getWriteWaiting());
+    }
+}

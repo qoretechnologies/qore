@@ -81,6 +81,10 @@ class Http2Session;
 */
 class DLLLOCAL Http2PollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
+    // what a method gives up, for the Qore method that calls it; defined below
+    class ReleasedRegistrations;
+    struct ReplacedRefs;
+
     //! HTTP/2 server poll operation states
     enum class H2ServerState {
         INIT,           //!< Initial state, first read op injected
@@ -138,25 +142,27 @@ public:
     /** Called from the handler thread; takes op_lock.
         @param send_op the SocketPollOperationBase priv (ref'd, ownership transferred on success)
         @param send_op_obj the QoreObject wrapping send_op (ref'd for DGC, ownership transferred on success)
-        @param xsink exception sink; also receives the exceptions of the destructor of the replaced operation, which
-        is released after op_lock (qore#9678)
+        @param replaced receives the references of the replaced operation, which the caller releases after op_lock and
+        the pin of a registered object (qore#9678, qore#9746)
+        @param xsink exception sink
 
         @return true if the operation has taken the references, false if not (an exception was raised)
     */
     DLLLOCAL bool injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
-        ExceptionSink* xsink);
+        ReplacedRefs& replaced, ExceptionSink* xsink);
 
     //! Injects a read inner op (from Qore wrapper's startReadNextRequest)
     /** Called from the handler thread; takes op_lock.
         @param read_op the SocketPollOperationBase priv (ref'd, ownership transferred on success)
         @param read_op_obj the QoreObject wrapping read_op (ref'd for DGC, ownership transferred on success)
-        @param xsink exception sink; also receives the exceptions of the destructor of the replaced operation, which
-        is released after op_lock (qore#9678)
+        @param replaced receives the references of the replaced operation, which the caller releases after op_lock and
+        the pin of a registered object (qore#9678, qore#9746)
+        @param xsink exception sink
 
         @return true if the operation has taken the references, false if not (an exception was raised)
     */
     DLLLOCAL bool injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
-        ExceptionSink* xsink);
+        ReplacedRefs& replaced, ExceptionSink* xsink);
 
     //! Continues reading without creating a new read operation
     /** Called from the handler thread after a request has been dispatched in
@@ -416,12 +422,14 @@ public:
 
         @param queue the persistent-session Queue (ref transferred)
         @param queue_obj the QoreObject wrapping queue (ref transferred)
+        @param released receives the references of the queue replaced, or of \a queue if the connection is closed; the
+        caller releases them after the pin of a registered object (qore#9746)
     */
     DLLLOCAL void registerPersistentSessionQueue(Queue* queue, QoreObject* queue_obj,
-        ExceptionSink* xsink);
+        ReleasedRegistrations& released);
 
-    //! Unbinds the persistent-session close Queue (drops the held refs)
-    DLLLOCAL void deregisterPersistentSessionQueue(ExceptionSink* xsink);
+    //! Unbinds the persistent-session close Queue; \a released receives the held refs
+    DLLLOCAL void deregisterPersistentSessionQueue(ReleasedRegistrations& released);
 
     //! Returns and clears the list of stream IDs that had data drained
     /** Called by the controller after continuePoll() returns. For each
@@ -476,11 +484,11 @@ public:
         instead, because it was not received completely (see
         StreamQueueInfo::request_body).
 
-        @param xsink exception sink
+        @param released receives the references of the registrations, which the caller releases without a lock
 
         @note takes op_lock
     */
-    DLLLOCAL void clearStreamQueues(ExceptionSink* xsink);
+    DLLLOCAL void clearStreamQueues(ReleasedRegistrations& released);
 
     //! Clears all stream queue registrations; op_lock must be held, unless the operation is being destroyed
     /** @param released receives the references of the registrations, which the caller releases after op_lock
@@ -670,6 +678,7 @@ private:
     */
     DLLLOCAL void applyPendingRegistrations(ReleasedRegistrations& released, bool close);
 
+public:
     //! The references that a method replaces under op_lock (qore#9678)
     /** Declared before op_lock is taken, so that they are released after it: the release can run the destructor of an
         object, which can run any code, also a method of this operation
@@ -684,6 +693,7 @@ private:
         }
     };
 
+private:
     //! Replaces the inner operation; op_lock must be held
     /** @param op the new inner operation (takes the reference)
         @param op_obj its object (takes the reference)

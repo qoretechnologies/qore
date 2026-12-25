@@ -2430,10 +2430,23 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
     registered queue are its data, not part of the registered value: they are not marked.
 
-    A poll operation or a @ref Qore::Thread::Channel "Channel" that a registration of code that no sandbox governs
-    accepted is checked at the time of the registration only: a value stored in it later (a stream queue, a callback or
-    a value sent, for example) is not checked
-    (<a href="https://github.com/qoretechnologies/qore/issues/9746">issue 9746</a>).
+    What the methods of a poll operation or a @ref Qore::Thread::Channel "Channel" that a registration of code that no
+    sandbox governs accepted store in it later is checked too: a value sent to a channel as a value pushed on a
+    @ref Qore::Thread::Queue "Queue", and what a server poll operation uses (a queue, a callback, a listener or another
+    operation) as such an object or code stored in a member of a registered object.  Code that a sandbox governs can
+    abort a poll operation, but removes nothing else from it.  The queue of a stream of an HTTP/2 server operation is
+    not checked when it is registered with the operation
+    (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>).
+
+    An object that host code makes for a registered server, such as the connection that
+    \c WebSocketHandler::getConnectionImpl() returns, records the sandbox that governs the thread that makes it, also
+    if the host's own function makes it while sandboxed code calls that function.  The methods of such an object act for
+    that sandbox, so they cannot store the server's objects in it once it is registered: a WebSocket connection over
+    HTTP/2 fails, for example.
+    Host code therefore makes it after the call of the sandboxed code has returned, from the data that the call
+    returned, or on a thread that the host started before; a thread started during the call inherits the sandbox.
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" helps only below a trusted (governed)
+    sandbox: it is refused below restricted code and below a sandbox with an isolation domain.
 
     The value of a registration that is a callback (a method reference, or a closure created in a method) is its
     code; the object that a host callback is bound to is its context, which holds the host's own state.  A
