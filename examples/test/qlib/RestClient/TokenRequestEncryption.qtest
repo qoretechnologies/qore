@@ -324,6 +324,17 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                 on_exit c.close();
                 call_object_method(c, way);
                 handler.take();
+
+                # the proxy of the client's own options counts as well
+                RestClientIo::RestClientIo p(opts + {"proxy": "http://proxy.example.invalid:3128"}, mgr);
+                on_exit p.close();
+                *hash<ExceptionInfo> ex;
+                try {
+                    call_object_method(p, way);
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                checkRefused(ex, base, "oauth2_token_url", way + ": the proxy of the options");
             }
             # a proxy on this host is accepted: no proxy listens there, so the request fails to connect
             HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
