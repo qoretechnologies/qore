@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%exec-class AOTTopLevelVariableSummaryTest
+
+#! a compiled function's store to a top-level variable is not lost when its call is replaced (#10060)
+/** A caller that qcc compiles can have the summary of a function in place of the call: an integer expression, or the
+    argument that the function returns.  The summaries took a store to any variable that the function uses for one to a
+    variable of its own, so the change of a top-level variable was lost.  The values of an object that a function
+    creates are replaced in the same way, but not if other code than its constructor's body runs when it is created.
+*/
+class AOTTopLevelVariableSummaryTest inherits QUnit::Test {
+    private {
+        string qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "/AOTTopLevelVariableSummary/";
+        hash<string, string> ast_out;
+
+        const Programs = ("variables.q", "values.q");
+    }
+
+    constructor() : Test("AOT summaries of functions that change top-level variables", "1.0", \ARGV) {
+        addTestCase("AST results", \astReference());
+        addTestCase("interpreted and JIT modes match AST", \sourceModes());
+        addTestCase("qcc executables match AST", \compiled());
+        set_return_value(main());
+    }
+
+    astReference() {
+        string out = getAst("variables.q");
+        foreach string line in ("ident: 3 a=3 b=0 ", "count_two: 4 a=0 b=4 ", "nested: 11 a=8 ", "branch 1: -3 a=200 ",
+                "test: True a=7 ", "ssize: 3 a=3 ", "ident, no result: 0 a=4 ", "map: [1, 2, 3] a=3 ",
+                "for: 135 a=9 ", "foreach: 350 a=10 b=6 ") {
+            assertTrue(out.find("\n" + line) >= 0 || out.find(line) == 0, line);
+        }
+        assertRegex("setter: \"m\" .* seen=\"m\" ", out);
+        assertRegex("reads: \\[5, 6, 8, 17, 1.5, 2.5, \"a\", \"ab\", True, False, 1, 2, \"x\", \"y\"\\] ", out);
+        out = getAst("values.q");
+        foreach string line in ("[1, 4] [1, 4]", "[1, 5] [1, 5]", "3 [1, 7]", "\"c\" \"c\"", "\"ee1\" \"e1\"",
+                "77 77 78 77 77 77", "OBJECT-ALREADY-DELETED", "fw fw") {
+            assertTrue(out.find("\n" + line + "\n") >= 0, line);
+        }
+    }
+
+    sourceModes() {
+        foreach string program in (Programs) {
+            foreach string mode in ("ir", "jit", "tiered") {
+                assertEq(getAst(program), run((qore_bin, "-b", "--enable-debug", "--exec-mode=" + mode, dir + program)),
+                    program + ": " + mode);
+            }
+        }
+    }
+
+    compiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string program in (Programs) {
+            foreach string level in ("-O0", "-O3") {
+                TmpDir tmp("qore-aot-top-level-variable-");
+                string exe = tmp.path + "/probe";
+                run((qcc_bin, level, "-o", exe, dir + program));
+                assertEq(getAst(program), run((exe, "-b", "--enable-debug")), program + ": qcc " + level);
+            }
+        }
+    }
+
+    private string getAst(string program) {
+        if (!exists ast_out{program}) {
+            ast_out{program} = run((qore_bin, "-b", "--enable-debug", "--exec-mode=ast", dir + program));
+        }
+        return ast_out{program};
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+
+    #! runs a command; one that runs qore with an execution mode runs through ExecModeHarness
+    private string run(list<string> args) {
+        string command = "env LD_LIBRARY_PATH=" + quote(lib_dir) + " QORE_LIBDIR=" + quote(lib_dir) + " "
+            + (map quote($1), args).join(" ");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        if (r.mode) {
+            ExecModeHarness::check_native(r);
+        }
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+}

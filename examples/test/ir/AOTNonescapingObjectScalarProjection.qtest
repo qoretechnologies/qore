@@ -98,6 +98,37 @@ final class ComputedValue {
     }
 }
 
+class ParentValue {
+    int getOne() {
+        return 1;
+    }
+}
+
+class LeftValue inherits ParentValue {
+}
+
+class RightValue inherits ParentValue {
+}
+
+final class InheritingValue inherits LeftValue, RightValue {
+    private {
+        int value;
+    }
+
+    constructor(int value) {
+        self.value = value;
+    }
+
+    int get() {
+        return value;
+    }
+}
+
+int sub inheritingKernel() {
+    InheritingValue value(21);
+    return value.get();
+}
+
 string sub projectedKernel() {
     ProjectedValue value(7, 2.5, True);
     return sprintf(\"%d:%.1f:%d\", value.getInt(),
@@ -132,8 +163,8 @@ int sub maybeAssignedKernel(bool assign) {
     return value.getInt();
 }
 
-printf(\"%s:%d:%d:%d:%d:%d\\n\", projectedKernel(), mutationKernel(),
-    escapeKernel(), computedKernel(), maybeAssignedKernel(True), destructors);
+printf(\"%s:%d:%d:%d:%d:%d:%d\\n\", projectedKernel(), mutationKernel(),
+    escapeKernel(), computedKernel(), maybeAssignedKernel(True), destructors, inheritingKernel());
 ";
 
 string src = tmp.path + "/object-scalar-projection.qr";
@@ -155,7 +186,7 @@ string sub compile(string out, string env) {
     return compile_out;
 }
 
-string expected = "7:2.5:1:56:11:9:13:3\n";
+string expected = "7:2.5:1:56:11:9:13:3:21\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf(
         "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
@@ -178,6 +209,13 @@ string disabled_compile = compile(disabled,
 if (enabled_compile
         !~ /IR-OPT-AOT-EFFECTS: projectedKernel[^:]*:.*object-scalar-projections=2/) {
     printf("missing nonescaping object scalar projections:\n%s",
+        enabled_compile);
+    test_exit(2);
+}
+# parent classes that run no code when an object is created do not prevent it (qore#10060)
+if (enabled_compile
+        !~ /IR-OPT-AOT-EFFECTS: inheritingKernel[^:]*:.*object-scalar-projections=[1-9]/) {
+    printf("missing projection of an object of a class with a parent class:\n%s",
         enabled_compile);
     test_exit(2);
 }
