@@ -58,6 +58,7 @@ class UnsetFileVariable inherits QUnit::Test {
                 unsetenv(name);
             }
             string label = sprintf("value %y", value);
+            # live-provider-optin: the variable of this test, whose name it computes
             assertEq(value, getenv(name), label);
             # there is no file with the name that the reference has: the error has the text of the reference
             unlink(ref);
