@@ -133,6 +133,11 @@ ds.recvDataStream(
     finished or the server ends the stream; in the second case, the request is aborted, and \c SEND-ABORTED is raised if
     the answer has no error.
 
+    In the @ref DataStreamClient::Auto "Auto" mode, a streamed request that the server rejects as it does not support the
+    Connect protocol is made again with the DataStream protocol only if its source has not been called yet, as the data
+    that the source has given cannot be sent again.  Otherwise the caller gets the error of the server, and the following
+    requests of the client are made with the DataStream protocol.
+
     @section datastreamclientio_broken_response Responses That Break Off
 
     A server that cannot give all parts of a streamed response reports an error at its end: in the \c DataStream-Error
@@ -270,6 +275,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             "User-Agent": DataStreamClientIo::VersionString,
             DataStreamAccept: MimeTypeYaml,
         };
+    }
+
+    private:internal {
+        #! The description of a rejected request that is not made again
+        const SourceUsedDesc = "the request is not made again with the DataStream protocol, as its data source has been "
+            "used already";
     }
 
     private {
@@ -717,10 +728,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # an exception of the source is never a rejection of the Connect protocol by the server
         bool source_failed;
+        # the data that the source has given cannot be sent again
+        bool source_used;
         code<auto()> source = auto sub () {
             on_error {
                 source_failed = True;
             }
+            source_used = True;
             return scb();
         };
 
@@ -731,6 +745,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     && isConnectRejectionEx(ex)) {
                 if (shouldCacheDataStreamFallback(ex)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
+                }
+                if (source_used) {
+                    rethrow ex.err, sprintf("%s; %s", ex.desc, SourceUsedDesc);
                 }
                 return doSendDataStream(False, scb, method, save_path, timeout_ms, \info,
                     save_hdr);
@@ -796,10 +813,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # an exception of the source is never a rejection of the Connect protocol by the server
         bool source_failed;
+        # the data that the source has given cannot be sent again
+        bool source_used;
         code<auto()> source = auto sub () {
             on_error {
                 source_failed = True;
             }
+            source_used = True;
             return scb();
         };
 
@@ -811,6 +831,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     && isConnectRejectionEx(ex)) {
                 if (shouldCacheDataStreamFallback(ex)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
+                }
+                if (source_used) {
+                    rethrow ex.err, sprintf("%s; %s", ex.desc, SourceUsedDesc);
                 }
                 doSendRecvDataStream(False, scb, recv_callback, eod_callback, method,
                     save_path, timeout_ms, \info, save_hdr);

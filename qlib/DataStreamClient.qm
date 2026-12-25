@@ -131,6 +131,10 @@ string detected = client.getDetectedProtocol();
 printf("Protocol: %s\n", detected);  # "connect" or "datastream"
     @endcode
 
+    A request that a server without the Connect protocol rejects is made again with the DataStream v1 protocol, except for
+    a request with a send callback that has been called: the data that the callback has given cannot be sent again.  The
+    caller gets the error then, and the following requests are made with the DataStream v1 protocol.
+
     @subsection datastreamclientexplicit Explicit Protocol Selection
 
     Force DataStream v1 (chunked YAML) for backward compatibility:
@@ -442,6 +446,12 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
     */
     private int getMaxDecodedSize() {
         return m_max_message_size > 0 ? max(m_max_message_size, DataStreamDefaultMaxDecodedSize) : 0;
+    }
+
+    private:internal {
+        #! The description of a rejected request that is not made again
+        const SourceUsedDesc = "the request is not made again with the DataStream protocol, as its data source has been "
+            "used already";
     }
 
     private {
@@ -785,6 +795,15 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         # set if the response is in the Connect protocol
         bool connect_response;
+        # the data that the source has given cannot be sent again
+        bool source_used;
+        if (use_connect) {
+            code source_cb = send_cb;
+            send_cb = auto sub () {
+                source_used = True;
+                return source_cb();
+            };
+        }
         try {
             sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_callback, \connect_response)
                 : recv_callback, method, path, hdr, timeout_ms, False, \info);
@@ -795,6 +814,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
                 # since the connection may already be HTTP/2 (which has no chunked TE)
                 setHTTPVersion("1.1");
+                if (source_used) {
+                    rethrow ex.err, sprintf("%s; %s", ex.desc, SourceUsedDesc);
+                }
                 # Retry with DataStream v1 using saved originals
                 hdr = headers + save_hdr;
                 path = save_path;
@@ -1017,6 +1039,15 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
 
         # set if the response is in the Connect protocol
         bool connect_response;
+        # the data that the source has given cannot be sent again
+        bool source_used;
+        if (use_connect) {
+            code source_cb = send_cb;
+            send_cb = auto sub () {
+                source_used = True;
+                return source_cb();
+            };
+        }
         try {
             sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_cb, \connect_response) : recv_cb, method,
                 path, hdr, timeout_ms, False, \info);
@@ -1026,6 +1057,9 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
                 setHTTPVersion("1.1");
+                if (source_used) {
+                    rethrow ex.err, sprintf("%s; %s", ex.desc, SourceUsedDesc);
+                }
                 # Retry with DataStream v1 using saved originals
                 hdr = headers + save_hdr;
                 path = save_path;

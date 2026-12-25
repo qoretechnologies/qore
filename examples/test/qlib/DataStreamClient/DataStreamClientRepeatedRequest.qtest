@@ -174,6 +174,7 @@ class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
         };
         code eod = sub (*string err) { ++ends; };
         *string err;
+        *string desc;
         try {
             switch (method) {
                 case "recvDataStream":
@@ -188,8 +189,9 @@ class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
             }
         } catch (hash<ExceptionInfo> ex) {
             err = ex.err;
+            desc = ex.desc;
         }
-        return {"err": err, "rows": rows, "ends": ends, "requests": handler.requests};
+        return {"err": err, "desc": desc, "rows": rows, "ends": ends, "requests": handler.requests};
     }
 
     connectTest() {
@@ -244,6 +246,13 @@ class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
                     }
                     hash<auto> h = request(io, method, "/" + path);
                     string desc = sprintf("%s.%s(): %s", io ? "DataStreamClientIo" : "DataStreamClient", method, path);
+                    if (method != "recvDataStream") {
+                        # the source has been used already: a second request would not have its data
+                        assertEq(({"protocol": "connect", "rows": 2},), h.requests, desc + ": the requests");
+                        assertRegex("^CONNECT-", h.err, desc + ": the error of the server");
+                        assertRegex("data source has been used already$", h.desc, desc + ": description");
+                        continue;
+                    }
                     assertEq(("connect", "v1"), (map $1.protocol, h.requests), desc + ": the requests");
                     assertNothing(h.err, desc + ": no error");
                 }

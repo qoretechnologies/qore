@@ -904,12 +904,16 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
             assertEq(0, server.events.size(), method);
             assertNothing(client.getDetectedProtocol(), method);
 
-            # control: a rejection by the server is followed by a request with DataStream v1
+            # control: after a rejection by the server, the next request is made with DataStream v1
             server.status = 415;
             server.content_type = "text/plain";
             good(client, method);
             assertEq("2 /good: first second", server.events.get(Guard), method);
-            assertRegex(" /good: ", server.events.get(Guard), method);
+            assertEq(DataStreamProtocol::DataStream, client.getDetectedProtocol(), method);
+            # the rejected request is not repeated without the data that its source has given
+            good(client, method);
+            assertRegex(" /good: first second$", server.events.get(Guard), method);
+            assertEq(0, server.events.size(), method);
         }
     }
 
