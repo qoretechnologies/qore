@@ -6,6 +6,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# removes the ambient credentials of the cloud clients from the environment; the test talks only to its own local server
+%requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires json
 %requires HttpServer
