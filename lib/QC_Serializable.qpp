@@ -186,6 +186,9 @@ hashdecl IndexedObjectSerializationInfo {
 */
 hashdecl HashSerializationInfo {
     //! @ref hashdecl "typed hash" path name, if any; otherwise for an untyped hash: \c "^..." where ... is the complex value type info
+    /** The path name of a generic @ref hashdecl starts with \c "::" and includes its type arguments, for example
+        \c "::Qore::KeyValueInfo<int>"
+    */
     string _hash;
 
     //! member values

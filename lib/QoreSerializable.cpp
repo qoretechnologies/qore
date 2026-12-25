@@ -65,6 +65,32 @@ static int qore_check_deserialized_name(const QoreString& name, const char* what
     return q_check_no_nul(name.c_str(), name.size(), what, "names in serialized data", "DESERIALIZATION-ERROR", xsink);
 }
 
+//! Gets the name that serialized data gives for a hashdecl
+/** The type arguments of a concrete declaration of a generic hashdecl are written with their paths, as the value types
+    of lists and hashes are, as their names alone can belong to other declarations when the data is read.  For the same
+    reason, the path of the generic declaration starts with "::"
+
+    @param hd the hashdecl
+    @param name the name is returned here
+    @param xsink SERIALIZATION-ERROR is raised here if the type of a concrete declaration could not be read back
+
+    @return 0 for OK, -1 if an exception was raised
+
+    @see qore_find_serialized_hashdecl()
+*/
+static int qore_get_serialized_hashdecl_name(const TypedHashDecl& hd, std::string& name, ExceptionSink* xsink) {
+    const typed_hash_decl_private* hp = typed_hash_decl_private::get(hd);
+    if (!hp->isParameterizedHashDecl()) {
+        name = hd.getNamespacePath();
+        return 0;
+    }
+    if (qore_check_serialized_type(hd.getTypeInfo(), "a hash of", xsink)) {
+        return -1;
+    }
+    name = hp->getPath();
+    return 0;
+}
+
 // the header is raw bytes, compared as bytes: a static QoreString took the default encoding of the time of its
 // initialization, which depends on the order of the initialization of the translation units and is not the default
 // encoding of the process when it is set with --charset or QORE_CHARSET, so the header of a stream could not match it
@@ -1021,7 +1047,11 @@ imap_t::iterator QoreSerializable::serializeHashToIndexIntern(const QoreHashNode
         if (module_name) {
             context.mset.insert(module_name);
         }
-        rv->setKeyValue("_hash", new QoreStringNode(thd->getNamespacePath()), xsink);
+        std::string name;
+        if (qore_get_serialized_hashdecl_name(*thd, name, xsink)) {
+            return context.imap.end();
+        }
+        rv->setKeyValue("_hash", new QoreStringNode(name), xsink);
     } else {
         // issue #3318: write complex type to stream, if any
         const QoreTypeInfo* vti = h.getValueTypeInfo();
@@ -1181,6 +1211,73 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
     return *xsink ? -1 : 0;
 }
 
+//! Returns true if the text is one name followed by one list of type arguments in angle brackets, which ends it
+/** Other text could be read as a type as well, but does not name a single declaration
+*/
+static bool qore_is_concrete_hashdecl_name(const char* name) {
+    const char* p = name;
+    while (isalnum(static_cast<unsigned char>(*p)) || *p == '_' || *p == ':') {
+        ++p;
+    }
+    if (p == name || *p != '<') {
+        return false;
+    }
+    size_t depth = 0;
+    for (; *p; ++p) {
+        if (*p == '<') {
+            ++depth;
+        } else if (*p == '>' && !--depth) {
+            return !p[1];
+        }
+    }
+    return false;
+}
+
+//! Returns the hashdecl for a name in serialized data
+/** The namespaces hold only the generic declaration of a generic hashdecl; a concrete declaration, such as
+    \c "::Qore::KeyValueInfo<int>", is found by the generic declaration and the type arguments in the name
+
+    @param name the name in the data
+    @param source what gives the name, for the exception
+    @param xsink Qore-language exception information
+
+    @return the hashdecl, or nullptr with an exception raised if the current Program has none with the name
+
+    @see qore_get_serialized_hashdecl_name()
+*/
+static const TypedHashDecl* qore_find_serialized_hashdecl(const char* name, const char* source,
+        ExceptionSink* xsink) {
+    const TypedHashDecl* hd = nullptr;
+    // why the name cannot be read as a type, if it has type arguments
+    std::string reason;
+    if (!strchr(name, '<')) {
+        const QoreNamespace* pns = nullptr;
+        hd = getProgram()->findHashDecl(name, pns);
+    } else if (qore_is_concrete_hashdecl_name(name)) {
+        std::string type_name("hash<");
+        type_name += name;
+        type_name += '>';
+        const QoreTypeInfo* ti = qore_get_type_from_string_intern(type_name.c_str());
+        if (!ti) {
+            reason = qore_get_type_text_reason(type_name.c_str());
+        } else if (QoreTypeInfo::isRefused(ti)) {
+            qore_raise_type_limit_error(xsink, "deserialize", "hash", ti);
+            return nullptr;
+        } else {
+            hd = QoreTypeInfo::getUniqueReturnHashDecl(ti);
+            if (hd && !typed_hash_decl_private::get(*hd)->isParameterizedHashDecl()) {
+                hd = nullptr;
+            }
+        }
+    }
+    if (!hd) {
+        xsink->raiseException("DESERIALIZATION-ERROR", "%s that a '%s' typed hash should be deserialized, but no such "
+            "typed hash (hashdecl) could be found in the current Program object%s", source,
+            qore_get_type_text_shown(name).c_str(), reason.c_str());
+    }
+    return hd;
+}
+
 //! Sets the declared type of an indexed hash before its members are deserialized
 /** @see qore_set_indexed_list_type() for why the type cannot wait for the contents
 
@@ -1218,12 +1315,8 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
         qore_hash_private::get(h)->complexTypeInfo = qore_get_deserialized_container_type(vti, true, xsink);
         return *xsink ? -1 : 0;
     }
-    const QoreNamespace* pns = nullptr;
-    const TypedHashDecl* hd = getProgram()->findHashDecl(type_str, pns);
+    const TypedHashDecl* hd = qore_find_serialized_hashdecl(type_str, "'_hash' key indicates", xsink);
     if (!hd) {
-        xsink->raiseException("DESERIALIZATION-ERROR", "'_hash' key indicates that a '%s' typed hash should be "
-            "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
-            type_str);
         return -1;
     }
     // the members are set when the hash is deserialized in place
@@ -2600,14 +2693,10 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
     }
 
     if (!hd) {
-        const QoreNamespace* pns = nullptr;
-        hd = getProgram()->findHashDecl(type.c_str(), pns);
-    }
-    if (!hd) {
-        xsink->raiseException("DESERIALIZATION-ERROR", "'_hash' key indicates that a '%s' typed hash should be "
-            "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
-            type.c_str());
-        return QoreValue();
+        hd = qore_find_serialized_hashdecl(type.c_str(), "'_hash' key indicates", xsink);
+        if (!hd) {
+            return QoreValue();
+        }
     }
 
     // do the runtime cast
@@ -2842,12 +2931,15 @@ int QoreSerializable::serializeHashToStream(const QoreHashNode& h, StreamWriter&
     {
         const TypedHashDecl* thd = h.getHashDecl();
         if (thd) {
+            std::string path;
+            if (qore_get_serialized_hashdecl_name(*thd, path, xsink)) {
+                return -1;
+            }
+
             // write data type code to stream
             if (writer.writei1(qore_stream_type::HASHDECL, xsink)) {
                 return -1;
             }
-
-            std::string path = thd->getNamespacePath();
 
             // write hashdecl string size to stream
             if (serializeIntToStream(path.size(), writer, xsink)) {
@@ -3350,12 +3442,8 @@ QoreHashNode* QoreSerializable::deserializeHashFromStream(ExceptionSink* xsink, 
             return nullptr;
         }
 
-        const QoreNamespace* pns = nullptr;
-        thd = getProgram()->findHashDecl(path_str.c_str(), pns);
+        thd = qore_find_serialized_hashdecl(path_str.c_str(), "stream data indicates", xsink);
         if (!thd) {
-            xsink->raiseException("DESERIALIZATION-ERROR", "stream data indicates that a '%s' typed hash should be "
-                "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
-                path_str.c_str());
             return nullptr;
         }
     } else {
