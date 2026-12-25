@@ -130,6 +130,12 @@ class LlmAsyncContextTest inherits QUnit::Test {
             \executorThreadLimit());
         addTestCase("stream callbacks run in order in the request context", \streamReports());
         addTestCase("a transport opened after operation completion is stopped", \finishDuringOpen());
+        addTestCase("sandboxed Program's own LlmThreadPoolExecutor runs tasks with its sandbox and limits (qore#9827)",
+            \sandboxedOwnExecutor());
+        addTestCase("two Programs sharing one SandboxManager: B cannot run on A's executor, waiter gets error (qore#9827)",
+            \twoProgramsSameSandboxRefused());
+        addTestCase("different sandbox and deleted application reach waiter as error and cancel/shutdown end (qore#9827)",
+            \differentSandboxAndDeletedApp());
         set_return_value(main());
     }
 
@@ -324,5 +330,180 @@ bool sub cancel_timer(int id) { return LlmExecutorContextProbe::cancelTimer(id);
         executor.shutdown();
         # beyond it: the workers are threads of the sandboxed code
         assertThrows("THREAD-CREATION-FAILURE", \p.callFunction(), ("make_ex", 8));
+    }
+
+    sandboxedOwnExecutor() {
+        # Exact scenario of qore#9827: a sandboxed Program creates its own LlmThreadPoolExecutor and runs tasks,
+        # including LlmAsyncOperation, error recovery on the next task, and keeping sandbox + restrictions.
+        Program p(PO_NEW_STYLE | PO_NO_LOCALE_CONTROL);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires QoreLlmTypes
+%requires LlmExecutorContextProbe
+public hash<auto> sub runOwn() {
+    LlmThreadPoolExecutor ex(1);
+    on_exit ex.shutdown();
+    Queue q();
+    ex.execute(sub () {
+        q.push({
+            \"locale_restricted\": SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL),
+        });
+    });
+    hash<auto> direct = q.get(60s);
+
+    # Probe task (trusted module code) verifies sandbox governance, application attribution, and timer ownership
+    Queue replies();
+    ex.execute(LlmExecutorContextProbe::makeTask(replies));
+    hash<auto> probe = replies.get(60s);
+    on_exit AsyncIoController::cancelTimer(probe.timer);
+    bool cancelled = LlmExecutorContextProbe::cancelTimer(probe.timer);
+
+    # Throwing task must not stop the worker; next task runs
+    ex.execute(sub () { throw \"TASK-ERROR\", \"boom\"; });
+    ex.execute(sub () { q.push(\"next-ok\"); });
+    string after_throw = q.get(60s);
+
+    return {
+        \"direct\": direct,
+        \"probe\": probe,
+        \"cancelled\": cancelled,
+        \"after_throw\": after_throw,
+    };
+}", "sandboxed-own-executor");
+        hash<auto> rv = p.callFunction("runOwn");
+        assertEq(True, rv.direct.locale_restricted, "direct task keeps caller's PO_NO_LOCALE_CONTROL restriction");
+        assertEq(p.getProgramId(), rv.probe.application, "probe task runs for the submitting application");
+        assertEq(True, rv.probe.locale_restricted, "probe task keeps caller's restriction");
+        assertEq(True, rv.cancelled, "timer created in task belongs to the submitting application");
+        assertEq("next-ok", rv.after_throw, "worker continues after a throwing task");
+
+        # Also verify LlmAsyncOperation on a sandboxed Program's own LlmThreadPoolExecutor
+        Program p2(PO_NEW_STYLE);
+        p2.setSandboxManager(sm);
+        p2.parse("%modern
+%requires QoreLlmTypes
+public auto sub runAsyncOp() {
+    LlmThreadPoolExecutor ex(1);
+    on_exit ex.shutdown();
+    LlmAsyncOperation op(ex);
+    op.post(sub () { op.complete(\"op-ok\"); });
+    return op.get(60s);
+}", "sandboxed-own-op");
+        assertEq("op-ok", p2.callFunction("runAsyncOp"),
+            "LlmAsyncOperation runs on sandboxed Program's own executor");
+    }
+
+    twoProgramsSameSandboxRefused() {
+        # Two distinct Programs A and B sharing ONE SandboxManager:
+        # A's executor worker has started_by_app_pgm == A; B's context must be refused with PERMISSION-DENIED
+        # and reported to the waiting LlmAsyncOperation instead of hanging.
+        SandboxManager shared_sm();
+        shared_sm.setFilesystemDefaultPolicy(False);
+
+        Program a(PO_NEW_STYLE);
+        a.setSandboxManager(shared_sm);
+        a.parse("%modern
+%requires QoreLlmTypes
+public LlmThreadPoolExecutor sub makeEx() { return new LlmThreadPoolExecutor(1); }
+public auto sub runOp(LlmThreadPoolExecutor ex) {
+    LlmAsyncOperation op(ex);
+    op.post(sub () { op.complete(\"from-a\"); });
+    return op.get(60s);
+}", "app-a");
+
+        Program b(PO_NEW_STYLE);
+        b.setSandboxManager(shared_sm);
+        b.parse("%modern
+%requires QoreLlmTypes
+public hash<auto> sub runOpOnForeignExecutor(LlmThreadPoolExecutor ex, Queue side_effect) {
+    LlmAsyncOperation op(ex);
+    op.post(sub () {
+        side_effect.push(\"b-ran\");
+        op.complete(\"from-b\");
+    });
+    hash<auto> rv = {};
+    try {
+        rv.res = op.get(60s);
+    } catch (hash<ExceptionInfo> ex_err) {
+        rv.err = ex_err.err;
+    }
+    op.cancel(\"after-error\");
+    return rv;
+}", "app-b");
+
+        LlmThreadPoolExecutor ex_a = a.callFunction("makeEx");
+        on_exit ex_a.shutdown();
+
+        # A's own operation succeeds on A's executor
+        assertEq("from-a", a.callFunction("runOp", ex_a), "A's own task runs on A's executor");
+
+        # B's operation on A's executor (same SandboxManager!) is refused with PERMISSION-DENIED and does not run
+        Queue side_effect();
+        hash<auto> b_res = b.callFunction("runOpOnForeignExecutor", ex_a, side_effect);
+        assertEq("PERMISSION-DENIED", b_res.err,
+            "B's task on A's executor (shared SandboxManager) is refused with PERMISSION-DENIED");
+        assertEq(NOTHING, side_effect.tryGet(), "B's task body never executed on A's worker");
+
+        # A's executor worker is still alive and serves A after refusing B, and shutdown() ends cleanly
+        assertEq("from-a", a.callFunction("runOp", ex_a), "A's executor still runs A's next task after refusing B");
+        ex_a.shutdown();
+    }
+
+    differentSandboxAndDeletedApp() {
+        # 1. Different SandboxManager: B (with its own SandboxManager) submitting to A's executor is refused
+        SandboxManager sm_a();
+        sm_a.setFilesystemDefaultPolicy(False);
+        Program a(PO_NEW_STYLE);
+        a.setSandboxManager(sm_a);
+        a.parse("%modern
+%requires QoreLlmTypes
+public LlmThreadPoolExecutor sub makeEx() { return new LlmThreadPoolExecutor(1); }
+public LlmAsyncOperation sub startOp(LlmThreadPoolExecutor ex) { return new LlmAsyncOperation(ex); }
+public sub holdWorker(LlmThreadPoolExecutor ex, Counter entered, Counter gate) {
+    ex.execute(sub () { entered.dec(); gate.waitForZero(60s); });
+}", "app-a-diff");
+
+        SandboxManager sm_b();
+        sm_b.setFilesystemDefaultPolicy(False);
+        Program b(PO_NEW_STYLE);
+        b.setSandboxManager(sm_b);
+        b.parse("%modern
+%requires QoreLlmTypes
+public *string sub tryOp(LlmThreadPoolExecutor ex) {
+    LlmAsyncOperation op(ex);
+    op.post(sub () { op.complete(\"bad\"); });
+    try {
+        op.get(60s);
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex_err) {
+        op.cancel(\"done\");
+        return ex_err.err;
+    }
+}", "app-b-diff");
+
+        LlmThreadPoolExecutor ex_a = a.callFunction("makeEx");
+        on_exit ex_a.shutdown();
+        assertEq("PERMISSION-DENIED", b.callFunction("tryOp", ex_a),
+            "different SandboxManager is refused with PERMISSION-DENIED and reaches waiter");
+
+        # 2. Fewer restrictions (unrestricted host Program submitting to sandboxed A's executor) is refused
+        LlmAsyncOperation host_op(ex_a);
+        host_op.post(sub () { host_op.complete("host-should-not-run"); });
+        assertThrows("PERMISSION-DENIED", \host_op.get(), (HangGuard,),
+            "host with fewer restrictions submitting to sandboxed executor is refused and waiter gets error");
+        host_op.cancel("done");
+
+        # 3. Hold A's worker with a gate, queue a task for A via an operation, release gate -> completes & shuts down
+        Counter gate(1);
+        LlmAsyncOperation op_a = a.callFunction("startOp", ex_a);
+        Counter entered(1);
+        a.callFunction("holdWorker", ex_a, entered, gate);
+        assertEq(0, entered.waitForZero(HangGuard), "worker is held in A's gate task");
+        op_a.post(sub () { op_a.complete("after-gate"); });
+        gate.dec();
+        assertEq("after-gate", op_a.get(HangGuard), "queued task runs while A is still alive");
+        ex_a.shutdown();
     }
 }
