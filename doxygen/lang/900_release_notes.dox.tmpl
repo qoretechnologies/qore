@@ -3673,6 +3673,27 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref restclientintro "RestClient" 2.30 normalizes explicit target requests once and dispatches via per-request
+      \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
+      override signatures for subclasses (see @ref restclientv2_30;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref datastreamclientintro "DataStreamClient" 1.11 opts into single-encoded explicit target dispatch via the new
+      per-request \c pre_encoded @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()"
+      overload (see @ref datastreamclient_v1_11;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref awsrestclientintro "AwsRestClient" 1.13 signs once-normalized explicit targets without double-encoding while
+      keeping all signing override signatures unchanged (see @ref awsrestclientv1_13;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref swaggerdataproviderintro "SwaggerDataProvider" 1.10 percent-encodes \c path_vars and query parameters once,
+      rejects dot-segment path traversal, and omits empty \c collectionFormat: \c multi lists (see
+      @ref swaggerdataprovider_v1_10; <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref openapi3dataproviderintro "OpenApi3DataProvider" 1.5 percent-encodes \c simple \c path_vars and query
+      parameters once, documents raw \c label/\c matrix \c path_vars, rejects dot segments, and omits empty exploded
+      lists (see @ref openapi3dataprovider_v1_5;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref restschemadataproviderintro "RestSchemaDataProvider" 2.10 encodes schema query parameters once, rejects
+      dot-segment path traversal, and omits empty \c multi / exploded query lists (see @ref restschemamdataprovider_v2_10;
+      <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
     - @ref connectintro "Connect" 1.10 gives an error from
       @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" for a response that breaks off
       (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)

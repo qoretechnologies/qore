@@ -505,13 +505,22 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         # a path variable is one path segment, so every reserved character in it has to be escaped: a
         # branch called "release/1.0" or a file called "a b.txt" would otherwise change the path it
         # addresses, or produce a request line the server cannot parse at all
-        map uri_path = replace(uri_path, "{" + $1.key + "}", getUriPathArg($1.key, $1.value)),
-            options.path_vars.pairIterator();
+        if (options.path_vars) {
+            map uri_path = replace(uri_path, "{" + $1.key + "}", getUriPathArg($1.key, $1.value)),
+                options.path_vars.pairIterator();
+            checkPathDotSegments(uri_path, getMethod());
+        }
         if (req.query) {
-            uri_path += "?" +
-                (foldl $1 + "&" + $2,
-                    (map getUriQueryArg($1.key, $1.value, raw_req.query{$1.key}),
-                        req.query.pairIterator()));
+            list<string> qparts = ();
+            foreach hash<auto> i in (req.query.pairIterator()) {
+                string part = getUriQueryArg(i.key, i.value, raw_req.query{i.key});
+                if (part.val()) {
+                    push qparts, part;
+                }
+            }
+            if (qparts) {
+                uri_path += "?" + join("&", qparts);
+            }
         }
 
         # setup headers
@@ -655,6 +664,18 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         return encode_url(v.toString(), True);
     }
 
+    #! Rejects dot segments ("." or "..") produced by path parameter substitution so values cannot leave their segment
+    private checkPathDotSegments(string uri_path, string method) {
+        int qpos = uri_path.find("?");
+        string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
+        foreach string seg in (path_only.split("/")) {
+            if (seg == "." || seg == "..") {
+                throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
+                    "would alter the request path", method.upr(), self.uri_path, seg);
+            }
+        }
+    }
+
     #! Serializes a path parameter as one URI segment
     /** Parameters declared with \c format: \c "date" serialize Qore date values as \c "YYYY-MM-DD" and parameters
         with \c format: \c "date-time" serialize Qore date values as ISO 8601, both in one escaped segment without
@@ -668,10 +689,16 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             if (p.content) {
                 return encode_url(p.serializeContent(value), True);
             }
+            if (p.style && p.style != "simple") {
+                return value.toString();
+            }
         }
         *string fmt = getParamFormat(parameter, value.typeCode() == NT_LIST);
         if (fmt == "date" || fmt == "date-time") {
             return formatPathDateValue(value, fmt);
+        }
+        if (value.typeCode() == NT_LIST) {
+            return (map encode_url(getUriValue($1), True), value).join(",");
         }
         return encode_url(value.toString(), True);
     }
@@ -680,16 +707,18 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     private string getUriQueryArg(string name, auto value, auto raw_value) {
         string encoded_name = encode_url(name, True);
         *AbstractParameterObject parameter = op.getParameters(){name} ?? pio.getParameters(){name};
+        bool allow_reserved = False;
         if (parameter instanceof OpenApi3::ParameterBase) {
             OpenApi3::ParameterBase p = cast<OpenApi3::ParameterBase>(parameter);
             if (p.content) {
                 return encoded_name + "=" + encode_url(p.serializeContent(value), True);
             }
+            allow_reserved = p.allowReserved ?? False;
         }
         if (value.typeCode() != NT_LIST) {
             *string fmt = getParamFormat(parameter);
             auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
-            return encoded_name + "=" + getUriArgValue(ser_val, fmt);
+            return encoded_name + "=" + getUriArgValue(ser_val, fmt, allow_reserved);
         }
         bool repeated = False;
         string delimiter = ",";
@@ -711,7 +740,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         *string item_format = getParamFormat(parameter, True);
         auto ser_list = (item_format == "date" || item_format == "date-time")
             ? preserveRawParamValue(value, raw_value) : value;
-        list<string> parts = map getUriArgValue($1, item_format), ser_list;
+        list<string> parts = map getUriArgValue($1, item_format, allow_reserved), ser_list;
         if (repeated) {
             return join("&", map encoded_name + "=" + $1, parts);
         }
@@ -725,19 +754,28 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         \c "qore language:qore" and a Xero filter of \c "Type==\"BANK\"" are both ordinary values that say
         so.
 
+        When \a allow_reserved is @ref True (OpenAPI 3 \c allowReserved: true), RFC 3986 reserved characters
+        permitted in an HTTP request-target query component are left unencoded while percent signs, spaces,
+        controls, non-ASCII octets, \c "#", and delimiters disallowed in request targets are still percent-encoded.
+
         A list keeps its separating commas literal, because that is the separator itself rather than part of
         any element; each element is encoded on its own.
 
         @param v the value
         @param format optional schema format for date serialization
+        @param allow_reserved if @ref True, preserve RFC 3986 reserved characters allowed in a query component
 
         @return the value, percent-encoded and ready to place after the \c "="
     */
-    private string getUriArgValue(auto v, *string format) {
+    private string getUriArgValue(auto v, *string format, bool allow_reserved = False) {
         if (v.typeCode() == NT_LIST) {
-            return join(",", (map getUriArgValue($1, format), v));
+            return join(",", (map getUriArgValue($1, format, allow_reserved), v));
         }
-        return encode_url(getUriValue(v, format), True);
+        string raw = getUriValue(v, format);
+        if (allow_reserved) {
+            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]");
+        }
+        return encode_url(raw, True);
     }
 
     #! Returns the value for the given query argument
@@ -821,7 +859,11 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
                     "short_desc": "URI path variables for generic paths",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
-                    "desc": "URI path variables for generic paths",
+                    "desc": "URI path variables for generic paths; for Swagger parameters and OpenAPI 3 `simple` "
+                        "style or `content` parameters each value is percent-encoded as a single URI path segment, "
+                        "while for OpenAPI 3 `label` and `matrix` style parameters the caller must supply the "
+                        "already-serialized form, which is inserted verbatim into the URI path; values resolving to a "
+                        "dot segment (\".\" or \"..\") are rejected with `INVALID-REQUEST`",
                 },
                 "rest_client": hash<DataProviderOptionInfo>{
                     "display_name": "REST client override",

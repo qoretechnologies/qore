@@ -1913,6 +1913,36 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
         body->getEncoding());
 }
 
+//! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send a message and receive the response, overriding \c pre_encoded_urls for this request only
+/** Behaves like @ref startPollSendRecv(string, *string, string, *hash<auto>) except that \a pre_encoded controls
+    request-target validation and percent-encoding for this request only without modifying the client's
+    \c pre_encoded_urls option.
+
+    @param method The name of the HTTP method
+    @param path The path for the message
+    @param body The message body to send
+    @param headers An optional hash of headers to include in the message
+    @param pre_encoded If @ref True, \a path is already percent-encoded and validated strictly (raising
+    \c URL-ENCODING-ERROR on any unencoded disallowed octet or bare \c "%"); if @ref False, \a path is percent-encoded
+    as with \c pre_encoded_urls disabled
+
+    @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send the message and receive the
+    response
+
+    @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
+    percent-encoding or a \c "%" not followed by two hex digits
+
+    @since %Qore 3.0
+*/
+AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string path, string body,
+        *hash<auto> headers, bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    return client->startPollSendRecv(xsink, self, method, path, body, body->c_str(), body->size(), headers,
+        body->getEncoding(), pre_encoded);
+}
+
 //! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send a message and receive the response
 /**
     @param method The name of the HTTP method (\c "GET", \c "POST", \c "HEAD", \c "OPTIONS", \c "PUT", \c "DELETE",
@@ -1971,6 +2001,36 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
     }
     return client->startPollSendRecv(xsink, self, method, path, body, body ? body->getPtr() : nullptr,
         body ? body->size() : 0, headers);
+}
+
+//! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send a message and receive the response, overriding \c pre_encoded_urls for this request only
+/** Behaves like @ref startPollSendRecv(string, *string, *binary, *hash<auto>) except that \a pre_encoded controls
+    request-target validation and percent-encoding for this request only without modifying the client's
+    \c pre_encoded_urls option.
+
+    @param method The name of the HTTP method
+    @param path The path for the message
+    @param body The message body to send; pass @ref nothing to send no body
+    @param headers An optional hash of headers to include in the message
+    @param pre_encoded If @ref True, \a path is already percent-encoded and validated strictly (raising
+    \c URL-ENCODING-ERROR on any unencoded disallowed octet or bare \c "%"); if @ref False, \a path is percent-encoded
+    as with \c pre_encoded_urls disabled
+
+    @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send the message and receive the
+    response
+
+    @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
+    percent-encoding or a \c "%" not followed by two hex digits
+
+    @since %Qore 3.0
+*/
+AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string path, *binary body,
+        *hash<auto> headers, bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    return client->startPollSendRecv(xsink, self, method, path, body, body ? body->getPtr() : nullptr,
+        body ? body->size() : 0, headers, nullptr, pre_encoded);
 }
 
 //! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send a message and complete after response headers
@@ -2134,6 +2194,39 @@ hash<auto> HTTPClient::send(string body, string method, *string path, *hash<auto
     return *xsink ? QoreValue() : rv.release();
 }
 
+//! Sends an HTTP request with a string body, overriding \c pre_encoded_urls for this request only
+/** Behaves like @ref send(string, string, *string, *hash<auto>, softbool, *reference<hash<auto>>) except that
+    \a pre_encoded controls request-target validation and percent-encoding for this request only without modifying the
+    client's \c pre_encoded_urls option.
+
+    @param body The message body to send
+    @param method The name of the HTTP method
+    @param path The path for the message
+    @param headers An optional hash of headers to include in the message
+    @param read_response_body If @ref True, try to receive a message body even without a \c Content-Length header
+    @param info An optional reference to a hash for request/response information
+    @param pre_encoded If @ref True, \a path is already percent-encoded and validated strictly (raising
+    \c URL-ENCODING-ERROR on any unencoded disallowed octet or bare \c "%"); if @ref False, \a path is percent-encoded
+    as with \c pre_encoded_urls disabled
+
+    @return The response hash as returned by @ref send()
+
+    @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
+    percent-encoding or a \c "%" not followed by two hex digits
+
+    @since %Qore 3.0
+*/
+hash<auto> HTTPClient::send(string body, string method, *string path, *hash<auto> headers,
+        softbool read_response_body, *reference<hash<auto>> info, bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    OptHashRefHelper ohrh(info, xsink);
+    ReferenceHolder<QoreHashNode> rv(client->send(method->c_str(), path && !path->empty() ? path->c_str() : nullptr,
+        headers, *body, read_response_body, *ohrh, pre_encoded, xsink), xsink);
+    return *xsink ? QoreValue() : rv.release();
+}
+
 //! Sends an HTTP request with the specified method and optional message body and returns headers and any body received as a response in a hash format
 /** If a connection has not already been established, an internal call to HTTPClient::connect() will be made before sending the message
 
@@ -2222,6 +2315,40 @@ hash<auto> HTTPClient::send(*binary body, string method, *string path, *hash<aut
     OptHashRefHelper ohrh(info, xsink);
     ReferenceHolder<QoreHashNode> rv(client->send(method->c_str(), path && !path->empty() ? path->c_str() : nullptr,
         headers, body ? body->getPtr() : nullptr, body ? body->size() : 0, read_response_body, *ohrh, xsink), xsink);
+    return *xsink ? QoreValue() : rv.release();
+}
+
+//! Sends an HTTP request with an optional binary body, overriding \c pre_encoded_urls for this request only
+/** Behaves like @ref send(*binary, string, *string, *hash<auto>, softbool, *reference<hash<auto>>) except that
+    \a pre_encoded controls request-target validation and percent-encoding for this request only without modifying the
+    client's \c pre_encoded_urls option.
+
+    @param body The message body to send; pass @ref nothing to send no body
+    @param method The name of the HTTP method
+    @param path The path for the message
+    @param headers An optional hash of headers to include in the message
+    @param read_response_body If @ref True, try to receive a message body even without a \c Content-Length header
+    @param info An optional reference to a hash for request/response information
+    @param pre_encoded If @ref True, \a path is already percent-encoded and validated strictly (raising
+    \c URL-ENCODING-ERROR on any unencoded disallowed octet or bare \c "%"); if @ref False, \a path is percent-encoded
+    as with \c pre_encoded_urls disabled
+
+    @return The response hash as returned by @ref send()
+
+    @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
+    percent-encoding or a \c "%" not followed by two hex digits
+
+    @since %Qore 3.0
+*/
+hash<auto> HTTPClient::send(*binary body, string method, *string path, *hash<auto> headers,
+        softbool read_response_body, *reference<hash<auto>> info, bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    OptHashRefHelper ohrh(info, xsink);
+    ReferenceHolder<QoreHashNode> rv(client->send(method->c_str(), path && !path->empty() ? path->c_str() : nullptr,
+        headers, body ? body->getPtr() : nullptr, body ? body->size() : 0, read_response_body, *ohrh, pre_encoded,
+        xsink), xsink);
     return *xsink ? QoreValue() : rv.release();
 }
 
@@ -3001,6 +3128,76 @@ nothing HTTPClient::sendWithRecvCallback(code receive_callback, *binary body, st
         receive_callback, self, xsink);
 }
 
+//! Sends an HTTP request with a string body, receive callback, and an explicit per-request \c pre_encoded flag
+/** Behaves like @ref sendWithRecvCallback(code, string, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>),
+    except \a pre_encoded overrides the client's \c pre_encoded_urls setting for this request only without mutating
+    client state.
+
+    @param receive_callback The receive callback for response headers and body chunks
+    @param body The message body to send
+    @param method The HTTP method
+    @param path The request target path
+    @param headers Optional request headers
+    @param timeout_ms Timeout in milliseconds for socket I/O (0 uses the default timeout)
+    @param read_response_body If @ref True, attempt to read a response body even without \c Content-Length
+    @param info Optional output hash reference for request/response metadata
+    @param pre_encoded If @ref True, validate \a path as already percent-encoded and send it without re-encoding
+    (raising \c URL-ENCODING-ERROR on invalid targets); if @ref False, apply default HTTPClient path encoding
+
+    @throw URL-ENCODING-ERROR thrown when \a pre_encoded is @ref True and \a path contains an unencoded disallowed
+    character or bare \c %
+
+    @since %Qore 3.0
+ */
+nothing HTTPClient::sendWithRecvCallback(code receive_callback, string body, string method, *string path,
+        *hash<auto> headers, timeout timeout_ms, softbool read_response_body, *reference<hash<auto>> info,
+        bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    OptHashRefHelper ohrh(info, xsink);
+    TempEncodingHelper btmp(body, client->getEncoding(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    client->sendWithRecvCallback(method->c_str(), path && !path->empty() ? path->c_str() : nullptr, headers,
+        btmp->c_str(), btmp->size(), read_response_body, *ohrh, timeout_ms, receive_callback, self, pre_encoded,
+        xsink);
+}
+
+//! Sends an HTTP request with an optional binary body, receive callback, and an explicit per-request \c pre_encoded flag
+/** Behaves like @ref sendWithRecvCallback(code, *binary, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>),
+    except \a pre_encoded overrides the client's \c pre_encoded_urls setting for this request only without mutating
+    client state.
+
+    @param receive_callback The receive callback for response headers and body chunks
+    @param body Optional binary message body to send
+    @param method The HTTP method
+    @param path The request target path
+    @param headers Optional request headers
+    @param timeout_ms Timeout in milliseconds for socket I/O (0 uses the default timeout)
+    @param read_response_body If @ref True, attempt to read a response body even without \c Content-Length
+    @param info Optional output hash reference for request/response metadata
+    @param pre_encoded If @ref True, validate \a path as already percent-encoded and send it without re-encoding
+    (raising \c URL-ENCODING-ERROR on invalid targets); if @ref False, apply default HTTPClient path encoding
+
+    @throw URL-ENCODING-ERROR thrown when \a pre_encoded is @ref True and \a path contains an unencoded disallowed
+    character or bare \c %
+
+    @since %Qore 3.0
+ */
+nothing HTTPClient::sendWithRecvCallback(code receive_callback, *binary body, string method, *string path,
+        *hash<auto> headers, timeout timeout_ms, softbool read_response_body, *reference<hash<auto>> info,
+        bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    OptHashRefHelper ohrh(info, xsink);
+    client->sendWithRecvCallback(method->c_str(), path && !path->empty() ? path->c_str() : nullptr, headers,
+        body ? body->getPtr() : nullptr, body ? body->size() : 0, read_response_body, *ohrh, timeout_ms,
+        receive_callback, self, pre_encoded, xsink);
+}
+
 //! Sends an HTTP request with the specified method and optional message body; headers are returned through an optional receive callback and any body received is written to the @ref OutputStream
 /** This method is useful for receiving data in real time; data are sent to the output stream as soon as they are received.
     If a connection has not already been established, an internal call to HTTPClient::connect() will be made before sending the message
@@ -3086,6 +3283,48 @@ nothing HTTPClient::send(Qore::OutputStream[OutputStream] output_stream, *data b
         const BinaryNode* b = reinterpret_cast<const BinaryNode*>(body);
         client->sendWithOutputStream(method->c_str(), pstr, headers, b ? b->getPtr() : nullptr, b ? b->size() : 0,
             read_response_body, *ohrh, timeout_ms, receive_callback, self, *output_stream, xsink);
+    }
+}
+
+//! Sends an HTTP request and writes the response body to an @ref OutputStream, overriding \c pre_encoded_urls for this request only
+/** Behaves like @ref send(Qore::OutputStream, *data, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, *code)
+    except that \a pre_encoded controls request-target validation and percent-encoding for this request only without
+    modifying the client's \c pre_encoded_urls option.
+
+    @param output_stream The @ref OutputStream to write the response body to
+    @param body The message body to send; pass @ref nothing to send no body
+    @param method The name of the HTTP method
+    @param path The path for the message
+    @param headers An optional hash of headers to include in the message
+    @param timeout_ms the timeout in milliseconds for socket I/O operations; 0 means use the default timeout
+    @param read_response_body If @ref True, try to receive a message body even without a \c Content-Length header
+    @param info An optional reference to a hash for request/response information
+    @param receive_callback An optional receive callback for message headers received
+    @param pre_encoded If @ref True, \a path is already percent-encoded and validated strictly (raising
+    \c URL-ENCODING-ERROR on any unencoded disallowed octet or bare \c "%"); if @ref False, \a path is percent-encoded
+    as with \c pre_encoded_urls disabled
+
+    @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
+    percent-encoding or a \c "%" not followed by two hex digits
+
+    @since %Qore 3.0
+*/
+nothing HTTPClient::send(Qore::OutputStream[OutputStream] output_stream, *data body, string method, *string path,
+        *hash<auto> headers, timeout timeout_ms, softbool read_response_body,
+        *reference<hash<auto>> info, *code receive_callback, bool pre_encoded) [flags=NAMED_ARGS] {
+    if (hc_check_request(method, path, xsink)) {
+        return QoreValue();
+    }
+    OptHashRefHelper ohrh(info, xsink);
+    const char* pstr = path && !path->empty() ? path->c_str() : nullptr;
+    if (get_node_type(body) == NT_STRING) {
+        // note: safe; qpp makes a node of an inline short string for a *data parameter
+        client->sendWithOutputStream(method->c_str(), pstr, headers, *static_cast<const QoreStringNode*>(body),
+            read_response_body, *ohrh, timeout_ms, receive_callback, self, *output_stream, pre_encoded, xsink);
+    } else {
+        const BinaryNode* b = reinterpret_cast<const BinaryNode*>(body);
+        client->sendWithOutputStream(method->c_str(), pstr, headers, b ? b->getPtr() : nullptr, b ? b->size() : 0,
+            read_response_body, *ohrh, timeout_ms, receive_callback, self, *output_stream, pre_encoded, xsink);
     }
 }
 

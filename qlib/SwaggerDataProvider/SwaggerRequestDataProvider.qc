@@ -442,20 +442,23 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         # make URI path with any query args
         string uri_path = getUriPath();
         *hash<string, auto> raw_req = sw_raw_req_stack ? sw_raw_req_stack.last() : NOTHING;
-        foreach hash<auto> i in (options.path_vars.pairIterator()) {
-            *string fmt = getParamFormat(op.parameters{i.key} ?? pio.parameters{i.key},
-                i.value.typeCode() == NT_LIST);
-            string pv = (fmt == "date" || fmt == "date-time")
-                ? formatPathDateValue(i.value, fmt)
-                : i.value.toString();
-            uri_path = replace(uri_path, "{" + i.key + "}", pv);
+        if (options.path_vars) {
+            foreach hash<auto> i in (options.path_vars.pairIterator()) {
+                uri_path = replace(uri_path, "{" + i.key + "}", getUriPathArg(i.key, i.value));
+            }
+            checkPathDotSegments(uri_path, op.method);
         }
         if (req.query) {
-            uri_path += "?" +
-                (foldl $1 + "&" + $2,
-                    (map sprintf("%s=%s", $1.key, getQueryParamValue($1.key, $1.value, raw_req.query{$1.key})),
-                        req.query.pairIterator()));
-            remove req.query;
+            list<string> qparts = ();
+            foreach hash<auto> i in (req.query.pairIterator()) {
+                string part = getUriQueryArg(i.key, i.value, raw_req.query{i.key});
+                if (part.val()) {
+                    push qparts, part;
+                }
+            }
+            if (qparts) {
+                uri_path += "?" + join("&", qparts);
+            }
         }
 
         # setup headers
@@ -468,6 +471,11 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         # perform validation
         hash<string, bool> mime_types;
         hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
+        # Validate the original typed values: re-parsing serialized arrays loses element separators.
+        if (req.query) {
+            uri_info.params = (uri_info.params ?? {}) + req.query;
+            remove req.query;
+        }
         auto req_body = req.body ?? req.formData;
         # Validation converts dates and bytes in place. getRequestBody needs the original typed values.
         auto original_body = req_body;
@@ -554,10 +562,61 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         return encode_url(v.toString(), True);
     }
 
-    private string getQueryParamValue(string name, auto value, auto raw_value) {
+    #! Rejects dot segments ("." or "..") produced by path parameter substitution so values cannot leave their segment
+    private checkPathDotSegments(string uri_path, string method) {
+        int qpos = uri_path.find("?");
+        string path_only = qpos >= 0 ? uri_path.substr(0, qpos) : uri_path;
+        foreach string seg in (path_only.split("/")) {
+            if (seg == "." || seg == "..") {
+                throw "INVALID-REQUEST", sprintf("%s %s: path parameter value resolves to dot segment %y, which "
+                    "would alter the request path", method.upr(), self.uri_path, seg);
+            }
+        }
+    }
+
+    #! Serializes a path parameter as one percent-encoded URI segment
+    private string getUriPathArg(string name, auto value) {
         *string fmt = getParamFormat(op.parameters{name} ?? pio.parameters{name}, value.typeCode() == NT_LIST);
-        auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
-        return getUriValue(ser_val, fmt);
+        if (fmt == "date" || fmt == "date-time") {
+            return formatPathDateValue(value, fmt);
+        }
+        if (value.typeCode() == NT_LIST) {
+            return (map encode_url($1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1.toString(), True),
+                value).join(",");
+        }
+        return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
+    }
+
+    #! Serializes a query parameter with percent-encoded name and values, preserving declared Swagger array separators
+    private string getUriQueryArg(string name, auto value, auto raw_value) {
+        string encoded_name = encode_url(name, True);
+        *AbstractSwaggerParameterObject parameter = op.parameters{name} ?? pio.parameters{name};
+        if (value.typeCode() != NT_LIST) {
+            *string fmt = getParamFormat(parameter);
+            auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            return encoded_name + "=" + getUriArgValue(ser_val, fmt);
+        }
+        string delimiter = ",";
+        if (parameter instanceof Swagger::TypedParameter) {
+            Swagger::TypedParameter p = cast<Swagger::TypedParameter>(parameter);
+            delimiter = p.getCollectionSeparator(encoded_name);
+            if (!value && p.collectionFormat == "multi") {
+                return "";
+            }
+        }
+        *string item_format = getParamFormat(parameter, True);
+        auto ser_list = (item_format == "date" || item_format == "date-time")
+            ? preserveRawParamValue(value, raw_value) : value;
+        list<string> parts = map getUriArgValue($1, item_format), ser_list;
+        return encoded_name + "=" + join(delimiter, parts);
+    }
+
+    #! Returns the percent-encoded value for a query argument
+    private string getUriArgValue(auto v, *string format) {
+        if (v.typeCode() == NT_LIST) {
+            return join(",", (map getUriArgValue($1, format), v));
+        }
+        return encode_url(getUriValue(v, format), True);
     }
 
     #! Returns the value for the given query argument
@@ -639,7 +698,9 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
                     "short_desc": "URI path variables for generic paths",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
-                    "desc": "URI path variables for generic paths",
+                    "desc": "URI path variables for generic paths; each value is percent-encoded as a single URI path "
+                        "segment, and values that resolve to a dot segment (\".\" or \"..\") are rejected with "
+                        "`INVALID-REQUEST`",
                 },
                 "include_response_headers": hash<DataProviderOptionInfo>{
                     "display_name": "Always include response headers",

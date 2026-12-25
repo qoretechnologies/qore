@@ -1,0 +1,1106 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestSchemaTargetEncoding.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires Swagger
+%requires OpenApi3
+%requires RestSchemaDataProvider
+%requires OpenApi3DataProvider
+%requires SwaggerDataProvider
+%requires AwsRestClient
+%requires ShipStationRestClient
+%requires ChargebeeRestClient
+%requires InstantlyRestClient
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires GeminiRestClient
+%requires json
+
+%exec-class RestSchemaTargetEncodingTest
+
+class RawCaptureHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> reqs = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> rec = {
+            "method": hdr.method,
+            "raw_path": cx.raw_path,
+            "path": hdr.path,
+            "hdr": hdr,
+        };
+        {
+            AutoLock al(m);
+            push reqs, rec;
+        }
+        return makeResponse(200, make_json({"raw_path": cx.raw_path}), {"Content-Type": "application/json"});
+    }
+
+    hash<auto> popLast() {
+        AutoLock al(m);
+        return shift reqs;
+    }
+
+    int count() {
+        AutoLock al(m);
+        return reqs.size();
+    }
+
+    clear() {
+        AutoLock al(m);
+        reqs = ();
+    }
+}
+
+class TrackingSendRestClient inherits RestClient {
+    public {
+        int send_override_calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    hash<auto> send(*binary body, string method, *string path, *hash<auto> headers,
+            softbool read_response_body = False, *reference<hash<auto>> info) {
+        ++send_override_calls;
+        return HTTPClient::send(body, method, path, headers, read_response_body, \info);
+    }
+
+    hash<auto> send(string body, string method, *string path, *hash<auto> headers,
+            softbool read_response_body = False, *reference<hash<auto>> info) {
+        ++send_override_calls;
+        return HTTPClient::send(body, method, path, headers, read_response_body, \info);
+    }
+}
+
+# F2: User subclass overriding sendAndDecodeResponse() that does NOT opt in (calls 6-arg send() directly)
+class DirectSendSubclassRestClient inherits RestClient {
+    public {
+        int calls = 0;
+        *string last_path;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+        ++calls;
+        last_path = path;
+        hash<auto> h = send(body, m, path, hdr, False, \info);
+        return processRestResponse(h, m, path, \info);
+    }
+}
+
+# F2: User subclass overriding sendAndDecodeResponse() that DOES opt in via getActivePreEncodedTarget()
+class OptInSendSubclassRestClient inherits RestClient {
+    public {
+        int calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+        ++calls;
+        *string pre = getActivePreEncodedTarget(path);
+        string send_path = pre ?? path;
+        hash<auto> h = (exists pre && needsPreEncodedTargetSend(pre))
+            ? send(body, m, send_path, hdr, False, \info, True)
+            : send(body, m, send_path, hdr, False, \info);
+        return processRestResponse(h, m, send_path, \info);
+    }
+}
+
+# F3: User subclass overriding restDoRawRequest() with its existing 4-argument signature
+class OverrideRawRequestRestClient inherits RestClient {
+    public {
+        int raw_calls = 0;
+        *string last_path;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    hash<RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        ++raw_calls;
+        last_path = path;
+        return RestClient::restDoRawRequest(method, path, body, hdr);
+    }
+}
+
+# F3: User subclass overriding doValidatedRequest() with its existing 6-argument signature
+class OverrideValidatedRequestRestClient inherits RestClient {
+    public {
+        int validated_calls = 0;
+        *string last_path;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    hash<auto> doValidatedRequest(string m, string path, auto body, *reference<hash<auto>> info,
+            softbool decode_errors = True, *hash<auto> hdr) {
+        ++validated_calls;
+        last_path = path;
+        return RestClient::doValidatedRequest(m, path, body, \info, decode_errors, hdr);
+    }
+}
+
+# F3: User subclasses overriding AwsRestClient::getSignature(), getRequestString(), getCanonicalSignature()
+class OverrideAwsGetSignatureClient inherits AwsRestClient {
+    public {
+        int sig_calls = 0;
+        *string last_path;
+    }
+
+    constructor(hash<auto> opts) : AwsRestClient(opts, True) {
+    }
+
+    string getSignature(string http_method, string path, reference<hash<auto>> hdr, *data body, date gmtime,
+            string scope, reference<string> signed_headers) {
+        ++sig_calls;
+        last_path = path;
+        return AwsRestClient::getSignature(http_method, path, \hdr, body, gmtime, scope, \signed_headers);
+    }
+}
+
+class OverrideAwsGetRequestStringClient inherits AwsRestClient {
+    public {
+        int reqstr_calls = 0;
+        *string last_path;
+    }
+
+    constructor(hash<auto> opts) : AwsRestClient(opts, True) {
+    }
+
+    private string getRequestString(string http_method, string path, reference<hash<auto>> hdr, *data body,
+            date gmtime, string scope, reference<string> signed_headers) {
+        ++reqstr_calls;
+        last_path = path;
+        return AwsRestClient::getRequestString(http_method, path, \hdr, body, gmtime, scope, \signed_headers);
+    }
+}
+
+class OverrideAwsGetCanonicalSignatureClient inherits AwsRestClient {
+    public {
+        int canon_calls = 0;
+        *string last_path;
+    }
+
+    constructor(hash<auto> opts) : AwsRestClient(opts, True) {
+    }
+
+    private string getCanonicalSignature(string http_method, string path, hash<auto> hdr, *data body,
+            reference<string> signed_headers) {
+        ++canon_calls;
+        last_path = path;
+        return AwsRestClient::getCanonicalSignature(http_method, path, hdr, body, \signed_headers);
+    }
+}
+
+class RestSchemaTargetEncodingTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RawCaptureHandler handler;
+        int port;
+        string base_url;
+
+        const SpecialValues = (
+            {"label": "colon", "raw": "a:b", "enc": "a%3Ab"},
+            {"label": "space", "raw": "a b", "enc": "a%20b"},
+            {"label": "percent", "raw": "a%b", "enc": "a%25b"},
+            {"label": "literal pct3A", "raw": "a%3Ab", "enc": "a%253Ab"},
+            {"label": "plus", "raw": "a+b", "enc": "a%2Bb"},
+            {"label": "ampersand", "raw": "a&b", "enc": "a%26b"},
+            {"label": "hash", "raw": "a#b", "enc": "a%23b"},
+            {"label": "slash", "raw": "a/b", "enc": "a%2Fb"},
+            {"label": "equals", "raw": "a=b", "enc": "a%3Db"},
+            {"label": "umlaut", "raw": "\u00fcber", "enc": "%C3%BCber"},
+        );
+
+        const FakeAwsOptions = {
+            "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+            "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "aws_region": "us-east-1",
+            "aws_service": "execute-api",
+        };
+    }
+
+    constructor() : Test("REST schema target encoding across providers and clients", "1.0", \ARGV) {
+        addTestCase("all 3 data providers x RestClient & RestClientIo: path, query name, query value",
+            \providersMatrixTest());
+        addTestCase("schema separators preserved: arrays, allowReserved, content, collectionFormat",
+            \schemaSeparatorsTest());
+        addTestCase("RestClient & RestClientIo target methods: sync, raw, poll, prepareToSendTarget, pre_encoded_urls",
+            \clientTargetModesTest());
+        addTestCase("legacy RestClient string methods stay unchanged and thread-safe beside target methods",
+            \legacyAndConcurrencyTest());
+        addTestCase("RestClient subclass overriding send() works on plain paths and pre_encoded_urls",
+            \subclassSendOverrideTest());
+        addTestCase("AwsRestClient SigV4 signs exact wire target for escaped path and query",
+            \awsSigV4EscapedTargetTest());
+        addTestCase("DataStreamClient target encoding beside DataStreamClientIo (F1)",
+            \dataStreamClientTargetTest());
+        addTestCase("RestClient & AwsRestClient subclass opt-in and override signatures (F2, F3)",
+            \subclassOptInAndOverridesTest());
+        addTestCase("dot-segment path_vars/req.path refusal, label/matrix docs, and empty multi/exploded lists",
+            \dotSegmentsAndEmptyListsTest());
+        addTestCase("override client classes handle ordinary paths cleanly",
+            \overrideClientClassesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new RawCaptureHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("all", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private string makeOpenApiSchema(hash<auto> paths) {
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "encoding test", "version": "1.0"},
+            "servers": ({"url": base_url},),
+            "paths": paths,
+        });
+    }
+
+    private string makeSwaggerSchema(hash<auto> paths) {
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "encoding test", "version": "1.0"},
+            "host": sprintf("127.0.0.1:%d", port),
+            "schemes": ("http",),
+            "consumes": ("application/json",),
+            "produces": ("application/json",),
+            "paths": paths,
+        });
+    }
+
+    private hash<auto> runPollOp(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            Socket::poll((pi,), 5s);
+        }
+        return op.getOutput();
+    }
+
+    private providersMatrixTest() {
+        string qname_raw = "k:a+b&c=d/\u00fc";
+        string qname_enc = encode_url(qname_raw, True);
+
+        string oa3_str = makeOpenApiSchema({
+            "/items/{id}": {
+                "get": {
+                    "parameters": (
+                        {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                        {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        {"name": qname_raw, "in": "query", "schema": {"type": "string"}},
+                    ),
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                    },
+                },
+            },
+        });
+        string sw_str = makeSwaggerSchema({
+            "/items/{id}": {
+                "get": {
+                    "parameters": (
+                        {"name": "id", "in": "path", "required": True, "type": "string"},
+                        {"name": "q", "in": "query", "type": "string"},
+                        {"name": qname_raw, "in": "query", "type": "string"},
+                    ),
+                    "responses": {"200": {"description": "ok", "schema": {"type": "object"}}},
+                },
+            },
+        });
+
+        OpenApi3Schema oa3 = OpenApi3Loader::fromString(oa3_str);
+        SwaggerSchema sw = SwaggerLoader::fromString(sw_str);
+
+        foreach string cname in (("RestClient", "RestClientIo")) {
+            code mk = AbstractRestClient sub () {
+                return cname == "RestClient"
+                    ? new RestClient({"url": base_url, "data": "json"}, True)
+                    : new RestClientIo({"url": base_url, "data": "json"});
+            };
+            # 1. RestSchemaDataProvider (Swagger 2.0)
+            RestSchemaDataProvider rs_sw_root(sw, mk());
+            AbstractDataProvider rs_sw = rs_sw_root.getChildProviderPath("items/{id}/GET");
+            # 2. RestSchemaDataProvider (OpenAPI 3.0)
+            RestSchemaDataProvider rs_oa_root(oa3, mk());
+            AbstractDataProvider rs_oa = rs_oa_root.getChildProviderPath("items/{id}/GET");
+            # 3. OpenApi3DataProvider (both req.path and options.path_vars)
+            OpenApi3DataProvider oa_root({"schema": oa3_str, "restclient": mk()});
+            AbstractDataProvider oa_dp = oa_root.getChildProviderPath("items/{id}/GET");
+            # 4. SwaggerDataProvider
+            SwaggerDataProvider sw_root({"schema": sw_str, "restclient": mk()});
+            AbstractDataProvider sw_dp = sw_root.getChildProviderPath("items/{id}/GET");
+
+            foreach hash<auto> sv in (SpecialValues) {
+                string expected_q = sprintf("/items/%s?q=%s", sv.enc, sv.enc);
+                string expected_qn = sprintf("/items/%s?%s=%s", sv.enc, qname_enc, sv.enc);
+
+                # RestSchema (Swagger)
+                rs_sw.doRequest({"query": {"q": sv.raw}}, {"path_vars": {"id": sv.raw}});
+                assertEq(expected_q, handler.popLast().raw_path,
+                    sprintf("%s RestSchema(Swagger) %s", cname, sv.label));
+
+                # RestSchema (OpenAPI 3)
+                rs_oa.doRequest({"query": {qname_raw: sv.raw}}, {"path_vars": {"id": sv.raw}});
+                assertEq(expected_qn, handler.popLast().raw_path,
+                    sprintf("%s RestSchema(OpenApi3) %s", cname, sv.label));
+
+                # OpenApi3DataProvider via req.path
+                oa_dp.doRequest({"path": {"id": sv.raw}, "query": {qname_raw: sv.raw}});
+                assertEq(expected_qn, handler.popLast().raw_path,
+                    sprintf("%s OpenApi3(req.path) %s", cname, sv.label));
+
+                # OpenApi3DataProvider via options.path_vars
+                oa_dp.doRequest({"query": {"q": sv.raw}}, {"path_vars": {"id": sv.raw}});
+                assertEq(expected_q, handler.popLast().raw_path,
+                    sprintf("%s OpenApi3(path_vars) %s", cname, sv.label));
+
+                # SwaggerDataProvider
+                sw_dp.doRequest({"query": {qname_raw: sv.raw}}, {"path_vars": {"id": sv.raw}});
+                assertEq(expected_qn, handler.popLast().raw_path,
+                    sprintf("%s SwaggerDataProvider %s", cname, sv.label));
+            }
+        }
+    }
+
+    private schemaSeparatorsTest() {
+        string oa3_str = makeOpenApiSchema({
+            "/search": {
+                "get": {
+                    "parameters": (
+                        {"name": "form_exp", "in": "query", "style": "form", "explode": True,
+                            "schema": {"type": "array", "items": {"type": "string"}}},
+                        {"name": "form_noexp", "in": "query", "style": "form", "explode": False,
+                            "schema": {"type": "array", "items": {"type": "string"}}},
+                        {"name": "space_arr", "in": "query", "style": "spaceDelimited",
+                            "schema": {"type": "array", "items": {"type": "string"}}},
+                        {"name": "pipe_arr", "in": "query", "style": "pipeDelimited",
+                            "schema": {"type": "array", "items": {"type": "string"}}},
+                        {"name": "reserved", "in": "query", "allowReserved": True,
+                            "schema": {"type": "string"}},
+                        {"name": "filter", "in": "query", "content": {
+                            "application/json": {"schema": {"type": "object"}},
+                        }},
+                    ),
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                    },
+                },
+            },
+        });
+        string sw_str = makeSwaggerSchema({
+            "/search": {
+                "get": {
+                    "parameters": (
+                        {"name": "csv_a", "in": "query", "type": "array", "items": {"type": "string"},
+                            "collectionFormat": "csv"},
+                        {"name": "ssv_a", "in": "query", "type": "array", "items": {"type": "string"},
+                            "collectionFormat": "ssv"},
+                        {"name": "tsv_a", "in": "query", "type": "array", "items": {"type": "string"},
+                            "collectionFormat": "tsv"},
+                        {"name": "pipes_a", "in": "query", "type": "array", "items": {"type": "string"},
+                            "collectionFormat": "pipes"},
+                        {"name": "multi_a", "in": "query", "type": "array", "items": {"type": "string"},
+                            "collectionFormat": "multi"},
+                    ),
+                    "responses": {"200": {"description": "ok", "schema": {"type": "object"}}},
+                },
+            },
+        });
+
+        OpenApi3Schema oa3 = OpenApi3Loader::fromString(oa3_str);
+        SwaggerSchema sw = SwaggerLoader::fromString(sw_str);
+
+        foreach string cname in (("RestClient", "RestClientIo")) {
+            code mk = AbstractRestClient sub () {
+                return cname == "RestClient"
+                    ? new RestClient({"url": base_url, "data": "json"}, True)
+                    : new RestClientIo({"url": base_url, "data": "json"});
+            };
+            # OpenAPI 3 via RestSchema and OpenApi3DataProvider
+            foreach AbstractDataProvider p in (
+                (new RestSchemaDataProvider(oa3, mk())).getChildProviderPath("search/GET"),
+                (new OpenApi3DataProvider({"schema": oa3_str, "restclient": mk()})).getChildProviderPath("search/GET"),
+            ) {
+                p.doRequest({"query": {"form_exp": ("a:b", "c%3Ad")}});
+                assertEq("/search?form_exp=a%3Ab&form_exp=c%253Ad", handler.popLast().raw_path, cname + " form_exp");
+
+                p.doRequest({"query": {"form_noexp": ("a,b", "c:d")}});
+                assertEq("/search?form_noexp=a%2Cb,c%3Ad", handler.popLast().raw_path, cname + " form_noexp");
+
+                p.doRequest({"query": {"space_arr": ("a b", "c:d")}});
+                assertEq("/search?space_arr=a%20b%20c%3Ad", handler.popLast().raw_path, cname + " space_arr");
+
+                p.doRequest({"query": {"pipe_arr": ("a|b", "c:d")}});
+                assertEq("/search?pipe_arr=a%7Cb%7Cc%3Ad", handler.popLast().raw_path, cname + " pipe_arr");
+
+                # allowReserved preserves :/ while encoding space, literal %, #, and brackets
+                p.doRequest({"query": {"reserved": "a:b/c d%3A#e[0]"}});
+                assertEq("/search?reserved=a:b/c%20d%253A%23e%5B0%5D", handler.popLast().raw_path,
+                    cname + " allowReserved");
+
+                # content JSON serialization encoded once
+                p.doRequest({"query": {"filter": {"k": "a:b"}}});
+                assertEq("/search?filter=" + encode_url(make_json({"k": "a:b"}), True), handler.popLast().raw_path,
+                    cname + " content");
+            }
+
+            # Swagger 2.0 via RestSchema and SwaggerDataProvider
+            foreach AbstractDataProvider p in (
+                (new RestSchemaDataProvider(sw, mk())).getChildProviderPath("search/GET"),
+                (new SwaggerDataProvider({"schema": sw_str, "restclient": mk()})).getChildProviderPath("search/GET"),
+            ) {
+                p.doRequest({"query": {"csv_a": ("a,b", "c:d")}});
+                assertEq("/search?csv_a=a%2Cb,c%3Ad", handler.popLast().raw_path, cname + " csv");
+
+                p.doRequest({"query": {"ssv_a": ("a b", "c:d")}});
+                assertEq("/search?ssv_a=a%20b%20c%3Ad", handler.popLast().raw_path, cname + " ssv");
+
+                p.doRequest({"query": {"tsv_a": ("a\tb", "c:d")}});
+                assertEq("/search?tsv_a=a%09b%09c%3Ad", handler.popLast().raw_path, cname + " tsv");
+
+                p.doRequest({"query": {"pipes_a": ("a|b", "c:d")}});
+                assertEq("/search?pipes_a=a%7Cb%7Cc%3Ad", handler.popLast().raw_path, cname + " pipes");
+
+                p.doRequest({"query": {"multi_a": ("a&b", "c%3Ad")}});
+                assertEq("/search?multi_a=a%26b&multi_a=c%253Ad", handler.popLast().raw_path, cname + " multi");
+            }
+        }
+    }
+
+    private clientTargetModesTest() {
+        # pre_encoded_urls=False: valid %XX kept, invalid chars encoded once
+        foreach bool pre_enc in (False, True) {
+            RestClient rc({"url": base_url, "data": "json", "pre_encoded_urls": pre_enc}, True);
+            RestClientIo rcio({"url": base_url, "data": "json", "pre_encoded_urls": pre_enc});
+
+            string valid_target = "/items/a%3Ab?q=c%3Ad&lit=e%253Af";
+            hash<RestRequestTarget> t_valid = <RestRequestTarget>{
+                "mode": RestPathMode::OriginAbsolute,
+                "path": valid_target,
+            };
+
+            # 1. restDoRequestTarget
+            rc.restDoRequestTarget("GET", t_valid, NOTHING, NOTHING);
+            assertEq(valid_target, handler.popLast().raw_path, sprintf("RestClient sync pre=%y", pre_enc));
+            rcio.restDoRequestTarget("GET", t_valid, NOTHING, NOTHING);
+            assertEq(valid_target, handler.popLast().raw_path, sprintf("RestClientIo sync pre=%y", pre_enc));
+
+            # 2. restDoRawRequestTarget
+            rc.restDoRawRequestTarget("POST", t_valid, "{}", {"Content-Type": "application/json"});
+            assertEq(valid_target, handler.popLast().raw_path, sprintf("RestClient raw pre=%y", pre_enc));
+            rcio.restDoRawRequestTarget("POST", t_valid, "{}", {"Content-Type": "application/json"});
+            assertEq(valid_target, handler.popLast().raw_path, sprintf("RestClientIo raw pre=%y", pre_enc));
+
+            # 3. startPollRequestTarget
+            runPollOp(rc.startPollRequestTarget("GET", t_valid, NOTHING, NOTHING));
+            assertEq(valid_target, handler.popLast().raw_path, sprintf("RestClient poll pre=%y", pre_enc));
+            runPollOp(rcio.startPollRequestTarget("GET", t_valid, NOTHING, NOTHING));
+            assertEq(valid_target, handler.popLast().raw_path, sprintf("RestClientIo poll pre=%y", pre_enc));
+
+            # 4. prepareToSendTarget
+            auto body = NOTHING;
+            hash<auto> hdr = {};
+            string prepared = rc.prepareToSendTarget("GET", t_valid, \body, \hdr);
+            assertEq(valid_target, prepared, sprintf("prepareToSendTarget pre=%y", pre_enc));
+
+            # 5. Legacy doRequestWithResponseLimit keeps string semantics (pre_encoded_urls=True passes through,
+            #    pre_encoded_urls=False keeps legacy HTTPClient::send encoding)
+            TrackingSendRestClient rc_lim({"url": base_url, "data": "json", "pre_encoded_urls": pre_enc});
+            rc_lim.doRequestWithResponseLimit("GET", valid_target, NOTHING, 4096);
+            string expected_lim = pre_enc ? valid_target : "/items/a%253Ab?q=c%253Ad&lit=e%25253Af";
+            assertEq(expected_lim, handler.popLast().raw_path, sprintf("RestClient response-limit pre=%y", pre_enc));
+
+            if (!pre_enc) {
+                # Unencoded space & non-ASCII & bare % are encoded once, while %3A is preserved
+                hash<RestRequestTarget> t_mixed = <RestRequestTarget>{
+                    "mode": RestPathMode::OriginAbsolute,
+                    "path": "/items/a b/\u00fc?q=c%3Ad&b=x%zz",
+                };
+                string expected_mixed = "/items/a%20b/%C3%BC?q=c%3Ad&b=x%25zz";
+                rc.restDoRequestTarget("GET", t_mixed, NOTHING, NOTHING);
+                assertEq(expected_mixed, handler.popLast().raw_path, "RestClient mixed target");
+                rcio.restDoRequestTarget("GET", t_mixed, NOTHING, NOTHING);
+                assertEq(expected_mixed, handler.popLast().raw_path, "RestClientIo mixed target");
+                assertFalse(rc.getPreEncodedUrls());
+            } else {
+                # pre_encoded_urls=True strictly rejects unencoded space and bare %
+                int before = handler.count();
+                assertEq("/items/a%5B0%5Db", HttpClientIo::encode_http_request_target("/items/a[0]b", False, "[]"),
+                    "multi-char encode_chars encodes every character");
+                assertThrows("URL-ENCODING-ERROR", sub () {
+                    HttpClientIo::encode_http_request_target("/items/a[0]b", True, "[]");
+                });
+                assertThrows("URL-ENCODING-ERROR", sub () {
+                    rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "/items/a b"}, NOTHING, NOTHING);
+                });
+                assertThrows("URL-ENCODING-ERROR", sub () {
+                    rc.restDoRawRequestTarget("GET", <RestRequestTarget>{"path": "/items/a%zz"}, NOTHING, NOTHING);
+                });
+                assertThrows("URL-ENCODING-ERROR", sub () {
+                    rc.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/items/a[0]"}, NOTHING, NOTHING);
+                });
+                assertThrows("URL-ENCODING-ERROR", sub () {
+                    rcio.restDoRequestTarget("GET", <RestRequestTarget>{"path": "/items/a b"}, NOTHING, NOTHING);
+                });
+                assertEq(before, handler.count());
+            }
+        }
+    }
+
+    private legacyAndConcurrencyTest() {
+        RestClient rc({"url": base_url, "data": "json"}, True);
+        assertFalse(rc.getPreEncodedUrls());
+
+        # Legacy string methods stay unchanged (Option 1)
+        rc.get("/legacy?q=a%3Ab");
+        assertEq("/legacy?q=a%253Ab", handler.popLast().raw_path, "legacy get() unchanged");
+        rc.doRequest("GET", "/legacy?q=a%3Ab");
+        assertEq("/legacy?q=a%253Ab", handler.popLast().raw_path, "legacy doRequest() unchanged");
+        rc.restDoRawRequest("GET", "/legacy?q=a%3Ab");
+        assertEq("/legacy?q=a%253Ab", handler.popLast().raw_path, "legacy restDoRawRequest() unchanged");
+
+        # Two threads on ONE RestClient: target method vs legacy string method
+        handler.clear();
+        Counter done(2);
+        list<string> target_seen = ();
+        list<string> legacy_seen = ();
+        *hash<ExceptionInfo> err;
+        Mutex em();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < 15; ++i) {
+                    hash<RestResponseInfo> r = rc.restDoRequestTarget("GET", <RestRequestTarget>{
+                        "mode": RestPathMode::OriginAbsolute,
+                        "path": sprintf("/target/%d?q=a%%3Ab", i),
+                    }, NOTHING, NOTHING);
+                    push target_seen, r.body.raw_path;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(em);
+                err = ex;
+            }
+        }();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < 15; ++i) {
+                    hash<auto> r = rc.get(sprintf("/str/%d?q=a%%3Ab", i));
+                    push legacy_seen, r.body.raw_path;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(em);
+                err = ex;
+            }
+        }();
+
+        done.waitForZero();
+        assertFalse(exists err, err ? sprintf("%s: %s", err.err, err.desc) : "no thread error");
+        assertEq(15, target_seen.size());
+        assertEq(15, legacy_seen.size());
+        for (int i = 0; i < 15; ++i) {
+            assertEq(sprintf("/target/%d?q=a%%3Ab", i), target_seen[i]);
+            assertEq(sprintf("/str/%d?q=a%%253Ab", i), legacy_seen[i]);
+        }
+        assertFalse(rc.getPreEncodedUrls());
+        handler.clear();
+    }
+
+    private subclassSendOverrideTest() {
+        # Plain path on pre_encoded_urls=False calls the subclass 6-arg send() override
+        TrackingSendRestClient rc({"url": base_url, "data": "json"});
+        rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "/plain/123?page=1"}, NOTHING, NOTHING);
+        assertEq("/plain/123?page=1", handler.popLast().raw_path);
+        assertEq(1, rc.send_override_calls, "subclass send() called for plain target");
+
+        # Escaped path on pre_encoded_urls=False dispatches via pre_encoded overload (does not double-encode)
+        rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "/enc/a%3Ab?q=c%3Ad"}, NOTHING, NOTHING);
+        assertEq("/enc/a%3Ab?q=c%3Ad", handler.popLast().raw_path);
+        assertEq(1, rc.send_override_calls, "7-arg pre_encoded overload used when % present");
+
+        # When pre_encoded_urls=True, HTTPClient's 6-arg send() already preserves escapes -> subclass override called
+        TrackingSendRestClient rc_pre({"url": base_url, "data": "json", "pre_encoded_urls": True});
+        rc_pre.restDoRequestTarget("GET", <RestRequestTarget>{"path": "/enc/a%3Ab?q=c%3Ad"}, NOTHING, NOTHING);
+        assertEq("/enc/a%3Ab?q=c%3Ad", handler.popLast().raw_path);
+        assertEq(1, rc_pre.send_override_calls, "subclass send() called when pre_encoded_urls=True");
+    }
+
+    private string computeExpectedSigV4(string method, string canonical_uri, string canonical_query,
+            hash<string, string> hdr, string aws_date, string service, string payload_hash) {
+        string gmdate = aws_date.substr(0, 8);
+        string scope = sprintf("%s/%s/%s/aws4_request", gmdate, FakeAwsOptions.aws_region, service);
+        list<string> hkeys = sort(keys hdr);
+        string canon_hdrs = (foldl $1 + $2, (map sprintf("%s:%s\n", $1, hdr{$1}), hkeys));
+        string signed_hdrs = (foldl $1 + ";" + $2, hkeys);
+        string cstr = method + "\n" + canonical_uri + "\n" + canonical_query + "\n" + canon_hdrs + "\n" + signed_hdrs
+            + "\n" + payload_hash;
+        string sts = "AWS4-HMAC-SHA256\n" + aws_date + "\n" + scope + "\n" + digest("sha256", cstr).toHex();
+        binary k = hmac("sha256", gmdate, "AWS4" + FakeAwsOptions.aws_secret);
+        k = hmac("sha256", FakeAwsOptions.aws_region, k);
+        k = hmac("sha256", service, k);
+        k = hmac("sha256", "aws4_request", k);
+        return hmac("sha256", sts, k).toHex();
+    }
+
+    private awsSigV4EscapedTargetTest() {
+        string empty_hash = digest("sha256", "").toHex();
+        string escaped_target = "/items/a%3Ab?q=c%3Ad";
+
+        # 1. Non-S3 AwsRestClient (aws_s3=False): wire carries /items/a%3Ab?q=c%3Ad, SigV4 signs /items/a%253Ab & q=c%3Ad
+        AwsRestClient aws({"url": base_url, "data": "json"} + FakeAwsOptions, True);
+        aws.restDoRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute,
+            "path": escaped_target,
+        }, NOTHING, NOTHING);
+        hash<auto> rec = handler.popLast();
+        assertEq(escaped_target, rec.raw_path, "AwsRestClient wire raw_path");
+        string auth = rec.hdr.authorization;
+        *list<string> m = (auth =~ x/SignedHeaders=([^,]+), Signature=([0-9a-f]+)/);
+        assertTrue(exists m, "AwsRestClient Authorization header parsed");
+        hash<string, string> signed_hdrs = map {$1: rec.hdr{$1}}, m[0].split(";");
+        string expected_sig = computeExpectedSigV4("GET", "/items/a%253Ab", "q=c%3Ad", signed_hdrs,
+            rec.hdr."x-amz-date", "execute-api", empty_hash);
+        assertEq(expected_sig, m[1], "AwsRestClient SigV4 signature matches wire target");
+
+        # 2. S3 AwsRestClient (aws_s3=True): wire carries /items/a%3Ab?q=c%3Ad, S3 SigV4 signs /items/a%3Ab & q=c%3Ad
+        AwsRestClient aws_s3({"url": base_url, "data": "json", "aws_s3": True} + FakeAwsOptions
+            + {"aws_service": "s3"}, True);
+        aws_s3.restDoRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute,
+            "path": escaped_target,
+        }, NOTHING, NOTHING);
+        hash<auto> rec_s3 = handler.popLast();
+        assertEq(escaped_target, rec_s3.raw_path, "AwsRestClient S3 wire raw_path");
+        *list<string> m_s3 = (rec_s3.hdr.authorization =~ x/SignedHeaders=([^,]+), Signature=([0-9a-f]+)/);
+        assertTrue(exists m_s3, "AwsRestClient S3 Authorization header parsed");
+        hash<string, string> signed_hdrs_s3 = map {$1: rec_s3.hdr{$1}}, m_s3[0].split(";");
+        string expected_sig_s3 = computeExpectedSigV4("GET", "/items/a%3Ab", "q=c%3Ad", signed_hdrs_s3,
+            rec_s3.hdr."x-amz-date", "s3", empty_hash);
+        assertEq(expected_sig_s3, m_s3[1], "AwsRestClient S3 SigV4 signature matches wire target");
+
+        # 3. Verify older query faults ("?q=a+b" and "?q=a%26b=c") are fixed on batch HJ base (#9974)
+        list<hash<string, string>> aws_query_cases = (
+            {"target": "/items?q=a+b", "wire": "/items?q=a+b", "canon_q": "q=a%2Bb"},
+            {"target": "/items?q=a%26b=c", "wire": "/items?q=a%26b=c", "canon_q": "q=a%26b%3Dc"},
+        );
+        foreach hash<string, string> qc in (aws_query_cases) {
+            aws.restDoRequestTarget("GET", <RestRequestTarget>{
+                "mode": RestPathMode::OriginAbsolute,
+                "path": qc.target,
+            }, NOTHING, NOTHING);
+            hash<auto> qrec = handler.popLast();
+            assertEq(qc.wire, qrec.raw_path, "AwsRestClient query wire " + qc.target);
+            *list<string> qm = (qrec.hdr.authorization =~ x/SignedHeaders=([^,]+), Signature=([0-9a-f]+)/);
+            assertTrue(exists qm);
+            hash<string, string> qhdrs = map {$1: qrec.hdr{$1}}, qm[0].split(";");
+            string qexp = computeExpectedSigV4("GET", "/items", qc.canon_q, qhdrs,
+                qrec.hdr."x-amz-date", "execute-api", empty_hash);
+            assertEq(qexp, qm[1], "AwsRestClient SigV4 valid for " + qc.target);
+        }
+    }
+
+    private dataStreamClientTargetTest() {
+        # F1: DataStreamClient must encode once (no double-encoding on /a b, /100%, /x?q=a b, /a[1], /é, /a%20b)
+        # Note: HTTPClient (sync DataStreamClient) encodes '[' and ']', whereas HttpClientIo (DataStreamClientIo)
+        # leaves '[' and ']' unencoded unless configured in encode_chars.
+        list<hash<string, string>> targets = (
+            {"in": "/a b", "wire": "/a%20b", "io_wire": "/a%20b"},
+            {"in": "/a%20b", "wire": "/a%20b", "io_wire": "/a%20b"},
+            {"in": "/100%", "wire": "/100%25", "io_wire": "/100%25"},
+            {"in": "/x?q=a b", "wire": "/x?q=a%20b", "io_wire": "/x?q=a%20b"},
+            {"in": "/a[1]", "wire": "/a%5B1%5D", "io_wire": "/a[1]"},
+            {"in": "/\u00e9", "wire": "/%C3%A9", "io_wire": "/%C3%A9"},
+            {"in": "/~user?q=a%3Ab", "wire": "/~user?q=a%3Ab", "io_wire": "/~user?q=a%3Ab"},
+        );
+
+        DataStreamClient ds({"url": base_url, "data": "json", "protocol": "datastream"});
+        DataStreamClientIo ds_io({"url": base_url, "data": "json", "protocol": "datastream"});
+        foreach hash<string, string> tc in (targets) {
+            hash<RestRequestTarget> t = <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": tc."in"};
+            ds.restDoRequestTarget("GET", t, NOTHING, NOTHING);
+            assertEq(tc.wire, handler.popLast().raw_path, "DataStreamClient restDoRequestTarget " + tc."in");
+            ds.restDoRawRequestTarget("GET", t, NOTHING, NOTHING);
+            assertEq(tc.wire, handler.popLast().raw_path, "DataStreamClient restDoRawRequestTarget " + tc."in");
+            ds_io.restDoRequestTarget("GET", t, NOTHING, NOTHING);
+            assertEq(tc.io_wire, handler.popLast().raw_path, "DataStreamClientIo restDoRequestTarget " + tc."in");
+            ds_io.restDoRawRequestTarget("GET", t, NOTHING, NOTHING);
+            assertEq(tc.io_wire, handler.popLast().raw_path, "DataStreamClientIo restDoRawRequestTarget " + tc."in");
+        }
+        assertFalse(ds.getPreEncodedUrls());
+
+        # Legacy string path on DataStreamClient remains unchanged
+        ds.get("/legacy?q=a%3Ab");
+        assertEq("/legacy?q=a%253Ab", handler.popLast().raw_path, "DataStreamClient legacy get() unchanged");
+    }
+
+    private subclassOptInAndOverridesTest() {
+        # F2a: Non-participating subclass overriding sendAndDecodeResponse() gets unencoded target as before
+        DirectSendSubclassRestClient direct({"url": base_url, "data": "json"});
+        list<hash<string, string>> raw_targets = (
+            {"in": "/a b", "wire": "/a%20b"},
+            {"in": "/100%", "wire": "/100%25"},
+            {"in": "/x?q=a b", "wire": "/x?q=a%20b"},
+            {"in": "/a[1]", "wire": "/a%5B1%5D"},
+            {"in": "/\u00e9", "wire": "/%C3%A9"},
+        );
+        foreach hash<string, string> tc in (raw_targets) {
+            direct.restDoRequestTarget("GET", <RestRequestTarget>{
+                "mode": RestPathMode::OriginAbsolute, "path": tc."in"}, NOTHING, NOTHING);
+            assertEq(tc."in", direct.last_path, "non-opt-in subclass receives unencoded target " + tc."in");
+            assertEq(tc.wire, handler.popLast().raw_path, "non-opt-in subclass does not double-encode " + tc."in");
+        }
+        assertEq(raw_targets.size(), direct.calls);
+
+        # F2b: Opt-in subclass overriding sendAndDecodeResponse() handles both raw and already-encoded targets once
+        OptInSendSubclassRestClient optin({"url": base_url, "data": "json"});
+        foreach hash<string, string> tc in (raw_targets + ({"in": "/a%20b", "wire": "/a%20b"},)) {
+            optin.restDoRequestTarget("GET", <RestRequestTarget>{
+                "mode": RestPathMode::OriginAbsolute, "path": tc."in"}, NOTHING, NOTHING);
+            assertEq(tc.wire, handler.popLast().raw_path, "opt-in subclass single-encodes " + tc."in");
+        }
+        assertEq(raw_targets.size() + 1, optin.calls);
+
+        # F3a: RestClient subclass overriding restDoRawRequest() with existing 4-arg signature is called
+        OverrideRawRequestRestClient raw_sub({"url": base_url, "data": "json"});
+        raw_sub.restDoRawRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute, "path": "/items/a%3Ab?q=c%20d"}, NOTHING, NOTHING);
+        assertEq(1, raw_sub.raw_calls, "restDoRawRequest() override called on restDoRawRequestTarget()");
+        assertEq("/items/a%3Ab?q=c%20d", raw_sub.last_path);
+        assertEq("/items/a%3Ab?q=c%20d", handler.popLast().raw_path, "restDoRawRequest() override target sent once");
+
+        # F3b: RestClient subclass overriding doValidatedRequest() with existing 6-arg signature is called
+        OverrideValidatedRequestRestClient val_sub({"url": base_url, "data": "json"});
+        val_sub.restDoRawRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute, "path": "/items/a%3Ab?q=c%20d"}, NOTHING, NOTHING);
+        assertEq(1, val_sub.validated_calls, "doValidatedRequest() override called on restDoRawRequestTarget()");
+        assertEq("/items/a%3Ab?q=c%20d", val_sub.last_path);
+        assertEq("/items/a%3Ab?q=c%20d", handler.popLast().raw_path,
+            "doValidatedRequest() override target sent once");
+
+        # F3c: AwsRestClient subclasses overriding getSignature(), getRequestString(), getCanonicalSignature()
+        string empty_hash = digest("sha256", "").toHex();
+        string target = "/items/a%3Ab?q=c%3Ad";
+
+        OverrideAwsGetSignatureClient aws_sig({"url": base_url, "data": "json"} + FakeAwsOptions);
+        aws_sig.restDoRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute, "path": target}, NOTHING, NOTHING);
+        assertEq(1, aws_sig.sig_calls, "AwsRestClient::getSignature() override called");
+        assertEq(target, aws_sig.last_path);
+        hash<auto> rec1 = handler.popLast();
+        assertEq(target, rec1.raw_path);
+        *list<string> m1 = (rec1.hdr.authorization =~ x/SignedHeaders=([^,]+), Signature=([0-9a-f]+)/);
+        hash<string, string> h1 = map {$1: rec1.hdr{$1}}, m1[0].split(";");
+        assertEq(computeExpectedSigV4("GET", "/items/a%253Ab", "q=c%3Ad", h1,
+            rec1.hdr."x-amz-date", "execute-api", empty_hash), m1[1]);
+
+        OverrideAwsGetRequestStringClient aws_req({"url": base_url, "data": "json"} + FakeAwsOptions);
+        aws_req.restDoRawRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute, "path": target}, NOTHING, NOTHING);
+        assertEq(1, aws_req.reqstr_calls, "AwsRestClient::getRequestString() override called");
+        assertEq(target, aws_req.last_path);
+        hash<auto> rec2 = handler.popLast();
+        assertEq(target, rec2.raw_path);
+        *list<string> m2 = (rec2.hdr.authorization =~ x/SignedHeaders=([^,]+), Signature=([0-9a-f]+)/);
+        hash<string, string> h2 = map {$1: rec2.hdr{$1}}, m2[0].split(";");
+        assertEq(computeExpectedSigV4("GET", "/items/a%253Ab", "q=c%3Ad", h2,
+            rec2.hdr."x-amz-date", "execute-api", empty_hash), m2[1]);
+
+        OverrideAwsGetCanonicalSignatureClient aws_can({"url": base_url, "data": "json"} + FakeAwsOptions);
+        aws_can.restDoRequestTarget("GET", <RestRequestTarget>{
+            "mode": RestPathMode::OriginAbsolute, "path": target}, NOTHING, NOTHING);
+        assertEq(1, aws_can.canon_calls, "AwsRestClient::getCanonicalSignature() override called");
+        assertEq(target, aws_can.last_path);
+        hash<auto> rec3 = handler.popLast();
+        assertEq(target, rec3.raw_path);
+        *list<string> m3 = (rec3.hdr.authorization =~ x/SignedHeaders=([^,]+), Signature=([0-9a-f]+)/);
+        hash<string, string> h3 = map {$1: rec3.hdr{$1}}, m3[0].split(";");
+        assertEq(computeExpectedSigV4("GET", "/items/a%253Ab", "q=c%3Ad", h3,
+            rec3.hdr."x-amz-date", "execute-api", empty_hash), m3[1]);
+    }
+
+    private dotSegmentsAndEmptyListsTest() {
+        # Schemas for dot-segment checks, OpenAPI3 label/matrix styles, and empty multi/exploded query lists
+        hash<auto> sw_ok = {"200": {"description": "ok", "schema": {"type": "object"}}};
+        hash<auto> oa3_ok = {"200": {"description": "ok",
+            "content": {"application/json": {"schema": {"type": "object"}}}}};
+        string sw_json = make_json({
+            "swagger": "2.0",
+            "info": {"title": "Edge", "version": "1.0"},
+            "basePath": "/v1",
+            "produces": ("application/json",),
+            "paths": {
+                "/items/{id}/details": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "type": "string"},
+                        ),
+                        "responses": sw_ok,
+                    },
+                },
+                "/search": {
+                    "get": {
+                        "parameters": (
+                            {"name": "a", "in": "query", "required": False, "type": "string"},
+                            {"name": "tags", "in": "query", "required": False, "type": "array",
+                                "items": {"type": "string"}, "collectionFormat": "multi"},
+                            {"name": "b", "in": "query", "required": False, "type": "string"},
+                        ),
+                        "responses": sw_ok,
+                    },
+                },
+            },
+        });
+        string oa3_json = make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Edge", "version": "1.0"},
+            "servers": ({"url": base_url + "/v1"},),
+            "paths": {
+                "/items/{id}/details": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                        ),
+                        "responses": oa3_ok,
+                    },
+                },
+                "/lbl/{id}/details": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "style": "label",
+                                "schema": {"type": "string"}},
+                        ),
+                        "responses": oa3_ok,
+                    },
+                },
+                "/mtx/{id}/details": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "style": "matrix",
+                                "schema": {"type": "string"}},
+                        ),
+                        "responses": oa3_ok,
+                    },
+                },
+                "/search": {
+                    "get": {
+                        "parameters": (
+                            {"name": "a", "in": "query", "required": False, "schema": {"type": "string"}},
+                            {"name": "tags", "in": "query", "required": False, "style": "form", "explode": True,
+                                "schema": {"type": "array", "items": {"type": "string"}}},
+                            {"name": "b", "in": "query", "required": False, "schema": {"type": "string"}},
+                        ),
+                        "responses": oa3_ok,
+                    },
+                },
+            },
+        });
+
+        SwaggerSchema sw = SwaggerLoader::fromString(sw_json);
+        OpenApi3Schema oa3 = OpenApi3Loader::fromString(oa3_json);
+
+        SwaggerDataProvider sw_root({"schema": sw, "restclient": new RestClient({"url": base_url, "data": "json"}, True)});
+        OpenApi3DataProvider oa3_root({"schema": oa3, "restclient": new RestClient({"url": base_url, "data": "json"}, True)});
+        RestSchemaDataProvider rs_sw_root({"schema": sw, "restclient": new RestClient({"url": base_url, "data": "json"}, True)});
+        RestSchemaDataProvider rs_oa3_root({"schema": oa3, "restclient": new RestClient({"url": base_url, "data": "json"}, True)});
+
+        AbstractDataProvider sw_item = sw_root.getChildProviderPath("items/{id}/details/GET");
+        AbstractDataProvider oa3_item = oa3_root.getChildProviderPath("items/{id}/details/GET");
+        AbstractDataProvider oa3_lbl = oa3_root.getChildProviderPath("lbl/{id}/details/GET");
+        AbstractDataProvider oa3_mtx = oa3_root.getChildProviderPath("mtx/{id}/details/GET");
+        AbstractDataProvider rs_sw_item = rs_sw_root.getChildProviderPath("items/{id}/details/GET");
+        AbstractDataProvider rs_oa3_item = rs_oa3_root.getChildProviderPath("items/{id}/details/GET");
+
+        # (a) & (b): option descriptions document path_vars encoding and OpenAPI 3 label/matrix raw serialized form
+        assertRegex("percent-encoded", sw_item.getInfo().request_options.path_vars.desc);
+        assertRegex("percent-encoded", oa3_item.getInfo().request_options.path_vars.desc);
+        assertRegex("label.*matrix|serialized", oa3_item.getInfo().request_options.path_vars.desc);
+        assertRegex("dot segment", rs_sw_item.getInfo().request_options.path_vars.desc);
+
+        # (b): label and matrix serialized values pass through as documented
+        oa3_lbl.doRequest(NOTHING, {"path_vars": {"id": ".blue"}});
+        assertEq("/v1/lbl/.blue/details", handler.popLast().raw_path, "OpenApi3 label path_vars");
+        oa3_mtx.doRequest(NOTHING, {"path_vars": {"id": ";color=blue"}});
+        assertEq("/v1/mtx/;color=blue/details", handler.popLast().raw_path, "OpenApi3 matrix path_vars");
+
+        # (c): "." and ".." dot segments are refused across all 3 providers with ZERO HTTP sends
+        int before = handler.count();
+        foreach string dot in ((".", "..")) {
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                sw_item.doRequest(NOTHING, {"path_vars": {"id": dot}});
+            }, NOTHING, "SwaggerDataProvider rejects " + dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                oa3_item.doRequest({"path": {"id": dot}});
+            }, NOTHING, "OpenApi3DataProvider req.path rejects " + dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                oa3_item.doRequest(NOTHING, {"path_vars": {"id": dot}});
+            }, NOTHING, "OpenApi3DataProvider path_vars rejects " + dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                oa3_lbl.doRequest(NOTHING, {"path_vars": {"id": dot}});
+            }, NOTHING, "OpenApi3DataProvider label path_vars rejects " + dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                rs_sw_item.doRequest(NOTHING, {"path_vars": {"id": dot}});
+            }, NOTHING, "RestSchemaDataProvider(Swagger) rejects " + dot);
+            assertThrows("INVALID-REQUEST", "dot segment", sub () {
+                rs_oa3_item.doRequest(NOTHING, {"path_vars": {"id": dot}});
+            }, NOTHING, "RestSchemaDataProvider(OpenApi3) rejects " + dot);
+        }
+        assertEq(before, handler.count(), "dot-segment rejections sent zero HTTP requests");
+
+        # "../x" stays inside its segment as "..%2Fx" and is allowed
+        sw_item.doRequest(NOTHING, {"path_vars": {"id": "../x"}});
+        assertEq("/v1/items/..%2Fx/details", handler.popLast().raw_path);
+        oa3_item.doRequest({"path": {"id": "../x"}});
+        assertEq("/v1/items/..%2Fx/details", handler.popLast().raw_path);
+        rs_sw_item.doRequest(NOTHING, {"path_vars": {"id": "../x"}});
+        assertEq("/v1/items/..%2Fx/details", handler.popLast().raw_path);
+
+        # (d): Swagger collectionFormat: multi and OpenAPI3 form+explode with empty list omit the parameter cleanly
+        AbstractDataProvider sw_search = sw_root.getChildProviderPath("search/GET");
+        AbstractDataProvider oa3_search = oa3_root.getChildProviderPath("search/GET");
+        AbstractDataProvider rs_sw_search = rs_sw_root.getChildProviderPath("search/GET");
+        AbstractDataProvider rs_oa3_search = rs_oa3_root.getChildProviderPath("search/GET");
+
+        foreach hash<auto> pair in ((
+            {"name": "SwaggerDataProvider", "dp": sw_search},
+            {"name": "RestSchemaDataProvider(Swagger)", "dp": rs_sw_search},
+            {"name": "OpenApi3DataProvider", "dp": oa3_search},
+            {"name": "RestSchemaDataProvider(OpenApi3)", "dp": rs_oa3_search},
+        )) {
+            # Empty list alone: no trailing '?'
+            pair.dp.doRequest({"query": {"tags": ()}});
+            assertEq("/v1/search", handler.popLast().raw_path, pair.name + " empty list alone");
+            # Empty list surrounded by other params: no '&&'
+            pair.dp.doRequest({"query": {"a": "1", "tags": (), "b": "2"}});
+            assertEq("/v1/search?a=1&b=2", handler.popLast().raw_path, pair.name + " empty list between params");
+        }
+    }
+
+    private overrideClientClassesTest() {
+        # Ordinary path row for each of the 6 override client families
+        # 1. ShipStation
+        ShipStationRestClient ss({"url": base_url, "api_key": "test-key", "api_secret": "test-secret"}, True);
+        ss.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/orders"},
+            NOTHING, NOTHING);
+        assertEq("/orders", handler.popLast().raw_path, "ShipStationRestClient ordinary path");
+
+        ShipStationRestClientIo ss_io({"url": base_url, "api_key": "test-key", "api_secret": "test-secret"});
+        ss_io.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/orders"},
+            NOTHING, NOTHING);
+        assertEq("/orders", handler.popLast().raw_path, "ShipStationRestClientIo ordinary path");
+
+        # 2. Chargebee
+        ChargebeeRestClient cb({"url": base_url, "api_key": "test-key", "site": "test-site"}, True);
+        cb.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/customers"},
+            NOTHING, NOTHING);
+        assertEq("/customers", handler.popLast().raw_path, "ChargebeeRestClient ordinary path");
+
+        ChargebeeRestClientIo cb_io({"url": base_url, "api_key": "test-key", "site": "test-site"});
+        cb_io.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/customers"},
+            NOTHING, NOTHING);
+        assertEq("/customers", handler.popLast().raw_path, "ChargebeeRestClientIo ordinary path");
+
+        # 3. Instantly
+        InstantlyRestClient inst({"url": base_url, "apikey": "test-key"}, True);
+        inst.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/campaigns"},
+            NOTHING, NOTHING);
+        assertEq("/campaigns", handler.popLast().raw_path, "InstantlyRestClient ordinary path");
+
+        InstantlyRestClientIo inst_io({"url": base_url, "apikey": "test-key"});
+        inst_io.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/campaigns"},
+            NOTHING, NOTHING);
+        assertEq("/campaigns", handler.popLast().raw_path, "InstantlyRestClientIo ordinary path");
+
+        # 4. DataStreamClient & DataStreamClientIo
+        DataStreamClient ds({"url": base_url, "data": "json", "protocol": "datastream"});
+        ds.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/stream"},
+            NOTHING, NOTHING);
+        assertEq("/stream", handler.popLast().raw_path, "DataStreamClient ordinary path");
+
+        DataStreamClientIo ds_io({"url": base_url, "data": "json"});
+        ds_io.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/stream"},
+            NOTHING, NOTHING);
+        assertEq("/stream", handler.popLast().raw_path, "DataStreamClientIo ordinary path");
+
+        # 5. Aws
+        AwsRestClient aws({"url": base_url, "data": "json"} + FakeAwsOptions, True);
+        aws.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/aws"},
+            NOTHING, NOTHING);
+        assertEq("/aws", handler.popLast().raw_path, "AwsRestClient ordinary path");
+
+        AwsRestClientIo aws_io({"url": base_url, "data": "json"} + FakeAwsOptions);
+        aws_io.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/aws"},
+            NOTHING, NOTHING);
+        assertEq("/aws", handler.popLast().raw_path, "AwsRestClientIo ordinary path");
+
+        # 6. Gemini
+        GeminiRestClient gem({"url": base_url, "apikey": "test-key"}, True);
+        gem.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/models"},
+            NOTHING, NOTHING);
+        assertEq("/models", handler.popLast().raw_path, "GeminiRestClient ordinary path");
+
+        GeminiRestClientIo gem_io({"url": base_url, "apikey": "test-key"});
+        gem_io.restDoRequestTarget("GET", <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute, "path": "/models"},
+            NOTHING, NOTHING);
+        assertEq("/models", handler.popLast().raw_path, "GeminiRestClientIo ordinary path");
+    }
+}
