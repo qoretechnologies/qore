@@ -7564,12 +7564,18 @@ printf("%d connection(s) migrated\n", migrated);
         the operation's timeout.  Each watch has a sequence number, so that a race is stepped once per watch, by
         whichever of the completion and the timer comes first.
 
+        An exception means that the race's count in @ref in_flight is still the caller's, which ends the race; without
+        one, the count belongs to the step of the watch, or was dropped with it (dropRaceWatches()).
+
         @param claim the race's claim (its key in @ref bg_races)
         @param race_notifier the race's notifier
         @param race_deadline the race's bound on the monotonic clock in microseconds
     */
     private heWatchBackgroundRace(int claim, EventNotifier race_notifier, int race_deadline) {
-        ownerStep("watch-background-race", (claim, race_notifier, race_deadline));
+        # with the cancellation of the thread deferred, so that it is not raised after the watch has the race's count
+        defer_thread_cancel(sub () {
+            ownerStep("watch-background-race", (claim, race_notifier, race_deadline));
+        });
     }
 
     #! Internal: watches the notifier of a background race as the manager's own code; see heWatchBackgroundRace()
@@ -7589,8 +7595,34 @@ printf("%d connection(s) migrated\n", migrated);
             seq = ++bg_races{claim}.watch_seq;
             bg_races{claim}.watch = watch;
         }
-        # a watch that fails leaves the count to the caller, which ends the race
-        on_error calls.takeWatch(watch);
+        try {
+            heSubmitBackgroundRaceWatch(calls, watch, claim, seq, race_notifier, race_deadline);
+        } catch (hash<ExceptionInfo> ex) {
+            # a watch that fails leaves the count to the caller, which ends the race
+            if (calls.takeWatch(watch)) {
+                rethrow;
+            }
+            # the step of the watch has the count already and goes on with the race, or the closing manager dropped the
+            # watch with its count: the caller must neither end the race nor release the count again (qore#9091), so
+            # an error of the logger, or of a manager that was deleted meanwhile, must not reach it either
+            try {
+                log(LoggerLevel::DEBUG, "happy eyeballs: an error after the watch of a race in the background ended: "
+                    "%s: %s", ex.err, log_get_masked_exception_desc(ex));
+            } catch () {
+            }
+        }
+    }
+
+    #! Internal: submits an armed watch of a background race and its safety timer; see heWatchBackgroundRaceIntern()
+    /** @param calls the counter of the manager's in-flight calls
+        @param watch the ID of the watch (HttpClientInFlightCalls::armWatch())
+        @param claim the race's claim
+        @param seq the sequence number of the watch
+        @param race_notifier the race's notifier
+        @param race_deadline the race's bound on the monotonic clock in microseconds
+    */
+    private:internal heSubmitBackgroundRaceWatch(HttpClientInFlightCalls calls, string watch, int claim, int seq,
+            EventNotifier race_notifier, int race_deadline) {
         int wait_ms = ceilMs(race_deadline - clock_get_monotonic_us());
         HttpClientRaceWatchOperation op(race_notifier, sub () {
             if (calls.takeWatch(watch)) {
