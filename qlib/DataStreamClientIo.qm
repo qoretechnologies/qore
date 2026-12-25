@@ -1485,6 +1485,19 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_exit deregisterActiveStream(track_token);
         stream.startStreaming(method, effective_path, merged_hdr, True);
 
+        hash<auto> rhdr;
+        on_exit populateInfo(\info, method, effective_path, merged_hdr,
+            rhdr ? rhdr : extractFinalHeaders(stream));
+        # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
+
         # Send phase
         *code enc_func = ds_get_content_encode(getSendEncoding());
         *hash<ExceptionInfo> send_ex;
@@ -1509,20 +1522,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # Read response
         timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
-        hash<auto> rhdr;
         # the messages received, in order; the response header decides the shape of the response (issue #7913)
         list<auto> items = ();
-
-        on_exit populateInfo(\info, method, effective_path, merged_hdr, rhdr);
-        # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
-        on_error {
-            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
-                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
-            });
-            set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
-        }
 
         code recv_data_callback = sub (auto d) {
             if (exists d) {
