@@ -175,9 +175,38 @@ class SoftRecordProvider inherits AbstractDataProvider {
     }
 }
 
+#! a provider that limits every condition to the record with the label "one"
+class NarrowingProvider inherits SoftRecordProvider {
+    public {
+        int calls = 0;
+    }
+
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return AbstractDataProvider::getSearchExpression(where_cond + {"label": "one"}, search_options);
+    }
+}
+
+#! a table provider that limits every condition to the row with the ID 1
+class NarrowingTableProvider inherits DbTableDataProvider {
+    public {
+        int calls = 0;
+    }
+
+    constructor(AbstractTable table) : DbTableDataProvider(table) {
+    }
+
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return DbTableDataProvider::getSearchExpression(where_cond + {"id": 1}, search_options);
+    }
+}
+
 public class EmptyConditionValuesTest inherits QUnit::Test {
     constructor() : Test("EmptyConditionValuesTest", "1.0") {
         addTestCase("soft data types update/delete/list/search", \softDataTypesTest());
+        addTestCase("overridden getSearchExpression()", \overrideTest());
+        addTestCase("overridden getSearchExpression() with sqlite", \overrideSqliteTest());
         addTestCase("sqlite in-memory update/delete/list/upsert", \sqliteTest());
         addTestCase("postgresql update/delete/list/upsert", \pgsqlTest());
         set_return_value(main());
@@ -287,6 +316,107 @@ public class EmptyConditionValuesTest inherits QUnit::Test {
         assertEq(1, (map $1, dp.searchRecords({"n": ""})).size());
         assertEq(1, (map $1, dp.searchRecords({"b": ""})).size());
         assertEq(1, (map $1, dp.searchRecords({"d": ""})).size());
+    }
+
+    # a provider that overrides getSearchExpression() processes the conditions of updates and deletes too, after the check
+    private overrideTest() {
+        NarrowingProvider dp();
+        # both records match each condition without the limit of the provider
+        dp.rows[1].i = 0;
+        list<hash<auto>> rows = dp.rows;
+
+        assertTrue(dp.updateSingleRecord({"f": 7.0}, {"i": 0}));
+        assertEq((0.0, 7.0), (map $1.f, dp.rows));
+        assertEq(1, dp.calls);
+
+        dp.rows = rows;
+        assertEq(1, dp.updateRecords({"f": 7.0}, {"i": 0}));
+        assertEq((0.0, 7.0), (map $1.f, dp.rows));
+        assertEq(2, dp.calls);
+
+        dp.rows = rows;
+        assertEq(1, dp.deleteRecords({"i": 0}));
+        assertEq(("zero",), (map $1.label, dp.rows));
+        assertEq(3, dp.calls);
+
+        # an empty condition is limited in the same way
+        dp.rows = rows;
+        assertEq(1, dp.updateRecords({"f": 7.0}, {}));
+        assertEq((0.0, 7.0), (map $1.f, dp.rows));
+        assertEq(1, dp.deleteRecords({}));
+        assertEq(("zero",), (map $1.label, dp.rows));
+        assertEq(5, dp.calls);
+
+        # empty text is refused before the method of the provider is called
+        dp.rows = rows;
+        dp.calls = 0;
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateSingleRecord(), ({"f": 7.0}, {"i": ""}));
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), ({"f": 7.0}, {"i": ""}));
+        assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), ({"i": ""},));
+        assertEq(0, dp.calls);
+        assertEq(rows, dp.rows);
+
+        # the check raises no error for a field that the record type does not have
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \dp.updateSingleRecord(), ({"f": 7.0}, {"none": ""}));
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \dp.updateRecords(), ({"f": 7.0}, {"none": ""}));
+        assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD", \dp.deleteRecords(), ({"none": ""},));
+        assertEq(3, dp.calls);
+        assertEq(rows, dp.rows);
+    }
+
+    # the same with a class derived from the table provider
+    private overrideSqliteTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_narrow (id integer not null primary key, grp integer not null, s text not null)");
+        Table t(ds, "t_narrow");
+        NarrowingTableProvider dp(t.getTable());
+        code reset = sub () {
+            ds.exec("delete from t_narrow");
+            ds.exec("insert into t_narrow values (0, 5, 'a')");
+            ds.exec("insert into t_narrow values (1, 5, 'b')");
+            ds.commit();
+            dp.calls = 0;
+        };
+        code values = list<auto> sub () {
+            return map $1.s, ds.selectRows("select s from t_narrow order by id");
+        };
+
+        # both rows match each condition without the limit of the provider
+        foreach hash<auto> cond in ({"grp": 5}, {"grp": op_ge(5)}, wop_or({"grp": 5}, {"grp": 6}),
+                wop_or(wop_or({"grp": 5}, {"grp": 6}), {"grp": 7})) {
+            reset();
+            assertTrue(dp.updateSingleRecord({"s": "x"}, cond), sprintf("updateSingleRecord() %y", cond));
+            assertEq(("a", "x"), values());
+            assertEq(1, dp.updateRecords({"s": "y"}, cond), sprintf("updateRecords() %y", cond));
+            assertEq(("a", "y"), values());
+            assertEq(1, dp.deleteRecords(cond), sprintf("deleteRecords() %y", cond));
+            assertEq(("a",), values());
+            assertEq(3, dp.calls);
+        }
+
+        # empty text is refused before the method of the provider is called
+        reset();
+        foreach hash<auto> cond in ({"grp": ""}, {"s": op_ge("a"), "grp": ""}, wop_or({"grp": ""}, {"grp": 5}),
+                wop_or(wop_or({"1:grp": " "}, {"grp": 6}), {"grp": 5})) {
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR.*grp", \dp.updateSingleRecord(),
+                ({"s": "x"}, cond));
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR.*grp", \dp.updateRecords(), ({"s": "x"}, cond));
+            assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR.*grp", \dp.deleteRecords(), (cond,));
+        }
+        assertEq(0, dp.calls);
+        assertEq(("a", "b"), values());
+
+        # the check raises no error for a column that the table does not have
+        foreach hash<auto> cond in ({"none": ""}, {"none": "", "s": op_ge("a")}) {
+            assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD.*none", \dp.updateRecords(), ({"s": "x"}, cond));
+            assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD.*none", \dp.deleteRecords(), (cond,));
+        }
+        assertEq(4, dp.calls);
+        assertEq(("a", "b"), values());
+%endif
     }
 
     private sqliteTest() {

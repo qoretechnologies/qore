@@ -110,14 +110,14 @@ class DbTableReadHelper {
         @throw INVALID-FIELD a key names no field of the relation
     */
     static hash<auto> processSqlUtilWhere(string provider_name, hash<string, AbstractDataField> rec,
-            hash<auto> where_cond, *bool for_mutation) {
+            hash<auto> where_cond) {
         hash<auto> rv;
         foreach hash<auto> i in (where_cond.pairIterator()) {
             if (i.value.typeCode() == NT_HASH && i.value.op == OP_OR && i.value.arg.typeCode() == NT_LIST) {
                 # each element of the argument of an "or" operator is a where clause; note that wop_or(hash, hash)
                 # strips hash<OperatorInfo> from nested OR values, leaving a plain hash with op == OP_OR
                 auto op = i.value;
-                op.arg = map DbTableReadHelper::processSqlUtilWhere(provider_name, rec, $1, for_mutation), i.value.arg;
+                op.arg = map DbTableReadHelper::processSqlUtilWhere(provider_name, rec, $1), i.value.arg;
                 rv{i.key} = op;
                 continue;
             }
@@ -129,16 +129,39 @@ class DbTableReadHelper {
                     provider_name, field, keys rec);
             }
             # a hash is an operator; SqlUtil processes its arguments
-            if (i.value.typeCode() == NT_HASH) {
-                rv{i.key} = i.value;
-            } else {
-                if (for_mutation) {
-                    AbstractDataProvider::checkMutationConditionValue(field, rec{field}, i.value);
-                }
-                rv{i.key} = rec{field}.acceptsValue(i.value);
-            }
+            rv{i.key} = i.value.typeCode() == NT_HASH ? i.value : rec{field}.acceptsValue(i.value);
         }
         return rv;
+    }
+
+    #! Rejects empty or blank string values for non-text fields in the SqlUtil where clause of an update or delete
+    /** The conditions of @ref SqlUtil::wop_or() "wop_or()" operators are checked too, at any level.  Keys that name no
+        field, and the arguments of other operators, are not checked here
+
+        @param rec the record type of the relation
+        @param where_cond the SqlUtil where clause
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    static checkSqlUtilMutationWhere(*hash<string, AbstractDataField> rec, hash<auto> where_cond) {
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            if (i.value.typeCode() == NT_HASH) {
+                if (i.value.op == OP_OR && i.value.arg.typeCode() == NT_LIST) {
+                    foreach auto cond in (i.value.arg) {
+                        if (cond.typeCode() == NT_HASH) {
+                            DbTableReadHelper::checkSqlUtilMutationWhere(rec, cond);
+                        }
+                    }
+                }
+                continue;
+            }
+            # remove any disposable unique prefix, as SqlUtil does
+            string name = i.key;
+            name =~ s/^[0-9]+://;
+            if (*AbstractDataField field = rec{name}) {
+                AbstractDataProvider::checkMutationConditionValue(name, field, i.value);
+            }
+        }
     }
 
     #! Returns an iterator for zero or more records of the relation matching the search options

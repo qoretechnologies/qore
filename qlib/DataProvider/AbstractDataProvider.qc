@@ -3502,7 +3502,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Updates a single record matching the search options
     /** @param set the hash of field data to set; will be processed by processFieldValues()
-        @param where_cond the search criteria; will be processed by processFieldValues()
+        @param where_cond the search criteria; will be processed by processFieldValues(); an empty or blank string
+        for a field that does not take text is an error (\c FIELD-VALUE-ERROR) and is never converted to the field's
+        type
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @returns @ref True if the record was updated, @ref False if not (no record found)
@@ -3599,7 +3601,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Updates zero or more records matching the search options
     /** @param set the hash of field data to set
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
-        processFieldValues()
+        processFieldValues(); an empty or blank string for a field that does not take text is an error
+        (\c FIELD-VALUE-ERROR) and is never converted to the field's type
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records updated
@@ -3699,7 +3702,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Deletes zero or more records
     /**
         @param where_cond a hash for identifying the record(s) to be deleted; will be processed by
-        processFieldValues()
+        processFieldValues(); an empty or blank string for a field that does not take text is an error
+        (\c FIELD-VALUE-ERROR) and is never converted to the field's type
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @return the number of records deleted
@@ -5776,17 +5780,6 @@ if (provider.supportsRequestObservation()) {
         @since DataProvider 2.3
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
-        return getSearchExpressionIntern(where_cond, search_options, False);
-    }
-
-    #! Returns a search expression for an update or delete condition, rejecting empty or blank strings on non-text fields
-    private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
-        return getSearchExpressionIntern(where_cond, search_options, True);
-    }
-
-    #! Builds a search expression from a hash condition, optionally enforcing mutation condition value checks
-    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options,
-            bool for_mutation) {
         if (where_cond instanceof hash<DataProviderExpression>) {
             return processSearchParameters(where_cond, search_options);
         }
@@ -5794,9 +5787,9 @@ if (provider.supportsRequestObservation()) {
             return where_cond;
         }
         if (!supportsSearchExpressions()) {
-            return processFieldValues(where_cond, search_options, for_mutation);
+            return processFieldValues(where_cond, search_options);
         }
-        where_cond = processFieldValues(where_cond, search_options, for_mutation);
+        where_cond = processFieldValues(where_cond, search_options);
         hash<DataProviderInfo> info = getInfo();
         hash<DataProviderExpressionInfo> expinfo = getExpression(ER_Search, DP_OP_AND, info.expressions);
         hash<DataProviderExpression> rv;
@@ -8587,14 +8580,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     #! processes search or set values to convert types if necessary
     /** @param h the hash of field values to process
         @param search_options the search options after processing by validateSearchOptions()
-        @param for_mutation if @ref True, empty or blank string values for non-text fields are rejected before
-        conversion
 
         @return processed field values, all non-hash values of \a h are processed with the field's type to ensure
         that the values are valid for the comparison or set operation; hash values are assumed to be provider-
         specific comparison or set operations and should be processed by the provider-specific method
     */
-    private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options, *bool for_mutation) {
+    private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options) {
         if (!h) {
             return h;
         }
@@ -8614,14 +8605,48 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 rv{i.key} = i.value;
                 continue;
             }
-            if (for_mutation) {
-                AbstractDataProvider::checkMutationConditionValue(i.key, rec{i.key}, i.value);
-            }
             rv{i.key} = rec
                 ? rec{i.key}.acceptsValue(i.value)
                 : i.value;
         }
         return rv;
+    }
+
+    #! Returns a search expression for an update or delete condition after checking its values
+    /** The values are checked with checkMutationCondition() as they are given; the condition is then processed by
+        getSearchExpression(), as for a search, so that a provider that overrides that method processes the conditions
+        of updates and deletes too
+
+        @param where_cond the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @return the result of getSearchExpression()
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            checkMutationCondition(where_cond, search_options);
+        }
+        return getSearchExpression(where_cond, search_options);
+    }
+
+    #! Rejects empty or blank string values for non-text fields in the hash condition of an update or delete
+    /** Keys that name no field of the record type, and hash values, which are operators, are not checked here; they are
+        processed by getSearchExpression()
+
+        @param where_cond the condition of the update or delete, which is not a data provider expression
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            if (*AbstractDataField field = rec{i.key}) {
+                AbstractDataProvider::checkMutationConditionValue(i.key, field, i.value);
+            }
+        }
     }
 
     #! Returns @ref True if the given data provider type directly accepts text values at the given list nesting depth
