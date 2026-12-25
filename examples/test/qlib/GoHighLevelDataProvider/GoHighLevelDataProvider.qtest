@@ -253,7 +253,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         assertEq("contacts/search", handler.requests[0].path);
         assertEq("Bearer test-token", handler.requests[0].authorization);
         assertEq("2021-07-28", handler.requests[0].version);
-        assertEq({"query": "john", "pageLimit": 5, "locationId": "loc1"}, handler.requests[0].body);
+        assertEq({"query": "john", "pageLimit": 5, "page": 1, "locationId": "loc1"}, handler.requests[0].body);
 
         # a GET request gets the location ID as a query parameter
         handler.requests = ();
